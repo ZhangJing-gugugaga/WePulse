@@ -1,0 +1,9 @@
+{
+  "$schema": "gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "WePulse 最小权限白名单：仅核心运行时能力，无 fs/shell/http 插件，IPC 只暴露 16 个 wp_ 命令",
+  "windows": ["main"],
+  "permissions": [
+    "core:default"
+  ]
+}
