@@ -1,6 +1,8 @@
 # 前后端字段对表与首轮交付验证报告（QA）
 
-> 验证人：严过关（QA）· 基线：前端 `d9cfe63`/`30ea467`，后端 `d1c1717`/`6950986`/`395f54b`
+> 验证人：严过关（QA）
+> 第 1 轮基线：前端 `d9cfe63`/`30ea467`，后端 `d1c1717`/`6950986`/`395f54b`
+> 第 2 轮基线（缺陷修复后）：后端 **`7b81dd3`**、`9a56873`，前端 **`3873ab7`**、`c813421`
 > 结论口径：**不以「两边都能跑」代替「两边字段一致」**；本报告的每一条「一致」都来自对
 > `src/ipc/contract.ts`（TS 侧唯一事实源）、`src-tauri/src/ipc/dto.rs`（Rust 侧序列化形状）与
 > `src-tauri/src/lib.rs` 的实际注册表逐项比对，而不是只看测试是否绿。
@@ -139,7 +141,7 @@
 
 ### 2.9 命令清单合计
 
-**52 条命令：命令名一致 52/52，入参键名一致 52/52，返回 DTO 字段一致 52/52，事件名一致 10/10（另有 1 条后端私有事件，见 §4.2）。**
+**52 条命令：命令名一致 52/52，入参键名一致 52/52，返回 DTO 字段一致 52/52，事件名一致 9/9（另有 1 条后端私有事件 `wp://tray-open-todos`，已注明不入契约，见 §4.2）。**
 
 ---
 
@@ -150,70 +152,86 @@
 | `ConfigView.advanced.keySource` | `'env'\|'dpapi'\|'none'` | `AdvancedSettingsView.key_source: String` ← `state.key_source().as_str()`，取值恰为三态 | **一致**；`ipc_contract::密钥只报来源且全链路脱敏` 对三态各跑一遍并断言序列化文本不含 `sk-`/`bearer`/`api_key`/`secret`/`token` |
 | `ConfigPatch.usage` | 仅 `capDailyCalls?`、`capMonthlyCalls?` | `UsageSettingsPatch` 只有这两个字段 | **一致**；`todayCalls/monthCalls/*EstMicro` 即使传入也被忽略（与契约「只有两个 cap* 可写」相同） |
 | `ConfigPatch.advanced` | 仅 `model?`、`baseUrl?` | `AdvancedSettingsPatch` 只有这两个字段，无 `deny_unknown_fields` → `keySource` 传入被静默忽略 | **一致** |
-| `rules_list` | `{items: RejectRuleView[]}`，含已撤销 | `RulesListResult{items}` ← `rule_repo::list_all`（含 `revoked_at` 非空行） | **一致**（字段层面）；业务语义缺陷见 §4.1-A |
+| `rules_list` | `{items: RejectRuleView[]}`，含已撤销 | `RulesListResult{items}` ← `rule_repo::list_all`（含 `revoked_at` 非空行） | **一致**（字段层面）；业务语义问题见 §4.1-A（已修复） |
 | `read_state.perGroup[]` | 见 §2.4 表 | 见 §2.4 表 | **一致** |
-| 事件 `wp://` 前缀 | 10 条 | 10 条同名 | **一致** |
+| 事件 `wp://` 前缀 | 9 条（`EventMap`） | 9 条同名 + 1 条后端私有 `wp://tray-open-todos` | **一致**（私有事件已在后端注释注明「不在 EventMap、前端不监听」；`wp://open-detail` 已按 §4.2 收口删除） |
 
 ---
 
 ## 4. 差异清单（区分源码侧 / 测试侧）与路由
 
-### 4.1 源码侧（后端，路由：软件工程师 Alex）
+> **第 2 轮结论（2026-12-12）**：A / B / C 三处源码缺陷已由工程师在 **`7b81dd3`** 修复，§4.2 的契约不一致已收口
+> （前端 `3873ab7` + `c813421`）。下表保留**第 1 轮的缺陷原文与根因**（便于复盘），并在每条末尾追加
+> 「**第 2 轮回归**」证据：修复点 + 通过的具体测试函数名。
 
-**A. 【缺陷·高】「不是我的任务」在再次读取后会复现，A4 核心断言不成立**
+### 4.1 源码侧（后端，路由：软件工程师 Alex）——三处均已修复
 
-- 复现证据：新增断言 `src-tauri/tests/rule_reread.rs::非我任务规则应使再次读取不复现`，实测 **FAILED**（`created=1`，期望 `0`；`total=1` 期望再次读取后仍 1 条 → 实际变成 2 条）。
-- 根因（`src-tauri/src/ipc/cmd_todo.rs:218-225` + `src-tauri/src/pipeline/prefilter.rs:47-52` + `src-tauri/src/store/schema.rs:92`）：
-  1. `todo_set_not_mine` 落 `not_mine_msg` 规则时，`pattern` 取的是**模型生成的标题**（`truncate_chars(&todo.title, 60)`）；
-  2. 预筛匹配用的是 `message.text.contains(pattern)`（原文包含匹配），而标题通常不是原文的子串 → 规则命中不了；
-  3. `ux_todo_dedupe` 唯一索引把 `rejected` 状态排除在外，所以再次读取同一消息不会撞唯一键，直接新建第二条。
-- 期望行为：点过「不是我的任务」后，同一 `msgDedupeKey`（或同一原文）在后续读取中**不得再生成待办**；撤销规则后才恢复。
-- 建议修法（任选其一，不要两处都改）：① `not_mine_msg` 规则按**消息去重键**而不是标题记录，并在分析前按 `msgDedupeKey` 过滤；② 若坚持按原文，规则 `pattern` 应存**归一原文**（`normalize_title(&message.text)`）而不是标题，并把匹配改成归一后包含/相等。
+**A. 【已修复】「不是我的任务」在再次读取后会复现，A4 核心断言不成立**
 
-**B. 【缺陷·中】`groups_purge_preview.gaps` 未按群统计**
+第 1 轮复现证据：新增断言 `src-tauri/tests/rule_reread.rs::非我任务规则应使再次读取不复现`，实测 **FAILED**
+（`created=1`，期望 `0`；待办从 1 条变 2 条）。
 
-- 位置：`src-tauri/src/ipc/cmd_group.rs:196` 调 `coverage_repo::gap_total(&state.db)`，SQL 为 `SELECT COUNT(*) FROM coverage_gap WHERE resolved_at IS NULL`（**无 group 过滤**）。
-- 影响：S16「先显示影响范围」的缺口数字会把**其他群**的缺口算进当前群，用户高估损失；`todos/messages/runs` 三项均已按群统计，只有 `gaps` 漏了。
-- 期望：`gaps` 应为「该群未解决缺口数」。**`coverage_repo::gap_total_of_group` 已经存在**（`coverage_repo.rs:167`），修法只是把调用换成它，改动一行。
+第 1 轮根因（`cmd_todo.rs:218-225` + `prefilter.rs:47-52` + `schema.rs:92`）：
 
-**C. 【缺陷·中高·数据安全】`groups_remove` 的 `purge='derived'` 语义与契约错位（删错对象）**
+1. `todo_set_not_mine` 落 `not_mine_msg` 规则时，`pattern` 取的是**模型生成的标题**（`truncate_chars(&todo.title, 60)`）；
+2. 预筛匹配用的是 `message.text.contains(pattern)`（原文包含匹配），而标题通常不是原文的子串 → 规则命中不了；
+3. `ux_todo_dedupe` 唯一索引把 `rejected` 状态排除在外，所以再次读取同一消息不会撞唯一键，直接新建第二条。
 
-契约（设计文档 5.1 `groups_remove` 段）：
-- `'none'`：只停止后续读取与处理、**保留已有待办**；
-- `'derived'`：**清除原文、索引与衍生数据，保留手工待办**；
-- `'all'`：一并清除该群待办。
+**第 2 轮回归**（`7b81dd3`）：
 
-实现（`cmd_group.rs:221-232`）：
+- 修法：`todo_set_not_mine` 改存**主来源消息的 `dedupe_key`**（无来源的手工待办退化为存归一标题，兼容旧数据）；
+  `analyze_group` 预筛前分三档——`not_mine` + 键形状（`s:`/`l:`）按 `msgDedupeKey` 精确丢弃并 `mark_filtered`；
+  `not_mine`（旧标题存法）/`ignore_kind`/`not_mine_pattern` 按**归一标题相等**命中，原文 `contains` 仅兜底；
+  `transfer_out` 仍按原文包含。同根因的「忽略此类」漏洞在模型输出与降级路径同时收口。
+- 回归证据：`rule_reread` **3 passed**（`非我任务规则应使再次读取不复现` / `忽略此类规则应使再次读取丢弃原文` / `撤销规则后再次读取会重新建待办`）。
 
-```rust
-if purge != "none" {
-    purged.todos = todo_repo::delete_by_group(&state.db, &group_id)?; // ← 无条件删全部待办
-    coverage_repo::delete_by_group(&state.db, &group_id)?;
-    queue_repo::drop_by_group(&state.db, &group_id)?;
-}
-if purge == "all" {
-    purged.messages = message_repo::delete_by_group(&state.db, &group_id)?; // ← 原文只在 all 才删
-}
-```
+**B. 【已修复】`groups_purge_preview.gaps` 未按群统计**
 
-两处与契约相反：
-1. **`'derived'` 把手待办一起删了**：`delete_by_group` 是全量 `DELETE ... WHERE group_id`，不区分 `origin='manual'/'rebuilt'`，用户选「清衍生数据、留手工待办」会连手工待办一起丢；
-2. **`'derived'` 反而不删原文**：契约说清除「原文」，实现只在 `'all'` 删 `msg` 行，`'derived'` 会留着聊天原文，与「清衍生数据」的用户预期相反（且与隐私诉求冲突）。
+第 1 轮问题：`cmd_group.rs` 调 `coverage_repo::gap_total(&state.db)`，SQL 无 group 过滤 → 预览把**别的群**的缺口算进当前群。
 
-期望：`'derived'` → 删 `msg` 原文 + 覆盖/缺口/排队 + 仅删 `origin IN ('assigned','myPromise','followUp','rebuilt'?)` 的机器生成待办，保留 `origin='manual'`；`'all'` → 再删剩余待办。返回的 `purged.todos/messages` 要如实反映实际删除条数。
+**第 2 轮回归**：新增 `coverage_repo::gap_total_of_group(db, group_id)`（`... AND group_id = ?1`），预览改调它；
+全域 `gap_total` 保留给设置页总览。回归证据：`group_purge::缺口预览只统计本群`、
+`s16_purge::预览四项取数与执行范围同源`（本群缺口 1、全域 2，不串号）。
 
-### 4.2 契约声明 vs 实际发射（源码侧，路由：软件工程师 Alex，判定「补实现或改契约」二选一）
+**C. 【已修复·数据安全】`groups_remove` 的 `purge='derived'` 与契约相反（删错对象）**
 
-| 事件 | 契约声明 | 后端实际 | 影响 |
-| --- | --- | --- | --- |
-| `wp://open-detail` | 声明「托盘/通知点击要求打开详情」，前端 `store.tsx` **已监听** | 全仓 grep 只有常量定义 `ipc/mod.rs:46`，**无任何 `emit` 调用点** | 事件永不到达；当前托盘点了会走 `windows::show_panel` 直接展开面板，功能未断，但契约里这条是空头承诺。要么托盘/通知点击补 `emit`，要么从契约与前端监听里删除 |
-| `wp://todos-changed` | 载荷 `{reason, changedIds, counts}` | `ipc/mod.rs::emit_todos_changed` 发全三字段；但 `runtime/read_service.rs:406` 与 `:595` 只发 `{reason}` | 前端两个消费点（`store.tsx`、`NoteApp.tsx`）都只用它当「该回查了」的信号、不读载荷 → **无行为影响**，属载荷形状不统一；建议 `read_service` 复用 `ipc::emit_todos_changed` 的完整载荷 |
+第 1 轮问题（契约见设计文档 5.1）：
 
-> 另：后端私有事件 `wp://tray-open-todos`（`tray.rs` 两处 emit）不在 `EventMap` 里，前端也不监听。它不影响功能（托盘同时调了 `show_panel`），但属「多余事件」，建议补进契约注释或删除，避免下轮误读。
+- 实现里 `purge != "none"` 就无条件 `todo_repo::delete_by_group`（全量 `DELETE WHERE group_id`，**不区分 origin**）
+  → 用户选「清衍生数据、留手工待办」会连**手工待办一起删**；
+- 原文 `msg` 只在 `purge == "all"` 才删 → `derived` **反而留着聊天原文**。净效果与用户预期正好相反。
+
+**第 2 轮回归**（`7b81dd3`）：抽出 `cmd_group::purge_group(&AppState, group_id, purge)` 便于测试直调，三档重排：
+
+- `none`：只删群行，待办/原文/覆盖不动；
+- `derived`：删 `msg` 原文 + 覆盖/缺口 + 排队，只删**机器生成**待办（新增
+  `todo_repo::delete_by_group_keeping_manual`，`origin <> 'manual'`），手工待办保留；
+- `all`：在 derived 之上再删剩余（含手工）。
+  `purged.todos/messages` 如实反映实际删除条数（derived 下原文也计数）。
+
+回归证据：工程师侧 `tests/group_purge.rs` 6 条 + QA 侧 `tests/s16_purge.rs` 6 条（互补，非重复）：
+
+| 断言 | 覆盖的问题 |
+| --- | --- |
+| `s16_purge::移除一个群不影响另一个群的数据` | 隔离性：移除 g1 不得动 g2 的待办/原文/缺口/覆盖/群行 |
+| `s16_purge::derived把覆盖缺口与排队外发一起清掉` | 派生数据链路：覆盖行、未解决缺口、`candidate` 排队外发全清 |
+| `s16_purge::derived删待办不留来源与事件孤儿行` | 关联一致性：机器待办的 `todo_source`/`todo_event` 无孤儿；手工待办的来源与事件保留 |
+| `s16_purge::预览四项取数与执行范围同源` | 预览 `todos/messages/gaps/runs` 与实际删除同源（`messages` 精确相等、`todos` 删 ≤ 预览） |
+| `s16_purge::none之后不再进读取目标但数据保留` | `none` 后群行删除、不再出现在 `list()`/`selected()`，但待办与原文保留 |
+| `s16_purge::purge_derived把补建待办当衍生一起删_口径待确认` | **口径待产品确认**：`origin='rebuilt'`（从原话补建）当前按机器衍生一起删；若产品认为补建算用户手工，应改成 `origin NOT IN ('manual','rebuilt')` |
+
+### 4.2 契约声明 vs 实际发射——已收口
+
+| 事件 | 第 1 轮问题 | 第 2 轮处置 |
+| --- | --- | --- |
+| `wp://open-detail` | `EventMap` 声明 + 前端 `store.tsx` 已监听，但后端**从不 emit**（只有常量定义），属空头契约 + 死监听 | 后端判定**不补发射点**（通知点击回调拿不到 todoId；托盘「打开待办」语义是展开列表，走私有 `wp://tray-open-todos` + `show_panel`，硬造 emit 只会变死代码）。前端 `3873ab7` 删除 `EventMap` 条目、`EVT.openDetail`、`OpenDetailPayload` 与 `store.tsx` 监听；后端 `c813421` 给常量补「暂未启用」注释。**现状：无死监听、无空头契约**（详情改由 `IslandShell` 直接调用本地 `openDetail`） |
+| `wp://todos-changed` | `read_service` 两处只发 `{reason}`，与契约的 `{reason, changedIds, counts}` 不齐 | `7b81dd3` 已统一走 `ipc::emit_todos_changed`（含 `changedIds`/`counts`）；残留的 `AppHandle` 版仅在没有 `&AppState` 时用，已补注释 |
+| `wp://tray-open-todos` | 后端私有 emit，不在 `EventMap` | 保留 + 注释「后端私有信号，不在 EventMap，前端不监听」，避免下轮误读 |
 
 ### 4.3 测试侧（路由：QA 自修，已完成）
 
-- 无。本轮未发现「测试断言本身写错」的情况；`ipc_contract` 现有 6 个用例断言口径均与设计文档 5.1/4.2 一致，未做修改。
+- 第 1 轮未发现「测试断言本身写错」；第 2 轮自修 1 处**测试代码质量问题**：`s16_purge.rs` 里一个未使用的
+  helper `count_by_sql` 触发 `warning: function is never used`，已删除，复跑后 **0 warning**。
 
 ---
 
@@ -221,23 +239,38 @@ if purge == "all" {
 
 | # | 命令 | 实测结果 |
 | --- | --- | --- |
-| 1 | `npm run build`（`tsc -b && vite build`） | **通过**：`✓ 69 modules transformed`，`✓ built in 489ms`，`dist/index.html` 存在（481 B） |
-| 2 | `cargo check --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc` | **通过**：`Finished dev profile in 2.29s` |
-| 3 | `cargo test --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc --tests` | 基线（未含本报告新增文件）：**全绿**，各 target 逐个 `ok`（详见 §5.1 计数）；新增 `rule_reread` 后 **2 passed / 1 failed**，失败项即 §4.1-A 的缺陷证据 |
+| 1 | `npm run build`（`tsc -b && vite build`） | **通过**：`✓ 69 modules transformed`，`✓ built in 274ms`，`dist/index.html` 存在（481 B） |
+| 2 | `cargo check --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc` | **通过**：0 error 0 warning（工程师侧复核，`7b81dd3` 后） |
+| 3 | `cargo test --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc --tests` | **全绿：200 passed / 0 failed / 0 warning**（13 个 target 逐个 `ok`，计数见 §5.1） |
 | 4 | `npm run test:fe`（`node --test`） | **19/19 通过**（format 6 + labels 6 + statusPriority 7），`# fail 0` |
-| 5 | `npm run app:build`（`npm run build && tauri build --bundles nsis`） | 见 §5.2 |
+| 5 | `npm run app:build`（`npm run build && tauri build --bundles nsis`） | **通过**：产出 `WePulse_0.1.0_x64-setup.exe`，**2 700 335 字节（2.58 MiB）**，详见 §5.2 |
 
 > 所有 cargo 命令均**显式带 `--target x86_64-pc-windows-msvc`**：Git Bash 的 `/usr/bin/link.exe` 会遮蔽 MSVC `link`（设计文档风险 R7）。
 
-### 5.1 测试计数口径
+### 5.1 测试计数口径（第 2 轮实测，逐 target）
 
-- `cargo test --tests` 的 target 包括 `wepulse` lib 内嵌单测（`src/**` 的 `#[cfg(test)]`）+ `tests/*.rs` 集成测试。
-- 本轮自带 `--tests` 全量跑通；`rule_reread` 是本报告新增的**独立断言文件**，单独运行可复现缺陷，不影响既有 target 全绿。
+| target | 通过数 | target | 通过数 |
+| --- | --- | --- | --- |
+| `src/lib.rs` 内嵌单测 | 139 | `tests/domain_merge.rs` | 9 |
+| `src/main.rs` | 0 | `tests/domain_rules.rs` | 9 |
+| `tests/group_purge.rs`（工程师侧 S16） | 6 | `tests/domain_timeparse.rs` | 7 |
+| `tests/s16_purge.rs`（**QA 侧 S16，本轮新增**） | 6 | `tests/ipc_contract.rs` | 6 |
+| `tests/rule_reread.rs`（缺陷 A 证据） | 3 | `tests/pipeline_degrade.rs` | 4 |
+| `tests/read_snapshot.rs` | 3 | `tests/reader_fixture.rs` | 4 |
+| `tests/store_migration.rs` | 4 | **合计** | **200 passed / 0 failed** |
 
-### 5.2 NSIS 打包
+### 5.2 NSIS 打包（第 2 轮：成功）
 
-- 命令：`npm run app:build`（等价 `npm run build && tauri build --bundles nsis`），`bundle.targets=["nsis"]`。
-- 结果见本轮回传（成功则记录产物路径与大小；若打包工具缺依赖，按纪律只记一次原因后跳过，不重复重试）。
+- 命令：`npm run app:build`（等价 `npm run build && tauri build --bundles nsis`），`bundle.targets=["nsis"]`，`frontendDist="../dist"`。
+- 实测原文：`Finished 'release' profile [optimized] target(s) in 4m 35s` → `Built application at: src-tauri\target\release\wepulse.exe`
+  → `Running makensis to produce ...\bundle\nsis\WePulse_0.1.0_x64-setup.exe` → `Finished 1 bundle`。
+- **产物路径**：`src-tauri/target/release/bundle/nsis/WePulse_0.1.0_x64-setup.exe`
+  **大小**：2 700 335 字节（2.58 MiB，文件时间 2026-12-12 01:53）。
+- 说明：`tauri build` 的产物目录是 `src-tauri/target/release/bundle/nsis/`（不带 `x86_64-pc-windows-msvc` 这一层），与 `cargo build --target` 的可执行文件路径
+  `src-tauri/target/x86_64-pc-windows-msvc/release/` 不是同一层，记录时别混。
+- 第 1 轮失败原因留档（已被修复覆盖）：当时工作区处于工程师改动的中间态，`analyze.rs` 报 3 个 `E0425`
+  （`rule_scope_matches` / `title_is_ignored` / `suppress_ignored_titles`），**不是打包工具缺依赖**
+  （NSIS 3.13 缓存与 WebView2 离线安装器均在位）。
 
 ---
 
@@ -282,11 +315,12 @@ if purge == "all" {
 | 验收点 | 覆盖测试 | 覆盖度 |
 | --- | --- | --- |
 | 四类归属分组 | `tests/domain_rules.rs::状态优先于来源决定分桶`、`domain/attribution.rs`（点名/拍一拍/承诺/他人/待确认 5 例） | 覆盖 |
-| **非我任务再次读取不复现** | `tests/rule_reread.rs::非我任务规则应使再次读取不复现` | **实测失败 → 缺陷 §4.1-A** |
+| **非我任务再次读取不复现** | `tests/rule_reread.rs::非我任务规则应使再次读取不复现` | **覆盖（第 2 轮 PASS，`7b81dd3` 修复 §4.1-A）** |
 | 忽略此类跨读取丢弃原文 | `tests/rule_reread.rs::忽略此类规则应使再次读取丢弃原文` | 覆盖（PASS） |
 | 撤销规则后恢复 | `tests/rule_reread.rs::撤销规则后再次读取会重新建待办`、`store/rule_repo.rs::规则可撤销且按作用域命中` | 覆盖（PASS） |
 | 补建不重复 | 无（`todo_rebuild_from_message` 的 `dedupe_hash` 口径无断言） | 未覆盖 |
 | 疑似完成必须经用户确认 | 无（`analyze.rs:195` 置 `SuspectDone`、`todo_complete(mode='confirmSuspected')` 均无断言；`todo_repo.rs:297` 把 `suspectDone` 归 `mine` 桶） | 未覆盖 |
+| 移除群后补建待办的归属口径 | `tests/s16_purge.rs::purge_derived把补建待办当衍生一起删_口径待确认` | 部分（断言当前行为；**口径需产品拍板**） |
 
 ### A5 覆盖与降级（完整/缺段/微信升级失效各有状态；模型超时/触顶/恢复时待分析数、降级标注、积压合并正确）
 
@@ -306,17 +340,20 @@ if purge == "all" {
 | 全屏让位 vs 最大化不让位 | `platform/win32.rs::全屏判定含容差`、`::交集判定` | 覆盖（纯函数注入矩形） |
 | 多屏找回/位置钳制 | `platform/windows.rs::四态尺寸与钳制`、`::四个锚点位置`、`::断屏位置被拉回主屏`、`win32.rs::位置钳制不越界` | 覆盖 |
 | 显式退出无残留 | `runtime/scheduler.rs::停止后线程不残留且标记停止`、`::取消标志可复位` | 部分（调度线程有断言；进程级无残留未验，真机项） |
-| 移除群后停止处理与清理 | **无测试**（`groups_remove` 的 `purge` 三态落库无断言，另有 §4.1-B 口径缺陷） | 未覆盖（高风险：S16 核心） |
+| 移除群后停止处理与清理 | `tests/group_purge.rs`（6 条：三档删什么 + 群行删除 + 非法取值 + 缺口按群）+ `tests/s16_purge.rs`（6 条：隔离性/派生数据清理/无孤儿行/预览同源/none 不再进读取目标/补建口径） | **覆盖（第 2 轮补齐，`7b81dd3` 修复 §4.1-B、§4.1-C）** |
 | 过期置顶 / 沉底 / 排序键 | `tests/domain_rules.rs::状态优先于来源决定分桶`、`::无截止且长期无动作沉到较早`、`::排序键分级`、`::过期判定与分钟数`、`todo_rules.rs::过期排最前且计算分钟数` | 覆盖 |
 | 录屏表现 | 无 | 未覆盖（真机项，非自动化可达） |
 
-### 覆盖缺口汇总（按风险排序）
+### 覆盖缺口汇总（第 2 轮后按风险排序）
 
-1. **移除群清理（S16）无任何自动化**（A6，含 §4.1-B 的数字口径缺陷）——最高风险。
-2. **疑似完成必须经用户确认无断言**（A4）——规则正确性风险。
-3. **补建待办不重复无断言**（A4）——重复待办风险。
-4. **推迟（`todo_postpone`）无断言**（A3）——S10 核心动作。
-5. **5 步引导中途关闭续跑无自动化**（A1）、**关设置不退出/托盘六项**（A2）、**真实窗口四态**（A6）——只能真机复核，本轮不在 QA 范围。
+1. ~~移除群清理（S16）无任何自动化~~ → **已补齐**（`group_purge` 6 + `s16_purge` 6；**遗留 1 条口径待产品确认**：`derived` 是否该保留 `origin='rebuilt'` 的补建待办）。
+2. **疑似完成必须经用户确认无断言**（A4）——规则正确性风险，仍未覆盖。
+3. **补建待办不重复无断言**（A4）——重复待办风险，仍未覆盖。
+4. **推迟（`todo_postpone`）无断言**（A3）——S10 核心动作，仍未覆盖。
+5. **重启后仍一条无断言**（A3）——仅能靠 SQLite 持久化 + 唯一索引推证，未落断言。
+6. **5 步引导中途关闭续跑无自动化**（A1）、**关设置不退出/托盘六项**（A2）、**真实窗口四态/录屏**（A6）——只能真机复核，不在 QA 自动化范围（由主代理从正常入口验）。
+
+> 说明：第 2 项的缺口属「实现存在但无断言」，第 2 轮**没有新增源码缺陷**，因此不再开第 3 轮（纪律：最多 2 轮）；这些缺口以「已知未覆盖」交付，转由真机复核或下轮补测。
 
 ---
 
@@ -328,10 +365,29 @@ if purge == "all" {
 
 ---
 
-## 8. 结论
+## 8. 结论（第 2 轮 / 交付口径）
 
-- **字段对表：命令 52/52 一致，DTO 字段 52/52 一致，事件名 10/10 一致，keySource 三态、usage.cap*、advanced 只写、rules_list 含已撤销、perGroup 字段全部对得上。**
-- **未发现「测试侧写错」的断言**；发现 **3 处后端源码缺陷**（A4 非我任务跨读取失效＝高，S16 缺口预览未按群统计＝中，S16 `purge='derived'` 删错对象＝中高/数据安全）与 **1 处契约/实现不一致**（`wp://open-detail` 从不发射）。
-- 「字段对表通过」**不等于**「功能可用」：本轮最有价值的两条结论（A4 复现、S16 语义错位）都不是靠编译或测试变绿发现的，而是靠逐行读实现 + 补断言 + 按契约文本反推。
-- 构建 4/5 项实测通过，第 5 项（NSIS）结果见回传。前端 19 项单测全绿。
-- 缺陷已按「源码 bug → 交后端工程师」路由，修完进入第 2 轮回归（最多 2 轮，不再扩轮）。
+**字段对表**
+- 命令 **52/52 一致**（命令名 + 入参键名 + 返回 DTO 字段 + camelCase 大小写）；
+- DTO 字段 **52/52 一致**；事件名 **9/9 一致**（`EventMap` 9 条，另有 1 条后端私有 `wp://tray-open-todos` 已注明不入契约）；
+- 专项：`keySource` 三态、`ConfigPatch.usage.cap*`、`advanced` 只写 `model/baseUrl`、`rules_list` 含已撤销、`read_state.perGroup[]` 全部对得上。
+
+**缺陷与修复（3 处源码缺陷 + 1 处契约不一致，全部收口）**
+
+| 编号 | 问题 | 严重度 | 状态与证据 |
+| --- | --- | --- | --- |
+| A | A4「不是我的任务」再次读取会复现 | 高 | 已修复 `7b81dd3`；`rule_reread::非我任务规则应使再次读取不复现` 由 FAILED → **PASS** |
+| B | S16 缺口预览未按群统计 | 中 | 已修复 `7b81dd3`（改用 `gap_total_of_group`）；`group_purge::缺口预览只统计本群`、`s16_purge::预览四项取数与执行范围同源` PASS |
+| C | S16 `purge='derived'` 删错对象（手工待办被删、原文未删） | 中高/数据安全 | 已修复 `7b81dd3`（`purge_group` 三档重排 + `delete_by_group_keeping_manual`）；`group_purge` 6 条 + `s16_purge` 6 条全 PASS |
+| D | `wp://open-detail` 空头契约 + 前端死监听 | 中 | 已收口：后端判定不补发射点，前端 `3873ab7` 删契约与监听，后端 `c813421` 补「暂未启用」注释 |
+
+**构建与测试（第 2 轮实测，全绿）**
+- `npm run build` 通过（`dist/index.html` 存在）；`cargo check --target x86_64-pc-windows-msvc` 0 error 0 warning；
+- `cargo test --tests` → **200 passed / 0 failed / 0 warning**（13 个 target，详见 §5.1）；
+- `npm run test:fe` → **19/19**；
+- `npm run app:build` → **成功**，产物 `src-tauri/target/release/bundle/nsis/WePulse_0.1.0_x64-setup.exe`，**2 700 335 字节（2.58 MiB）**。
+
+**必须说清的三件事**
+1. 「字段对表通过」**不等于**「功能可用」：本轮最值钱的两条结论（A4 复现、C 删错对象）都不是编译或跑绿发现的，而是逐行读实现 + 补断言 + 按契约文本反推。
+2. **真实 API 通道本轮未复验**：本机既无 `WEPULSE_API_KEY` 环境变量也无 DPAPI 密文（只查存在性，未读取任何值），沿用主代理此前 HTTP 200 证据，见 §7。
+3. **仍有 4 处自动化缺口**（疑似完成确认、补建不重复、推迟、重启后仍一条）与 **1 条口径待产品拍板**（`derived` 是否保留 `origin='rebuilt'`）；按「最多 2 轮」纪律不再扩轮，以「已知未覆盖」交付。真机项（灵动岛四态、托盘、关设置不退出、全屏让位、No-Activate、显式退出无残留）不在 QA 自动化范围，由主代理从正常入口执行。
