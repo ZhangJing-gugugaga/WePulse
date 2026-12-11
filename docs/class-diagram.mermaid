@@ -1,0 +1,306 @@
+%% WePulse 首轮核心数据结构与关系（classDiagram）
+%% 说明：字段为语义字段名，Rust 侧 snake_case 经 serde rename_all="camelCase" 输出为 TS 同名字段。
+
+classDiagram
+    direction LR
+
+    class AppState {
+        +Db db
+        +Preset preset
+        +Box~ModelClient~ model
+        +SchedulerHandle sched
+        +IslandCache island
+    }
+
+    class Db {
+        +Connection conn
+        +begin() Transaction
+    }
+
+    class Preset {
+        +String baseUrl
+        +String model
+        +u64 timeoutMs
+        +Pricing pricing
+    }
+
+    %% ---------------- 数据源 ----------------
+    class MessageSource {
+        <<interface>>
+        +detect() SourceStatus
+        +read(ReadRequest req) SourceBatch
+    }
+    class WechatSource {
+        -SnapshotReader reader
+        -KeySource keys
+        +detect() SourceStatus
+        +read(ReadRequest req) SourceBatch
+    }
+    class JsonImportSource {
+        +detect() SourceStatus
+        +read(ReadRequest req) SourceBatch
+    }
+    class PlaybackSource {
+        +detect() SourceStatus
+        +read(ReadRequest req) SourceBatch
+    }
+
+    class SnapshotReader {
+        +capture(rel) ReadableDb
+        +manifest() Manifest
+    }
+    class WalValidator {
+        +validate(path, pageSize) WalInfo
+    }
+    class PageCipher {
+        +new(key, page1) PageCipher
+        +decode(page, pn) Vec~u8~
+    }
+    class KeySource {
+        <<interface>>
+        +acquire(groupRel) Option~Key32~
+    }
+
+    class RawMessage {
+        +String dedupeKey
+        +String groupId
+        +String sentAtUtc
+        +String sentAtLocal
+        +i64 typeCode
+        +String text
+        +bool textDecoded
+        +bool isSystem
+        +Option~String~ quoteKey
+    }
+    class SourceBatch {
+        +Vec~RawMessage~ messages
+        +Vec~GroupProgress~ perGroup
+        +Vec~Gap~ gaps
+    }
+    class ReadRequest {
+        +Vec~String~ groupIds
+        +Option~String~ fromUtc
+        +Option~String~ toUtc
+        +i64 overlapMinutes
+    }
+
+    %% ---------------- 识别管线 ----------------
+    class Prefilter {
+        +keep(RawMessage m, Vec~GroupRule~ rules) bool
+    }
+    class ContextBuilder {
+        +build(Vec~RawMessage~ msgs, Vec~String~ aliases, usize radius) Context
+    }
+    class ModelClient {
+        <<interface>>
+        +analyze(Context ctx) Result~ModelOutput, AppError~
+    }
+    class OpenAiCompatClient
+    class MockModelClient
+    class LocalRulesOnly
+    class Validator {
+        +validate(ModelOutput out, Context ctx) Result~ValidatedOutput, AppError~
+    }
+    class AnalyzeService {
+        +enqueue(Vec~RawMessage~ msgs) usize
+        +run_batches() Result~AnalyzeStats, AppError~
+        +retry_failed() usize
+    }
+
+    class ModelOutput {
+        +Vec~ModelItem~ items
+        +Vec~Completion~ completions
+    }
+    class ModelItem {
+        +String action
+        +OwnerKind ownerKind
+        +Attribution attribution
+        +Option~String~ dueRaw
+        +Option~String~ dueDate
+        +Option~String~ dueTime
+        +f64 confidence
+        +String primaryMsgDedupeKey
+        +Vec~String~ evidenceMsgDedupeKeys
+        +Option~String~ mergeTargetTodoId
+        +MergeHint mergeHint
+    }
+    class Completion {
+        +String todoId
+        +String evidenceMsgDedupeKey
+        +f64 confidence
+    }
+
+    %% ---------------- 领域 ----------------
+    class TimeParser {
+        +parse(String raw, NaiveDate msgDate, SettingsRef s) ParsedDue
+        +parse_clock(String s) Option~NaiveTime~
+    }
+    class ParsedDue {
+        +NaiveDate date
+        +Option~NaiveTime~ time
+        +bool hasClock
+        +String raw
+    }
+    class AttributionRules {
+        +classify(ModelItem item, Vec~String~ aliases) Attribution
+        +bucket(Attribution a) Bucket
+    }
+    class MergeEngine {
+        +resolve(ModelItem item, Context ctx) MergeDecision
+        +dedupe_hash(Todo t) String
+        +apply_reschedule(Todo t, ParsedDue d, String msgKey) Todo
+    }
+    class TodoRules {
+        +next_status(Todo t, Action a) TodoStatus
+        +sort_key(Todo t, NaiveDateTime now) f64
+        +sink_if_stale(Todo t, NaiveDateTime now) bool
+        +archive_window() i64
+    }
+    class NotifyRules {
+        +plan(Todo t, SettingsRef s) Vec~NotifyEvent~
+        +dedupe_key(String todoId, NotifyEvent e) String
+    }
+
+    class Todo {
+        +String id
+        +String groupId
+        +String title
+        +Origin origin
+        +OwnerKind ownerKind
+        +TodoStatus status
+        +Bucket bucket
+        +Option~String~ dueAtUtc
+        +bool dueHasClock
+        +Option~String~ dueRaw
+        +Option~String~ postponeUntilUtc
+        +String dedupeHash
+        +bool modelConfirmed
+        +Vec~TodoSource~ sources
+        +Vec~TodoEvent~ events
+    }
+    class TodoSource {
+        +String msgDedupeKey
+        +SourceRole role
+        +Option~String~ quoteText
+    }
+    class TodoEvent {
+        +String kind
+        +String at
+    }
+    class GroupRule {
+        +String groupId
+        +bool selected
+        +bool paused
+        +GroupPolicy policy
+        +Vec~String~ myAliases
+    }
+    class RejectRule {
+        +String id
+        +RejectKind kind
+        +Option~String~ pattern
+        +String scope
+    }
+
+    %% ---------------- 运行时 ----------------
+    class Scheduler {
+        +acquire(Vec~String~ groups) Result~String, AppError~
+        +schedule_interval(minutes)
+        +boot_catchup()
+        +cancel(String runId) bool
+        +shutdown() Duration
+    }
+    class ReadService {
+        +run(ReadRequest req) ReadRun
+        +per_group_pipeline() GroupProgress
+    }
+    class NotifyService {
+        +fire(NotifyEvent e)
+        +pause(Option~u32~ minutes)
+        +resume()
+    }
+    class Diagnostics {
+        +build_text() String
+    }
+    class UsageTracker {
+        +record(String model, u64 in, u64 out)
+        +cap_reached() bool
+    }
+
+    %% ---------------- 平台 ----------------
+    class Windows {
+        +set_no_activate(hwnd)
+        +set_tool_window(hwnd)
+        +is_foreground_fullscreen() bool
+        +clamp_to_monitor(Rect r) Rect
+        +dpapi_protect(Vec~u8~) Vec~u8~
+    }
+    class Tray {
+        +build_menu() Menu
+        +on_menu_event() void
+    }
+    class WindowManager {
+        +apply_layout(IslandLayout l)
+        +open_note(String todoId)
+        +open_settings(Option~String~ section)
+        +hide_island() void
+    }
+    class Notifier {
+        +system_toast(String title, String body)
+        +island_card(String todoId)
+    }
+
+    %% ---------------- 关系 ----------------
+    AppState *-- Db
+    AppState *-- Preset
+    AppState o-- ModelClient
+    AppState *-- Scheduler
+    AppState *-- WindowManager
+
+    MessageSource <|.. WechatSource
+    MessageSource <|.. JsonImportSource
+    MessageSource <|.. PlaybackSource
+    WechatSource *-- SnapshotReader
+    WechatSource *-- KeySource
+    SnapshotReader *-- WalValidator
+    SnapshotReader *-- PageCipher
+    MessageSource ..> SourceBatch : produces
+    SourceBatch *-- RawMessage
+
+    ModelClient <|.. OpenAiCompatClient
+    ModelClient <|.. MockModelClient
+    ModelClient <|.. LocalRulesOnly
+    ModelOutput *-- ModelItem
+    ModelOutput *-- Completion
+
+    AnalyzeService --> Prefilter
+    AnalyzeService --> ContextBuilder
+    AnalyzeService --> ModelClient
+    AnalyzeService --> Validator
+    AnalyzeService --> MergeEngine
+    AnalyzeService ..> ModelOutput
+
+    MergeEngine --> TodoRules
+    MergeEngine --> AttributionRules
+    MergeEngine ..> Todo : creates/updates
+    Validator ..> ModelOutput
+
+    Todo *-- TodoSource
+    Todo *-- TodoEvent
+    TodoRules ..> Todo
+    NotifyRules ..> Todo
+    NotifyRules ..> NotifyEvent
+
+    ReadService --> MessageSource
+    ReadService --> AnalyzeService
+    ReadService --> Scheduler
+    Scheduler --> ReadService
+    ReadService ..> GroupProgress
+
+    NotifyService --> NotifyRules
+    NotifyService --> Notifier
+    Diagnostics --> Db
+    UsageTracker --> Db
+
+    Scheduler ..> Db : coverage/cursor
+    WindowManager ..> Windows
+    Tray ..> WindowManager

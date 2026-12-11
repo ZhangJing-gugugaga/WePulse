@@ -1,0 +1,165 @@
+%% WePulse 首轮关键路径时序图（sequenceDiagram）
+%% 与 docs/IMPLEMENTATION-DESIGN.md 第 6 节一致。
+
+%% ========== 流程 1：立即读取 → 去重 → 识别 → 待办落库 → 灵动岛刷新 ==========
+sequenceDiagram
+    autonumber
+    actor U as 用户
+    participant FE as IslandApp
+    participant IPC as ipc/cmd_read
+    participant RS as runtime/read_service
+    participant SC as runtime/scheduler
+    participant SRC as datasource/wechat
+    participant DB as store
+    participant AN as pipeline/analyze
+    participant MD as pipeline/model_client
+    participant WM as platform/windows
+    participant EV as runtime/events
+
+    U->>FE: 点「立即读取」/托盘菜单
+    FE->>IPC: read_start({trigger:"manual"})
+    IPC->>SC: acquire(groupIds)
+    SC->>SC: 运行中? → 复用 runId
+    SC->>DB: insert scan_run(running)
+    SC-->>IPC: runId
+    IPC-->>FE: {runId}
+    FE->>FE: 状态灯=reading（轻胶囊优先显示「正在读取」）
+
+    RS->>DB: 读 selected=1,paused=0 的群 + scan_coverage.cursor
+    RS->>SRC: detect()
+    alt 微信不可用/版本不支持/无密钥
+        SRC-->>RS: Err(WX_*)
+        RS->>DB: 更新 scan_coverage.last_error_*
+        RS->>EV: emit conn-changed + read-finished{ok:false}
+        EV-->>FE: 日常用语 + 唯一下一步 + 复制诊断
+    else 可读
+        loop 每个已选群
+            RS->>SRC: read({from: cursor-5min, to: now})
+            SRC->>SRC: 稳定快照→WAL 提交边界→逐页认证解密→分片提取
+            SRC-->>RS: SourceBatch{messages, gaps}
+            RS->>DB: INSERT msg ON CONFLICT(dedupe_key) DO NOTHING
+            RS->>DB: 记录 coverage_gap（暂不提交 cursor）
+            RS->>AN: enqueue(candidate.stage=queued)
+            opt 本批全部落库成功
+                RS->>DB: 提交 cursor_utc/cursor_server_id 前移
+            end
+            RS->>EV: emit read-progress{phase, readTo}
+            EV-->>FE: 已读范围 + 未读完的群
+        end
+        RS->>AN: run_batches()
+        AN->>AN: prefilter → context → validate 前处理
+        AN->>MD: analyze(Context)
+        alt 模型成功
+            MD-->>AN: ModelOutput
+            AN->>AN: validate(ModelOutput)
+            alt 校验通过
+                AN->>AN: merge/reschedule/transfer 规则
+                AN->>DB: todo + todo_source + todo_event
+            else 校验失败
+                AN->>DB: candidate.stage=failed (MODEL_BAD_OUTPUT)
+            end
+        else 超时/限流/余额/本机上限
+            MD-->>AN: Err(MODEL_*)
+            AN->>DB: candidate 保持 queued
+            AN->>AN: 本地降级：仅 @本人+含时间，model_confirmed=0
+        end
+        AN->>DB: usage_counter / candidate 终态
+        RS->>DB: scan_run.status=ok|partial
+        RS->>EV: emit read-finished + todos-changed + usage-changed
+        EV->>WM: 重算 IslandView → 需要时 apply_layout(strip→capsule)
+        WM->>FE: emit wp://island-view
+        FE->>FE: 丝滑过渡（0 条 → 静默细条）
+    end
+
+%% ========== 流程 2：完成 / 撤销 / 推迟 / 改期确认 ==========
+sequenceDiagram
+    autonumber
+    actor U as 用户
+    participant FE as Panel/TodoRow
+    participant IPC as ipc/cmd_todo
+    participant DM as domain
+    participant DB as store/todo_repo
+    participant EV as runtime/events
+    participant WM as platform/windows
+
+    Note over U,FE: 勾选完成
+    U->>FE: 点勾选
+    FE->>FE: 乐观更新 + 撤销条（滚动与焦点保持）
+    FE->>IPC: todo_complete({id, mode:"user"})
+    IPC->>DM: can_complete?
+    DM->>DB: 事务 status=done, done_at, done_by=user
+    DM->>DB: insert todo_event(complete)
+    IPC->>EV: emit todos-changed
+    EV->>WM: 0 条 → 收缩为细条
+    IPC-->>FE: TodoDetail
+    Note over FE: 失败 → 回滚乐观更新 + 显示原因
+
+    Note over U,FE: 撤销
+    U->>FE: 点撤销条
+    FE->>IPC: todo_undo({id})
+    IPC->>DM: 取最近 complete 事件
+    DM->>DB: status=open, done_at=NULL, todo_event(undo)
+    IPC-->>FE: TodoDetail
+
+    Note over U,FE: 推迟（只改提醒，不改截止）
+    U->>FE: 推迟 →「1 小时后」
+    FE->>IPC: todo_postpone({id, preset:"1h"})
+    IPC->>DM: postpone_until=now+1h（due_* 不变）
+    DM->>DB: 更新 postpone_until_utc/remind_at_utc + todo_event(postpone)
+    IPC-->>FE: TodoDetail
+
+    Note over U,FE: 改期（模型带来的时间变化，仅确认）
+    U->>FE: 查看详情
+    FE->>IPC: todo_get({id})
+    IPC-->>FE: sources 含 primary + reschedule 两条原话
+
+%% ========== 流程 3：托盘显式退出 ==========
+sequenceDiagram
+    autonumber
+    actor U as 用户
+    participant TR as platform/tray
+    participant LB as lib.rs
+    participant SC as runtime/scheduler
+    participant RS as runtime/read_service
+    participant WM as platform/windows
+
+    U->>TR: 右键托盘 → 退出
+    TR->>LB: app.exit(0)
+    LB->>SC: shutdown()（取消 timer + 取消在飞读取）
+    SC->>RS: await cancel_join(≤3s)
+    RS->>RS: 回滚未提交 cursor, scan_run.status=cancelled
+    LB->>WM: close island/toast/note-*/settings
+    LB-->>U: 进程退出（无残留窗口/线程/端口）
+
+    Note over U,LB: 关闭设置窗口 ≠ 退出
+    U->>WM: 点设置窗口 X
+    WM->>LB: CloseRequested → prevent_close(); hide()
+    LB-->>U: 托盘与灵动岛继续工作
+
+%% ========== 流程 4：首次分步引导 ==========
+sequenceDiagram
+    autonumber
+    actor U as 新成员
+    participant ST as SettingsApp/Onboarding
+    participant IPC as IPC 命令
+    participant RS as read_service
+
+    U->>ST: 首次启动 → Step1 看示例
+    ST->>IPC: todo_create_manual({title:"【示例】…"})
+    U->>ST: Step2 连接微信 → 检测
+    ST->>IPC: wx_detect()
+    IPC-->>ST: WxDetect{available|reason}
+    U->>ST: 确认账号风险提示
+    ST->>IPC: cfg_patch({privacy:{wxRiskAccepted:true}})
+    U->>ST: Step3 粘贴密钥 → 测试
+    ST->>IPC: key_test_and_save({secret})
+    IPC-->>ST: TestResult{ok|auth|balance|network}
+    U->>ST: Step4 选群 + 本人昵称 + 首读范围(3天)
+    ST->>IPC: groups_discover() → groups_apply(selections)
+    U->>ST: 开始读取
+    ST->>IPC: read_start({trigger:"manual", from: now-3d})
+    ST->>IPC: read_state() + listen(read-progress)
+    IPC-->>ST: perGroup 进度
+    U->>ST: Step5 打开待办
+    ST->>IPC: island_show_panel() + todo_list({bucket:"mine"})
+    IPC-->>ST: 结果（旧事项按天折叠 + 「归档今天之前的」）
