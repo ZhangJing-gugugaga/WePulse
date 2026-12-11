@@ -14,6 +14,7 @@ import type {
   ConnState,
   ErrCode,
   GroupPhase,
+  KeySource,
   Origin,
   TestKind,
   TodoStatus,
@@ -135,6 +136,27 @@ export const KEY_TEST_TEXT: Record<TestKind, { message: string; nextAction: stri
   network: { message: '网络不通', nextAction: '检查网络后点「重试」' },
   badModel: { message: '当前识别服务不可用', nextAction: '复制诊断信息发给管理员' },
   unknown: { message: '没能完成测试', nextAction: '复制诊断信息发给管理员' },
+};
+
+/**
+ * 密钥来源三态文案（只说来源状态，不点破机制，也不显示密钥任何字符）。
+ * - env：开发环境注入 → 中性提示，成员不需要粘贴；
+ * - dpapi：成员自己粘贴并保存 → 正常「已保存」；
+ * - none：没有密钥 → 唯一入口是「粘贴密钥 → 测试」。
+ */
+export const KEY_SOURCE_TEXT: Record<KeySource, { status: string; hint: string }> = {
+  env: {
+    status: '当前使用开发环境注入的密钥',
+    hint: '不需要再粘贴。想换成自己的密钥时，粘贴后点「测试」即可覆盖。',
+  },
+  dpapi: {
+    status: '已保存',
+    hint: '密钥只保存在这台电脑上。服务地址和默认设置由团队预置，你不需要改。',
+  },
+  none: {
+    status: '还没有填写密钥',
+    hint: '把团队发给你的密钥粘贴到下面，点「测试」。',
+  },
 };
 
 /** 分组标签 */

@@ -110,7 +110,9 @@
   四态切换、清单操作、引导、移除群、补建与便签的浏览器内验证脚本不属于仓库内容，
   由前端工程师在验收时临时执行并回报结果。
 - 窗口入口按 `?win=` 分发：`island`（默认）、`settings`、`note&todoId=<id>`、`history`。
-- 演示场景 `?mock=`：`ok`（默认）、`empty`、`nowx`、`wxversion`、`security`、`nokey`、`balance`。
+- 演示场景 `?mock=`：`ok`（默认）、`empty`、`nowx`、`wxversion`、`security`、`nokey`、`balance`、`envkey`（密钥来源为开发环境注入）。
+- 密钥来源三态由 `cfg_get` 的 `advanced.keySource` 报告（`env` / `dpapi` / `none`），只报来源、不携带密钥任何字符；
+  前端只按来源显示日常用语，不回显、不写入本地存储。
 
 ## 验证证据
 

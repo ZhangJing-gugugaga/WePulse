@@ -101,6 +101,29 @@ test('密钥测试四种结果各有独立文案与唯一下一步', () => {
   assert.equal(labels.KEY_TEST_TEXT.network.message, '网络不通');
 });
 
+test('密钥来源三态各有独立文案，且只报来源不含密钥字符', () => {
+  const sources = ['env', 'dpapi', 'none'] as const;
+  const statuses = new Set<string>();
+  sources.forEach((s) => {
+    const t = labels.KEY_SOURCE_TEXT[s];
+    assert.ok(t.status.length > 0, `${s} 缺状态文案`);
+    assert.ok(t.hint.length > 0, `${s} 缺说明`);
+    statuses.add(t.status);
+  });
+  assert.equal(statuses.size, sources.length, '三种来源的状态文案必须互不相同');
+  assert.equal(labels.KEY_SOURCE_TEXT.env.status, '当前使用开发环境注入的密钥');
+  assert.equal(labels.KEY_SOURCE_TEXT.dpapi.status, '已保存');
+  assert.equal(labels.KEY_SOURCE_TEXT.none.status, '还没有填写密钥');
+  // none 的唯一入口：粘贴密钥 → 测试
+  assert.ok(labels.KEY_SOURCE_TEXT.none.hint.includes('粘贴'));
+  assert.ok(labels.KEY_SOURCE_TEXT.none.hint.includes('测试'));
+  // 三态文案里不得出现任何形似密钥的片段
+  sources.forEach((s) => {
+    const { status, hint } = labels.KEY_SOURCE_TEXT[s];
+    assert.ok(!/sk-[A-Za-z0-9]/.test(status + hint), `${s} 文案里出现了形似密钥的片段`);
+  });
+});
+
 test('toAppError 对未知异常给出日常用语兜底', () => {
   const fromAppError = labels.toAppError({
     code: 'WX_NOT_LOGGED_IN',

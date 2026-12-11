@@ -1,13 +1,18 @@
 /**
  * 设置 · 密钥与用量：密钥测试 + 本机估算消耗。
  *
- * 只展示本机估算消耗与条数上限，不冒充服务商真实余额。
+ * - 只展示本机估算消耗与条数上限，不冒充服务商真实余额。
+ * - 密钥来源三态（`cfg.advanced.keySource`）：
+ *   `env` 开发环境注入 → 中性提示、不显示密钥任何字符；
+ *   `dpapi` 成员粘贴保存 → 「已保存」；
+ *   `none` 无密钥 → 唯一入口「粘贴密钥 → 测试」。
+ * - 密钥值只在输入框里存在：不写入本地存储、不回显、不进地址栏与剪贴板。
  */
 
 import React, { useEffect, useState } from 'react';
-import type { ConfigView, TestResult } from '../../ipc/contract';
+import type { ConfigView, KeySource, TestResult } from '../../ipc/contract';
 import { invokeCmd } from '../../ipc/client';
-import { KEY_TEST_TEXT, toAppError } from '../../lib/labels';
+import { KEY_SOURCE_TEXT, KEY_TEST_TEXT, toAppError } from '../../lib/labels';
 import { DiagnosticCopy } from '../../components/DiagnosticCopy';
 
 export interface KeyUsageProps {
@@ -22,19 +27,22 @@ function yuan(micro: number): string {
 
 export function KeyUsage({ cfg, onChanged }: KeyUsageProps): React.ReactElement {
   const [secret, setSecret] = useState('');
-  const [present, setPresent] = useState(false);
   const [result, setResult] = useState<TestResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
+  /** 密钥来源以配置为准（后端未提供时按未填写处理） */
+  const keySource: KeySource = cfg.advanced.keySource ?? 'none';
+  const fromEnv = keySource === 'env';
+  const sourceText = KEY_SOURCE_TEXT[keySource];
+
   useEffect(() => {
     void invokeCmd('key_status', {})
       .then((s) => {
-        setPresent(s.present);
         if (s.lastResult) setResult(s.lastResult);
       })
       .catch(() => {
-        /* 取不到状态时按未填写处理 */
+        /* 取不到状态时忽略 */
       });
   }, []);
 
@@ -44,7 +52,6 @@ export function KeyUsage({ cfg, onChanged }: KeyUsageProps): React.ReactElement 
     try {
       const res = await invokeCmd('key_test_and_save', { secret });
       setResult(res);
-      setPresent(res.ok);
       setSecret('');
       await onChanged();
     } catch (e) {
@@ -57,7 +64,6 @@ export function KeyUsage({ cfg, onChanged }: KeyUsageProps): React.ReactElement 
   const clear = async (): Promise<void> => {
     try {
       await invokeCmd('key_clear', {});
-      setPresent(false);
       setResult(null);
       await onChanged();
     } catch (e) {
@@ -74,16 +80,22 @@ export function KeyUsage({ cfg, onChanged }: KeyUsageProps): React.ReactElement 
 
       <div className="wp-card">
         <div className="wp-card-title">我的密钥</div>
-        <p className="wp-card-note">密钥只保存在这台电脑上。服务地址和默认设置由团队预置，你不需要改。</p>
+        <div className={fromEnv ? 'wp-card wp-card--ok' : 'wp-card'}>
+          <div className="wp-card-title">{sourceText.status}</div>
+          <div className="wp-card-note">{sourceText.hint}</div>
+        </div>
         <label className="wp-field">
           <span className="wp-field-label">密钥</span>
           <input
             className="wp-input"
             type="password"
             value={secret}
-            placeholder={present ? '已保存，重新粘贴可覆盖' : '粘贴密钥'}
+            placeholder={
+              fromEnv ? '想换成自己的密钥时粘贴在这里' : keySource === 'dpapi' ? '已保存，重新粘贴可覆盖' : '粘贴密钥'
+            }
             onChange={(e) => setSecret(e.target.value)}
             autoComplete="off"
+            spellCheck={false}
           />
         </label>
         <div className="wp-card-actions">
@@ -95,7 +107,7 @@ export function KeyUsage({ cfg, onChanged }: KeyUsageProps): React.ReactElement 
           >
             {busy ? '正在测试…' : '测试'}
           </button>
-          {present ? (
+          {keySource === 'dpapi' ? (
             <button type="button" className="wp-btn wp-btn--ghost" onClick={() => void clear()}>
               清除密钥
             </button>

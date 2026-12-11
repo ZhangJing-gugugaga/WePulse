@@ -23,10 +23,10 @@ WePulse 是一张常驻 Windows 桌面的个人待办清单。它从用户选中
 | 浏览器内演示（内存 mock，不连真实后端） | `npm run mock` | Vite 以 `--mode mock` 启动，`import.meta.env.VITE_USE_MOCK=1`；5173 端口被占用时改用 `npx vite --port 5174 --mode mock` |
 | 真实后端联调 | `npm run dev` | 走 Tauri `invoke`，组件层不变 |
 | 类型检查 + 打包 | `npm run build` | `tsc -b && vite build` 通过，产物在 `dist/`（`dist/index.html` 存在） |
-| 前端单测 | `npm run test:fe` | `node --test` 运行 `tests/fe/*.test.ts`，18 项全部通过 |
+| 前端单测 | `npm run test:fe` | `node --test` 运行 `tests/fe/*.test.ts`，19 项全部通过 |
 
 窗口入口按 `?win=` 分发：`island`（默认）、`settings`、`note&todoId=<id>`、`history`。
-演示场景可用 `?mock=` 切换：`ok`（默认）、`empty`（0 条待办）、`nowx`、`wxversion`、`security`、`nokey`、`balance`。
+演示场景可用 `?mock=` 切换：`ok`（默认）、`empty`（0 条待办）、`nowx`、`wxversion`、`security`、`nokey`、`balance`、`envkey`（密钥由开发环境注入，界面只报来源、不显示密钥字符）。
 
 ## 文档索引
 

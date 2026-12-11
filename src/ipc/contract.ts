@@ -240,9 +240,19 @@ export interface UsageSettings {
   capMonthlyCalls?: number;
 }
 
+/**
+ * 密钥来源（只报告来源，**不携带密钥任何字符**）。
+ * - `env`：开发环境注入的密钥，成员无需粘贴；
+ * - `dpapi`：成员在向导里粘贴并保存的密钥；
+ * - `none`：当前没有密钥。
+ */
+export type KeySource = 'env' | 'dpapi' | 'none';
+
 export interface AdvancedSettings {
   model: string;
   baseUrl: string;
+  /** 密钥来源；后端未提供时按「未填写」处理 */
+  keySource?: KeySource;
 }
 
 export interface ConfigView {
@@ -268,7 +278,8 @@ export interface ConfigPatch {
   reminders?: Partial<ReminderSettings>;
   display?: Partial<DisplaySettings>;
   privacy?: Partial<PrivacySettings>;
-  advanced?: Partial<AdvancedSettings>;
+  /** 只允许改服务地址与默认设置；`keySource` 由后端报告，前端不可写 */
+  advanced?: Partial<Pick<AdvancedSettings, 'model' | 'baseUrl'>>;
   /** 用量上限可调（真实余额以服务商返回为准，这里只是本机估算上限） */
   usage?: Partial<Pick<UsageSettings, 'capDailyCalls' | 'capMonthlyCalls'>>;
 }

@@ -12,6 +12,7 @@
  * - `security`：被安全软件拦截
  * - `nokey`：没有密钥（识别降级 + 待分析）
  * - `balance`：余额不足（识别降级 + 待分析）
+ * - `envkey`：密钥由开发环境注入（`keySource='env'`，界面只报来源、不显示密钥任何字符）
  *
  * 调试入口：`window.__wepulseMock`（含 `layoutLog` / `scenario` / `reset()`）。
  *
@@ -33,6 +34,7 @@ import type {
   GroupView,
   IslandState,
   IslandView,
+  KeySource,
   MsgDetail,
   MsgItem,
   PurgePreview,
@@ -166,6 +168,17 @@ function analysisDegraded(scenario: string): boolean {
   return scenario === 'nokey' || scenario === 'balance';
 }
 
+/** 当前密钥来源（只报来源，不携带密钥任何字符） */
+function keySourceOf(): KeySource {
+  if (!keyPresent) return 'none';
+  return keyFromEnv ? 'env' : 'dpapi';
+}
+
+/** 对外配置视图：密钥来源实时派生，绝不携带密钥值 */
+function viewCfg(): ConfigView {
+  return { ...cfg, groups, advanced: { ...cfg.advanced, keySource: keySourceOf() } };
+}
+
 // ---------------------------------------------------------------------------
 // 状态
 // ---------------------------------------------------------------------------
@@ -209,6 +222,8 @@ let messages: MockMsg[] = [];
 let todos: MockTodo[] = [];
 let rules: MockRule[] = [];
 let keyPresent = scenario !== 'nokey';
+/** 密钥是否来自开发环境注入（`?mock=envkey` 场景） */
+let keyFromEnv = scenario === 'envkey';
 let lastTestResult: TestResult | undefined = undefined;
 let notifyPaused = false;
 let notifyUntil: string | undefined = undefined;
@@ -258,9 +273,9 @@ function emit<K extends EventName>(name: K, payload: unknown): void {
   }
 }
 
-/** 跨窗口状态快照：让设置 / 便签 / 灵动岛各自的 mock 实例保持一致 */
+/** 跨窗口状态快照：让设置 / 便签 / 灵动岛各自的 mock 实例保持一致（不含任何密钥值） */
 function snapshot(): unknown {
-  return { todos, groups, cfg, rules, keyPresent };
+  return { todos, groups, cfg, rules, keyPresent, keyFromEnv };
 }
 
 function applySnapshot(raw: unknown): void {
@@ -271,12 +286,14 @@ function applySnapshot(raw: unknown): void {
     cfg?: ConfigView;
     rules?: MockRule[];
     keyPresent?: boolean;
+    keyFromEnv?: boolean;
   };
   if (Array.isArray(s.todos)) todos = s.todos;
   if (Array.isArray(s.groups)) groups = s.groups;
   if (s.cfg) cfg = s.cfg;
   if (Array.isArray(s.rules)) rules = s.rules;
   if (typeof s.keyPresent === 'boolean') keyPresent = s.keyPresent;
+  if (typeof s.keyFromEnv === 'boolean') keyFromEnv = s.keyFromEnv;
   refreshAll();
 }
 
@@ -772,6 +789,7 @@ function reset(clearPersisted = false): void {
   }
   rules = [];
   keyPresent = scenario !== 'nokey';
+  keyFromEnv = scenario === 'envkey';
   lastTestResult = undefined;
   notifyPaused = false;
   notifyUntil = undefined;
@@ -1217,7 +1235,7 @@ function emitFor(t: MockTodo, reason: string): void {
 const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K> | Promise<CommandResult<K>> } = {
   cfg_get: () => {
     refreshAll();
-    return { ...cfg, groups };
+    return viewCfg();
   },
 
   cfg_patch: (args) => {
@@ -1246,7 +1264,7 @@ const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K>
     }
     persistCfg();
     emitIslandView();
-    return { ...cfg, groups };
+    return viewCfg();
   },
 
   app_info: () => ({
@@ -1298,6 +1316,8 @@ const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K>
     }
     lastTestResult = result;
     keyPresent = result.ok;
+    // 成员粘贴并保存成功后，来源变为「自己保存的密钥」
+    if (result.ok) keyFromEnv = false;
     emit('wp://conn-changed', { conn: result.ok ? 'ok' : scenarioConn(scenario) });
     emitIslandView();
     return result;
@@ -1305,6 +1325,7 @@ const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K>
 
   key_clear: () => {
     keyPresent = false;
+    keyFromEnv = false;
     lastTestResult = undefined;
     emitIslandView();
     return undefined;
