@@ -80,7 +80,7 @@ pub fn redact(input: &str) -> String {
         if matches_at(&chars, index, "sk-") || matches_at(&chars, index, "ak-") {
             out.push_str("[REDACTED_KEY]");
             index += 3;
-            while index < chars.len() && !chars[index].is_whitespace() {
+            while index < chars.len() && !is_secret_stop(chars[index]) {
                 index += 1;
             }
             continue;
@@ -89,7 +89,7 @@ pub fn redact(input: &str) -> String {
         if matches_at(&chars, index, "Bearer ") {
             out.push_str("Bearer [REDACTED_KEY]");
             index += 7;
-            while index < chars.len() && !chars[index].is_whitespace() {
+            while index < chars.len() && !is_secret_stop(chars[index]) {
                 index += 1;
             }
             continue;
@@ -125,6 +125,14 @@ pub fn redact(input: &str) -> String {
         index += 1;
     }
     out
+}
+
+/// 密钥片段到此为止的边界：空白与常见收尾标点。
+///
+/// 少了标点边界会「吃掉」诊断文本里的括号/引号（日志被截断语意），
+/// 这是 `redact` 曾经的缺陷，见 `redact不吞掉收尾标点` 单测。
+fn is_secret_stop(ch: char) -> bool {
+    ch.is_whitespace() || matches!(ch, ')' | ']' | '}' | '"' | '\'' | ',' | ';' | ':' | '，' | '。' | '）' | '、')
 }
 
 fn matches_at(chars: &[char], index: usize, pattern: &str) -> bool {
@@ -178,5 +186,23 @@ mod tests {
     fn 普通文本不被误伤() {
         let input = "明天上午十点前把周报发群里";
         assert_eq!(redact(input), input);
+    }
+
+    #[test]
+    fn 脱敏不吞掉收尾标点() {
+        // 收尾括号/引号必须保留，否则诊断文本会被截断得看不懂
+        let out = redact("401 (Bearer sk-live-abcdef0123456789)");
+        assert_eq!(out, "401 (Bearer [REDACTED_KEY])");
+        assert!(!out.contains("abcdef0123456789"));
+
+        let out = redact("\"Authorization\":\"Bearer token123\",\"x\":1");
+        assert!(out.contains("[REDACTED_KEY]"));
+        assert!(out.contains("\",\"x\":1"), "逗号与后续字段不能被吃：{out}");
+        assert!(!out.contains("token123"));
+
+        // 中文标点同样当边界
+        let out = redact("密钥 sk-abcdef123456，请重填");
+        assert!(out.contains("[REDACTED_KEY]"));
+        assert!(out.ends_with("，请重填"), "中文逗号要保留：{out}");
     }
 }

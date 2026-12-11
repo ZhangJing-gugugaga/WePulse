@@ -42,6 +42,9 @@ impl Default for IslandCache {
 }
 
 /// 读取运行态。
+///
+/// `per_group` 是**唯一事实来源**：`read_state` 快照直接读它，
+/// `wp://read-progress` 事件载荷也从它派生（两处同源，见 `read_service::record_progress`）。
 #[derive(Debug, Clone, Default)]
 pub struct ReadRuntime {
     pub running: bool,
@@ -51,6 +54,10 @@ pub struct ReadRuntime {
     pub total_groups: i64,
     pub done_groups: i64,
     pub cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
+    /// 每个已选群一条进度；运行中随阶段推进，结束后保留最后一次结果。
+    pub per_group: Vec<crate::runtime::read_service::GroupProgress>,
+    /// 上次广播进度事件的时间点（节流用：事件 ≤ 每 300ms 一条）。
+    pub last_emit: Option<std::time::Instant>,
 }
 
 /// 提醒暂停状态。
@@ -134,6 +141,14 @@ impl AppState {
             .lock()
             .map(|slot| slot.clone())
             .unwrap_or_else(|_| Arc::new(MockModel::default()))
+    }
+
+    /// 读取运行态快照（`read_state` 与测试共用同一份派生，避免两套口径）。
+    pub fn read_snapshot(&self) -> ReadRuntime {
+        self.read
+            .lock()
+            .map(|slot| slot.clone())
+            .unwrap_or_default()
     }
 
     /// 重新解析凭据并重建客户端（`key_test_and_save` / `key_clear` 后调用）。

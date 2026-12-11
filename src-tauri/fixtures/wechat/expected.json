@@ -1,0 +1,53 @@
+{
+  "note": "全部为合成数据：群名、发送人、消息文本均为虚构，不含任何真实聊天内容与任何密钥。用于 WAL 头校验 / 页解密参数 / 提取结果三段的对照。",
+  "wal": {
+    "pageSizeBytes": 4096,
+    "reservedBytesPerPage": 80,
+    "hmacBytes": 64,
+    "ivBytes": 16,
+    "saltBytes": 16,
+    "plainHeaderHex": "53514c69746520666f726d6174203300",
+    "commitFrameRule": "只认最后一个提交帧之前的页；帧头校验不过则视为损坏"
+  },
+  "decrypt": {
+    "kdf": "PBKDF2-HMAC-SHA512",
+    "iterations": 256000,
+    "pageMac": "HMAC-SHA512 截断 64 字节（密钥派生时带 salt）",
+    "cipher": "AES-256-CBC",
+    "pagesPerDatabase": 4096,
+    "reservedLayout": "每页尾部 80 字节 = HMAC 64 + IV 16"
+  },
+  "extract": {
+    "username": "88886666@chatroom",
+    "groupName": "项目群（正式）",
+    "tablePattern": "Msg_<md5(username)>",
+    "messageCount": 2,
+    "messages": [
+      {
+        "localId": 101,
+        "serverId": "9001",
+        "dedupeKey": "s:9001",
+        "sentAtUtc": "2026-12-11T10:00:00Z",
+        "textSample": "小寇，明天上午十点前把周报发群里"
+      },
+      {
+        "localId": 102,
+        "serverId": null,
+        "dedupeKeyPrefix": "l:builtin:",
+        "dedupeKeySuffix": "#102",
+        "sentAtUtc": "2026-12-11T10:01:00Z",
+        "textSample": "十点前把口径确认一下"
+      }
+    ]
+  },
+  "negativeCases": {
+    "nonMessageDatabase": {
+      "messageCount": 0,
+      "groupCount": 0
+    },
+    "missingColumn": {
+      "code": "WX_SCHEMA_UNSUPPORTED",
+      "detailMentionsColumn": "message_content"
+    }
+  }
+}

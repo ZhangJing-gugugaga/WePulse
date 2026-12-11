@@ -107,10 +107,13 @@ pub fn read_cancel(state: State<'_, AppState>, run_id: String) -> Result<(), App
 }
 
 /// 当前读取运行态。
+///
+/// `perGroup` 直接来自 `state.read.per_group` —— 与 `wp://read-progress` 事件载荷同源，
+/// 运行中反映当前阶段，结束后保留最后一次结果（前端只信这份快照）。
 #[tauri::command]
 pub fn read_state(state: State<'_, AppState>) -> Result<ReadStateView, AppError> {
     let inner = state.inner();
-    let snapshot = inner.read.lock().map(|slot| slot.clone()).unwrap_or_default();
+    let snapshot = inner.read_snapshot();
     let pending_analysis = queue_repo::pending_count(&inner.db)?;
     Ok(ReadStateView {
         running: snapshot.running,
@@ -119,7 +122,7 @@ pub fn read_state(state: State<'_, AppState>) -> Result<ReadStateView, AppError>
         started_at: snapshot.started_at,
         total_groups: snapshot.total_groups,
         done_groups: snapshot.done_groups,
-        per_group: Vec::new(),
+        per_group: snapshot.per_group,
         pending_analysis,
     })
 }

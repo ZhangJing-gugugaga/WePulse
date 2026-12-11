@@ -305,6 +305,18 @@ fn commit_item(
                 if reschedule { "reschedule" } else { "merged" },
                 &serde_json::json!({"msg": message.dedupe_key}),
             )?;
+            // 恢复后合并：本地降级条目被模型结果命中时摘掉「待确认」标记（S17）。
+            // 只在模型确认的场景升级，降级重放不会把已确认的条目降回去。
+            if model_confirmed {
+                todo_repo::apply_patch(
+                    db,
+                    &target,
+                    todo_repo::Patch {
+                        model_confirmed: Some(true),
+                        ..Default::default()
+                    },
+                )?;
+            }
             outcome.merged += 1;
         }
     }

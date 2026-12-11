@@ -44,9 +44,9 @@ fn 命令名清单与前端契约一致() {
     assert_eq!(sorted.len(), COMMAND_NAMES.len(), "命令名不能重复");
 }
 
-#[test]
-fn 设置视图字段形状锁定() {
-    let view = ConfigView {
+/// 造一份设置视图（`keySource` 可变，用于三态断言）。
+fn sample_view(key_source: &str) -> ConfigView {
+    ConfigView {
         onboard_step: 3,
         onboard_done: false,
         account: None,
@@ -90,9 +90,14 @@ fn 设置视图字段形状锁定() {
         advanced: AdvancedSettingsView {
             model: "Hy4-Flash".to_string(),
             base_url: "https://aiping.cn/api/v1".to_string(),
-            key_source: "dpapi".to_string(),
+            key_source: key_source.to_string(),
         },
-    };
+    }
+}
+
+#[test]
+fn 设置视图字段形状锁定() {
+    let view = sample_view("dpapi");
 
     let value = serde_json::to_value(&view).expect("序列化");
     for key in [
@@ -206,4 +211,92 @@ fn 待办列表项字段与前端对齐() {
     assert_eq!(value["sources"][0]["msgDedupeKey"], json!("s:1"));
     assert!(value.get("overdueMinutes").is_none(), "未过期时应缺省");
     assert!(value.get("doneAt").is_none());
+}
+
+#[test]
+fn 密钥只报来源且全链路脱敏() {
+    use wepulse_lib::datasource::wechat::text;
+    use wepulse_lib::pipeline::{Credential, KeySource, REDACTED};
+
+    // 1) 三态字面量固定为 env / dpapi / none（`cfg_get` 的 `advanced.keySource`）
+    assert_eq!(KeySource::Env.as_str(), "env");
+    assert_eq!(KeySource::Dpapi.as_str(), "dpapi");
+    assert_eq!(KeySource::None.as_str(), "none");
+
+    // 2) `cfg_get` 返回的设置视图只报来源，任何三态下都不带密钥
+    for source in ["env", "dpapi", "none"] {
+        let value = serde_json::to_value(sample_view(source)).expect("序列化");
+        assert_eq!(value["advanced"]["keySource"], json!(source));
+        let serialized = value.to_string().to_lowercase();
+        for banned in ["sk-", "bearer", "api_key", "secret", "token"] {
+            assert!(
+                !serialized.contains(banned),
+                "设置视图不得出现 {banned}：{serialized}"
+            );
+        }
+    }
+
+    // 3) 内存凭据 `Debug` 只打来源，绝不打密钥
+    let credential = Credential::new("sk-live-abcdef0123456789", KeySource::Env).expect("应能构造");
+    let debug = format!("{credential:?}");
+    assert!(debug.contains(REDACTED), "Debug 必须脱敏：{debug}");
+    assert!(
+        !debug.contains("abcdef0123456789"),
+        "Debug 不能带密钥字符：{debug}"
+    );
+    assert!(debug.contains("env"), "Debug 应报来源：{debug}");
+
+    // 4) 日志与诊断里的鉴权头一律 `Bearer [REDACTED_KEY]`
+    let sample = "Authorization: Bearer sk-live-abcdef0123456789";
+    let redacted = text::redact(sample);
+    assert!(redacted.contains(REDACTED), "应替换成 {REDACTED}：{redacted}");
+    assert!(
+        !redacted.contains("abcdef0123456789"),
+        "日志脱敏漏了密钥：{redacted}"
+    );
+    let diag_safe = text::diag_safe(sample, 200);
+    assert!(diag_safe.contains(REDACTED));
+    assert!(!diag_safe.contains("abcdef0123456789"));
+
+    // 5) 错误 `detail` 不许承载密钥（调用方脱敏后固化口径）
+    let detail = text::redact(
+        "POST https://aiping.cn/api/v1/chat/completions 401 (Bearer sk-live-abcdef0123456789)",
+    );
+    let error = wepulse_lib::error::AppError::new(wepulse_lib::error::ErrCode::ModelAuth)
+        .detail(detail);
+    let serialized = serde_json::to_value(&error).expect("序列化").to_string();
+    assert!(
+        !serialized.contains("abcdef0123456789"),
+        "错误 detail 不能带密钥：{serialized}"
+    );
+    assert!(
+        serialized.contains("Bearer [REDACTED_KEY]"),
+        "错误 detail 里的鉴权头必须换成占位：{serialized}"
+    );
+    assert!(
+        !serialized.contains("Bearer sk-"),
+        "错误 detail 不能带真实鉴权头：{serialized}"
+    );
+
+    // 6) 真跑一遍诊断文本（`diag_text` 命令的同一份构建逻辑）
+    let db = wepulse_lib::store::db::Db::in_memory().expect("建库");
+    let preset = wepulse_lib::config::Preset::load().expect("预置");
+    let state = wepulse_lib::state::AppState::new(
+        db,
+        preset,
+        std::env::temp_dir().join("wepulse-contract-diag"),
+    );
+    let diag = wepulse_lib::ipc::cmd_diag::build_diag_text(&state).expect("生成诊断");
+    assert!(!diag.contains("Bearer"), "诊断文本不得出现鉴权头：{diag}");
+    assert!(
+        !diag.to_lowercase().contains("sk-"),
+        "诊断文本不得出现密钥：{diag}"
+    );
+    assert!(diag.contains(REDACTED), "诊断文本应只留占位：{diag}");
+    let source_text = state.key_source().as_str();
+    assert!(
+        ["env", "dpapi", "none"].contains(&source_text),
+        "keySource 只能是三态之一：{source_text}"
+    );
+    assert!(diag.contains(source_text), "诊断里应报出密钥来源：{diag}");
 }

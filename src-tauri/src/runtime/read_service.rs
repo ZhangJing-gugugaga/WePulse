@@ -36,6 +36,29 @@ pub struct GroupProgress {
     pub error: Option<AppError>,
 }
 
+impl GroupProgress {
+    /// 刚入队（还没轮到）：前端「还没读完」列表能立刻显示全部已选群。
+    pub fn queued(group_id: &str, group_name: &str) -> Self {
+        Self {
+            group_id: group_id.to_string(),
+            group_name: group_name.to_string(),
+            phase: "queued".to_string(),
+            read_to: None,
+            inserted: 0,
+            skipped: 0,
+            error: None,
+        }
+    }
+}
+
+/// 进度事件最小间隔（毫秒）。前端只信 `read_state` 快照，事件仅作「该回查了」的信号。
+pub const PROGRESS_THROTTLE_MS: u128 = 300;
+
+/// 阶段是否已收尾（`done` / `failed` 都算不再等待）。
+pub fn is_finished(phase: &str) -> bool {
+    phase == "done" || phase == "failed"
+}
+
 /// 一次读取的请求。
 #[derive(Debug, Clone)]
 pub struct ReadRunRequest {
@@ -238,16 +261,42 @@ fn read_with(
     let mut read_request = ReadRequest::new(group_ids);
     read_request.from_utc = request.from_utc.clone();
     read_request.to_utc = request.to_utc.clone();
+    let total = targets.len() as i64;
 
-    let batch = source.read(&read_request)?;
+    // 一进来就把全部已选群落到快照里（phase=queued），
+    // 这样「还没读完：A、B」从一开始就有内容，不会等第一个群跑完才出现。
+    let mut per_group: Vec<GroupProgress> = targets
+        .iter()
+        .map(|(group_id, group_name)| GroupProgress::queued(group_id, group_name))
+        .collect();
+    record_progress(state, run_id, &per_group, total, true);
+
+    // 取整批（快照/解密/提取都发生在数据源内部）
+    set_all_phase(&mut per_group, "snapshot");
+    record_progress(state, run_id, &per_group, total, true);
+    let batch = match source.read(&read_request) {
+        Ok(batch) => batch,
+        Err(error) => {
+            for entry in per_group.iter_mut() {
+                if !is_finished(&entry.phase) {
+                    entry.phase = "failed".to_string();
+                    entry.error = Some(error.clone());
+                }
+            }
+            record_progress(state, run_id, &per_group, total, true);
+            return Err(error);
+        }
+    };
+    set_all_phase(&mut per_group, "extract");
+    record_progress(state, run_id, &per_group, total, true);
+
     let mut inserted_total = 0i64;
-    let mut per_group = Vec::new();
     let rules = state.group_rules()?;
     let analyze_settings = state.analyze_settings();
     let reject_rules = crate::store::rule_repo::active(&state.db)?;
     let client = state.model();
 
-    for (group_id, group_name) in targets {
+    for (index, (group_id, group_name)) in targets.iter().enumerate() {
         let group_messages: Vec<_> = batch
             .messages
             .iter()
@@ -257,7 +306,7 @@ fn read_with(
 
         if group_messages.is_empty() {
             coverage_repo::mark_error(&state.db, group_id, ErrCode::WxNoLocalRecord)?;
-            per_group.push(GroupProgress {
+            per_group[index] = GroupProgress {
                 group_id: group_id.clone(),
                 group_name: group_name.clone(),
                 phase: "failed".to_string(),
@@ -265,12 +314,21 @@ fn read_with(
                 inserted: 0,
                 skipped: 0,
                 error: Some(AppError::new(ErrCode::WxNoLocalRecord)),
-            });
+            };
+            record_progress(state, run_id, &per_group, total, false);
             continue;
         }
 
+        per_group[index].phase = "persist".to_string();
+        record_progress(state, run_id, &per_group, total, false);
+
         let (inserted, skipped) = message_repo::insert_batch(&state.db, account_id, &group_messages)?;
         inserted_total += inserted as i64;
+
+        per_group[index].phase = "analyze".to_string();
+        per_group[index].inserted = inserted as i64;
+        per_group[index].skipped = skipped as i64;
+        record_progress(state, run_id, &per_group, total, false);
 
         // 分析：失败不阻断落库，消息留在待分析队列
         let rule = rules
@@ -311,7 +369,7 @@ fn read_with(
                         read_to,
                     )?;
                 }
-                per_group.push(GroupProgress {
+                per_group[index] = GroupProgress {
                     group_id: group_id.clone(),
                     group_name: group_name.clone(),
                     phase: "done".to_string(),
@@ -319,7 +377,7 @@ fn read_with(
                     inserted: inserted as i64,
                     skipped: skipped as i64,
                     error: None,
-                });
+                };
                 if let Some(app) = state.app() {
                     usage::emit_usage(&app, state)?;
                 }
@@ -327,7 +385,7 @@ fn read_with(
             }
             Err(error) => {
                 coverage_repo::mark_error(&state.db, group_id, error.code)?;
-                per_group.push(GroupProgress {
+                per_group[index] = GroupProgress {
                     group_id: group_id.clone(),
                     group_name: group_name.clone(),
                     phase: "failed".to_string(),
@@ -335,12 +393,14 @@ fn read_with(
                     inserted: inserted as i64,
                     skipped: skipped as i64,
                     error: Some(error),
-                });
+                };
             }
         }
 
-        emit_progress(state, run_id, &per_group, targets.len() as i64);
+        record_progress(state, run_id, &per_group, total, false);
     }
+    // 收尾强制刷一次，保证快照与事件都停在最终状态
+    record_progress(state, run_id, &per_group, total, true);
 
     let gaps = if let Some(app) = state.app() {
         let _ = app.emit(EVENT_TODOS_CHANGED, serde_json::json!({"reason": "read"}));
@@ -349,6 +409,15 @@ fn read_with(
         coverage_repo::gap_total(&state.db)?
     };
     Ok((inserted_total, gaps, per_group))
+}
+
+/// 批量改阶段（仍处于未收尾的群）。
+fn set_all_phase(per_group: &mut [GroupProgress], phase: &str) {
+    for entry in per_group.iter_mut() {
+        if !is_finished(&entry.phase) {
+            entry.phase = phase.to_string();
+        }
+    }
 }
 
 /// 导入 JSON 夹具（高级设置）。
@@ -421,6 +490,8 @@ fn mark_running(state: &AppState, run_id: &str, trigger: &str, total: i64) {
         slot.started_at = Some(now_utc());
         slot.total_groups = total;
         slot.done_groups = 0;
+        slot.per_group = Vec::new();
+        slot.last_emit = None;
         slot.cancel = Some(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)));
     }
     if let Ok(mut slot) = state.island.lock() {
@@ -428,10 +499,18 @@ fn mark_running(state: &AppState, run_id: &str, trigger: &str, total: i64) {
     }
 }
 
+/// 收尾：`running` 置 false，但**保留** `per_group` 最后一次结果供 `read_state` 回查。
 fn finish_run(state: &AppState, run_id: &str, ok: bool, inserted: i64, gaps: i64) {
     if let Ok(mut slot) = state.read.lock() {
         slot.running = false;
-        slot.done_groups = slot.total_groups;
+        slot.done_groups = slot
+            .per_group
+            .iter()
+            .filter(|entry| is_finished(&entry.phase))
+            .count() as i64;
+        if slot.total_groups == 0 {
+            slot.total_groups = slot.per_group.len() as i64;
+        }
     }
     if let Ok(mut slot) = state.island.lock() {
         slot.reading = false;
@@ -439,7 +518,45 @@ fn finish_run(state: &AppState, run_id: &str, ok: bool, inserted: i64, gaps: i64
     tracing::info!(run_id, ok, inserted, gaps, "读取结束，时间 {}", now_local());
 }
 
-fn emit_progress(state: &AppState, run_id: &str, per_group: &[GroupProgress], total: i64) {
+/// 写入进度快照并按需（节流）广播事件。
+///
+/// 快照是**唯一事实来源**：`read_state` 直接读 `state.read.per_group`，
+/// 事件载荷与它同一份派生（不另存一份状态，避免两套口径漂移）。
+/// `force = true` 时无视节流立刻广播（阶段切换关键点与收尾用）。
+pub fn record_progress(
+    state: &AppState,
+    run_id: &str,
+    per_group: &[GroupProgress],
+    total: i64,
+    force: bool,
+) {
+    let done_groups = per_group
+        .iter()
+        .filter(|entry| is_finished(&entry.phase))
+        .count() as i64;
+
+    let mut should_emit = force;
+    if let Ok(mut slot) = state.read.lock() {
+        slot.per_group = per_group.to_vec();
+        slot.total_groups = total;
+        slot.done_groups = done_groups;
+        let now = std::time::Instant::now();
+        if force {
+            slot.last_emit = Some(now);
+        } else {
+            let idle = slot
+                .last_emit
+                .map(|at| now.duration_since(at).as_millis())
+                .unwrap_or(u128::MAX);
+            if idle >= PROGRESS_THROTTLE_MS {
+                slot.last_emit = Some(now);
+                should_emit = true;
+            }
+        }
+    }
+    if !should_emit {
+        return;
+    }
     let Some(app) = state.app() else {
         return;
     };
@@ -448,7 +565,7 @@ fn emit_progress(state: &AppState, run_id: &str, per_group: &[GroupProgress], to
         ReadProgressPayload {
             run_id: run_id.to_string(),
             per_group: per_group.to_vec(),
-            done_groups: per_group.len() as i64,
+            done_groups,
             total_groups: total,
         },
     );

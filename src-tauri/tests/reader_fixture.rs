@@ -145,3 +145,159 @@ fn 缺列时明确报出列名() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// ---------------------------------------------------------------------------
+// 合成期望表对照（`fixtures/wechat/expected.json`）
+// ---------------------------------------------------------------------------
+
+/// 期望表（编译期编入，安装后无需外部文件）。
+const EXPECTED_JSON: &str = include_str!("../fixtures/wechat/expected.json");
+
+fn expected() -> serde_json::Value {
+    serde_json::from_str(EXPECTED_JSON).expect("期望表应是合法 JSON")
+}
+
+/// 十六进制串 → 字节（用于比对 SQLite 明文头）。
+fn from_hex(text: &str) -> Vec<u8> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = Vec::with_capacity(chars.len() / 2);
+    let mut index = 0;
+    while index + 1 < chars.len() {
+        let pair: String = chars[index..index + 2].iter().collect();
+        out.push(u8::from_str_radix(&pair, 16).expect("十六进制"));
+        index += 2;
+    }
+    out
+}
+
+#[test]
+fn 合成期望表与提取结果逐条一致() {
+    let spec = expected();
+
+    // 1) WAL 段：明文库的文件头必须与期望表声明的头一致（`looks_encrypted` 就是拿它判定的）
+    let header = from_hex(
+        spec["wal"]["plainHeaderHex"]
+            .as_str()
+            .expect("plainHeaderHex"),
+    );
+    assert_eq!(header.len(), 16, "SQLite 明文头是 16 字节");
+    assert_eq!(&header[..15], b"SQLite format 3", "头文本应固定");
+    assert_eq!(header[15], 0, "末位是 0 字节");
+
+    let dir = temp_dir("expected");
+    let (path, username) = build_fixture(&dir);
+    let bytes = std::fs::read(&path).expect("读文件");
+    assert!(bytes.len() >= header.len());
+    assert_eq!(&bytes[..header.len()], header.as_slice(), "合成库应是明文头");
+    assert!(
+        !snapshot::looks_encrypted(&path).expect("判定加密"),
+        "明文库不能判成加密"
+    );
+
+    // 2) 解密段：页参数只做口径断言（真解密靠 `page_cipher` 往返单测）
+    let wal = &spec["wal"];
+    let reserved = wal["reservedBytesPerPage"].as_i64().expect("reserved");
+    let hmac = wal["hmacBytes"].as_i64().expect("hmac");
+    let iv = wal["ivBytes"].as_i64().expect("iv");
+    assert_eq!(hmac + iv, reserved, "保留区 = HMAC + IV");
+    assert_eq!(wal["pageSizeBytes"].as_i64(), Some(4096));
+    assert_eq!(wal["saltBytes"].as_i64(), Some(16));
+    assert_eq!(spec["decrypt"]["iterations"].as_i64(), Some(256000));
+    assert_eq!(spec["decrypt"]["cipher"].as_str(), Some("AES-256-CBC"));
+    assert_eq!(spec["decrypt"]["pagesPerDatabase"].as_i64(), Some(4096));
+
+    // 3) 提取段：群与逐条消息对照
+    let extract_spec = &spec["extract"];
+    assert_eq!(extract_spec["username"].as_str(), Some(username.as_str()));
+    let batch = extract::extract_database(&path, &WeChatProbe::default()).expect("提取");
+    assert_eq!(
+        batch.messages.len() as i64,
+        extract_spec["messageCount"].as_i64().expect("messageCount"),
+        "条数应与期望表一致"
+    );
+    assert_eq!(batch.per_group.len(), 1);
+    assert_eq!(
+        batch.per_group[0].group_name,
+        extract_spec["groupName"].as_str().expect("groupName")
+    );
+
+    let messages = extract_spec["messages"].as_array().expect("messages");
+    assert_eq!(messages.len(), batch.messages.len());
+    for (spec_item, actual) in messages.iter().zip(batch.messages.iter()) {
+        match spec_item["dedupeKey"].as_str() {
+            Some(expected_key) => {
+                assert_eq!(actual.dedupe_key, expected_key, "有 serverId 的消息用 s: 口径")
+            }
+            None => {
+                // 无 serverId 的消息走本地键，只对前缀与页码后缀
+                assert!(actual
+                    .dedupe_key
+                    .starts_with(spec_item["dedupeKeyPrefix"].as_str().expect("prefix")));
+                assert!(actual
+                    .dedupe_key
+                    .ends_with(spec_item["dedupeKeySuffix"].as_str().expect("suffix")));
+            }
+        }
+        assert_eq!(
+            actual.sent_at_utc,
+            spec_item["sentAtUtc"].as_str().expect("sentAtUtc")
+        );
+        let text = spec_item["textSample"].as_str().expect("textSample");
+        assert!(actual.text.contains(text), "文本应能对上：{}", actual.text);
+    }
+
+    // 4) 负例：非消息库 + 缺列报错码
+    let non_message = dir.join("contact.db");
+    let conn = Connection::open(&non_message).expect("建库");
+    conn.execute_batch("CREATE TABLE contact (local_id INTEGER PRIMARY KEY, username TEXT);")
+        .expect("建表");
+    drop(conn);
+    let empty = extract::extract_database(&non_message, &WeChatProbe::default()).expect("不应报错");
+    assert_eq!(
+        empty.messages.len() as i64,
+        spec["negativeCases"]["nonMessageDatabase"]["messageCount"]
+            .as_i64()
+            .expect("messageCount")
+    );
+    assert_eq!(
+        empty.per_group.len() as i64,
+        spec["negativeCases"]["nonMessageDatabase"]["groupCount"]
+            .as_i64()
+            .expect("groupCount")
+    );
+
+    let broken = dir.join("broken.db");
+    {
+        use md5::Digest;
+        let digest = md5::Md5::digest(b"1@chatroom");
+        let table = format!("Msg_{digest:x}");
+        let conn = Connection::open(&broken).expect("建库");
+        conn.execute_batch(&format!(
+            "CREATE TABLE contact (local_id INTEGER PRIMARY KEY, username TEXT);
+             CREATE TABLE {table} (local_id INTEGER PRIMARY KEY, create_time INTEGER);"
+        ))
+        .expect("建表");
+    }
+    let error = extract::extract_database(&broken, &WeChatProbe::default()).expect_err("应报缺列");
+    assert_eq!(
+        error.code.as_text(),
+        spec["negativeCases"]["missingColumn"]["code"]
+            .as_str()
+            .expect("code")
+    );
+    assert!(error
+        .detail
+        .unwrap_or_default()
+        .contains(spec["negativeCases"]["missingColumn"]["detailMentionsColumn"]
+            .as_str()
+            .expect("column")));
+
+    // 5) 红线：期望表本身不含任何密钥字样
+    let text = EXPECTED_JSON.to_lowercase();
+    assert!(!text.contains("sk-"), "夹具不得含密钥");
+    assert!(!text.contains("api_key"), "夹具不得含密钥");
+    assert!(!text.contains("bearer"), "夹具不得含鉴权字样");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
