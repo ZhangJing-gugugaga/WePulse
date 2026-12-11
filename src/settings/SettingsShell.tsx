@@ -1,0 +1,244 @@
+/**
+ * 设置外壳：首次引导（五步）与日常设置（六个分组 + 折叠的高级设置 + 本地历史）。
+ *
+ * - 引导步骤持久化在 `cfg.onboardStep`，中途关闭后从未完成的那一步继续。
+ * - 关闭设置窗口不退出进程（由宿主拦截关闭事件，这里不做退出动作）。
+ */
+
+import React, { useCallback, useEffect, useState } from 'react';
+import type { ConfigView } from '../ipc/contract';
+import { invokeCmd } from '../ipc/client';
+import { listenEvent } from '../ipc/events';
+import { EVT } from '../ipc/contract';
+import { toAppError, ONBOARD_TITLES } from '../lib/labels';
+import { StepExample } from './onboarding/StepExample';
+import { StepWeChat } from './onboarding/StepWeChat';
+import { StepKey } from './onboarding/StepKey';
+import { StepGroups } from './onboarding/StepGroups';
+import { StepDone } from './onboarding/StepDone';
+import { WeChatRead } from './sections/WeChatRead';
+import { KeyUsage } from './sections/KeyUsage';
+import { IdentityRules } from './sections/IdentityRules';
+import { Reminders } from './sections/Reminders';
+import { DesktopDisplay } from './sections/DesktopDisplay';
+import { PrivacyBackup } from './sections/PrivacyBackup';
+import { Advanced } from './sections/Advanced';
+import { MessageBrowser } from '../components/MessageBrowser';
+import { DiagnosticCopy } from '../components/DiagnosticCopy';
+
+type SectionId =
+  | 'wechat'
+  | 'key'
+  | 'identity'
+  | 'reminders'
+  | 'display'
+  | 'privacy'
+  | 'history'
+  | 'advanced';
+
+const SECTIONS: { id: SectionId; label: string }[] = [
+  { id: 'wechat', label: '微信与读取' },
+  { id: 'key', label: '密钥与用量' },
+  { id: 'identity', label: '身份与规则' },
+  { id: 'reminders', label: '提醒' },
+  { id: 'display', label: '桌面显示' },
+  { id: 'privacy', label: '隐私与备份' },
+  { id: 'history', label: '本地历史' },
+];
+
+export interface SettingsShellProps {
+  /** URL 上的 section 参数（托盘可直接定位） */
+  initialSection?: string | null;
+}
+
+export function SettingsShell({ initialSection }: SettingsShellProps): React.ReactElement {
+  const [cfg, setCfg] = useState<ConfigView | null>(null);
+  const [section, setSection] = useState<SectionId>('wechat');
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [error, setError] = useState('');
+  const [mode, setMode] = useState<'loading' | 'onboard' | 'settings'>('loading');
+
+  const loadCfg = useCallback(async () => {
+    try {
+      const res = await invokeCmd('cfg_get', {});
+      setCfg(res);
+      setMode(res.onboardDone ? 'settings' : 'onboard');
+    } catch (e) {
+      setError(toAppError(e).userMessage);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadCfg();
+  }, [loadCfg]);
+
+  useEffect(() => {
+    if (initialSection) {
+      const found = SECTIONS.find((s) => s.id === initialSection);
+      if (found) setSection(found.id);
+      if (initialSection === 'advanced') setAdvancedOpen(true);
+    }
+  }, [initialSection]);
+
+  useEffect(() => {
+    return listenEvent(EVT.onboardStep, () => {
+      void loadCfg();
+    });
+  }, [loadCfg]);
+
+  const setStep = async (step: number): Promise<void> => {
+    try {
+      const res = await invokeCmd('cfg_patch', { patch: { onboardStep: step } });
+      setCfg(res);
+    } catch (e) {
+      setError(toAppError(e).userMessage);
+    }
+  };
+
+  if (mode === 'loading' || !cfg) {
+    return (
+      <div className="wp-settings">
+        <div className="wp-settings-loading">{error || '正在打开设置…'}</div>
+      </div>
+    );
+  }
+
+  if (mode === 'onboard') {
+    const step = Math.min(Math.max(cfg.onboardStep, 0), 4);
+    return (
+      <div className="wp-settings wp-settings--onboard">
+        <header className="wp-onboard-head">
+          <div className="wp-onboard-title">首次设置</div>
+          <ol className="wp-onboard-steps">
+            {ONBOARD_TITLES.map((title, i) => (
+              <li
+                key={title}
+                className={[
+                  'wp-onboard-step',
+                  i === step ? 'wp-onboard-step--active' : '',
+                  i < step ? 'wp-onboard-step--done' : '',
+                ]
+                  .filter(Boolean)
+                  .join(' ')}
+              >
+                <button type="button" className="wp-onboard-step-btn" onClick={() => void setStep(i)}>
+                  <span className="wp-onboard-step-num">{i + 1}</span>
+                  <span>{title}</span>
+                </button>
+              </li>
+            ))}
+          </ol>
+        </header>
+
+        <main className="wp-onboard-body">
+          {step === 0 ? <StepExample onNext={() => void setStep(1)} /> : null}
+          {step === 1 ? (
+            <StepWeChat
+              riskAccepted={cfg.privacy.wxRiskAccepted}
+              onAcceptRisk={(accepted) => {
+                void invokeCmd('cfg_patch', { patch: { privacy: { wxRiskAccepted: accepted } } })
+                  .then(setCfg)
+                  .catch((e: unknown) => setError(toAppError(e).userMessage));
+              }}
+              onNext={() => void setStep(2)}
+              onBack={() => void setStep(0)}
+            />
+          ) : null}
+          {step === 2 ? <StepKey onNext={() => void setStep(3)} onBack={() => void setStep(1)} /> : null}
+          {step === 3 ? (
+            <StepGroups
+              groups={cfg.groups}
+              firstDays={cfg.read.firstDays}
+              myAliases={cfg.identity.myAliases}
+              onFirstDaysChange={(days) => {
+                void invokeCmd('cfg_patch', { patch: { read: { firstDays: days } } })
+                  .then(setCfg)
+                  .catch((e: unknown) => setError(toAppError(e).userMessage));
+              }}
+              onMyAliasesChange={(aliases) => {
+                void invokeCmd('cfg_patch', { patch: { identity: { myAliases: aliases } } })
+                  .then(setCfg)
+                  .catch((e: unknown) => setError(toAppError(e).userMessage));
+              }}
+              onNext={() => void setStep(4)}
+              onBack={() => void setStep(2)}
+            />
+          ) : null}
+          {step === 4 ? (
+            <StepDone
+              firstDays={cfg.read.firstDays}
+              onBack={() => void setStep(3)}
+              onFinish={() => {
+                void (async () => {
+                  try {
+                    const res = await invokeCmd('cfg_patch', {
+                      patch: { onboardStep: 5, onboardDone: true },
+                    });
+                    setCfg(res);
+                    await invokeCmd('island_show_panel', {});
+                    setMode('settings');
+                  } catch (e) {
+                    setError(toAppError(e).userMessage);
+                  }
+                })();
+              }}
+            />
+          ) : null}
+        </main>
+
+        <footer className="wp-onboard-foot">
+          <DiagnosticCopy />
+          <button type="button" className="wp-btn wp-btn--ghost wp-btn--tiny" onClick={() => setMode('settings')}>
+            先跳过，稍后再设置
+          </button>
+        </footer>
+      </div>
+    );
+  }
+
+  return (
+    <div className="wp-settings">
+      <nav className="wp-settings-nav">
+        <div className="wp-settings-brand">WePulse 设置</div>
+        {SECTIONS.map((s) => (
+          <button
+            key={s.id}
+            type="button"
+            className={`wp-nav-item ${section === s.id ? 'wp-nav-item--active' : ''}`}
+            onClick={() => setSection(s.id)}
+          >
+            {s.label}
+          </button>
+        ))}
+        <button
+          type="button"
+          className={`wp-nav-item wp-nav-item--advanced ${advancedOpen ? 'wp-nav-item--active' : ''}`}
+          aria-expanded={advancedOpen}
+          onClick={() => setAdvancedOpen((v) => !v)}
+        >
+          {advancedOpen ? '▾' : '▸'} 高级设置
+        </button>
+        <div className="wp-settings-nav-foot">
+          <DiagnosticCopy />
+        </div>
+      </nav>
+
+      <main className="wp-settings-main">
+        {section === 'wechat' ? <WeChatRead cfg={cfg} onChanged={loadCfg} /> : null}
+        {section === 'key' ? <KeyUsage cfg={cfg} onChanged={loadCfg} /> : null}
+        {section === 'identity' ? <IdentityRules cfg={cfg} onChanged={loadCfg} /> : null}
+        {section === 'reminders' ? <Reminders cfg={cfg} onChanged={loadCfg} /> : null}
+        {section === 'display' ? <DesktopDisplay cfg={cfg} onChanged={loadCfg} /> : null}
+        {section === 'privacy' ? <PrivacyBackup cfg={cfg} onChanged={loadCfg} /> : null}
+        {section === 'history' ? (
+          <section className="wp-section">
+            <h2 className="wp-section-title">本地历史</h2>
+            <p className="wp-card-note">按群和时间浏览原话。发现漏掉的事，可以直接补建为待办。</p>
+            <MessageBrowser groups={cfg.groups} />
+          </section>
+        ) : null}
+        {advancedOpen ? <Advanced cfg={cfg} onChanged={loadCfg} /> : null}
+      </main>
+    </div>
+  );
+}

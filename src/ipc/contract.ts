@@ -1,0 +1,726 @@
+/**
+ * WePulse 前后端 IPC 契约（TS 侧唯一事实源）
+ *
+ * 与 `docs/IMPLEMENTATION-DESIGN.md` 第 4.3 / 5.1 / 5.2 / 5.3 节一一对应，
+ * 字段名与 Rust `src-tauri/src/ipc/dto.rs` 的 camelCase 序列化结果逐字段同名同义。
+ *
+ * 纪律：
+ * 1. 组件层只允许通过 `src/ipc/client.ts` 调用命令，不允许直接 `invoke`。
+ * 2. 命令名一律 `snake_case`，事件名一律 `wp://kebab-case`。
+ * 3. 可选字段一律用 `?`，前端不得假设字段必然存在。
+ */
+
+/** 本地 ISO 时间，形如 `2026-12-12T10:00:00+08:00`（仅用于显示） */
+export type IsoLocal = string;
+/** UTC ISO 时间，形如 `2026-12-12T02:00:00Z`（仅用于比较） */
+export type IsoUtc = string;
+/** 待办稳定身份 */
+export type Uuid = string;
+
+// ---------------------------------------------------------------------------
+// 错误
+// ---------------------------------------------------------------------------
+
+export type ErrCode =
+  | 'WX_NOT_LOGGED_IN'
+  | 'WX_VERSION_UNSUPPORTED'
+  | 'WX_KEY_UNAVAILABLE'
+  | 'WX_DB_LOCKED'
+  | 'WX_SNAPSHOT_FAILED'
+  | 'WX_SCHEMA_UNSUPPORTED'
+  | 'WX_BLOCKED_BY_SECURITY'
+  | 'WX_NO_LOCAL_RECORD'
+  | 'MODEL_NO_KEY'
+  | 'MODEL_AUTH'
+  | 'MODEL_BALANCE'
+  | 'MODEL_RATE_LIMIT'
+  | 'MODEL_TIMEOUT'
+  | 'MODEL_BAD_OUTPUT'
+  | 'QUOTA_LOCAL_CAP'
+  | 'DB_ERROR'
+  | 'NOT_FOUND'
+  | 'INVALID_ARG'
+  | 'CANCELLED'
+  | 'UNKNOWN';
+
+/** 统一错误对象：`invoke` reject 时抛出，界面只用 userMessage + nextAction */
+export interface AppError {
+  code: ErrCode;
+  /** 日常用语原因 */
+  userMessage: string;
+  /** 唯一下一步 */
+  nextAction: string;
+  /** 仅供诊断，不直接展示给成员 */
+  detail?: string;
+  retryable: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// 待办领域
+// ---------------------------------------------------------------------------
+
+export type Bucket = 'mine' | 'followUp' | 'confirm' | 'earlier' | 'archived';
+export type TodoStatus =
+  | 'open'
+  | 'confirmPending'
+  | 'suspectDone'
+  | 'suspectTransferred'
+  | 'done'
+  | 'closed'
+  | 'rejected'
+  | 'archived';
+export type Origin = 'assigned' | 'myPromise' | 'followUp' | 'manual' | 'rebuilt';
+export type OwnerKind = 'me' | 'other' | 'unknown';
+export type Urgency = 'normal' | 'high';
+export type SourceRole =
+  | 'primary'
+  | 'reschedule'
+  | 'completion'
+  | 'transfer'
+  | 'withdraw'
+  | 'rebuilt';
+
+export interface TodoSource {
+  msgDedupeKey: string;
+  role: SourceRole;
+  quoteText?: string;
+  sentAtUtc?: IsoUtc;
+}
+
+export interface TodoItem {
+  id: Uuid;
+  groupId?: string;
+  groupName?: string;
+  title: string;
+  actionText?: string;
+  origin: Origin;
+  ownerKind: OwnerKind;
+  ownerName?: string;
+  status: TodoStatus;
+  bucket: Bucket;
+  dueAtLocal?: IsoLocal;
+  dueHasClock: boolean;
+  dueRaw?: string;
+  remindAt?: IsoUtc;
+  postponeUntil?: IsoUtc;
+  urgency: Urgency;
+  mustRead: boolean;
+  modelConfirmed: boolean;
+  confidence?: number;
+  pinnedNote: boolean;
+  createdAt: IsoUtc;
+  updatedAt: IsoUtc;
+  doneAt?: IsoUtc;
+  /** 过期分钟数；未过期或无截止时间时缺省 */
+  overdueMinutes?: number;
+  sources: TodoSource[];
+}
+
+export interface TodoEvent {
+  kind: string;
+  at: IsoUtc;
+  payload: unknown;
+}
+
+export interface MessageChainItem {
+  id: number;
+  senderName?: string;
+  sentAtLocal: IsoLocal;
+  text: string;
+  textDecoded: boolean;
+  isSystem: boolean;
+  withdrawn: boolean;
+}
+
+export interface TodoDetail extends TodoItem {
+  events: TodoEvent[];
+  messageChain: MessageChainItem[];
+  canUndo: boolean;
+  canReopen: boolean;
+}
+
+export interface TodoListResult {
+  items: TodoItem[];
+  total: number;
+  counts: Record<Bucket, number>;
+  overdueCount: number;
+}
+
+// ---------------------------------------------------------------------------
+// 配置
+// ---------------------------------------------------------------------------
+
+export type ReadMode = 'manual' | 'scheduled';
+export type DisplayMode = 'island' | 'trayOnly';
+export type Anchor = 'top' | 'left' | 'right' | 'bottom';
+export type GroupPolicy = 'all' | 'taskOnly' | 'intelOnly' | 'paused';
+export type ConnState = 'ok' | 'disconnected' | 'unsupported' | 'noKey' | 'balance';
+
+export interface AccountView {
+  maskedId: string;
+  wxVersion?: string;
+  lastOkReadAt?: IsoUtc;
+}
+
+export interface CoverageGap {
+  from: IsoLocal;
+  to: IsoLocal;
+  reason: string;
+}
+
+export interface CoverageView {
+  groupId: string;
+  groupName: string;
+  source: 'builtin' | 'import' | 'playback';
+  coveredFrom?: IsoLocal;
+  coveredTo?: IsoLocal;
+  lastOkAt?: IsoUtc;
+  lastError?: AppError;
+  gaps: CoverageGap[];
+}
+
+export interface GroupView {
+  id: string;
+  name: string;
+  memberCount?: number;
+  selected: boolean;
+  paused: boolean;
+  policy: GroupPolicy;
+  myAliases: string[];
+  coverage?: CoverageView;
+}
+
+export interface GroupSelection {
+  groupId: string;
+  selected?: boolean;
+  paused?: boolean;
+  policy?: GroupPolicy;
+  myAliases?: string[];
+}
+
+export interface ReadSettings {
+  mode: ReadMode;
+  intervalMinutes: number;
+  firstDays: number;
+}
+
+export interface IdentitySettings {
+  myAliases: string[];
+}
+
+export interface ReminderSettings {
+  enabled: boolean;
+  leadMinutes: number;
+  highUrgencyCard: boolean;
+  dndFrom?: string;
+  dndTo?: string;
+  workStart: string;
+  offWork: string;
+}
+
+export interface DisplaySettings {
+  mode: DisplayMode;
+  pinned: boolean;
+  reduceMotion: boolean;
+  anchor: Anchor;
+  offset: number;
+}
+
+export interface PrivacySettings {
+  modelNoticeAccepted: boolean;
+  wxRiskAccepted: boolean;
+}
+
+export interface UsageSettings {
+  todayCalls: number;
+  monthCalls: number;
+  todayEstMicro: number;
+  monthEstMicro: number;
+  capDailyCalls?: number;
+  capMonthlyCalls?: number;
+}
+
+export interface AdvancedSettings {
+  model: string;
+  baseUrl: string;
+}
+
+export interface ConfigView {
+  /** 0..5，0 表示还没开始；已完成则为 5 */
+  onboardStep: number;
+  onboardDone: boolean;
+  account?: AccountView;
+  groups: GroupView[];
+  read: ReadSettings;
+  identity: IdentitySettings;
+  reminders: ReminderSettings;
+  display: DisplaySettings;
+  privacy: PrivacySettings;
+  usage: UsageSettings;
+  advanced: AdvancedSettings;
+}
+
+export interface ConfigPatch {
+  onboardStep?: number;
+  onboardDone?: boolean;
+  read?: Partial<ReadSettings>;
+  identity?: Partial<IdentitySettings>;
+  reminders?: Partial<ReminderSettings>;
+  display?: Partial<DisplaySettings>;
+  privacy?: Partial<PrivacySettings>;
+  advanced?: Partial<AdvancedSettings>;
+  /** 用量上限可调（真实余额以服务商返回为准，这里只是本机估算上限） */
+  usage?: Partial<Pick<UsageSettings, 'capDailyCalls' | 'capMonthlyCalls'>>;
+}
+
+export interface AppInfo {
+  version: string;
+  wxVersion?: string;
+  winVersion: string;
+  mode: DisplayMode;
+  firstRun: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// 微信连接与密钥
+// ---------------------------------------------------------------------------
+
+export interface WxDetect {
+  available: boolean;
+  wxVersion?: string;
+  accountMasked?: string;
+  storageRoot?: string;
+  hasLocalRecord: boolean;
+  lastOkReadAt?: IsoUtc;
+  reason?: AppError;
+}
+
+export type TestKind = 'ok' | 'auth' | 'balance' | 'network' | 'badModel' | 'unknown';
+
+export interface TestResult {
+  ok: boolean;
+  kind: TestKind;
+  message: string;
+  nextAction: string;
+  latencyMs?: number;
+  model?: string;
+}
+
+export interface KeyStatus {
+  present: boolean;
+  lastResult?: TestResult;
+}
+
+// ---------------------------------------------------------------------------
+// 读取与覆盖
+// ---------------------------------------------------------------------------
+
+export type ReadTrigger = 'manual' | 'scheduled' | 'boot' | 'backfill';
+export type GroupPhase =
+  | 'queued'
+  | 'snapshot'
+  | 'decrypt'
+  | 'extract'
+  | 'persist'
+  | 'analyze'
+  | 'done'
+  | 'failed';
+
+export interface GroupProgress {
+  groupId: string;
+  groupName: string;
+  phase: GroupPhase;
+  readTo?: IsoLocal;
+  inserted: number;
+  skipped: number;
+  error?: AppError;
+}
+
+export interface ReadStateView {
+  running: boolean;
+  runId?: string;
+  trigger?: string;
+  startedAt?: IsoUtc;
+  totalGroups: number;
+  doneGroups: number;
+  perGroup: GroupProgress[];
+  pendingAnalysis: number;
+}
+
+export interface ReadFinishedPayload {
+  runId: string;
+  ok: boolean;
+  gaps: number;
+  inserted: number;
+}
+
+export interface ReadProgressPayload {
+  runId: string;
+  perGroup: GroupProgress[];
+  doneGroups: number;
+  totalGroups: number;
+}
+
+// ---------------------------------------------------------------------------
+// 消息（首轮最小）
+// ---------------------------------------------------------------------------
+
+export interface MsgItem {
+  id: number;
+  groupId: string;
+  senderName?: string;
+  sentAtLocal: IsoLocal;
+  text: string;
+  textDecoded: boolean;
+  isSystem: boolean;
+  withdrawn: boolean;
+  hasTodo: boolean;
+}
+
+export interface MsgDetail extends MsgItem {
+  senderId?: string;
+  typeCode: number;
+  quote?: { senderName?: string; text: string };
+  todos: { id: string; title: string }[];
+}
+
+export interface MsgSearchResult {
+  items: MsgItem[];
+  total: number;
+}
+
+// ---------------------------------------------------------------------------
+// 灵动岛
+// ---------------------------------------------------------------------------
+
+export type IslandState = 'strip' | 'capsule' | 'panel' | 'toast';
+export type TopPriorityKind = 'error' | 'overdue' | 'reading' | 'todo' | 'paused' | 'empty';
+export type Tone = 'neutral' | 'warn' | 'danger';
+
+export interface TopPriority {
+  kind: TopPriorityKind;
+  text: string;
+  tone: Tone;
+}
+
+export interface IslandView {
+  state: IslandState;
+  anchor: Anchor;
+  pendingCount: number;
+  mineCount: number;
+  followUpCount: number;
+  confirmCount: number;
+  overdueCount: number;
+  reading: boolean;
+  paused: boolean;
+  modelPending: number;
+  conn: ConnState;
+  topPriority: TopPriority;
+}
+
+export interface IslandLayoutArgs {
+  state: IslandState;
+  anchor?: Anchor;
+  width?: number;
+  height?: number;
+  offset?: number;
+}
+
+// ---------------------------------------------------------------------------
+// 提醒与诊断
+// ---------------------------------------------------------------------------
+
+export interface NotifyStatus {
+  paused: boolean;
+  until?: IsoUtc;
+  enabled: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// 移除群（S16）
+// ---------------------------------------------------------------------------
+
+export type PurgeMode = 'none' | 'derived' | 'all';
+
+export interface PurgePreview {
+  todos: number;
+  messages: number;
+  gaps: number;
+  runs: number;
+}
+
+export interface PurgeResult {
+  removed: true;
+  purged: { todos: number; messages: number };
+}
+
+// ---------------------------------------------------------------------------
+// 规则（RejectRule 视图）
+// ---------------------------------------------------------------------------
+
+export type RejectRuleKind = 'not_mine_msg' | 'not_mine_pattern' | 'ignore_kind' | 'transfer_out';
+
+export interface RejectRuleView {
+  id: string;
+  kind: RejectRuleKind;
+  groupId?: string;
+  groupName?: string;
+  pattern?: string;
+  scope: 'single' | 'group' | 'account';
+  createdAt: IsoUtc;
+  revokedAt?: IsoUtc;
+}
+
+// ---------------------------------------------------------------------------
+// 事件载荷
+// ---------------------------------------------------------------------------
+
+export interface TodosChangedPayload {
+  reason: string;
+  changedIds: string[];
+  counts: Record<Bucket, number>;
+}
+
+export interface CoverageChangedPayload {
+  groups: string[];
+}
+
+export interface ToastPayload {
+  todoId: string;
+  title: string;
+  dueText?: string;
+  urgency: Urgency;
+}
+
+export interface UsageChangedPayload {
+  todayCalls: number;
+  monthCalls: number;
+  pendingAnalysis: number;
+}
+
+export interface ConnChangedPayload {
+  conn: ConnState;
+  reason?: AppError;
+}
+
+export interface OpenDetailPayload {
+  todoId: string;
+}
+
+export interface OnboardStepPayload {
+  step: number;
+}
+
+/** 事件名 → 载荷类型 */
+export interface EventMap {
+  'wp://todos-changed': TodosChangedPayload;
+  'wp://island-view': IslandView;
+  'wp://read-progress': ReadProgressPayload;
+  'wp://read-finished': ReadFinishedPayload;
+  'wp://coverage-changed': CoverageChangedPayload;
+  'wp://toast': ToastPayload;
+  'wp://usage-changed': UsageChangedPayload;
+  'wp://conn-changed': ConnChangedPayload;
+  'wp://open-detail': OpenDetailPayload;
+  'wp://onboard-step': OnboardStepPayload;
+}
+
+export type EventName = keyof EventMap;
+
+/** 事件名常量（避免手写字符串） */
+export const EVT = {
+  todosChanged: 'wp://todos-changed',
+  islandView: 'wp://island-view',
+  readProgress: 'wp://read-progress',
+  readFinished: 'wp://read-finished',
+  coverageChanged: 'wp://coverage-changed',
+  toast: 'wp://toast',
+  usageChanged: 'wp://usage-changed',
+  connChanged: 'wp://conn-changed',
+  openDetail: 'wp://open-detail',
+  onboardStep: 'wp://onboard-step',
+} as const satisfies Record<string, EventName>;
+
+// ---------------------------------------------------------------------------
+// 命令表
+// ---------------------------------------------------------------------------
+
+/** 命令名 → 入参 / 出参。`client.ts` 与 `mock.ts` 都以它为唯一类型来源。 */
+export interface CommandMap {
+  // 配置与信息
+  cfg_get: { args: Record<string, never>; result: ConfigView };
+  cfg_patch: { args: { patch: ConfigPatch }; result: ConfigView };
+  app_info: { args: Record<string, never>; result: AppInfo };
+
+  // 微信连接与密钥
+  wx_detect: { args: Record<string, never>; result: WxDetect };
+  key_status: { args: Record<string, never>; result: KeyStatus };
+  key_test_and_save: { args: { secret: string }; result: TestResult };
+  key_clear: { args: Record<string, never>; result: void };
+
+  // 群与选群
+  groups_discover: { args: Record<string, never>; result: GroupView[] };
+  groups_list: { args: Record<string, never>; result: GroupView[] };
+  groups_apply: { args: { selections: GroupSelection[] }; result: GroupView[] };
+  groups_purge_preview: { args: { groupId: string }; result: PurgePreview };
+  groups_remove: { args: { groupId: string; purge: PurgeMode }; result: PurgeResult };
+
+  // 读取与覆盖
+  read_start: {
+    args: { trigger: ReadTrigger; groupIds?: string[]; from?: IsoLocal; to?: IsoLocal };
+    result: { runId: string };
+  };
+  read_cancel: { args: { runId: string }; result: void };
+  read_state: { args: Record<string, never>; result: ReadStateView };
+  coverage_list: { args: Record<string, never>; result: CoverageView[] };
+  import_fixture: { args: { path: string }; result: { runId: string } };
+
+  // 待办
+  todo_list: {
+    args: { bucket?: Bucket; includeDone?: boolean; limit?: number; offset?: number };
+    result: TodoListResult;
+  };
+  todo_get: { args: { id: string }; result: TodoDetail };
+  todo_complete: {
+    args: { id: string; mode?: 'user' | 'confirmSuspected' };
+    result: TodoDetail;
+  };
+  todo_undo: { args: { id: string }; result: TodoDetail };
+  todo_reopen: { args: { id: string }; result: TodoDetail };
+  todo_close: { args: { id: string }; result: TodoDetail };
+  todo_postpone: {
+    args: { id: string; preset?: '1h' | 'offWork' | 'tomorrowMorning'; until?: IsoLocal };
+    result: TodoDetail;
+  };
+  todo_set_not_mine: { args: { id: string }; result: { ruleId: string } };
+  todo_ignore_kind: {
+    args: { id: string; scope: 'group' | 'account' };
+    result: { ruleId: string; scope: string; affectedCount: number };
+  };
+  todo_revoke_rule: { args: { ruleId: string }; result: void };
+  /**
+   * 已记住的规则列表（「非我任务」「忽略此类」）。
+   * 设计文档 5.1 未列出本命令；前端为了在设置里提供「撤销规则」入口而补充，
+   * 需要后端补一条同名命令（返回项为 4.2 `RejectRule` 的 camelCase 视图）。
+   */
+  rules_list: { args: Record<string, never>; result: { items: RejectRuleView[] } };
+  todo_accept_transfer: { args: { id: string }; result: TodoDetail };
+  todo_reject_transfer: { args: { id: string }; result: TodoDetail };
+  todo_create_manual: {
+    args: { title: string; dueAtLocal?: IsoLocal; dueHasClock?: boolean; note?: string };
+    result: TodoDetail;
+  };
+  todo_update: {
+    args: {
+      id: string;
+      patch: {
+        title?: string;
+        dueAtLocal?: IsoLocal;
+        dueHasClock?: boolean;
+        ownerKind?: OwnerKind;
+        note?: string;
+        pinToTop?: boolean;
+      };
+    };
+    result: TodoDetail;
+  };
+  todo_set_pinned_note: { args: { id: string; pinned: boolean }; result: TodoDetail };
+  todo_reorder: { args: { ids: string[] }; result: void };
+  todo_rebuild_from_message: {
+    args: { messageId: number; title: string; dueAtLocal?: IsoLocal; dueHasClock?: boolean };
+    result: TodoDetail;
+  };
+  todo_archive_before: { args: { beforeLocal: IsoLocal }; result: { archived: number } };
+  todo_canned_text: { args: { id: string; kind: 'group' | 'urge' }; result: { text: string } };
+
+  // 消息
+  msg_search: {
+    args: {
+      groupId?: string;
+      from?: IsoLocal;
+      to?: IsoLocal;
+      keyword?: string;
+      limit?: number;
+      offset?: number;
+    };
+    result: MsgSearchResult;
+  };
+  msg_get: { args: { id: number }; result: MsgDetail };
+
+  // 灵动岛与窗口
+  island_state: { args: Record<string, never>; result: IslandView };
+  island_layout: { args: IslandLayoutArgs; result: void };
+  island_set_pinned: { args: { pinned: boolean }; result: void };
+  island_set_mode: { args: { mode: DisplayMode }; result: void };
+  island_show_panel: { args: Record<string, never>; result: void };
+  island_hide: { args: Record<string, never>; result: void };
+  note_open: { args: { todoId: string }; result: void };
+  note_close: { args: { todoId: string }; result: void };
+  settings_open: { args: { section?: string }; result: void };
+
+  // 提醒与诊断
+  notify_pause: { args: { minutes?: number }; result: { paused: boolean; until?: IsoUtc } };
+  notify_resume: { args: Record<string, never>; result: { paused: boolean } };
+  notify_status: { args: Record<string, never>; result: NotifyStatus };
+  diag_text: { args: Record<string, never>; result: { text: string } };
+}
+
+export type CommandName = keyof CommandMap;
+export type CommandArgs<K extends CommandName> = CommandMap[K]['args'];
+export type CommandResult<K extends CommandName> = CommandMap[K]['result'];
+
+/** 命令名常量（组件层只引用这里，不手写字符串） */
+export const CMD = {
+  cfgGet: 'cfg_get',
+  cfgPatch: 'cfg_patch',
+  appInfo: 'app_info',
+  wxDetect: 'wx_detect',
+  keyStatus: 'key_status',
+  keyTestAndSave: 'key_test_and_save',
+  keyClear: 'key_clear',
+  groupsDiscover: 'groups_discover',
+  groupsList: 'groups_list',
+  groupsApply: 'groups_apply',
+  groupsPurgePreview: 'groups_purge_preview',
+  groupsRemove: 'groups_remove',
+  readStart: 'read_start',
+  readCancel: 'read_cancel',
+  readState: 'read_state',
+  coverageList: 'coverage_list',
+  importFixture: 'import_fixture',
+  todoList: 'todo_list',
+  todoGet: 'todo_get',
+  todoComplete: 'todo_complete',
+  todoUndo: 'todo_undo',
+  todoReopen: 'todo_reopen',
+  todoClose: 'todo_close',
+  todoPostpone: 'todo_postpone',
+  todoSetNotMine: 'todo_set_not_mine',
+  todoIgnoreKind: 'todo_ignore_kind',
+  todoRevokeRule: 'todo_revoke_rule',
+  rulesList: 'rules_list',
+  todoAcceptTransfer: 'todo_accept_transfer',
+  todoRejectTransfer: 'todo_reject_transfer',
+  todoCreateManual: 'todo_create_manual',
+  todoUpdate: 'todo_update',
+  todoSetPinnedNote: 'todo_set_pinned_note',
+  todoReorder: 'todo_reorder',
+  todoRebuildFromMessage: 'todo_rebuild_from_message',
+  todoArchiveBefore: 'todo_archive_before',
+  todoCannedText: 'todo_canned_text',
+  msgSearch: 'msg_search',
+  msgGet: 'msg_get',
+  islandState: 'island_state',
+  islandLayout: 'island_layout',
+  islandSetPinned: 'island_set_pinned',
+  islandSetMode: 'island_set_mode',
+  islandShowPanel: 'island_show_panel',
+  islandHide: 'island_hide',
+  noteOpen: 'note_open',
+  noteClose: 'note_close',
+  settingsOpen: 'settings_open',
+  notifyPause: 'notify_pause',
+  notifyResume: 'notify_resume',
+  notifyStatus: 'notify_status',
+  diagText: 'diag_text',
+} as const satisfies Record<string, CommandName>;

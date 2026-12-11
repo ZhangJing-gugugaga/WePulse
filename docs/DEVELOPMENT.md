@@ -91,6 +91,27 @@
 4. 真实试用要从授权、连接和正常入口走完，并确认任务与扫描状态能持久化。单独记录 Windows 和微信版本、多屏条件、记录到的漏报和误报、失败原因及未覆盖类型。
 5. 后续模块按 [TODO](../TODO.md) 分期。变更影响放入对应规范，确认后的移除或重大取舍进入 [CHANGELOG](../CHANGELOG.md)。
 
+## 本机实测：启动 / 测试 / 构建（Web 前端）
+
+2026-12-12 在本机（Windows 11、Node v22.23.4、npm 10.9.9）实测通过的命令与结果：
+
+| 用途 | 命令 | 实测结果 |
+| --- | --- | --- |
+| 浏览器内演示（内存 mock） | `npm run mock` | 以 `--mode mock` 启动，等价于 `VITE_USE_MOCK=1`；端口被占用时用 `npx vite --port 5174 --mode mock` |
+| 真实后端联调 | `npm run dev` | 走 Tauri `invoke` |
+| 类型检查 + 打包 | `npm run build` | `tsc -b && vite build` 通过，产物 `dist/index.html` 存在 |
+| 前端单测 | `npm run test:fe` | `node --test` 跑 `tests/fe/statusPriority.test.ts`、`format.test.ts`、`labels.test.ts`，18 项全绿 |
+
+说明：
+
+- Windows 上 npm 脚本由 cmd.exe 执行，不能写 `VITE_USE_MOCK=1 vite` 这种 POSIX 前缀赋值，
+  因此由 `vite.config.ts` 的 `define` 按 `--mode mock` 注入 `import.meta.env.VITE_USE_MOCK`。
+- 前端单测只覆盖纯函数（状态优先级、四态尺寸、时间显示、用户可见文案禁用术语）；
+  四态切换、清单操作、引导、移除群、补建与便签的浏览器内验证脚本不属于仓库内容，
+  由前端工程师在验收时临时执行并回报结果。
+- 窗口入口按 `?win=` 分发：`island`（默认）、`settings`、`note&todoId=<id>`、`history`。
+- 演示场景 `?mock=`：`ok`（默认）、`empty`、`nowx`、`wxversion`、`security`、`nokey`、`balance`。
+
 ## 验证证据
 
 | 验证 | 提交证据 |

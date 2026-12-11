@@ -1,0 +1,113 @@
+/**
+ * 引导第 3 步：填写密钥并测试。
+ *
+ * 四种结果（可用 / 密钥不对 / 余额不足 / 网络不通）各有独立文案与唯一下一步，
+ * 文案取自 `src/lib/labels.ts` 的 `KEY_TEST_TEXT`（与 5.3 错误码表同源）。
+ */
+
+import React, { useEffect, useState } from 'react';
+import type { TestResult } from '../../ipc/contract';
+import { invokeCmd } from '../../ipc/client';
+import { KEY_TEST_TEXT, toAppError } from '../../lib/labels';
+import { DiagnosticCopy } from '../../components/DiagnosticCopy';
+
+export interface StepKeyProps {
+  onNext: () => void;
+  onBack: () => void;
+}
+
+export function StepKey({ onNext, onBack }: StepKeyProps): React.ReactElement {
+  const [secret, setSecret] = useState('');
+  const [present, setPresent] = useState(false);
+  const [result, setResult] = useState<TestResult | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    void invokeCmd('key_status', {})
+      .then((s) => {
+        setPresent(s.present);
+        if (s.lastResult) setResult(s.lastResult);
+      })
+      .catch(() => {
+        /* 状态拿不到时按未填写处理 */
+      });
+  }, []);
+
+  const test = async (): Promise<void> => {
+    setBusy(true);
+    setError('');
+    try {
+      const res = await invokeCmd('key_test_and_save', { secret });
+      setResult(res);
+      setPresent(res.ok);
+    } catch (e) {
+      setError(toAppError(e).userMessage);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const text = result ? KEY_TEST_TEXT[result.kind] : null;
+  const ok = result?.ok === true;
+
+  return (
+    <div className="wp-step">
+      <h2 className="wp-step-title">填写你的密钥</h2>
+      <p className="wp-step-desc">
+        把团队发给你的密钥粘贴到下面，点「测试」。选中群的消息会发给团队的识别服务，用来判断哪些是你的待办。
+      </p>
+
+      {error ? <div className="wp-error">{error}</div> : null}
+
+      <label className="wp-field">
+        <span className="wp-field-label">密钥</span>
+        <input
+          className="wp-input"
+          type="password"
+          value={secret}
+          placeholder={present ? '已保存，重新粘贴可覆盖' : '粘贴密钥'}
+          onChange={(e) => setSecret(e.target.value)}
+          autoComplete="off"
+        />
+      </label>
+
+      <div className="wp-step-inline">
+        <button
+          type="button"
+          className="wp-btn wp-btn--ghost"
+          onClick={() => void test()}
+          disabled={busy || secret.trim().length === 0}
+        >
+          {busy ? '正在测试…' : '测试'}
+        </button>
+        {present && !result ? <span className="wp-muted">已经保存过密钥</span> : null}
+      </div>
+
+      {result && text ? (
+        <div className={ok ? 'wp-card wp-card--ok' : 'wp-card wp-card--warn'}>
+          <div className="wp-card-title">{text.message}</div>
+          <div className="wp-card-note">下一步：{text.nextAction}</div>
+          {result.latencyMs ? <div className="wp-card-row">响应时间：{result.latencyMs} 毫秒</div> : null}
+          {!ok ? (
+            <div className="wp-card-actions">
+              <button type="button" className="wp-btn wp-btn--ghost" onClick={() => void test()} disabled={busy}>
+                重试
+              </button>
+              {result.kind === 'badModel' || result.kind === 'unknown' ? <DiagnosticCopy /> : null}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      <div className="wp-step-actions">
+        <button type="button" className="wp-btn wp-btn--ghost" onClick={onBack}>
+          上一步
+        </button>
+        <button type="button" className="wp-btn wp-btn--primary" onClick={onNext} disabled={!ok}>
+          下一步
+        </button>
+      </div>
+    </div>
+  );
+}

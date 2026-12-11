@@ -1,0 +1,118 @@
+/**
+ * 设置 · 身份与规则：本人昵称、忽略规则可撤回。
+ */
+
+import React, { useCallback, useEffect, useState } from 'react';
+import type { ConfigView, RejectRuleKind, RejectRuleView } from '../../ipc/contract';
+import { invokeCmd } from '../../ipc/client';
+import { toAppError, UI } from '../../lib/labels';
+import { formatDateOnly } from '../../lib/format';
+
+export interface IdentityRulesProps {
+  cfg: ConfigView;
+  onChanged: () => Promise<void>;
+}
+
+const KIND_LABEL: Record<RejectRuleKind, string> = {
+  not_mine_msg: '这条不是我的任务',
+  not_mine_pattern: '这类不是我的任务',
+  ignore_kind: '忽略此类',
+  transfer_out: '已转派给他人',
+};
+
+const SCOPE_LABEL: Record<RejectRuleView['scope'], string> = {
+  single: '只对这一条',
+  group: '只在这个群',
+  account: '全部群',
+};
+
+export function IdentityRules({ cfg, onChanged }: IdentityRulesProps): React.ReactElement {
+  const [aliasDraft, setAliasDraft] = useState(cfg.identity.myAliases.join('、'));
+  const [rules, setRules] = useState<RejectRuleView[]>([]);
+  const [error, setError] = useState('');
+  const [tip, setTip] = useState('');
+
+  const loadRules = useCallback(async () => {
+    try {
+      const res = await invokeCmd('rules_list', {});
+      setRules(res.items);
+    } catch (e) {
+      setError(toAppError(e).userMessage);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadRules();
+  }, [loadRules]);
+
+  const saveAliases = async (): Promise<void> => {
+    const aliases = aliasDraft
+      .split(/[、,，\s]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    try {
+      await invokeCmd('cfg_patch', { patch: { identity: { myAliases: aliases } } });
+      setTip('已保存');
+      await onChanged();
+    } catch (e) {
+      setError(toAppError(e).userMessage);
+    }
+  };
+
+  const revoke = async (ruleId: string): Promise<void> => {
+    try {
+      await invokeCmd('todo_revoke_rule', { ruleId });
+      setTip('规则已撤销，之后这类事项会重新进入清单');
+      await loadRules();
+      await onChanged();
+    } catch (e) {
+      setError(toAppError(e).userMessage);
+    }
+  };
+
+  return (
+    <section className="wp-section">
+      <h2 className="wp-section-title">身份与规则</h2>
+      {error ? <div className="wp-error">{error}</div> : null}
+      {tip ? <div className="wp-banner wp-banner--neutral">{tip}</div> : null}
+
+      <div className="wp-card">
+        <div className="wp-card-title">{UI.myNickname}</div>
+        <p className="wp-card-note">多个称呼用顿号分开。群里的昵称也可以在「微信与读取」里按群单独设置。</p>
+        <label className="wp-field">
+          <span className="wp-field-label">称呼</span>
+          <input className="wp-input" value={aliasDraft} onChange={(e) => setAliasDraft(e.target.value)} />
+        </label>
+        <div className="wp-card-actions">
+          <button type="button" className="wp-btn wp-btn--primary" onClick={() => void saveAliases()}>
+            保存
+          </button>
+        </div>
+      </div>
+
+      <div className="wp-card">
+        <div className="wp-card-title">已记住的规则</div>
+        <p className="wp-card-note">「非我任务」「忽略此类」都会记在这里，随时可以撤销。</p>
+        {rules.length === 0 ? (
+          <div className="wp-muted">还没有规则。在清单里点「非我任务」或「忽略此类」后会出现在这里。</div>
+        ) : (
+          <ul className="wp-rule-list">
+            {rules.map((r) => (
+              <li key={r.id} className="wp-rule-item">
+                <span className="wp-rule-main">
+                  {KIND_LABEL[r.kind]}
+                  {r.groupName ? `（${r.groupName}）` : ''}
+                  <span className="wp-rule-scope">{SCOPE_LABEL[r.scope]}</span>
+                  <span className="wp-rule-time">{formatDateOnly(r.createdAt)}</span>
+                </span>
+                <button type="button" className="wp-btn wp-btn--ghost wp-btn--tiny" onClick={() => void revoke(r.id)}>
+                  {UI.revokeRule}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </section>
+  );
+}

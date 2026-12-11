@@ -1,0 +1,1948 @@
+/**
+ * `VITE_USE_MOCK=1` 时的内存实现。**契约与真实后端完全同构**（同一份 `contract.ts`）。
+ *
+ * 用途：
+ * - 前端在 Rust 后端未就绪时独立走通全部交互；
+ * - 浏览器内验证四态、清单、详情、设置、引导与降级状态。
+ *
+ * 场景开关（URL 查询参数 `mock`）：
+ * - 缺省 / `ok`：微信可用、密钥可用（默认演示数据）
+ * - `nowx`：未登录微信
+ * - `wxversion`：微信版本不支持
+ * - `security`：被安全软件拦截
+ * - `nokey`：没有密钥（识别降级 + 待分析）
+ * - `balance`：余额不足（识别降级 + 待分析）
+ *
+ * 调试入口：`window.__wepulseMock`（含 `layoutLog` / `scenario` / `reset()`）。
+ *
+ * 纪律：这里的样例数据全部为**合成内容**，不含任何真实聊天记录或密钥。
+ */
+
+import type {
+  AppError,
+  Bucket,
+  CommandArgs,
+  CommandName,
+  CommandResult,
+  ConfigPatch,
+  ConfigView,
+  ConnState,
+  CoverageView,
+  EventName,
+  GroupProgress,
+  GroupView,
+  IslandState,
+  IslandView,
+  MsgDetail,
+  MsgItem,
+  PurgePreview,
+  ReadStateView,
+  RejectRuleView,
+  TestResult,
+  TodoDetail,
+  TodoItem,
+  TodoSource,
+  TodoStatus,
+} from './contract';
+import { makeAppError } from '../lib/labels';
+import {
+  daysAgo,
+  formatOverdue,
+  offWorkDate,
+  oneHourLater,
+  parseLocal,
+  startOfToday,
+  toIsoLocal,
+  tomorrowMorning,
+} from '../lib/format';
+import { deriveRestState, pickTopPriority } from '../island/statusPriority';
+
+// ---------------------------------------------------------------------------
+// 内部类型
+// ---------------------------------------------------------------------------
+
+interface MockMsg extends MsgDetail {
+  dedupeKey: string;
+  sentAtUtc: string;
+}
+
+interface MockTodo extends TodoDetail {
+  /** 排序用：最近一次用户动作时间（UTC ISO） */
+  lastActionAt: string;
+  /** 完成前的状态，用于撤销 */
+  prevStatus?: TodoStatus;
+  /** 记录关闭原因 */
+  closedReason?: string;
+}
+
+interface MockRule {
+  id: string;
+  kind: 'not_mine_msg' | 'not_mine_pattern' | 'ignore_kind' | 'transfer_out';
+  groupId?: string;
+  pattern?: string;
+  scope: 'single' | 'group' | 'account';
+  createdAt: string;
+  revokedAt?: string;
+}
+
+type Listener = (payload: unknown) => void;
+
+// ---------------------------------------------------------------------------
+// 工具
+// ---------------------------------------------------------------------------
+
+let idSeq = 1;
+function nextId(prefix: string): string {
+  idSeq += 1;
+  return `${prefix}-${idSeq}`;
+}
+
+function nowIso(): string {
+  return new Date().toISOString();
+}
+
+function localIso(d: Date): string {
+  return toIsoLocal(d);
+}
+
+function utcIso(d: Date): string {
+  return d.toISOString();
+}
+
+function shiftMinutes(base: Date, minutes: number): Date {
+  return new Date(base.getTime() + minutes * 60_000);
+}
+
+function shiftDays(base: Date, days: number, hour = 10, minute = 0): Date {
+  return new Date(
+    base.getFullYear(),
+    base.getMonth(),
+    base.getDate() + days,
+    hour,
+    minute,
+    0,
+    0,
+  );
+}
+
+function readScenario(): string {
+  if (typeof window === 'undefined') return 'ok';
+  const params = new URLSearchParams(window.location.search);
+  return params.get('mock') ?? 'ok';
+}
+
+/** 场景 → 连接态 */
+function scenarioConn(scenario: string): ConnState {
+  switch (scenario) {
+    case 'nowx':
+      return 'disconnected';
+    case 'wxversion':
+      return 'unsupported';
+    case 'nokey':
+      return 'noKey';
+    case 'balance':
+      return 'balance';
+    default:
+      return 'ok';
+  }
+}
+
+/** 场景 → 微信检测结果里的错误码 */
+function scenarioWxError(scenario: string): AppError | undefined {
+  switch (scenario) {
+    case 'nowx':
+      return makeAppError('WX_NOT_LOGGED_IN', 'mock: 未登录');
+    case 'wxversion':
+      return makeAppError('WX_VERSION_UNSUPPORTED', 'mock: 4.9.9.9');
+    case 'security':
+      return makeAppError('WX_BLOCKED_BY_SECURITY', 'mock: 拦截');
+    default:
+      return undefined;
+  }
+}
+
+/** 识别服务是否可用（不可用时走本地规则降级 + 待分析） */
+function analysisDegraded(scenario: string): boolean {
+  return scenario === 'nokey' || scenario === 'balance';
+}
+
+// ---------------------------------------------------------------------------
+// 状态
+// ---------------------------------------------------------------------------
+
+const listeners = new Map<EventName, Set<Listener>>();
+
+/** `island_layout` 调用记录（验收第 3 项用） */
+export const layoutLog: { state: IslandState; anchor: string; width: number; height: number; at: string }[] = [];
+
+let scenario = readScenario();
+
+/** 默认配置（reset 时重建，避免上一次会话的残留） */
+function defaultCfg(currentGroups: GroupView[]): ConfigView {
+  return {
+    onboardStep: 0,
+    onboardDone: false,
+    account: { maskedId: 'wx***01', wxVersion: '4.2.0.53', lastOkReadAt: utcIso(shiftMinutes(new Date(), -42)) },
+    groups: currentGroups,
+    read: { mode: 'scheduled', intervalMinutes: 15, firstDays: 3 },
+    identity: { myAliases: ['阿远', '小远'] },
+    reminders: {
+      enabled: true,
+      leadMinutes: 30,
+      highUrgencyCard: true,
+      dndFrom: '22:00',
+      dndTo: '08:00',
+      workStart: '09:00',
+      offWork: '18:00',
+    },
+    display: { mode: 'island', pinned: false, reduceMotion: false, anchor: 'top', offset: 0 },
+    privacy: { modelNoticeAccepted: false, wxRiskAccepted: false },
+    usage: { todayCalls: 12, monthCalls: 168, todayEstMicro: 36_000, monthEstMicro: 512_000, capDailyCalls: 400, capMonthlyCalls: 8000 },
+    advanced: { model: 'qwen-plus', baseUrl: 'https://example.invalid/v1' },
+  };
+}
+
+let cfg: ConfigView = defaultCfg([]);
+
+let groups: GroupView[] = [];
+let messages: MockMsg[] = [];
+let todos: MockTodo[] = [];
+let rules: MockRule[] = [];
+let keyPresent = scenario !== 'nokey';
+let lastTestResult: TestResult | undefined = undefined;
+let notifyPaused = false;
+let notifyUntil: string | undefined = undefined;
+let forcedIslandState: IslandState | null = null;
+let firstReadDone = false;
+
+let readState: ReadStateView = {
+  running: false,
+  totalGroups: 0,
+  doneGroups: 0,
+  perGroup: [],
+  pendingAnalysis: 0,
+};
+
+let readTimers: ReturnType<typeof setTimeout>[] = [];
+let currentRunId: string | null = null;
+
+// ---------------------------------------------------------------------------
+// 事件
+// ---------------------------------------------------------------------------
+
+/** 跨窗口同步：设置窗口 / 便签窗口 / 灵动岛各自持有一份 mock，用 BroadcastChannel 互通 */
+const CHANNEL_NAME = 'wepulse-mock-bus';
+const channel: BroadcastChannel | null =
+  typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel(CHANNEL_NAME);
+
+function emitLocal(name: EventName, payload: unknown): void {
+  const set = listeners.get(name);
+  if (!set) return;
+  set.forEach((fn) => {
+    try {
+      fn(payload);
+    } catch (e) {
+      // 监听器异常不影响其它监听器
+      // eslint-disable-next-line no-console
+      console.error('[mock] 事件处理出错', name, e);
+    }
+  });
+}
+
+function emit<K extends EventName>(name: K, payload: unknown): void {
+  emitLocal(name, payload);
+  try {
+    channel?.postMessage({ name, payload, state: snapshot() });
+  } catch {
+    /* 跨窗口广播失败不影响本窗口 */
+  }
+}
+
+/** 跨窗口状态快照：让设置 / 便签 / 灵动岛各自的 mock 实例保持一致 */
+function snapshot(): unknown {
+  return { todos, groups, cfg, rules, keyPresent };
+}
+
+function applySnapshot(raw: unknown): void {
+  if (!raw || typeof raw !== 'object') return;
+  const s = raw as {
+    todos?: MockTodo[];
+    groups?: GroupView[];
+    cfg?: ConfigView;
+    rules?: MockRule[];
+    keyPresent?: boolean;
+  };
+  if (Array.isArray(s.todos)) todos = s.todos;
+  if (Array.isArray(s.groups)) groups = s.groups;
+  if (s.cfg) cfg = s.cfg;
+  if (Array.isArray(s.rules)) rules = s.rules;
+  if (typeof s.keyPresent === 'boolean') keyPresent = s.keyPresent;
+  refreshAll();
+}
+
+if (channel) {
+  // 先应用快照、再派发事件，保证监听器读到的是最新状态
+  channel.addEventListener('message', (ev: MessageEvent) => {
+    const data = ev.data as { state?: unknown } | null;
+    if (data && data.state) {
+      applySnapshot(data.state);
+    }
+  });
+}
+
+export function mockListen(name: EventName, handler: (payload: unknown) => void): () => void {
+  let set = listeners.get(name);
+  if (!set) {
+    set = new Set<Listener>();
+    listeners.set(name, set);
+  }
+  set.add(handler);
+
+  const onBus = (ev: MessageEvent): void => {
+    const data = ev.data as { name?: string; payload?: unknown } | null;
+    if (data && data.name === name) {
+      handler(data.payload);
+    }
+  };
+  channel?.addEventListener('message', onBus);
+
+  return () => {
+    const s = listeners.get(name);
+    if (s) {
+      s.delete(handler);
+    }
+    channel?.removeEventListener('message', onBus);
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 样例数据（合成）
+// ---------------------------------------------------------------------------
+
+function buildGroups(): GroupView[] {
+  const now = new Date();
+  const base: GroupView[] = [
+    {
+      id: 'g-project',
+      name: '项目推进群',
+      memberCount: 23,
+      selected: true,
+      paused: false,
+      policy: 'all',
+      myAliases: ['阿远'],
+      coverage: {
+        groupId: 'g-project',
+        groupName: '项目推进群',
+        source: 'builtin',
+        coveredFrom: localIso(shiftDays(now, -6, 9, 0)),
+        coveredTo: localIso(shiftMinutes(now, -42)),
+        lastOkAt: utcIso(shiftMinutes(now, -42)),
+        gaps: [],
+      },
+    },
+    {
+      id: 'g-dev',
+      name: '开发群',
+      memberCount: 41,
+      selected: true,
+      paused: false,
+      policy: 'all',
+      myAliases: ['阿远'],
+      coverage: {
+        groupId: 'g-dev',
+        groupName: '开发群',
+        source: 'builtin',
+        coveredFrom: localIso(shiftDays(now, -6, 9, 0)),
+        coveredTo: localIso(shiftMinutes(now, -42)),
+        lastOkAt: utcIso(shiftMinutes(now, -42)),
+        gaps: [
+          {
+            from: localIso(shiftDays(now, -3, 14, 0)),
+            to: localIso(shiftDays(now, -3, 16, 30)),
+            reason: '这段时间本机没有同步到消息',
+          },
+        ],
+      },
+    },
+    {
+      id: 'g-collab',
+      name: '协作群',
+      memberCount: 12,
+      selected: true,
+      paused: false,
+      policy: 'all',
+      myAliases: ['小远'],
+      coverage: {
+        groupId: 'g-collab',
+        groupName: '协作群',
+        source: 'builtin',
+        coveredFrom: localIso(shiftDays(now, -6, 9, 0)),
+        coveredTo: localIso(shiftMinutes(now, -42)),
+        lastOkAt: utcIso(shiftMinutes(now, -42)),
+        gaps: [],
+      },
+    },
+    {
+      id: 'g-client',
+      name: '客户对接群',
+      memberCount: 9,
+      selected: false,
+      paused: false,
+      policy: 'taskOnly',
+      myAliases: [],
+    },
+    {
+      id: 'g-admin',
+      name: '行政通知群',
+      memberCount: 120,
+      selected: false,
+      paused: true,
+      policy: 'paused',
+      myAliases: [],
+    },
+  ];
+  return base;
+}
+
+function makeMsg(
+  id: number,
+  groupId: string,
+  senderName: string,
+  sentAt: Date,
+  text: string,
+  extra: Partial<MockMsg> = {},
+): MockMsg {
+  return {
+    id,
+    groupId,
+    senderName,
+    sentAtLocal: localIso(sentAt),
+    sentAtUtc: utcIso(sentAt),
+    text,
+    textDecoded: true,
+    isSystem: false,
+    withdrawn: false,
+    hasTodo: false,
+    typeCode: 1,
+    todos: [],
+    dedupeKey: `s:${1000 + id}`,
+    ...extra,
+  };
+}
+
+function buildMessages(): MockMsg[] {
+  const now = new Date();
+  const list: MockMsg[] = [
+    makeMsg(1, 'g-project', '小陈', shiftDays(now, -1, 21, 40), '@阿远 明天上午十点前发新版报价'),
+    makeMsg(2, 'g-project', '小陈', shiftDays(now, -1, 22, 5), '可以延到中午'),
+    makeMsg(3, 'g-project', '阿远', shiftDays(now, -1, 22, 30), '收到'),
+    makeMsg(4, 'g-dev', '小林', shiftDays(now, 0, 8, 20), '十点前给你数据'),
+    makeMsg(5, 'g-project', '阿远', shiftDays(now, 0, 8, 50), '我明天上班前把会议纪要发出来'),
+    makeMsg(6, 'g-collab', '小陈', shiftDays(now, 0, 9, 5), '周三交新版报价'),
+    makeMsg(7, 'g-project', '老周', shiftDays(now, 0, 9, 30), '报价已发，请查收'),
+    makeMsg(8, 'g-dev', '小王', shiftDays(now, 0, 9, 40), '准备修订图这事我来吧'),
+    makeMsg(9, 'g-collab', '小李', shiftDays(now, 0, 10, 0), '这个你跟一下，合同条款确认完说一声'),
+    makeMsg(10, 'g-project', '小陈', shiftDays(now, -2, 15, 0), '你把合同盖章版扫一下'),
+    makeMsg(11, 'g-dev', '小林', shiftDays(now, -2, 11, 0), '数据已经发你邮箱了'),
+    makeMsg(12, 'g-project', '小陈', shiftDays(now, -3, 10, 0), '上周的素材库整理一下'),
+    makeMsg(13, 'g-collab', '小李', shiftDays(now, 0, 10, 30), '十分钟后开会，你能参加吗'),
+    makeMsg(14, 'g-project', '系统', shiftDays(now, 0, 8, 0), '你已添加了「项目推进群」', {
+      isSystem: true,
+    }),
+  ];
+  // 一条被撤回的关键指派（用于展示引用状态变化）
+  list.push(
+    makeMsg(15, 'g-collab', '小李', shiftDays(now, -1, 17, 0), '周五前把方案初稿发我', {
+      withdrawn: true,
+    }),
+  );
+  return list;
+}
+
+function makeTodo(init: Partial<MockTodo> & { id: string; title: string }): MockTodo {
+  const now = new Date();
+  const defaults: Omit<MockTodo, 'id' | 'title'> = {
+    origin: 'assigned',
+    ownerKind: 'me',
+    status: 'open',
+    bucket: 'mine',
+    dueHasClock: false,
+    urgency: 'normal',
+    mustRead: false,
+    modelConfirmed: true,
+    pinnedNote: false,
+    createdAt: utcIso(now),
+    updatedAt: utcIso(now),
+    lastActionAt: utcIso(now),
+    sources: [],
+    events: [],
+    messageChain: [],
+    canUndo: false,
+    canReopen: false,
+  };
+  return { ...defaults, ...init };
+}
+
+function buildTodos(): MockTodo[] {
+  const now = new Date();
+  const list: MockTodo[] = [];
+
+  // S01：昨晚派活 + 改期（两处原话）
+  list.push(
+    makeTodo({
+      id: 't-quote',
+      title: '发新版报价',
+      groupId: 'g-project',
+      groupName: '项目推进群',
+      origin: 'assigned',
+      ownerKind: 'me',
+      ownerName: '阿远',
+      dueAtLocal: localIso(shiftDays(now, 0, 12, 0)),
+      dueHasClock: true,
+      dueRaw: '明天上午十点前 → 可以延到中午',
+      urgency: 'high',
+      mustRead: true,
+      createdAt: utcIso(shiftDays(now, -1, 21, 40)),
+      lastActionAt: utcIso(shiftDays(now, -1, 22, 5)),
+      sources: [
+        { msgDedupeKey: 's:1001', role: 'primary', quoteText: '@阿远 明天上午十点前发新版报价', sentAtUtc: utcIso(shiftDays(now, -1, 21, 40)) },
+        { msgDedupeKey: 's:1002', role: 'reschedule', quoteText: '可以延到中午', sentAtUtc: utcIso(shiftDays(now, -1, 22, 5)) },
+      ],
+      events: [
+        { kind: 'created', at: utcIso(shiftDays(now, -1, 21, 40)), payload: { from: 'read' } },
+        { kind: 'reschedule', at: utcIso(shiftDays(now, -1, 22, 5)), payload: { from: '10:00', to: '12:00' } },
+      ],
+    }),
+  );
+
+  // 过期项（已过期 X 小时）
+  list.push(
+    makeTodo({
+      id: 't-overdue',
+      title: '把上周会议提到的三条需求整理成需求清单，并同步给设计同学确认排期后再回复项目经理知会',
+      groupId: 'g-dev',
+      groupName: '开发群',
+      origin: 'assigned',
+      ownerKind: 'me',
+      ownerName: '阿远',
+      dueAtLocal: localIso(shiftMinutes(now, -200)),
+      dueHasClock: true,
+      dueRaw: '昨天 18:00 前',
+      createdAt: utcIso(shiftDays(now, -2, 10, 0)),
+      lastActionAt: utcIso(shiftDays(now, -2, 10, 0)),
+      sources: [
+        { msgDedupeKey: 's:1012', role: 'primary', quoteText: '需求清单今天下班前给设计', sentAtUtc: utcIso(shiftDays(now, -2, 10, 0)) },
+      ],
+      events: [{ kind: 'created', at: utcIso(shiftDays(now, -2, 10, 0)), payload: { from: 'read' } }],
+    }),
+  );
+
+  // S03：需跟进
+  list.push(
+    makeTodo({
+      id: 't-follow',
+      title: '等小林给数据',
+      groupId: 'g-dev',
+      groupName: '开发群',
+      origin: 'followUp',
+      ownerKind: 'other',
+      ownerName: '小林',
+      bucket: 'followUp',
+      dueAtLocal: localIso(shiftDays(now, 0, 10, 0)),
+      dueHasClock: true,
+      dueRaw: '十点前',
+      createdAt: utcIso(shiftDays(now, 0, 8, 20)),
+      lastActionAt: utcIso(shiftDays(now, 0, 8, 20)),
+      sources: [
+        { msgDedupeKey: 's:1004', role: 'primary', quoteText: '十点前给你数据', sentAtUtc: utcIso(shiftDays(now, 0, 8, 20)) },
+      ],
+      events: [{ kind: 'created', at: utcIso(shiftDays(now, 0, 8, 20)), payload: { from: 'read' } }],
+    }),
+  );
+
+  // S04：我的承诺
+  list.push(
+    makeTodo({
+      id: 't-promise',
+      title: '发会议纪要',
+      groupId: 'g-project',
+      groupName: '项目推进群',
+      origin: 'myPromise',
+      ownerKind: 'me',
+      ownerName: '阿远',
+      dueAtLocal: localIso(shiftDays(now, 1, 9, 0)),
+      dueHasClock: true,
+      dueRaw: '明天上班前',
+      createdAt: utcIso(shiftDays(now, 0, 8, 50)),
+      lastActionAt: utcIso(shiftDays(now, 0, 8, 50)),
+      sources: [
+        { msgDedupeKey: 's:1005', role: 'primary', quoteText: '我明天上班前把会议纪要发出来', sentAtUtc: utcIso(shiftDays(now, 0, 8, 50)) },
+      ],
+      events: [{ kind: 'created', at: utcIso(shiftDays(now, 0, 8, 50)), payload: { from: 'read' } }],
+    }),
+  );
+
+  // S06：疑似完成（依据是本人回复）
+  list.push(
+    makeTodo({
+      id: 't-suspect-done',
+      title: '发新版报价（客户版）',
+      groupId: 'g-project',
+      groupName: '项目推进群',
+      origin: 'assigned',
+      ownerKind: 'me',
+      ownerName: '阿远',
+      status: 'suspectDone',
+      dueAtLocal: localIso(shiftDays(now, 0, 18, 0)),
+      dueHasClock: true,
+      dueRaw: '今天下班前',
+      createdAt: utcIso(shiftDays(now, -1, 16, 0)),
+      lastActionAt: utcIso(shiftDays(now, 0, 9, 30)),
+      sources: [
+        { msgDedupeKey: 's:1006', role: 'primary', quoteText: '客户版报价今天下班前发一下', sentAtUtc: utcIso(shiftDays(now, -1, 16, 0)) },
+        { msgDedupeKey: 's:1007', role: 'completion', quoteText: '报价已发，请查收', sentAtUtc: utcIso(shiftDays(now, 0, 9, 30)) },
+      ],
+      events: [
+        { kind: 'created', at: utcIso(shiftDays(now, -1, 16, 0)), payload: { from: 'read' } },
+        { kind: 'suspectDone', at: utcIso(shiftDays(now, 0, 9, 30)), payload: { evidence: '本人回复「已发」' } },
+      ],
+    }),
+  );
+
+  // S10：疑似已转派
+  list.push(
+    makeTodo({
+      id: 't-transfer',
+      title: '准备修订图',
+      groupId: 'g-dev',
+      groupName: '开发群',
+      origin: 'assigned',
+      ownerKind: 'me',
+      ownerName: '阿远',
+      status: 'suspectTransferred',
+      dueAtLocal: localIso(shiftDays(now, 2, 12, 0)),
+      dueHasClock: false,
+      dueRaw: '后天',
+      createdAt: utcIso(shiftDays(now, -1, 14, 0)),
+      lastActionAt: utcIso(shiftDays(now, 0, 9, 40)),
+      sources: [
+        { msgDedupeKey: 's:1008', role: 'primary', quoteText: '@阿远 修订图你准备一下', sentAtUtc: utcIso(shiftDays(now, -1, 14, 0)) },
+        { msgDedupeKey: 's:1008', role: 'transfer', quoteText: '准备修订图这事我来吧', sentAtUtc: utcIso(shiftDays(now, 0, 9, 40)) },
+      ],
+      events: [
+        { kind: 'created', at: utcIso(shiftDays(now, -1, 14, 0)), payload: { from: 'read' } },
+        { kind: 'suspectTransferred', at: utcIso(shiftDays(now, 0, 9, 40)), payload: { to: '小王' } },
+      ],
+    }),
+  );
+
+  // 待确认（上下文不清）
+  list.push(
+    makeTodo({
+      id: 't-confirm',
+      title: '确认合同条款',
+      groupId: 'g-collab',
+      groupName: '协作群',
+      origin: 'assigned',
+      ownerKind: 'unknown',
+      status: 'confirmPending',
+      bucket: 'confirm',
+      dueRaw: '尽快',
+      createdAt: utcIso(shiftDays(now, 0, 10, 0)),
+      lastActionAt: utcIso(shiftDays(now, 0, 10, 0)),
+      modelConfirmed: false,
+      confidence: 0.42,
+      sources: [
+        { msgDedupeKey: 's:1009', role: 'primary', quoteText: '这个你跟一下，合同条款确认完说一声', sentAtUtc: utcIso(shiftDays(now, 0, 10, 0)) },
+      ],
+      events: [{ kind: 'created', at: utcIso(shiftDays(now, 0, 10, 0)), payload: { from: 'localRule' } }],
+    }),
+  );
+
+  // 较早（7 天未动）
+  list.push(
+    makeTodo({
+      id: 't-earlier',
+      title: '整理素材库',
+      groupId: 'g-project',
+      groupName: '项目推进群',
+      origin: 'assigned',
+      ownerKind: 'me',
+      ownerName: '阿远',
+      bucket: 'earlier',
+      createdAt: utcIso(shiftDays(now, -9, 10, 0)),
+      lastActionAt: utcIso(shiftDays(now, -9, 10, 0)),
+      sources: [
+        { msgDedupeKey: 's:1012', role: 'primary', quoteText: '上周的素材库整理一下', sentAtUtc: utcIso(shiftDays(now, -9, 10, 0)) },
+      ],
+      events: [{ kind: 'created', at: utcIso(shiftDays(now, -9, 10, 0)), payload: { from: 'read' } }],
+    }),
+  );
+
+  // 已完成（回看入口）
+  list.push(
+    makeTodo({
+      id: 't-done',
+      title: '提交上周周报',
+      groupId: 'g-project',
+      groupName: '项目推进群',
+      origin: 'myPromise',
+      ownerKind: 'me',
+      ownerName: '阿远',
+      status: 'done',
+      bucket: 'archived',
+      doneAt: utcIso(shiftDays(now, -1, 17, 30)),
+      createdAt: utcIso(shiftDays(now, -2, 9, 0)),
+      lastActionAt: utcIso(shiftDays(now, -1, 17, 30)),
+      canUndo: true,
+      canReopen: true,
+      sources: [
+        { msgDedupeKey: 's:1012', role: 'primary', quoteText: '周报今天发一下', sentAtUtc: utcIso(shiftDays(now, -2, 9, 0)) },
+      ],
+      events: [
+        { kind: 'created', at: utcIso(shiftDays(now, -2, 9, 0)), payload: { from: 'read' } },
+        { kind: 'complete', at: utcIso(shiftDays(now, -1, 17, 30)), payload: { by: 'user' } },
+      ],
+    }),
+  );
+
+  // 高时效（临时通知卡候选）
+  list.push(
+    makeTodo({
+      id: 't-urgent',
+      title: '十分钟后开会，确认是否参加',
+      groupId: 'g-collab',
+      groupName: '协作群',
+      origin: 'assigned',
+      ownerKind: 'me',
+      ownerName: '小远',
+      dueAtLocal: localIso(shiftMinutes(now, 10)),
+      dueHasClock: true,
+      dueRaw: '十分钟后',
+      urgency: 'high',
+      mustRead: true,
+      createdAt: utcIso(shiftMinutes(now, -3)),
+      lastActionAt: utcIso(shiftMinutes(now, -3)),
+      sources: [
+        { msgDedupeKey: 's:1013', role: 'primary', quoteText: '十分钟后开会，你能参加吗', sentAtUtc: utcIso(shiftMinutes(now, -3)) },
+      ],
+      events: [{ kind: 'created', at: utcIso(shiftMinutes(now, -3)), payload: { from: 'read' } }],
+    }),
+  );
+
+  return list;
+}
+
+/** 配置持久化键（浏览器内模拟「关闭后从 cfg.onboardStep 续做」） */
+const CFG_KEY = 'wepulse.mock.cfg';
+
+function persistCfg(): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(CFG_KEY, JSON.stringify({ ...cfg, groups }));
+  } catch {
+    /* 存不下就算了，不影响本窗口 */
+  }
+}
+
+function loadPersistedCfg(): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    const raw = localStorage.getItem(CFG_KEY);
+    if (!raw) return;
+    const saved = JSON.parse(raw) as Partial<ConfigView> & { groups?: GroupView[] };
+    cfg = { ...cfg, ...saved };
+    if (Array.isArray(saved.groups) && saved.groups.length > 0) {
+      groups = saved.groups;
+      cfg = { ...cfg, groups };
+    }
+  } catch {
+    /* 读不到就按默认值 */
+  }
+}
+
+function reset(clearPersisted = false): void {
+  scenario = readScenario();
+  groups = buildGroups();
+  messages = buildMessages();
+  todos = buildTodos();
+  if (scenario === 'empty') {
+    // 空清单场景：用于验证「细条 → 悬停 200ms → 胶囊 → 点击 → 面板」
+    todos = [];
+  }
+  rules = [];
+  keyPresent = scenario !== 'nokey';
+  lastTestResult = undefined;
+  notifyPaused = false;
+  notifyUntil = undefined;
+  forcedIslandState = null;
+  firstReadDone = false;
+  readTimers.forEach((t) => clearTimeout(t));
+  readTimers = [];
+  currentRunId = null;
+  readState = { running: false, totalGroups: 0, doneGroups: 0, perGroup: [], pendingAnalysis: 0 };
+  cfg = defaultCfg(groups);
+  if (clearPersisted) {
+    try {
+      localStorage?.removeItem(CFG_KEY);
+    } catch {
+      /* 忽略 */
+    }
+  } else {
+    loadPersistedCfg();
+  }
+  refreshAll();
+}
+
+// ---------------------------------------------------------------------------
+// 派生计算（bucket / 过期 / 计数 / IslandView）
+// ---------------------------------------------------------------------------
+
+const ACTIVE_STATUSES: readonly TodoStatus[] = ['open', 'confirmPending', 'suspectDone', 'suspectTransferred'];
+
+function isActive(t: MockTodo): boolean {
+  return ACTIVE_STATUSES.includes(t.status);
+}
+
+function overdueMinutesOf(t: MockTodo, now: Date): number | undefined {
+  if (!isActive(t) || !t.dueAtLocal) return undefined;
+  const d = parseLocal(t.dueAtLocal);
+  if (!d) return undefined;
+  const diff = now.getTime() - d.getTime();
+  if (diff <= 0) return undefined;
+  return Math.floor(diff / 60_000);
+}
+
+/** 由 status / due / origin 派生 bucket（不冗余存储） */
+function bucketOf(t: MockTodo, now: Date): Bucket {
+  if (t.status === 'done' || t.status === 'closed' || t.status === 'rejected' || t.status === 'archived') {
+    return 'archived';
+  }
+  if (t.status === 'confirmPending' || t.ownerKind === 'unknown') {
+    return 'confirm';
+  }
+  if (t.origin === 'followUp') {
+    return 'followUp';
+  }
+  // 无截止时间且 7 天未动 → 较早
+  if (!t.dueAtLocal) {
+    const last = parseLocal(t.lastActionAt);
+    if (last && now.getTime() - last.getTime() > 7 * 24 * 3600_000) {
+      return 'earlier';
+    }
+  }
+  return 'mine';
+}
+
+/** 排序键：过期(0) → 今天有钟点(1) → 有日期(2) → 时间未知(3) → 较早(4) */
+function sortKeyOf(t: MockTodo, now: Date): number {
+  if (t.bucket === 'earlier') return 4;
+  if (overdueMinutesOf(t, now) !== undefined) return 0;
+  if (!t.dueAtLocal) return 3;
+  const d = parseLocal(t.dueAtLocal);
+  if (!d) return 3;
+  const today = startOfToday(now).getTime();
+  const dayStart = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  if (dayStart === today && t.dueHasClock) return 1;
+  return 2;
+}
+
+function decorate(t: MockTodo, now: Date): MockTodo {
+  const overdue = overdueMinutesOf(t, now);
+  const next: MockTodo = { ...t };
+  next.bucket = bucketOf(t, now);
+  if (overdue !== undefined) {
+    next.overdueMinutes = overdue;
+  } else {
+    delete next.overdueMinutes;
+  }
+  // 详情里的原话链
+  const keys = new Set(t.sources.map((s) => s.msgDedupeKey));
+  const chain = messages.filter((m) => keys.has(m.dedupeKey));
+  next.messageChain = chain.map((m) => ({
+    id: m.id,
+    senderName: m.senderName,
+    sentAtLocal: m.sentAtLocal,
+    text: m.text,
+    textDecoded: m.textDecoded,
+    isSystem: m.isSystem,
+    withdrawn: m.withdrawn,
+  }));
+  next.canUndo = t.status === 'done' || t.status === 'closed';
+  next.canReopen = t.status === 'done' || t.status === 'closed' || t.status === 'rejected';
+  return next;
+}
+
+function countsOf(list: MockTodo[]): Record<Bucket, number> {
+  const counts: Record<Bucket, number> = { mine: 0, followUp: 0, confirm: 0, earlier: 0, archived: 0 };
+  list.forEach((t) => {
+    counts[t.bucket] += 1;
+  });
+  return counts;
+}
+
+function activeTodos(): MockTodo[] {
+  return todos.filter(isActive);
+}
+
+function islandViewOf(): IslandView {
+  const now = new Date();
+  const active = activeTodos();
+  const overdueCount = active.filter((t) => overdueMinutesOf(t, now) !== undefined).length;
+  const counts = countsOf(todos);
+  const conn = scenarioConn(scenario);
+  const priorityInput = {
+    conn,
+    overdueCount,
+    reading: readState.running,
+    pendingCount: active.length,
+    topTitle: active[0]?.title,
+    paused: notifyPaused,
+    modelPending: readState.pendingAnalysis,
+  };
+  const state = forcedIslandState ?? deriveRestState(priorityInput);
+  return {
+    state,
+    anchor: cfg.display.anchor,
+    pendingCount: active.length,
+    mineCount: counts.mine,
+    followUpCount: counts.followUp,
+    confirmCount: counts.confirm,
+    overdueCount,
+    reading: readState.running,
+    paused: notifyPaused,
+    modelPending: readState.pendingAnalysis,
+    conn,
+    topPriority: pickTopPriority(priorityInput),
+  };
+}
+
+function refreshMessagesHasTodo(): void {
+  const used = new Set<string>();
+  todos.forEach((t) => t.sources.forEach((s) => used.add(s.msgDedupeKey)));
+  messages.forEach((m) => {
+    m.hasTodo = used.has(m.dedupeKey);
+    m.todos = todos
+      .filter((t) => t.sources.some((s) => s.msgDedupeKey === m.dedupeKey))
+      .map((t) => ({ id: t.id, title: t.title }));
+  });
+}
+
+function refreshAll(): void {
+  const now = new Date();
+  todos = todos.map((t) => decorate(t, now));
+  todos.sort((a, b) => {
+    const ka = sortKeyOf(a, now);
+    const kb = sortKeyOf(b, now);
+    if (ka !== kb) return ka - kb;
+    const da = parseLocal(a.dueAtLocal)?.getTime() ?? Number.MAX_SAFE_INTEGER;
+    const db = parseLocal(b.dueAtLocal)?.getTime() ?? Number.MAX_SAFE_INTEGER;
+    if (da !== db) return da - db;
+    return a.createdAt.localeCompare(b.createdAt);
+  });
+  refreshMessagesHasTodo();
+  cfg = { ...cfg, groups };
+}
+
+function emitTodosChanged(reason: string, changedIds: string[]): void {
+  refreshAll();
+  emit('wp://todos-changed', {
+    reason,
+    changedIds,
+    counts: countsOf(todos),
+  });
+  emit('wp://island-view', islandViewOf());
+}
+
+function emitIslandView(): void {
+  emit('wp://island-view', islandViewOf());
+}
+
+// ---------------------------------------------------------------------------
+// 读取模拟
+// ---------------------------------------------------------------------------
+
+function clearReadTimers(): void {
+  readTimers.forEach((t) => clearTimeout(t));
+  readTimers = [];
+}
+
+function startRead(args: CommandArgs<'read_start'>): { runId: string } {
+  if (readState.running && currentRunId) {
+    return { runId: currentRunId };
+  }
+  const runId = nextId('run');
+  currentRunId = runId;
+  const targets = groups.filter(
+    (g) => g.selected && !g.paused && (!args.groupIds || args.groupIds.includes(g.id)),
+  );
+  readState = {
+    running: true,
+    runId,
+    trigger: args.trigger,
+    startedAt: nowIso(),
+    totalGroups: targets.length,
+    doneGroups: 0,
+    perGroup: targets.map((g) => ({
+      groupId: g.id,
+      groupName: g.name,
+      phase: 'queued',
+      inserted: 0,
+      skipped: 0,
+    })),
+    pendingAnalysis: readState.pendingAnalysis,
+  };
+  emitIslandView();
+
+  const phases: GroupProgress['phase'][] = ['snapshot', 'decrypt', 'extract', 'persist', 'analyze', 'done'];
+  const stepMs = 260;
+  let tick = 0;
+
+  targets.forEach((g, gi) => {
+    phases.forEach((phase, pi) => {
+      const timer = setTimeout(() => {
+        const entry = readState.perGroup[gi];
+        if (!entry) return;
+        entry.phase = phase;
+        if (phase === 'persist') {
+          entry.inserted = 3;
+          entry.skipped = 1;
+          entry.readTo = localIso(new Date());
+        }
+        if (phase === 'done') {
+          readState.doneGroups += 1;
+          const cov = g.coverage;
+          if (cov) {
+            cov.coveredTo = localIso(new Date());
+            cov.lastOkAt = nowIso();
+          }
+        }
+        emit('wp://read-progress', {
+          runId,
+          perGroup: readState.perGroup,
+          doneGroups: readState.doneGroups,
+          totalGroups: readState.totalGroups,
+        });
+      }, (gi * phases.length + pi + 1) * stepMs);
+      readTimers.push(timer);
+    });
+  });
+
+  tick = targets.length * phases.length * stepMs + 200;
+  const finishTimer = setTimeout(() => {
+    finishRead(runId, args);
+  }, tick);
+  readTimers.push(finishTimer);
+
+  return { runId };
+}
+
+function finishRead(runId: string, args: CommandArgs<'read_start'>): void {
+  const degraded = analysisDegraded(scenario);
+  const inserted = readState.perGroup.reduce((acc, g) => acc + g.inserted, 0);
+  const changed: string[] = [];
+
+  // 首次读取：生成按天分布的旧事项（用于「按天折叠 + 归档今天之前的」）
+  if (!firstReadDone && args.from) {
+    firstReadDone = true;
+    const now = new Date();
+    const oldTitles = [
+      '补一版上周的会议纪要',
+      '把合同盖章版扫一下',
+      '回复客户关于账期的问题',
+      '整理素材库',
+    ];
+    oldTitles.forEach((title, i) => {
+      const day = -(i % 3) - 1;
+      const created = shiftDays(now, day, 10, 0);
+      const t = makeTodo({
+        id: nextId('t'),
+        title,
+        groupId: 'g-project',
+        groupName: '项目推进群',
+        origin: 'assigned',
+        ownerKind: 'me',
+        ownerName: '阿远',
+        createdAt: utcIso(created),
+        lastActionAt: utcIso(created),
+        sources: [
+          {
+            msgDedupeKey: 's:1010',
+            role: 'primary',
+            quoteText: '你把合同盖章版扫一下',
+            sentAtUtc: utcIso(created),
+          },
+        ],
+        events: [{ kind: 'created', at: utcIso(created), payload: { from: 'firstRead' } }],
+      });
+      todos.push(t);
+      changed.push(t.id);
+    });
+  }
+
+  // 识别：正常场景生成一条新待办；降级场景进入待分析 + 本地规则
+  if (degraded) {
+    readState.pendingAnalysis += 4;
+    const local = makeTodo({
+      id: nextId('t'),
+      title: '发新版报价（补充说明）',
+      groupId: 'g-project',
+      groupName: '项目推进群',
+      origin: 'assigned',
+      ownerKind: 'me',
+      ownerName: '阿远',
+      dueAtLocal: localIso(shiftDays(new Date(), 0, 18, 0)),
+      dueHasClock: true,
+      dueRaw: '今天下班前',
+      modelConfirmed: false,
+      confidence: 0.5,
+      sources: [
+        {
+          msgDedupeKey: 's:1001',
+          role: 'primary',
+          quoteText: '@阿远 明天上午十点前发新版报价',
+          sentAtUtc: nowIso(),
+        },
+      ],
+      events: [{ kind: 'created', at: nowIso(), payload: { from: 'localRule' } }],
+    });
+    todos.push(local);
+    changed.push(local.id);
+    emit('wp://conn-changed', {
+      conn: scenarioConn(scenario),
+      reason: makeAppError(scenario === 'nokey' ? 'MODEL_NO_KEY' : 'MODEL_BALANCE'),
+    });
+  } else {
+    const created = makeTodo({
+      id: nextId('t'),
+      title: '把报价单里的税点再核一遍',
+      groupId: 'g-project',
+      groupName: '项目推进群',
+      origin: 'assigned',
+      ownerKind: 'me',
+      ownerName: '阿远',
+      dueAtLocal: localIso(shiftDays(new Date(), 1, 12, 0)),
+      dueHasClock: true,
+      dueRaw: '明天中午',
+      sources: [
+        {
+          msgDedupeKey: 's:1002',
+          role: 'primary',
+          quoteText: '可以延到中午',
+          sentAtUtc: nowIso(),
+        },
+      ],
+      events: [{ kind: 'created', at: nowIso(), payload: { from: 'read' } }],
+    });
+    todos.push(created);
+    changed.push(created.id);
+    cfg = {
+      ...cfg,
+      usage: {
+        ...cfg.usage,
+        todayCalls: cfg.usage.todayCalls + 1,
+        monthCalls: cfg.usage.monthCalls + 1,
+        todayEstMicro: cfg.usage.todayEstMicro + 3_000,
+        monthEstMicro: cfg.usage.monthEstMicro + 3_000,
+      },
+    };
+    emit('wp://usage-changed', {
+      todayCalls: cfg.usage.todayCalls,
+      monthCalls: cfg.usage.monthCalls,
+      pendingAnalysis: readState.pendingAnalysis,
+    });
+  }
+
+  readState = { ...readState, running: false };
+  currentRunId = null;
+  emit('wp://read-finished', { runId, ok: true, gaps: 1, inserted });
+  emit('wp://coverage-changed', { groups: groups.filter((g) => g.selected).map((g) => g.id) });
+  emitTodosChanged('read', changed);
+
+  // 高时效提醒 → 临时通知卡
+  const urgent = todos.find((t) => t.urgency === 'high' && isActive(t));
+  if (urgent && cfg.reminders.highUrgencyCard && !notifyPaused) {
+    const timer = setTimeout(() => {
+      emit('wp://toast', {
+        todoId: urgent.id,
+        title: urgent.title,
+        dueText: urgent.dueAtLocal ?? undefined,
+        urgency: urgent.urgency,
+      });
+    }, 400);
+    readTimers.push(timer);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 命令实现
+// ---------------------------------------------------------------------------
+
+function toItem(t: MockTodo): TodoItem {
+  const { events: _e, messageChain: _m, canUndo: _u, canReopen: _r, lastActionAt: _l, prevStatus: _p, closedReason: _c, ...rest } = t;
+  return rest;
+}
+
+function toDetail(t: MockTodo): TodoDetail {
+  const { lastActionAt: _l, prevStatus: _p, closedReason: _c, ...rest } = t;
+  return rest;
+}
+
+function findTodo(id: string): MockTodo {
+  const t = todos.find((x) => x.id === id);
+  if (!t) {
+    throw makeAppError('NOT_FOUND', `todo ${id}`);
+  }
+  return t;
+}
+
+function pushEvent(t: MockTodo, kind: string, payload: unknown = {}): void {
+  t.events = [...t.events, { kind, at: nowIso(), payload }];
+  t.updatedAt = nowIso();
+  t.lastActionAt = nowIso();
+}
+
+function titleNormalized(title: string): string {
+  return title.replace(/[\s\p{P}]/gu, '').toLowerCase();
+}
+
+function dedupeHashOf(groupId: string | undefined, ownerKind: string, title: string): string {
+  return `${groupId ?? ''}|${ownerKind}|${titleNormalized(title)}`;
+}
+
+function emitFor(t: MockTodo, reason: string): void {
+  emitTodosChanged(reason, [t.id]);
+}
+
+const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K> | Promise<CommandResult<K>> } = {
+  cfg_get: () => {
+    refreshAll();
+    return { ...cfg, groups };
+  },
+
+  cfg_patch: (args) => {
+    const patch: ConfigPatch = args.patch;
+    if (patch.onboardStep !== undefined) {
+      if (patch.onboardStep < 0 || patch.onboardStep > 5) {
+        throw makeAppError('INVALID_ARG', 'onboardStep 越界');
+      }
+      cfg.onboardStep = patch.onboardStep;
+    }
+    if (patch.onboardDone !== undefined) cfg.onboardDone = patch.onboardDone;
+    if (patch.read) cfg.read = { ...cfg.read, ...patch.read };
+    if (patch.identity) cfg.identity = { ...cfg.identity, ...patch.identity };
+    if (patch.reminders) cfg.reminders = { ...cfg.reminders, ...patch.reminders };
+    if (patch.display) cfg.display = { ...cfg.display, ...patch.display };
+    if (patch.privacy) cfg.privacy = { ...cfg.privacy, ...patch.privacy };
+    if (patch.advanced) cfg.advanced = { ...cfg.advanced, ...patch.advanced };
+    if (patch.usage) {
+      const usage = { ...cfg.usage };
+      if (patch.usage.capDailyCalls !== undefined) usage.capDailyCalls = patch.usage.capDailyCalls;
+      if (patch.usage.capMonthlyCalls !== undefined) usage.capMonthlyCalls = patch.usage.capMonthlyCalls;
+      cfg.usage = usage;
+    }
+    if (patch.onboardStep !== undefined) {
+      emit('wp://onboard-step', { step: cfg.onboardStep });
+    }
+    persistCfg();
+    emitIslandView();
+    return { ...cfg, groups };
+  },
+
+  app_info: () => ({
+    version: '0.1.0-mock',
+    wxVersion: cfg.account?.wxVersion,
+    winVersion: 'Windows 11 (mock)',
+    mode: cfg.display.mode,
+    firstRun: !cfg.onboardDone,
+  }),
+
+  wx_detect: () => {
+    const reason = scenarioWxError(scenario);
+    const available = reason === undefined;
+    return {
+      available,
+      wxVersion: available ? cfg.account?.wxVersion : undefined,
+      accountMasked: available ? cfg.account?.maskedId : undefined,
+      storageRoot: available ? 'D:\\Tencent\\Weixin\\xwechat_files' : undefined,
+      hasLocalRecord: available,
+      lastOkReadAt: cfg.account?.lastOkReadAt,
+      reason,
+    };
+  },
+
+  key_status: () => ({ present: keyPresent, lastResult: lastTestResult }),
+
+  key_test_and_save: (args) => {
+    const secret = (args.secret ?? '').trim();
+    let result: TestResult;
+    if (secret.length === 0) {
+      result = { ok: false, kind: 'auth', message: '密钥不对', nextAction: '重新复制密钥后再试' };
+    } else if (secret.includes('bad')) {
+      result = { ok: false, kind: 'auth', message: '密钥不对', nextAction: '重新复制密钥后再试' };
+    } else if (secret.includes('poor')) {
+      result = { ok: false, kind: 'balance', message: '余额不足', nextAction: '充值后点「重试」' };
+    } else if (secret.includes('offline')) {
+      result = { ok: false, kind: 'network', message: '网络不通', nextAction: '检查网络后点「重试」' };
+    } else if (secret.includes('model')) {
+      result = { ok: false, kind: 'badModel', message: '当前识别服务不可用', nextAction: '复制诊断信息发给管理员' };
+    } else {
+      result = {
+        ok: true,
+        kind: 'ok',
+        message: '可以使用',
+        nextAction: '继续下一步',
+        latencyMs: 320,
+        model: cfg.advanced.model,
+      };
+    }
+    lastTestResult = result;
+    keyPresent = result.ok;
+    emit('wp://conn-changed', { conn: result.ok ? 'ok' : scenarioConn(scenario) });
+    emitIslandView();
+    return result;
+  },
+
+  key_clear: () => {
+    keyPresent = false;
+    lastTestResult = undefined;
+    emitIslandView();
+    return undefined;
+  },
+
+  groups_discover: () => {
+    const reason = scenarioWxError(scenario);
+    if (reason) {
+      // 读不到时返回上次缓存（设计文档约定），不抛错
+      return groups;
+    }
+    return groups;
+  },
+
+  groups_list: () => groups,
+
+  groups_apply: (args) => {
+    args.selections.forEach((sel) => {
+      const g = groups.find((x) => x.id === sel.groupId);
+      if (!g) {
+        throw makeAppError('INVALID_ARG', `未知群 ${sel.groupId}`);
+      }
+      if (sel.selected !== undefined) g.selected = sel.selected;
+      if (sel.paused !== undefined) g.paused = sel.paused;
+      if (sel.policy !== undefined) g.policy = sel.policy;
+      if (sel.myAliases !== undefined) g.myAliases = sel.myAliases;
+      if (g.paused && sel.policy === undefined) g.policy = 'paused';
+      if (!g.paused && g.policy === 'paused') g.policy = 'all';
+    });
+    cfg = { ...cfg, groups };
+    persistCfg();
+    emit('wp://coverage-changed', { groups: groups.map((g) => g.id) });
+    emitIslandView();
+    return groups;
+  },
+
+  groups_purge_preview: (args) => {
+    const g = groups.find((x) => x.id === args.groupId);
+    if (!g) throw makeAppError('NOT_FOUND', args.groupId);
+    const groupTodos = todos.filter((t) => t.groupId === args.groupId);
+    const groupMsgs = messages.filter((m) => m.groupId === args.groupId);
+    const preview: PurgePreview = {
+      todos: groupTodos.length,
+      messages: groupMsgs.length,
+      gaps: g.coverage?.gaps.length ?? 0,
+      runs: 3,
+    };
+    return preview;
+  },
+
+  groups_remove: (args) => {
+    const g = groups.find((x) => x.id === args.groupId);
+    if (!g) throw makeAppError('NOT_FOUND', args.groupId);
+    const removedTodos = todos.filter((t) => t.groupId === args.groupId);
+    const removedMsgs = messages.filter((m) => m.groupId === args.groupId);
+    let purgedTodos = 0;
+    let purgedMessages = 0;
+
+    if (args.purge === 'all') {
+      purgedTodos = removedTodos.length;
+      purgedMessages = removedMsgs.length;
+      todos = todos.filter((t) => t.groupId !== args.groupId);
+      messages = messages.filter((m) => m.groupId !== args.groupId);
+    } else if (args.purge === 'derived') {
+      purgedMessages = removedMsgs.length;
+      messages = messages.filter((m) => m.groupId !== args.groupId);
+      // 保留手工待办，清除自动识别待办
+      const auto = removedTodos.filter((t) => t.origin !== 'manual');
+      purgedTodos = auto.length;
+      todos = todos.filter((t) => t.groupId !== args.groupId || t.origin === 'manual');
+    }
+
+    groups = groups.filter((x) => x.id !== args.groupId);
+    cfg = { ...cfg, groups };
+    persistCfg();
+    emit('wp://coverage-changed', { groups: groups.map((x) => x.id) });
+    emitTodosChanged('groupRemoved', removedTodos.map((t) => t.id));
+    return { removed: true, purged: { todos: purgedTodos, messages: purgedMessages } };
+  },
+
+  read_start: (args) => {
+    const reason = scenarioWxError(scenario);
+    if (reason) {
+      emit('wp://conn-changed', { conn: scenarioConn(scenario), reason });
+      throw reason;
+    }
+    return startRead(args);
+  },
+
+  read_cancel: (args) => {
+    if (!currentRunId || args.runId !== currentRunId) {
+      throw makeAppError('NOT_FOUND', args.runId);
+    }
+    clearReadTimers();
+    readState = { ...readState, running: false };
+    currentRunId = null;
+    emitIslandView();
+    return undefined;
+  },
+
+  read_state: () => readState,
+
+  coverage_list: () => {
+    const list: CoverageView[] = groups
+      .filter((g) => g.coverage !== undefined)
+      .map((g) => g.coverage as CoverageView);
+    return list;
+  },
+
+  import_fixture: (args) => {
+    if (!args.path || !args.path.toLowerCase().endsWith('.json')) {
+      throw makeAppError('INVALID_ARG', '字段 path：需要 .json 文件');
+    }
+    return { runId: nextId('run') };
+  },
+
+  todo_list: (args) => {
+    refreshAll();
+    let list = todos;
+    if (args.bucket) {
+      list = list.filter((t) => t.bucket === args.bucket);
+    }
+    if (!args.includeDone) {
+      list = list.filter((t) => t.bucket !== 'archived');
+    }
+    const total = list.length;
+    const offset = args.offset ?? 0;
+    const limit = args.limit ?? 200;
+    const page = list.slice(offset, offset + limit);
+    const active = activeTodos();
+    return {
+      items: page.map(toItem),
+      total,
+      counts: countsOf(todos),
+      overdueCount: active.filter((t) => overdueMinutesOf(t, new Date()) !== undefined).length,
+    };
+  },
+
+  todo_get: (args) => {
+    refreshAll();
+    return toDetail(findTodo(args.id));
+  },
+
+  todo_complete: (args) => {
+    const t = findTodo(args.id);
+    t.prevStatus = t.status;
+    t.status = 'done';
+    t.doneAt = nowIso();
+    pushEvent(t, 'complete', { by: args.mode ?? 'user' });
+    emitFor(t, 'complete');
+    return toDetail(decorate(t, new Date()));
+  },
+
+  todo_undo: (args) => {
+    const t = findTodo(args.id);
+    if (t.status !== 'done' && t.status !== 'closed') {
+      throw makeAppError('INVALID_ARG', '当前状态不可撤销');
+    }
+    t.status = t.prevStatus ?? 'open';
+    delete t.doneAt;
+    pushEvent(t, 'undo');
+    emitFor(t, 'undo');
+    return toDetail(decorate(t, new Date()));
+  },
+
+  todo_reopen: (args) => {
+    const t = findTodo(args.id);
+    t.status = 'open';
+    delete t.doneAt;
+    pushEvent(t, 'reopen');
+    emitFor(t, 'reopen');
+    return toDetail(decorate(t, new Date()));
+  },
+
+  todo_close: (args) => {
+    const t = findTodo(args.id);
+    t.prevStatus = t.status;
+    t.status = 'closed';
+    t.closedReason = 'user';
+    pushEvent(t, 'close');
+    emitFor(t, 'close');
+    return toDetail(decorate(t, new Date()));
+  },
+
+  todo_postpone: (args) => {
+    const t = findTodo(args.id);
+    if (!args.preset && !args.until) {
+      throw makeAppError('INVALID_ARG', 'preset 与 until 至少给一个');
+    }
+    const now = new Date();
+    let until: Date;
+    if (args.until) {
+      const d = parseLocal(args.until);
+      if (!d) throw makeAppError('INVALID_ARG', 'until 格式不对');
+      until = d;
+    } else if (args.preset === '1h') {
+      until = oneHourLater(now);
+    } else if (args.preset === 'offWork') {
+      until = offWorkDate(cfg.reminders.offWork, now);
+    } else {
+      until = tomorrowMorning(now);
+    }
+    t.postponeUntil = utcIso(until);
+    t.remindAt = utcIso(until);
+    pushEvent(t, 'postpone', { until: localIso(until), preset: args.preset ?? 'custom' });
+    emitFor(t, 'postpone');
+    return toDetail(decorate(t, new Date()));
+  },
+
+  todo_set_not_mine: (args) => {
+    const t = findTodo(args.id);
+    const rule: MockRule = {
+      id: nextId('rule'),
+      kind: 'not_mine_msg',
+      groupId: t.groupId,
+      scope: 'single',
+      createdAt: nowIso(),
+    };
+    rules.push(rule);
+    t.status = 'rejected';
+    pushEvent(t, 'notMine', { ruleId: rule.id });
+    emitFor(t, 'notMine');
+    return { ruleId: rule.id };
+  },
+
+  todo_ignore_kind: (args) => {
+    const t = findTodo(args.id);
+    const scope = args.scope;
+    const affected = todos.filter(
+      (x) => isActive(x) && (scope === 'account' || x.groupId === t.groupId),
+    );
+    const rule: MockRule = {
+      id: nextId('rule'),
+      kind: 'ignore_kind',
+      groupId: scope === 'group' ? t.groupId : undefined,
+      pattern: titleNormalized(t.title).slice(0, 6),
+      scope,
+      createdAt: nowIso(),
+    };
+    rules.push(rule);
+    affected.forEach((x) => {
+      x.status = 'rejected';
+      pushEvent(x, 'ignoreKind', { ruleId: rule.id });
+    });
+    emitTodosChanged('ignoreKind', affected.map((x) => x.id));
+    return { ruleId: rule.id, scope, affectedCount: affected.length };
+  },
+
+  todo_revoke_rule: (args) => {
+    const rule = rules.find((r) => r.id === args.ruleId);
+    if (!rule) throw makeAppError('NOT_FOUND', args.ruleId);
+    rule.revokedAt = nowIso();
+    // 恢复被该规则移出的待办
+    const restored: string[] = [];
+    todos.forEach((t) => {
+      if (t.status === 'rejected' && t.events.some((e) => e.payload && typeof e.payload === 'object' && (e.payload as { ruleId?: string }).ruleId === rule.id)) {
+        t.status = 'open';
+        pushEvent(t, 'revokeRule', { ruleId: rule.id });
+        restored.push(t.id);
+      }
+    });
+    emitTodosChanged('revokeRule', restored);
+    return undefined;
+  },
+
+  rules_list: () => ({
+    items: rules
+      .filter((r) => r.revokedAt === undefined)
+      .map((r) => {
+        const group = groups.find((g) => g.id === r.groupId);
+        const view: RejectRuleView = {
+          id: r.id,
+          kind: r.kind,
+          scope: r.scope,
+          createdAt: r.createdAt,
+        };
+        if (r.groupId !== undefined) view.groupId = r.groupId;
+        if (group?.name !== undefined) view.groupName = group.name;
+        if (r.pattern !== undefined) view.pattern = r.pattern;
+        return view;
+      }),
+  }),
+
+  todo_accept_transfer: (args) => {
+    const t = findTodo(args.id);
+    t.prevStatus = 'open';
+    t.status = 'closed';
+    t.closedReason = 'transferred';
+    pushEvent(t, 'acceptTransfer');
+    emitFor(t, 'acceptTransfer');
+    return toDetail(decorate(t, new Date()));
+  },
+
+  todo_reject_transfer: (args) => {
+    const t = findTodo(args.id);
+    t.status = 'open';
+    pushEvent(t, 'rejectTransfer');
+    emitFor(t, 'rejectTransfer');
+    return toDetail(decorate(t, new Date()));
+  },
+
+  todo_create_manual: (args) => {
+    const title = (args.title ?? '').trim();
+    if (title.length === 0) {
+      throw makeAppError('INVALID_ARG', '标题不能为空');
+    }
+    if (title.length > 120) {
+      throw makeAppError('INVALID_ARG', '标题超过 120 字');
+    }
+    const now = new Date();
+    const t = makeTodo({
+      id: nextId('t'),
+      title,
+      origin: 'manual',
+      ownerKind: 'me',
+      ownerName: cfg.identity.myAliases[0] ?? '我',
+      dueAtLocal: args.dueAtLocal,
+      dueHasClock: args.dueHasClock ?? false,
+      createdAt: utcIso(now),
+      lastActionAt: utcIso(now),
+      events: [{ kind: 'created', at: utcIso(now), payload: { from: 'manual' } }],
+    });
+    todos.unshift(t);
+    emitFor(t, 'manual');
+    return toDetail(decorate(t, now));
+  },
+
+  todo_update: (args) => {
+    const t = findTodo(args.id);
+    const patch = args.patch;
+    if (patch.title !== undefined) {
+      const title = patch.title.trim();
+      if (title.length === 0) throw makeAppError('INVALID_ARG', '标题不能为空');
+      if (title.length > 120) throw makeAppError('INVALID_ARG', '标题超过 120 字');
+      t.title = title;
+    }
+    if (patch.dueAtLocal !== undefined) t.dueAtLocal = patch.dueAtLocal;
+    if (patch.dueHasClock !== undefined) t.dueHasClock = patch.dueHasClock;
+    if (patch.ownerKind !== undefined) t.ownerKind = patch.ownerKind;
+    if (patch.pinToTop) {
+      t.lastActionAt = nowIso();
+      if (t.bucket === 'earlier') {
+        t.bucket = 'mine';
+      }
+    }
+    pushEvent(t, 'update', patch as unknown);
+    emitFor(t, 'update');
+    return toDetail(decorate(t, new Date()));
+  },
+
+  todo_set_pinned_note: (args) => {
+    const t = findTodo(args.id);
+    t.pinnedNote = args.pinned;
+    pushEvent(t, args.pinned ? 'pinNote' : 'unpinNote');
+    emitFor(t, 'pinNote');
+    return toDetail(decorate(t, new Date()));
+  },
+
+  todo_reorder: (args) => {
+    const order = args.ids;
+    const index = new Map<string, number>();
+    order.forEach((id, i) => index.set(id, i));
+    todos.sort((a, b) => {
+      const ia = index.get(a.id);
+      const ib = index.get(b.id);
+      if (ia === undefined && ib === undefined) return 0;
+      if (ia === undefined) return 1;
+      if (ib === undefined) return -1;
+      return ia - ib;
+    });
+    emitTodosChanged('reorder', order);
+    return undefined;
+  },
+
+  todo_rebuild_from_message: (args) => {
+    const msg = messages.find((m) => m.id === args.messageId);
+    if (!msg) throw makeAppError('NOT_FOUND', String(args.messageId));
+    const title = (args.title ?? '').trim();
+    if (title.length === 0) throw makeAppError('INVALID_ARG', '标题不能为空');
+    if (title.length > 120) throw makeAppError('INVALID_ARG', '标题超过 120 字');
+
+    // 参与合并去重：同群 + 同归属 + 归一标题相同 → 合并到已有待办
+    const hash = dedupeHashOf(msg.groupId, 'me', title);
+    const existing = todos.find(
+      (t) => isActive(t) && dedupeHashOf(t.groupId, t.ownerKind, t.title) === hash,
+    );
+    if (existing) {
+      const src: TodoSource = {
+        msgDedupeKey: msg.dedupeKey,
+        role: 'rebuilt',
+        quoteText: msg.text,
+        sentAtUtc: msg.sentAtUtc,
+      };
+      if (!existing.sources.some((s) => s.msgDedupeKey === src.msgDedupeKey && s.role === 'rebuilt')) {
+        existing.sources = [...existing.sources, src];
+      }
+      pushEvent(existing, 'rebuiltMerge', { messageId: msg.id });
+      emitFor(existing, 'rebuiltMerge');
+      return toDetail(decorate(existing, new Date()));
+    }
+
+    const now = new Date();
+    const group = groups.find((g) => g.id === msg.groupId);
+    const t = makeTodo({
+      id: nextId('t'),
+      title,
+      groupId: msg.groupId,
+      groupName: group?.name,
+      origin: 'rebuilt',
+      ownerKind: 'me',
+      ownerName: cfg.identity.myAliases[0] ?? '我',
+      dueAtLocal: args.dueAtLocal,
+      dueHasClock: args.dueHasClock ?? false,
+      createdAt: utcIso(now),
+      lastActionAt: utcIso(now),
+      sources: [
+        { msgDedupeKey: msg.dedupeKey, role: 'rebuilt', quoteText: msg.text, sentAtUtc: msg.sentAtUtc },
+      ],
+      events: [{ kind: 'created', at: utcIso(now), payload: { from: 'rebuilt', messageId: msg.id } }],
+    });
+    todos.unshift(t);
+    emitFor(t, 'rebuilt');
+    return toDetail(decorate(t, now));
+  },
+
+  todo_archive_before: (args) => {
+    const before = parseLocal(args.beforeLocal);
+    if (!before) throw makeAppError('INVALID_ARG', 'beforeLocal 格式不对');
+    const affected = todos.filter((t) => {
+      if (!isActive(t)) return false;
+      const created = parseLocal(t.createdAt);
+      return created !== null && created.getTime() < before.getTime();
+    });
+    affected.forEach((t) => {
+      t.status = 'archived';
+      pushEvent(t, 'archive');
+    });
+    emitTodosChanged('archive', affected.map((t) => t.id));
+    return { archived: affected.length };
+  },
+
+  todo_canned_text: (args) => {
+    const t = findTodo(args.id);
+    if (args.kind === 'group') {
+      return { text: t.groupName ?? '（未记录群名）' };
+    }
+    const who = t.ownerName ?? '你';
+    const text = `「${t.title}」这件事想问一下进展，方便的话给个时间点～（${who}）`;
+    return { text };
+  },
+
+  msg_search: (args) => {
+    let list = messages;
+    if (args.groupId) list = list.filter((m) => m.groupId === args.groupId);
+    if (args.from) {
+      const from = parseLocal(args.from);
+      if (from) list = list.filter((m) => (parseLocal(m.sentAtLocal)?.getTime() ?? 0) >= from.getTime());
+    }
+    if (args.to) {
+      const to = parseLocal(args.to);
+      if (to) list = list.filter((m) => (parseLocal(m.sentAtLocal)?.getTime() ?? 0) <= to.getTime());
+    }
+    if (args.keyword) {
+      const kw = args.keyword.toLowerCase();
+      list = list.filter((m) => m.text.toLowerCase().includes(kw));
+    }
+    const sorted = [...list].sort((a, b) => b.sentAtUtc.localeCompare(a.sentAtUtc));
+    const total = sorted.length;
+    const offset = args.offset ?? 0;
+    const limit = args.limit ?? 50;
+    const items: MsgItem[] = sorted.slice(offset, offset + limit).map((m) => ({
+      id: m.id,
+      groupId: m.groupId,
+      senderName: m.senderName,
+      sentAtLocal: m.sentAtLocal,
+      text: m.text,
+      textDecoded: m.textDecoded,
+      isSystem: m.isSystem,
+      withdrawn: m.withdrawn,
+      hasTodo: m.hasTodo,
+    }));
+    return { items, total };
+  },
+
+  msg_get: (args) => {
+    const m = messages.find((x) => x.id === args.id);
+    if (!m) throw makeAppError('NOT_FOUND', String(args.id));
+    const { dedupeKey: _d, sentAtUtc: _u, ...rest } = m;
+    return rest;
+  },
+
+  island_state: () => islandViewOf(),
+
+  island_layout: (args) => {
+    layoutLog.push({
+      state: args.state,
+      anchor: args.anchor ?? cfg.display.anchor,
+      width: args.width ?? 0,
+      height: args.height ?? 0,
+      at: nowIso(),
+    });
+    if (layoutLog.length > 200) layoutLog.shift();
+    return undefined;
+  },
+
+  island_set_pinned: (args) => {
+    cfg.display = { ...cfg.display, pinned: args.pinned };
+    emitIslandView();
+    return undefined;
+  },
+
+  island_set_mode: (args) => {
+    cfg.display = { ...cfg.display, mode: args.mode };
+    emitIslandView();
+    return undefined;
+  },
+
+  island_show_panel: () => {
+    forcedIslandState = 'panel';
+    emitIslandView();
+    return undefined;
+  },
+
+  island_hide: () => {
+    forcedIslandState = null;
+    emitIslandView();
+    return undefined;
+  },
+
+  note_open: (args) => {
+    findTodo(args.todoId);
+    if (typeof window !== 'undefined' && typeof window.open === 'function') {
+      window.open(
+        `${window.location.pathname}?win=note&todoId=${encodeURIComponent(args.todoId)}`,
+        '_blank',
+        'width=300,height=180',
+      );
+    }
+    return undefined;
+  },
+
+  note_close: (args) => {
+    const t = findTodo(args.todoId);
+    t.pinnedNote = false;
+    emitFor(t, 'noteClose');
+    return undefined;
+  },
+
+  settings_open: (args) => {
+    if (typeof window !== 'undefined' && typeof window.open === 'function') {
+      const section = args.section ? `&section=${encodeURIComponent(args.section)}` : '';
+      window.open(`${window.location.pathname}?win=settings${section}`, '_blank', 'width=920,height=680');
+    }
+    return undefined;
+  },
+
+  notify_pause: (args) => {
+    const minutes = args.minutes ?? 60;
+    notifyPaused = true;
+    notifyUntil = utcIso(new Date(Date.now() + minutes * 60_000));
+    emitIslandView();
+    return { paused: true, until: notifyUntil };
+  },
+
+  notify_resume: () => {
+    notifyPaused = false;
+    notifyUntil = undefined;
+    emitIslandView();
+    return { paused: false };
+  },
+
+  notify_status: () => ({ paused: notifyPaused, until: notifyUntil, enabled: cfg.reminders.enabled }),
+
+  diag_text: () => {
+    const lines = [
+      'WePulse 诊断信息',
+      `版本：0.1.0-mock`,
+      `系统：Windows 11 (mock)`,
+      `微信版本：${cfg.account?.wxVersion ?? '未检测到'}`,
+      `读取状态：${readState.running ? '正在读取' : '空闲'}`,
+      `待分析：${readState.pendingAnalysis}`,
+      `最近错误：${lastTestResult && !lastTestResult.ok ? lastTestResult.message : '无'}`,
+      '各群覆盖：',
+      ...groups.map((g, i) => {
+        const cov = g.coverage;
+        const from = cov?.coveredFrom ?? '—';
+        const to = cov?.coveredTo ?? '—';
+        const gaps = cov?.gaps.length ?? 0;
+        return `  group#${i + 1}：${from} ~ ${to}，缺口 ${gaps} 段`;
+      }),
+      '（本诊断不含群名、聊天原文与密钥）',
+    ];
+    return { text: lines.join('\n') };
+  },
+};
+
+/** mock 版命令入口（与真实 `invoke` 同签名） */
+export async function mockInvoke<K extends CommandName>(
+  cmd: K,
+  args: CommandArgs<K>,
+): Promise<CommandResult<K>> {
+  const handler = handlers[cmd] as
+    | ((a: CommandArgs<K>) => CommandResult<K> | Promise<CommandResult<K>>)
+    | undefined;
+  if (!handler) {
+    throw makeAppError('UNKNOWN', `mock 未实现命令 ${String(cmd)}`);
+  }
+  // 模拟真实 IPC 的异步性
+  await new Promise<void>((resolve) => setTimeout(resolve, 12));
+  const result = await handler(args ?? ({} as CommandArgs<K>));
+  return result;
+}
+
+// ---------------------------------------------------------------------------
+// 初始化与调试入口
+// ---------------------------------------------------------------------------
+
+reset(false);
+
+if (typeof window !== 'undefined') {
+  (window as unknown as Record<string, unknown>)['__wepulseMock'] = {
+    layoutLog,
+    getScenario: () => scenario,
+    setScenario: (next: string) => {
+      scenario = next;
+      reset(true);
+    },
+    /** 清空持久化并回到初始样例数据 */
+    reset: () => reset(true),
+    /** 直接调用一条命令（模拟托盘等宿主侧动作） */
+    invoke: (cmd: string, args: unknown) =>
+      mockInvoke(cmd as CommandName, (args ?? {}) as CommandArgs<CommandName>),
+    /** 强制刷新派生状态（用于测试「过期」随时间变化） */
+    refresh: () => emitTodosChanged('manualRefresh', []),
+    overdueTextOf: (id: string) => {
+      const t = todos.find((x) => x.id === id);
+      return t ? formatOverdue(t.overdueMinutes) : '';
+    },
+    daysAgo,
+  };
+}
