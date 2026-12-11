@@ -1,0 +1,563 @@
+//! 识别服务客户端：OpenAI 兼容 **真实流式调用**（设计文档 3.8）+ 夹具用的 `MockModel`。
+//!
+//! 端点与模型来自 `preset.json`（允许管理员覆盖），**不硬编码**：
+//! `POST {baseUrl}/chat/completions`，`Accept: text/event-stream`，`stream: true`。
+//!
+//! 密钥来源（设计文档 11A，三处共用 `resolve_credential()`）：
+//! ① `WEPULSE_API_KEY` 环境变量（长度 ≥ 8 才采用，内存注入不落盘）；
+//! ② Windows DPAPI 密文 `%APPDATA%\com.wepulse.desktop\credential.bin`；
+//! ③ 都没有 → `None`（调用方报 `MODEL_NO_KEY`）。
+//!
+//! 红线：密钥不出现在日志、诊断、错误 `detail`；日志统一打印 `Bearer [REDACTED_KEY]`。
+
+use std::io::{BufRead, BufReader};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+
+use crate::domain::model::{Context, ModelOutput};
+use crate::error::{AppError, AppResult, ErrCode};
+
+/// 环境变量名（只出现变量名，不含任何值）。
+pub const ENV_KEY_NAME: &str = "WEPULSE_API_KEY";
+/// DPAPI 密文文件名。
+pub const CREDENTIAL_FILE: &str = "credential.bin";
+/// 最短可用密钥长度。
+pub const MIN_KEY_LEN: usize = 8;
+/// 日志里替代密钥的占位串。
+pub const REDACTED: &str = "[REDACTED_KEY]";
+
+/// 密钥来源。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum KeySource {
+    Env,
+    Dpapi,
+    None,
+}
+
+impl KeySource {
+    /// 对外字符串（`ConfigView.advanced.keySource`）。
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Env => "env",
+            Self::Dpapi => "dpapi",
+            Self::None => "none",
+        }
+    }
+}
+
+/// 内存中的凭据。`Debug` 不打印内容。
+#[derive(Clone)]
+pub struct Credential {
+    key: String,
+    pub source: KeySource,
+}
+
+impl Credential {
+    pub fn new(key: impl Into<String>, source: KeySource) -> Option<Self> {
+        let key = key.into();
+        let trimmed = key.trim().to_string();
+        if trimmed.len() < MIN_KEY_LEN {
+            return None;
+        }
+        Some(Self {
+            key: trimmed,
+            source,
+        })
+    }
+
+    /// 是否有可用密钥（无密钥时**不发起任何网络请求**）。
+    pub fn is_present(&self) -> bool {
+        !self.key.is_empty()
+    }
+
+    /// 请求体用量估算用（只返回字符数，不返回内容）。
+    pub fn char_len(&self) -> usize {
+        self.key.len()
+    }
+
+    /// 只在请求头里使用；调用方不得将其写入任何日志。
+    fn header_value(&self) -> String {
+        format!("Bearer {}", self.key)
+    }
+}
+
+impl std::fmt::Debug for Credential {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Credential{{source:{}, key:{REDACTED}}}", self.source.as_str())
+    }
+}
+
+/// DPAPI 密文路径。
+pub fn credential_path() -> Option<PathBuf> {
+    std::env::var("APPDATA")
+        .ok()
+        .map(|base| PathBuf::from(base).join("com.wepulse.desktop").join(CREDENTIAL_FILE))
+}
+
+/// 当前生效的凭据（启动与 `key_test_and_save` 后各判定一次，不热加载）。
+pub fn resolve_credential() -> Option<Credential> {
+    let env = std::env::var(ENV_KEY_NAME).ok();
+    let path = credential_path();
+    resolve_credential_from(env.as_deref(), path.as_deref())
+}
+
+/// 纯函数版本（可单测三态）：env 命中时**只读** DPAPI 文件，绝不覆盖。
+pub fn resolve_credential_from(env_value: Option<&str>, dpapi_path: Option<&Path>) -> Option<Credential> {
+    if let Some(value) = env_value {
+        if let Some(credential) = Credential::new(value, KeySource::Env) {
+            return Some(credential);
+        }
+    }
+    let path = dpapi_path?;
+    if !path.exists() {
+        return None;
+    }
+    let ciphertext = std::fs::read(path).ok()?;
+    let plain = crate::platform::win32::dpapi_unprotect(&ciphertext).ok()?;
+    let text = String::from_utf8(plain).ok()?;
+    Credential::new(text, KeySource::Dpapi)
+}
+
+/// 保存密钥：环境变量命中时不写 DPAPI（不覆盖用户已存的值）。
+pub fn save_credential(secret: &str) -> AppResult<KeySource> {
+    if let Some(credential) = Credential::new(secret, KeySource::Dpapi) {
+        if std::env::var(ENV_KEY_NAME)
+            .ok()
+            .and_then(|value| Credential::new(value, KeySource::Env))
+            .is_some()
+        {
+            // 当前以环境变量为准：不写盘，避免把开发密钥固化进用户机器
+            return Ok(KeySource::Env);
+        }
+        let path = credential_path()
+            .ok_or_else(|| AppError::new(ErrCode::ModelNoKey).detail("取不到 APPDATA 目录"))?;
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let cipher = crate::platform::win32::dpapi_protect(credential.key.as_bytes())
+            .map_err(|error| AppError::new(ErrCode::Unknown).detail(error))?;
+        std::fs::write(&path, cipher)?;
+        Ok(KeySource::Dpapi)
+    } else {
+        Err(AppError::new(ErrCode::ModelNoKey).detail("密钥长度不足"))
+    }
+}
+
+/// 清除 DPAPI 密文（不动环境变量）。
+pub fn clear_credential() -> AppResult<()> {
+    if let Some(path) = credential_path() {
+        if path.exists() {
+            std::fs::remove_file(path)?;
+        }
+    }
+    Ok(())
+}
+
+/// 连通性测试结论种类。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TestKind {
+    Ok,
+    Auth,
+    Balance,
+    Network,
+    BadModel,
+    Unknown,
+}
+
+impl TestKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ok => "ok",
+            Self::Auth => "auth",
+            Self::Balance => "balance",
+            Self::Network => "network",
+            Self::BadModel => "badModel",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+/// 测试结果（`key_test_and_save` 返回）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TestResult {
+    pub ok: bool,
+    pub kind: TestKind,
+    pub message: String,
+    pub next_action: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub latency_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+}
+
+impl TestResult {
+    fn from_error(error: &AppError, model: &str) -> Self {
+        let kind = match error.code {
+            ErrCode::ModelAuth => TestKind::Auth,
+            ErrCode::ModelBalance => TestKind::Balance,
+            ErrCode::ModelTimeout | ErrCode::ModelRateLimit => TestKind::Network,
+            ErrCode::ModelNoKey => TestKind::Auth,
+            ErrCode::ModelBadOutput => TestKind::BadModel,
+            _ => TestKind::Unknown,
+        };
+        Self {
+            ok: false,
+            kind,
+            message: error.user_message.clone(),
+            next_action: error.next_action.clone(),
+            latency_ms: None,
+            model: Some(model.to_string()),
+        }
+    }
+}
+
+/// OpenAI 兼容客户端（实现 `pipeline::ModelClient`，接口定义只在 `pipeline/mod.rs` 出现一次）。
+pub struct OpenAiCompatClient {
+    pub base_url: String,
+    pub model: String,
+    pub timeout: Duration,
+    pub credential: Option<Credential>,
+}
+
+impl OpenAiCompatClient {
+    pub fn new(base_url: impl Into<String>, model: impl Into<String>, timeout_ms: u64, credential: Option<Credential>) -> Self {
+        Self {
+            base_url: base_url.into().trim_end_matches('/').to_string(),
+            model: model.into(),
+            timeout: Duration::from_millis(timeout_ms.max(1_000)),
+            credential,
+        }
+    }
+
+    /// 从预置 + 设置覆盖构造。
+    pub fn from_preset(preset: &crate::config::Preset, model_override: Option<&str>, base_url_override: Option<&str>) -> Self {
+        let credential = resolve_credential();
+        Self::new(
+            base_url_override.unwrap_or(&preset.base_url),
+            model_override.unwrap_or(&preset.model),
+            preset.timeout_ms,
+            credential,
+        )
+    }
+
+    fn endpoint(&self) -> String {
+        format!("{}/chat/completions", self.base_url)
+    }
+
+    fn client(&self) -> AppResult<reqwest::blocking::Client> {
+        reqwest::blocking::Client::builder()
+            .timeout(self.timeout)
+            .build()
+            .map_err(|error| AppError::new(ErrCode::ModelTimeout).detail(error.to_string()))
+    }
+
+    fn require_credential(&self) -> AppResult<&Credential> {
+        self.credential
+            .as_ref()
+            .ok_or_else(|| AppError::new(ErrCode::ModelNoKey))
+    }
+
+    /// 系统提示：只输出 JSON，不解释。
+    fn system_prompt() -> String {
+        "你是群聊待办识别器。只输出一个 JSON 对象，不要输出解释、Markdown 或代码块标记。\
+         结构：{\"items\":[{\"action\":\"\",\"ownerKind\":\"me|other|unknown\",\"ownerName\":null,\
+         \"attribution\":\"assigned|myPromise|followUp|confirm\",\"dueRaw\":null,\"dueDate\":null,\
+         \"dueTime\":null,\"dueConfidence\":0.0,\"urgency\":\"normal|high\",\"mustRead\":false,\
+         \"primaryMsgDedupeKey\":\"\",\"evidenceMsgDedupeKeys\":[],\"mergeTargetTodoId\":null,\
+         \"mergeHint\":\"new|reschedule|duplicate|complete|transfer_out|split\",\"confidence\":0.0}],\
+         \"completions\":[{\"todoId\":\"\",\"evidenceMsgDedupeKey\":\"\",\"confidence\":0.0}],\"notes\":null}"
+            .to_string()
+    }
+
+    fn request_body(&self, user_text: &str, stream: bool, max_tokens: u32) -> serde_json::Value {
+        serde_json::json!({
+            "model": self.model,
+            "stream": stream,
+            "temperature": 0,
+            "max_tokens": max_tokens,
+            "messages": [
+                {"role": "system", "content": Self::system_prompt()},
+                {"role": "user", "content": user_text}
+            ]
+        })
+    }
+
+    fn post(&self, body: &serde_json::Value, accept_sse: bool) -> AppResult<reqwest::blocking::Response> {
+        let credential = self.require_credential()?;
+        let accept = if accept_sse { "text/event-stream" } else { "application/json" };
+        tracing::debug!(
+            endpoint = %self.endpoint(),
+            model = %self.model,
+            authorization = %format!("Bearer {REDACTED}"),
+            "调用识别服务"
+        );
+        let response = self
+            .client()?
+            .post(self.endpoint())
+            .header(reqwest::header::AUTHORIZATION, credential.header_value())
+            .header(reqwest::header::ACCEPT, accept)
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(body.to_string())
+            .send()
+            .map_err(|error| AppError::new(ErrCode::ModelTimeout).detail(error.to_string()))?;
+        Ok(response)
+    }
+
+    /// 状态码映射（设计文档 3.8）。
+    fn map_status(status: u16, body: &str) -> AppError {
+        let lower = body.to_lowercase();
+        match status {
+            401 | 403 => AppError::new(ErrCode::ModelAuth),
+            402 => AppError::new(ErrCode::ModelBalance),
+            429 | 503 => {
+                if lower.contains("balance") || lower.contains("insufficient") || lower.contains("quota") {
+                    AppError::new(ErrCode::ModelBalance)
+                } else {
+                    AppError::new(ErrCode::ModelRateLimit)
+                }
+            }
+            400 | 404 | 422 => {
+                if lower.contains("model") {
+                    AppError::new(ErrCode::ModelBadOutput).detail("模型名不被服务端接受")
+                } else {
+                    AppError::new(ErrCode::InvalidArg).detail(format!("HTTP {status}"))
+                }
+            }
+            500..=599 => AppError::new(ErrCode::ModelTimeout).detail(format!("HTTP {status}")),
+            _ => AppError::new(ErrCode::Unknown).detail(format!("HTTP {status}")),
+        }
+    }
+
+    /// 全量请求解析（SSE 与非 SSE 共用同一出口）。
+    fn parse_completion_string(raw: &str) -> AppResult<ModelOutput> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return Err(AppError::new(ErrCode::ModelBadOutput).detail("模型返回空内容"));
+        }
+        // 容忍模型偶尔包裹代码块
+        let cleaned = trimmed
+            .trim_start_matches("```json")
+            .trim_start_matches("```")
+            .trim_end_matches("```")
+            .trim();
+        match serde_json::from_str::<ModelOutput>(cleaned) {
+            Ok(output) => Ok(output),
+            Err(error) => Err(AppError::new(ErrCode::ModelBadOutput)
+                .detail(format!("输出不是合法 JSON：{error}"))),
+        }
+    }
+}
+
+impl crate::pipeline::ModelClient for OpenAiCompatClient {
+    fn model_name(&self) -> String {
+        self.model.clone()
+    }
+
+    fn analyze(&self, context: &Context) -> AppResult<crate::pipeline::ModelResult> {
+        let payload = crate::pipeline::context::render_user_payload(context);
+        let body = self.request_body(&payload, true, 1200);
+        let prompt_chars = payload.len() + Self::system_prompt().len();
+        let response = self.post(&body, true)?;
+        let status = response.status().as_u16();
+        let content_type = response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or("")
+            .to_string();
+
+        if !(200..300).contains(&status) {
+            let text = response.text().unwrap_or_default();
+            return Err(Self::map_status(status, &text));
+        }
+
+        let raw = if content_type.contains("text/event-stream") {
+            collect_sse(response, self.timeout)?
+        } else {
+            // 服务端可能忽略 stream：整包 `choices[0].message.content`
+            let text = response
+                .text()
+                .map_err(|error| AppError::new(ErrCode::ModelTimeout).detail(error.to_string()))?;
+            let value: serde_json::Value = serde_json::from_str(&text)
+                .map_err(|error| AppError::new(ErrCode::ModelBadOutput).detail(error.to_string()))?;
+            if value.get("error").is_some() {
+                return Err(Self::map_status(status, &text));
+            }
+            value["choices"][0]["message"]["content"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string()
+        };
+
+        let output = Self::parse_completion_string(&raw)?;
+        Ok(crate::pipeline::ModelResult::new(
+            output,
+            crate::pipeline::ModelResult::estimate_tokens(prompt_chars),
+            crate::pipeline::ModelResult::estimate_tokens(raw.len()),
+        ))
+    }
+
+    fn test(&self) -> TestResult {
+        let started = Instant::now();
+        let body = self.request_body("ping", false, 1);
+        match self.post(&body, false) {
+            Ok(response) => {
+                let status = response.status().as_u16();
+                let text = response.text().unwrap_or_default();
+                if !(200..300).contains(&status) {
+                    let error = Self::map_status(status, &text);
+                    return TestResult::from_error(&error, &self.model);
+                }
+                TestResult {
+                    ok: true,
+                    kind: TestKind::Ok,
+                    message: "连接正常".to_string(),
+                    next_action: "可以开始读取".to_string(),
+                    latency_ms: Some(started.elapsed().as_millis() as u64),
+                    model: Some(self.model.clone()),
+                }
+            }
+            Err(error) => TestResult::from_error(&error, &self.model),
+        }
+    }
+}
+
+/// 读取 SSE 流，拼接所有 `choices[0].delta.content`。
+///
+/// 规则（设计文档 3.8）：忽略空行与 `:` 注释行；`data:` 后为 `[DONE]` 结束；
+/// 缺字段的增量跳过；累计超时按 `MODEL_TIMEOUT` 处理。
+fn collect_sse(response: reqwest::blocking::Response, timeout: Duration) -> AppResult<String> {
+    let started = Instant::now();
+    let reader = BufReader::new(response);
+    let mut collected = String::new();
+    let mut saw_any = false;
+
+    for line in reader.lines() {
+        if started.elapsed() > timeout {
+            return Err(AppError::new(ErrCode::ModelTimeout).detail("流式响应累计超时"));
+        }
+        let line = line.map_err(|error| AppError::new(ErrCode::ModelTimeout).detail(error.to_string()))?;
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with(':') {
+            continue;
+        }
+        let Some(payload) = trimmed.strip_prefix("data:") else {
+            continue;
+        };
+        let payload = payload.trim();
+        if payload == "[DONE]" {
+            break;
+        }
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(payload) else {
+            // 单帧解析失败不致命：跳过
+            tracing::debug!("SSE 单帧不是合法 JSON，已跳过");
+            continue;
+        };
+        if let Some(delta) = value["choices"][0]["delta"]["content"].as_str() {
+            if !delta.is_empty() {
+                collected.push_str(delta);
+                saw_any = true;
+            }
+        }
+    }
+
+    if !saw_any {
+        return Err(AppError::new(ErrCode::ModelBadOutput).detail("流式响应没有任何 content 增量"));
+    }
+    Ok(collected)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pipeline::ModelClient;
+
+    #[test]
+    fn 凭据三态() {
+        // ③ 都没有
+        assert!(resolve_credential_from(None, None).is_none());
+        // ③ 路径不存在
+        assert!(resolve_credential_from(None, Some(Path::new("Z:/none/credential.bin"))).is_none());
+        // ① 环境变量
+        let from_env = resolve_credential_from(Some("demo-key-value-123"), None).expect("应取到");
+        assert_eq!(from_env.source, KeySource::Env);
+        // 太短不采用
+        assert!(resolve_credential_from(Some("short"), None).is_none());
+    }
+
+    #[test]
+    fn env命中不覆盖DPAPI已存值() {
+        let dir = std::env::temp_dir().join(format!("wepulse-cred-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("建目录");
+        let path = dir.join(CREDENTIAL_FILE);
+        let stored = "dpapi-stored-key-value";
+        let cipher = crate::platform::win32::dpapi_protect(stored.as_bytes()).expect("DPAPI 加密");
+        std::fs::write(&path, &cipher).expect("写密文");
+        let before = std::fs::read(&path).expect("读回");
+
+        let resolved = resolve_credential_from(Some("env-key-value-abc"), Some(&path)).expect("应取到");
+        assert_eq!(resolved.source, KeySource::Env, "env 优先");
+        let after = std::fs::read(&path).expect("读回");
+        assert_eq!(before, after, "env 命中时绝不许改写 DPAPI 密文");
+
+        // 只走 DPAPI 时能读回原值
+        let from_dpapi = resolve_credential_from(None, Some(&path)).expect("应取到");
+        assert_eq!(from_dpapi.source, KeySource::Dpapi);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn 凭据Debug不泄露内容() {
+        let credential = Credential::new("super-secret-key-value", KeySource::Env).expect("构造");
+        let debug = format!("{credential:?}");
+        assert!(debug.contains("REDACTED"));
+        assert!(!debug.contains("super-secret"));
+    }
+
+    #[test]
+    fn 状态码映射() {
+        assert_eq!(OpenAiCompatClient::map_status(401, "").code, ErrCode::ModelAuth);
+        assert_eq!(OpenAiCompatClient::map_status(403, "").code, ErrCode::ModelAuth);
+        assert_eq!(OpenAiCompatClient::map_status(402, "").code, ErrCode::ModelBalance);
+        assert_eq!(OpenAiCompatClient::map_status(429, "rate limit").code, ErrCode::ModelRateLimit);
+        assert_eq!(OpenAiCompatClient::map_status(429, "insufficient balance").code, ErrCode::ModelBalance);
+        assert_eq!(OpenAiCompatClient::map_status(502, "").code, ErrCode::ModelTimeout);
+    }
+
+    #[test]
+    fn 输出解析容忍代码块包裹与空内容() {
+        let ok = OpenAiCompatClient::parse_completion_string("```json\n{\"items\":[],\"completions\":[]}\n```")
+            .expect("应解析");
+        assert!(ok.items.is_empty());
+        assert_eq!(
+            OpenAiCompatClient::parse_completion_string("   ").expect_err("应失败").code,
+            ErrCode::ModelBadOutput
+        );
+        assert_eq!(
+            OpenAiCompatClient::parse_completion_string("not json").expect_err("应失败").code,
+            ErrCode::ModelBadOutput
+        );
+    }
+
+    #[test]
+    fn 无密钥时请求直接失败且不发起网络() {
+        let client = OpenAiCompatClient::new("https://example.invalid/v1", "Hy4-Flash", 1000, None);
+        let error = client
+            .analyze(&Context {
+                group_id: "g1".to_string(),
+                group_name: "群".to_string(),
+                my_aliases: vec![],
+                messages: vec![],
+                candidate_todos: vec![],
+            })
+            .expect_err("应失败");
+        assert_eq!(error.code, ErrCode::ModelNoKey);
+        assert_eq!(client.test().kind, TestKind::Auth);
+    }
+}

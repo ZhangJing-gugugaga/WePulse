@@ -1,0 +1,38 @@
+/**
+ * T01 占位壳样式（T04 会用 island.css 取代）。仅用于确认透明无边框窗口与字体渲染正常。
+ */
+.shell {
+  display: flex;
+  align-items: center;
+  gap: var(--wp-sp-2);
+  height: 100%;
+  padding: 0 var(--wp-sp-4);
+  border-radius: var(--wp-radius-pill);
+  background: var(--wp-surface-1);
+  border: 1px solid var(--wp-hairline);
+  box-shadow: var(--wp-shadow-card);
+  backdrop-filter: blur(18px) saturate(140%);
+}
+
+.shell__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--wp-radius-pill);
+  background: var(--wp-accent);
+  box-shadow: 0 0 0 4px var(--wp-accent-soft);
+  flex: none;
+}
+
+.shell__text {
+  font-size: var(--wp-fs-md);
+  font-weight: var(--wp-fw-medium);
+  color: var(--wp-text-1);
+  white-space: nowrap;
+}
+
+.shell__hint {
+  margin-left: auto;
+  font-size: var(--wp-fs-xs);
+  color: var(--wp-text-3);
+  white-space: nowrap;
+}

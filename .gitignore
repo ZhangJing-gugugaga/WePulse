@@ -1,0 +1,113 @@
+# =============================================================
+# WePulse .gitignore
+# 原则：凡是可由命令重新生成的、本机私有的、含密钥或真实聊天内容的一律不入库。
+# 收尾阶段执行 git add -A 前，请先确认 `git status --short` 中没有
+# node_modules/、target/、dist/、.workbuddy/ 与任何密钥文件。
+# =============================================================
+
+# ---------- Node / 前端依赖与构建产物 ----------
+node_modules/
+**/node_modules/
+dist/
+dist-ssr/
+build/
+.vite/
+.vite-cache/
+*.tsbuildinfo
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.eslintcache
+.stylelintcache
+
+# ---------- Rust / Cargo 构建产物 ----------
+target/
+**/target/
+src-tauri/gen/
+*.pdb
+*.exp
+*.lib
+*.obj
+*.ilk
+incremental/
+
+# ---------- Tauri 打包产物 ----------
+src-tauri/target/
+bundle/
+*.msi
+*.msix
+*.nsis.zip
+# 明确保留源码与配置，仅忽略产物目录（上方已覆盖）
+!src-tauri/tauri.conf.json
+!src-tauri/Cargo.toml
+!src-tauri/Cargo.lock
+!src-tauri/capabilities/
+
+# ---------- 运行期数据与快照（绝不入库存真实聊天内容） ----------
+# 本机运行目录、只读快照、导出、日志、数据库
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite
+*.sqlite3
+snapshots/
+snapshot-*/
+work/
+runs/
+*.log
+logs/
+# 但：合成夹具必须入库（体积小、内容为合成数据、无真实聊天与密钥）
+!fixtures/
+!**/fixtures/**
+!**/fixtures/**/*.db
+!**/fixtures/**/*.json
+
+# ---------- 密钥、凭证与本地私有配置 ----------
+# 任何形态的密钥文件都不入库
+*.local
+.env
+.env.*
+!.env.example
+# 环境变量样例：只有键名、没有任何值，必须入库（否则新同学不知道要注入什么）
+!.env.sample
+keys.json
+*keys*.json
+*key*.hex
+*.pem
+*.pfx
+*.p12
+*-keys.json
+secrets.json
+credentials.json
+
+# ---------- 本机临时与工具产物 ----------
+.workbuddy/
+.claude/
+.WorkBuddy/
+.design/
+trash/
+*.tmp
+*.temp
+*.bak
+*.orig
+*.rej
+~$*
+
+# ---------- 编辑器 / 系统 ----------
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*.swo
+
+# ---------- 测试与覆盖率产物 ----------
+coverage/
+.nyc_output/
+playwright-report/
+test-results/

@@ -1,0 +1,76 @@
+[package]
+name = "wepulse"
+version = "0.1.0"
+description = "WePulse - Windows 桌面待办浮层"
+authors = ["WePulse Team"]
+edition = "2021"
+rust-version = "1.77"
+
+# 库名固定为 wepulse_lib，main.rs 通过 `wepulse_lib::run()` 启动。
+# 同时产出 staticlib/cdylib 是 Tauri 移动端与桌面端共用 crate 的官方约定。
+[lib]
+name = "wepulse_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "=2.8.0", features = [] }
+
+[dependencies]
+tauri = { version = "=2.13.0", features = ["tray-icon", "image-png"] }
+tauri-plugin-notification = "=2.8.1"
+tauri-plugin-window-state = "=2.5.1"
+tauri-plugin-single-instance = "=2.5.5"
+tauri-plugin-dialog = "=2.9.0"
+tauri-plugin-clipboard-manager = "=2.5.0"
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"
+chrono = { version = "=0.4.46", features = ["serde", "clock"] }
+rusqlite = { version = "=0.32.1", features = ["bundled"] }
+aes = "=0.8.4"
+cbc = { version = "=0.1.2", features = ["alloc"] }
+hmac = "=0.12.1"
+sha2 = "=0.10.9"
+pbkdf2 = "=0.12.2"
+zstd = "=0.13.3"
+# `blocking`：识别调用走同步阻塞客户端（由调度线程承载，命令层不阻塞）。
+# `stream`：为 SSE 流式读取保留（设计文档 3.8 要求按行读取 `text/event-stream`）。
+reqwest = { version = "=0.12.24", default-features = false, features = [
+  "json",
+  "native-tls",
+  "gzip",
+  "http2",
+  "blocking",
+  "stream",
+] }
+thiserror = "=2.0.21"
+uuid = { version = "=1.18.1", features = ["v4"] }
+md-5 = "=0.10.6"
+# 版本对齐说明（设计文档 R11）：`windows` crate 必须与 tauri 2.13.0 依赖的 `windows` 保持同一版本
+# （本机解析结果为 0.62.2，见 Cargo.lock），否则会出现两份 windows crate 重复编译与 HWND 类型不匹配。
+# 设计文档第 7 节写的 0.61.3 与 tauri 内部的 0.62.x 冲突，按 R11 允许的降级口径改为对齐次版本。
+# 用途：`WS_EX_TOOLWINDOW`（不进任务栏 / 不进 Alt+Tab）；T03 会在此基础上补 `WS_EX_NOACTIVATE`、
+# 全屏判定、多屏与 DPAPI。
+windows = { version = "=0.62.2", features = [
+  "Win32_Foundation",
+  "Win32_UI_WindowsAndMessaging",
+  # DPAPI：CryptProtectData / CryptUnprotectData（密钥落盘加密，设计文档 11A）
+  "Win32_Security_Cryptography",
+] }
+# 说明：T01 暂不启用 `window-vibrancy`（毛玻璃属 P2）。若启用后与 tauri 的 windows 版本冲突，
+# 按设计文档「直接删除此依赖，改用纯 CSS 半透明」，视觉可接受。
+tracing = "=0.1.43"
+tracing-subscriber = "=0.3.20"
+
+[features]
+# Tauri 官方约定的自定义协议开关，`tauri dev`/`tauri build` 会自动带上。
+custom-protocol = ["tauri/custom-protocol"]
+
+[profile.dev]
+incremental = true
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true

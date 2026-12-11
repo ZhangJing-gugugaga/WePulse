@@ -1,0 +1,241 @@
+//! Win32 能力：窗口扩展样式、前台全屏判定、坐标钳制、DPAPI。
+//!
+//! 安全边界：只操作本进程窗口与自己的密文，不触碰其它进程窗口、不读其它进程内存。
+
+use tauri::WebviewWindow;
+use windows::Win32::Foundation::{LocalFree, HLOCAL, HWND, RECT};
+use windows::Win32::Security::Cryptography::{
+    CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, SetWindowLongPtrW, GWL_EXSTYLE,
+    WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+};
+
+/// 平台能力失败原因。
+#[derive(Debug, thiserror::Error)]
+pub enum Win32Error {
+    /// 取不到窗口句柄（窗口尚未创建或已销毁）。
+    #[error("取不到窗口句柄：{0}")]
+    Window(#[from] tauri::Error),
+    /// DPAPI 调用失败（只报原因，不含明文）。
+    #[error("DPAPI 调用失败：{0}")]
+    Dpapi(String),
+}
+
+/// 屏幕/窗口矩形（物理像素）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rect {
+    pub left: i32,
+    pub top: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+impl Rect {
+    pub fn new(left: i32, top: i32, width: i32, height: i32) -> Self {
+        Self {
+            left,
+            top,
+            width,
+            height,
+        }
+    }
+
+    pub fn right(&self) -> i32 {
+        self.left + self.width
+    }
+
+    pub fn bottom(&self) -> i32 {
+        self.top + self.height
+    }
+}
+
+/// 读取窗口当前扩展样式。
+pub fn ex_style(window: &WebviewWindow) -> Result<u32, Win32Error> {
+    let hwnd: HWND = window.hwnd()?;
+    let bits = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32;
+    Ok(bits)
+}
+
+/// 置 `WS_EX_TOOLWINDOW`、清 `WS_EX_APPWINDOW`：不进任务栏与 Alt+Tab。
+pub fn set_tool_window(window: &WebviewWindow) -> Result<(), Win32Error> {
+    let hwnd: HWND = window.hwnd()?;
+    let current = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) };
+    let tool_window = WS_EX_TOOLWINDOW.0 as isize;
+    let app_window = WS_EX_APPWINDOW.0 as isize;
+    let updated = (current | tool_window) & !app_window;
+    if updated != current {
+        unsafe { SetWindowLongPtrW(hwnd, GWL_EXSTYLE, updated) };
+    }
+    Ok(())
+}
+
+/// 置 `WS_EX_NOACTIVATE`：点击不抢焦点（浮层与便签必须）。
+pub fn set_no_activate(window: &WebviewWindow) -> Result<(), Win32Error> {
+    let hwnd: HWND = window.hwnd()?;
+    let current = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) };
+    let no_activate = WS_EX_NOACTIVATE.0 as isize;
+    let updated = current | no_activate;
+    if updated != current {
+        unsafe { SetWindowLongPtrW(hwnd, GWL_EXSTYLE, updated) };
+    }
+    Ok(())
+}
+
+/// 是否已是工具窗口。
+pub fn is_tool_window(bits: u32) -> bool {
+    (bits & WS_EX_TOOLWINDOW.0) != 0 && (bits & WS_EX_APPWINDOW.0) == 0
+}
+
+/// 是否已禁激活。
+pub fn is_no_activate(bits: u32) -> bool {
+    (bits & WS_EX_NOACTIVATE.0) != 0
+}
+
+/// 前台窗口矩形（物理像素）。取不到返回 `None`。
+pub fn foreground_rect() -> Option<Rect> {
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.0.is_null() {
+            return None;
+        }
+        let mut rect = RECT::default();
+        GetWindowRect(hwnd, &mut rect).ok()?;
+        Some(Rect::new(
+            rect.left,
+            rect.top,
+            rect.right - rect.left,
+            rect.bottom - rect.top,
+        ))
+    }
+}
+
+/// **纯函数**：前台窗口是否铺满显示器（含容差），用于「全屏让位」判定。
+///
+/// 容差 2px：全屏视频/幻灯片常有 1~2px 边框误差。
+pub fn is_fullscreen_rect(foreground: Rect, monitor: Rect) -> bool {
+    const TOLERANCE: i32 = 2;
+    (foreground.left - monitor.left).abs() <= TOLERANCE
+        && (foreground.top - monitor.top).abs() <= TOLERANCE
+        && (foreground.width - monitor.width).abs() <= TOLERANCE
+        && (foreground.height - monitor.height).abs() <= TOLERANCE
+}
+
+/// **纯函数**：把窗口位置钳制在显示器范围内（断屏回退用）。
+pub fn clamp_position(x: i32, y: i32, width: i32, height: i32, monitor: Rect) -> (i32, i32) {
+    let max_x = monitor.right() - width;
+    let max_y = monitor.bottom() - height;
+    (
+        x.clamp(monitor.left, max_x.max(monitor.left)),
+        y.clamp(monitor.top, max_y.max(monitor.top)),
+    )
+}
+
+/// 窗口矩形是否与显示器有交集。
+pub fn intersects(window: Rect, monitor: Rect) -> bool {
+    window.left < monitor.right()
+        && window.right() > monitor.left
+        && window.top < monitor.bottom()
+        && window.bottom() > monitor.top
+}
+
+/// DPAPI 加密（当前用户作用域）。
+pub fn dpapi_protect(plain: &[u8]) -> Result<Vec<u8>, String> {
+    unsafe {
+        let mut input = CRYPT_INTEGER_BLOB {
+            cbData: plain.len() as u32,
+            pbData: plain.as_ptr() as *mut u8,
+        };
+        let mut output = CRYPT_INTEGER_BLOB::default();
+        CryptProtectData(
+            &mut input,
+            windows::core::PCWSTR::null(),
+            None,
+            None,
+            None,
+            CRYPTPROTECT_UI_FORBIDDEN,
+            &mut output,
+        )
+        .map_err(|error| format!("CryptProtectData: {error}"))?;
+        let bytes = std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec();
+        let _ = LocalFree(Some(HLOCAL(output.pbData as *mut core::ffi::c_void)));
+        Ok(bytes)
+    }
+}
+
+/// DPAPI 解密（当前用户作用域）。
+pub fn dpapi_unprotect(cipher: &[u8]) -> Result<Vec<u8>, String> {
+    if cipher.is_empty() {
+        return Err("密文为空".to_string());
+    }
+    unsafe {
+        let mut input = CRYPT_INTEGER_BLOB {
+            cbData: cipher.len() as u32,
+            pbData: cipher.as_ptr() as *mut u8,
+        };
+        let mut output = CRYPT_INTEGER_BLOB::default();
+        CryptUnprotectData(
+            &mut input,
+            None,
+            None,
+            None,
+            None,
+            CRYPTPROTECT_UI_FORBIDDEN,
+            &mut output,
+        )
+        .map_err(|error| format!("CryptUnprotectData: {error}"))?;
+        let bytes = std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec();
+        let _ = LocalFree(Some(HLOCAL(output.pbData as *mut core::ffi::c_void)));
+        Ok(bytes)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn 全屏判定含容差() {
+        let monitor = Rect::new(0, 0, 1920, 1080);
+        assert!(is_fullscreen_rect(Rect::new(0, 0, 1920, 1080), monitor));
+        assert!(is_fullscreen_rect(Rect::new(1, 0, 1919, 1080), monitor));
+        assert!(!is_fullscreen_rect(Rect::new(0, 0, 1280, 720), monitor));
+        assert!(!is_fullscreen_rect(Rect::new(0, 40, 1920, 1040), monitor));
+    }
+
+    #[test]
+    fn 位置钳制不越界() {
+        let monitor = Rect::new(0, 0, 1920, 1080);
+        assert_eq!(clamp_position(3000, -50, 380, 500, monitor), (1540, 0));
+        assert_eq!(clamp_position(100, 200, 380, 500, monitor), (100, 200));
+        // 窗口比屏幕还大时不产生负坐标
+        let (x, y) = clamp_position(100, 100, 3000, 2000, monitor);
+        assert_eq!((x, y), (0, 0));
+    }
+
+    #[test]
+    fn 交集判定() {
+        let monitor = Rect::new(0, 0, 1920, 1080);
+        assert!(intersects(Rect::new(10, 10, 100, 100), monitor));
+        assert!(!intersects(Rect::new(-500, 10, 100, 100), monitor));
+        assert!(!intersects(Rect::new(0, -200, 100, 100), monitor));
+    }
+
+    #[test]
+    fn DPAPI往返可用() {
+        let plain = b"demo-credential-value";
+        let cipher = dpapi_protect(plain).expect("加密");
+        assert_ne!(cipher, plain);
+        let back = dpapi_unprotect(&cipher).expect("解密");
+        assert_eq!(back, plain);
+        assert!(dpapi_unprotect(b"garbage").is_err());
+    }
+
+    #[test]
+    fn 扩展样式位判定() {
+        assert!(is_tool_window(0x0000_0090));
+        assert!(!is_tool_window(0x0004_0090));
+        assert!(is_no_activate(0x0800_0000));
+    }
+}

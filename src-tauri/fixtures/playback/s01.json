@@ -1,0 +1,28 @@
+{
+  "scenario": "S01 指派给我 + 明确钟点",
+  "groupId": "demo-s01",
+  "groupName": "项目协作（回放）",
+  "messages": [
+    {
+      "localKey": "message_1.db#101",
+      "serverId": "1001",
+      "sentAt": "2026-12-11T18:02:11+08:00",
+      "senderName": "张三",
+      "text": "小寇，明天上午十点前把周报发群里"
+    },
+    {
+      "localKey": "message_1.db#102",
+      "serverId": "1002",
+      "sentAt": "2026-12-11T18:03:40+08:00",
+      "senderName": "李四",
+      "text": "收到"
+    },
+    {
+      "localKey": "message_1.db#103",
+      "serverId": "1003",
+      "sentAt": "2026-12-11T18:05:02+08:00",
+      "senderName": "小寇",
+      "text": "我来处理这个报错，明早给你结论"
+    }
+  ]
+}

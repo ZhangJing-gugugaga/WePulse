@@ -1,0 +1,196 @@
+//! 提醒服务：到点提醒、免打扰、去重（`notify_log`）、岛内卡片与系统 Toast 分流。
+
+use serde::{Deserialize, Serialize};
+
+use crate::domain::model::{Todo, Urgency};
+use crate::domain::notify_rules::{self, Channel, ReminderConfig};
+use crate::error::AppResult;
+use crate::store::Db;
+use crate::util::{now_utc, parse_iso_utc};
+
+/// 一条待派发的提醒。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingNotice {
+    pub todo_id: String,
+    pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub due_text: Option<String>,
+    pub urgency: Urgency,
+    pub channel: String,
+    pub dedupe_key: String,
+}
+
+/// 扫描到点待办，返回尚未派发过的提醒。
+pub fn plan_notices(
+    db: &Db,
+    todos: &[Todo],
+    config: &ReminderConfig,
+    now_local_hhmm: &str,
+    paused: bool,
+    island_visible: bool,
+) -> AppResult<Vec<PendingNotice>> {
+    let now = now_utc();
+    let mut out = Vec::new();
+
+    if notify_rules::in_dnd(config, now_local_hhmm) {
+        return Ok(out);
+    }
+
+    for todo in todos {
+        if !todo.status.is_active() {
+            continue;
+        }
+        let minutes_to_due = todo
+            .due_at_utc
+            .as_deref()
+            .and_then(parse_iso_utc)
+            .and_then(|due| parse_iso_utc(&now).map(|now| (due - now).num_minutes()));
+
+        let Some(plan) = notify_rules::plan(
+            &todo.id,
+            minutes_to_due,
+            todo.urgency.as_str(),
+            config,
+            paused,
+            island_visible,
+        ) else {
+            continue;
+        };
+        if already_fired(db, &plan.dedupe_key)? {
+            continue;
+        }
+
+        out.push(PendingNotice {
+            todo_id: todo.id.clone(),
+            title: todo.title.clone(),
+            due_text: todo.due_at_local.clone(),
+            urgency: todo.urgency,
+            channel: match plan.channel {
+                Channel::System => "system".to_string(),
+                Channel::IslandCard => "island".to_string(),
+            },
+            dedupe_key: plan.dedupe_key,
+        });
+    }
+    Ok(out)
+}
+
+/// 是否已派发过（唯一约束兜底）。
+pub fn already_fired(db: &Db, dedupe_key: &str) -> AppResult<bool> {
+    db.with(|conn| {
+        Ok(conn.query_row(
+            "SELECT COUNT(*) FROM notify_log WHERE dedupe_key = ?1",
+            [dedupe_key],
+            |row| row.get::<_, i64>(0),
+        )? > 0)
+    })
+}
+
+/// 记录已派发。
+pub fn mark_fired(db: &Db, todo_id: &str, event: &str, dedupe_key: &str) -> AppResult<()> {
+    db.with(|conn| {
+        conn.execute(
+            "INSERT INTO notify_log(todo_id, event, dedupe_key, fired_at) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(dedupe_key) DO NOTHING",
+            rusqlite::params![todo_id, event, dedupe_key, now_utc()],
+        )?;
+        Ok(())
+    })
+}
+
+/// 暂停到期时间（`notify_pause`）。
+pub fn pause_until(minutes: Option<i64>) -> String {
+    let minutes = minutes.unwrap_or(60).clamp(1, 24 * 60);
+    (chrono::Utc::now() + chrono::Duration::minutes(minutes))
+        .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+}
+
+/// 是否处于暂停期。
+pub fn is_paused(until: Option<&str>) -> bool {
+    let (Some(until), Some(now)) = (until.and_then(parse_iso_utc), parse_iso_utc(&now_utc())) else {
+        return false;
+    };
+    until > now
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::model::{Bucket, Origin, OwnerKind, TodoStatus};
+    use crate::store::Db;
+
+    fn todo(id: &str, due_utc: &str, urgency: Urgency) -> Todo {
+        let now = now_utc();
+        Todo {
+            id: id.to_string(),
+            account_id: "acc".to_string(),
+            group_id: Some("g1".to_string()),
+            title: "交周报".to_string(),
+            action_text: None,
+            origin: Origin::Assigned,
+            owner_kind: OwnerKind::Me,
+            owner_name: None,
+            status: TodoStatus::Open,
+            bucket: Bucket::Mine,
+            due_at_utc: Some(due_utc.to_string()),
+            due_at_local: Some(crate::util::to_local_string(due_utc)),
+            due_has_clock: true,
+            due_raw: Some("十点前".to_string()),
+            remind_at_utc: None,
+            postpone_until_utc: None,
+            urgency,
+            priority: 0,
+            must_read: false,
+            model_confirmed: true,
+            confidence: Some(0.9),
+            merge_key: None,
+            dedupe_hash: format!("h-{id}"),
+            pinned_note: false,
+            sort_key: 1.0,
+            created_at: now.clone(),
+            updated_at: now.clone(),
+            done_at: None,
+            done_by: None,
+            last_action_at: now,
+            archive_before: None,
+            merged_into: None,
+            closed_reason: None,
+            sources: vec![],
+        }
+    }
+
+    #[test]
+    fn 到点提醒只派发一次() {
+        let db = Db::in_memory().expect("建库");
+        let due = (chrono::Utc::now() + chrono::Duration::minutes(30))
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let todos = vec![todo("t1", &due, Urgency::Normal)];
+        let config = ReminderConfig::default();
+
+        let first = plan_notices(&db, &todos, &config, "12:00", false, true).expect("计划");
+        assert_eq!(first.len(), 1);
+        mark_fired(&db, "t1", "due", &first[0].dedupe_key).expect("记录");
+        let second = plan_notices(&db, &todos, &config, "12:00", false, true).expect("计划");
+        assert!(second.is_empty(), "同一提醒不得重复派发");
+    }
+
+    #[test]
+    fn 暂停期间不派发() {
+        let db = Db::in_memory().expect("建库");
+        let due = (chrono::Utc::now() + chrono::Duration::minutes(30))
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let todos = vec![todo("t1", &due, Urgency::High)];
+        let config = ReminderConfig::default();
+        let notices = plan_notices(&db, &todos, &config, "12:00", true, true).expect("计划");
+        assert!(notices.is_empty());
+    }
+
+    #[test]
+    fn 暂停到期时间在未来() {
+        let until = pause_until(Some(30));
+        assert!(is_paused(Some(&until)));
+        assert!(!is_paused(None));
+        assert!(!is_paused(Some("2000-01-01T00:00:00Z")));
+    }
+}

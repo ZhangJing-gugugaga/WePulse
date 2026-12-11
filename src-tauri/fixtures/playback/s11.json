@@ -1,0 +1,22 @@
+{
+  "scenario": "S11 无法确定的星期 + 撤回",
+  "groupId": "demo-s11",
+  "groupName": "客户对接（回放）",
+  "messages": [
+    {
+      "localKey": "message_3.db#301",
+      "serverId": "3001",
+      "sentAt": "2026-12-11T14:10:00+08:00",
+      "senderName": "客户-赵",
+      "text": "那个排期你什么时候给我？"
+    },
+    {
+      "localKey": "message_3.db#302",
+      "serverId": "3002",
+      "sentAt": "2026-12-11T14:12:00+08:00",
+      "senderName": "李四",
+      "text": "小寇，客户那边明天要看方案",
+      "withdrawAt": "2026-12-11T14:20:00+08:00"
+    }
+  ]
+}

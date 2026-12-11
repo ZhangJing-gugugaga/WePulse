@@ -1,0 +1,94 @@
+/**
+ * 设计变量（单一事实源）。T04/T05 的 island.css / settings.css 只允许引用这里的变量，
+ * 不要在各处硬编码颜色与尺寸。明暗跟随系统（prefers-color-scheme）。
+ */
+:root {
+  /* 品牌色 */
+  --wp-accent: #6c8cff;
+  --wp-accent-strong: #4c6ef5;
+  --wp-accent-soft: rgba(108, 140, 255, 0.16);
+
+  /* 语义色 */
+  --wp-tone-neutral: #9aa4b2;
+  --wp-tone-warn: #f0a93b;
+  --wp-tone-danger: #ef5b5b;
+  --wp-tone-ok: #43b581;
+
+  /* 文本 */
+  --wp-text-1: #f2f4f8;
+  --wp-text-2: rgba(242, 244, 248, 0.72);
+  --wp-text-3: rgba(242, 244, 248, 0.48);
+
+  /* 表面（毛玻璃兜底：window-vibrancy 不可用时用这层半透明） */
+  --wp-surface-1: rgba(22, 24, 30, 0.86);
+  --wp-surface-2: rgba(30, 33, 40, 0.92);
+  --wp-surface-3: rgba(44, 48, 58, 0.94);
+  --wp-hairline: rgba(255, 255, 255, 0.1);
+  --wp-hairline-strong: rgba(255, 255, 255, 0.18);
+
+  /* 字号（DIP，浮层内不使用 rem 之外的单位混排） */
+  --wp-font: 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', 'Segoe UI',
+    system-ui, sans-serif;
+  --wp-font-mono: 'Cascadia Mono', 'Consolas', ui-monospace, monospace;
+  --wp-fs-xs: 11px;
+  --wp-fs-sm: 12px;
+  --wp-fs-md: 13px;
+  --wp-fs-lg: 15px;
+  --wp-fs-xl: 18px;
+
+  /* 行高与字重 */
+  --wp-lh-tight: 1.25;
+  --wp-lh-normal: 1.5;
+  --wp-fw-regular: 400;
+  --wp-fw-medium: 500;
+  --wp-fw-bold: 600;
+
+  /* 间距（4 的倍数为唯一刻度） */
+  --wp-sp-1: 4px;
+  --wp-sp-2: 8px;
+  --wp-sp-3: 12px;
+  --wp-sp-4: 16px;
+  --wp-sp-5: 20px;
+  --wp-sp-6: 24px;
+
+  /* 圆角 */
+  --wp-radius-sm: 6px;
+  --wp-radius-md: 10px;
+  --wp-radius-lg: 14px;
+  --wp-radius-pill: 999px;
+
+  /* 阴影 */
+  --wp-shadow-card: 0 8px 24px rgba(0, 0, 0, 0.36), 0 1px 2px rgba(0, 0, 0, 0.3);
+  --wp-shadow-panel: 0 16px 48px rgba(0, 0, 0, 0.44);
+
+  /* 动效（prefers-reduced-motion 下由 base.css 统一压成 0ms） */
+  --wp-dur-fast: 120ms;
+  --wp-dur-normal: 180ms;
+  --wp-dur-slow: 240ms;
+  --wp-ease: cubic-bezier(0.22, 0.61, 0.36, 1);
+
+  /* 浮层四态逻辑尺寸（与 platform/windows.rs 单一事实源对齐） */
+  --wp-strip-w: 120px;
+  --wp-strip-h: 6px;
+  --wp-capsule-w: 320px;
+  --wp-capsule-h: 40px;
+  --wp-panel-w: 380px;
+  --wp-toast-w: 340px;
+  --wp-toast-h: 112px;
+}
+
+/* 浅色系统：整体换成浅底深字，语义色不变 */
+@media (prefers-color-scheme: light) {
+  :root {
+    --wp-text-1: #1b1f27;
+    --wp-text-2: rgba(27, 31, 39, 0.72);
+    --wp-text-3: rgba(27, 31, 39, 0.48);
+    --wp-surface-1: rgba(250, 251, 253, 0.88);
+    --wp-surface-2: rgba(255, 255, 255, 0.94);
+    --wp-surface-3: rgba(244, 246, 250, 0.96);
+    --wp-hairline: rgba(0, 0, 0, 0.1);
+    --wp-hairline-strong: rgba(0, 0, 0, 0.18);
+    --wp-shadow-card: 0 8px 24px rgba(16, 20, 28, 0.16), 0 1px 2px rgba(16, 20, 28, 0.12);
+    --wp-shadow-panel: 0 16px 48px rgba(16, 20, 28, 0.22);
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "scenario": "S03 只有钟点且已过时",
+  "groupId": "demo-s03",
+  "groupName": "运营值班（回放）",
+  "messages": [
+    {
+      "localKey": "message_2.db#201",
+      "serverId": "2001",
+      "sentAt": "2026-12-11T09:40:00+08:00",
+      "senderName": "王五",
+      "text": "小寇，十点前把口径确认一下"
+    },
+    {
+      "localKey": "message_2.db#202",
+      "serverId": "2002",
+      "sentAt": "2026-12-11T09:41:30+08:00",
+      "senderName": "王五",
+      "text": "下班前要给客户答复"
+    }
+  ]
+}

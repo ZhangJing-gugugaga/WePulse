@@ -1,0 +1,24 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "WePulse 桌面端最小权限白名单：窗口自管 + 通知 + 窗口位置记忆 + 选目录 + 写剪贴板。不引入 fs/shell/http 插件权限。",
+  "windows": ["island", "settings", "note-*"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-set-size",
+    "core:window:allow-set-position",
+    "core:window:allow-set-always-on-top",
+    "core:window:allow-show",
+    "core:window:allow-hide",
+    "core:window:allow-start-dragging",
+    "core:window:allow-current-monitor",
+    "core:window:allow-primary-monitor",
+    "core:window:allow-available-monitors",
+    "core:window:allow-scale-factor",
+    "core:webview:allow-create-webview-window",
+    "notification:default",
+    "window-state:default",
+    "dialog:allow-open",
+    "clipboard-manager:allow-write-text"
+  ]
+}

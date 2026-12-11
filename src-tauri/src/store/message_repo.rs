@@ -1,0 +1,322 @@
+//! 消息仓储（`msg` 表）：按 `dedupe_key` 幂等写入。
+
+use crate::domain::model::RawMessage;
+use crate::error::{AppError, AppResult, ErrCode};
+use crate::store::db::Db;
+use crate::util::{now_utc, to_local_string};
+
+/// 消息行（对外视图）。
+#[derive(Debug, Clone)]
+pub struct MsgRow {
+    pub id: i64,
+    pub group_id: String,
+    pub dedupe_key: String,
+    pub sent_at: String,
+    pub sent_at_utc: String,
+    pub sender_id: Option<String>,
+    pub sender_name: Option<String>,
+    pub type_code: i64,
+    pub is_system: bool,
+    pub is_pat: bool,
+    pub text: String,
+    pub text_decoded: bool,
+    pub quote_key: Option<String>,
+    pub withdraw_at: Option<String>,
+    pub source: String,
+}
+
+const COLUMNS: &str = "id, group_id, dedupe_key, sent_at, sent_at_utc, sender_id, sender_name, \
+                       type_code, is_system, is_pat, text, text_decoded, quote_msg_key, \
+                       withdraw_at, source";
+
+fn map_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<MsgRow> {
+    Ok(MsgRow {
+        id: row.get(0)?,
+        group_id: row.get(1)?,
+        dedupe_key: row.get(2)?,
+        sent_at: row.get(3)?,
+        sent_at_utc: row.get(4)?,
+        sender_id: row.get(5)?,
+        sender_name: row.get(6)?,
+        type_code: row.get(7)?,
+        is_system: row.get::<_, i64>(8)? == 1,
+        is_pat: row.get::<_, i64>(9)? == 1,
+        text: row.get(10)?,
+        text_decoded: row.get::<_, i64>(11)? == 1,
+        quote_key: row.get(12)?,
+        withdraw_at: row.get(13)?,
+        source: row.get(14)?,
+    })
+}
+
+/// 批量幂等写入，返回 `(inserted, skipped)`。
+pub fn insert_batch(db: &Db, account_id: &str, messages: &[RawMessage]) -> AppResult<(usize, usize)> {
+    db.transaction(|tx| {
+        let now = now_utc();
+        let mut inserted = 0usize;
+        let mut skipped = 0usize;
+        for message in messages {
+            let changed = tx.execute(
+                "INSERT INTO msg(account_id, group_id, source, dedupe_key, server_id, local_key,
+                                 sent_at, sent_at_utc, sender_id, sender_name, type_code, type_full,
+                                 is_system, is_pat, text, text_decoded, quote_msg_key, withdraw_at,
+                                 inserted_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)
+                 ON CONFLICT(account_id, dedupe_key) DO NOTHING",
+                rusqlite::params![
+                    account_id,
+                    message.group_id,
+                    message.source.as_str(),
+                    message.dedupe_key,
+                    message.server_id,
+                    message.local_key,
+                    message.sent_at,
+                    message.sent_at_utc,
+                    message.sender_id,
+                    message.sender_name,
+                    message.type_code,
+                    message.type_full,
+                    i64::from(message.is_system),
+                    i64::from(message.is_pat),
+                    message.text,
+                    i64::from(message.text_decoded),
+                    message.quote_key,
+                    message.withdraw_at,
+                    now,
+                ],
+            )?;
+            if changed == 0 {
+                skipped += 1;
+            } else {
+                inserted += 1;
+            }
+        }
+        Ok((inserted, skipped))
+    })
+}
+
+/// 按群 + 时间区间查询（时间字符串用 UTC 形式比较）。
+pub fn list_by_group(
+    db: &Db,
+    group_id: &str,
+    from_utc: Option<&str>,
+    to_utc: Option<&str>,
+    limit: i64,
+) -> AppResult<Vec<MsgRow>> {
+    db.with(|conn| {
+        let sql = format!(
+            "SELECT {COLUMNS} FROM msg
+             WHERE group_id = ?1
+               AND (?2 IS NULL OR sent_at_utc >= ?2)
+               AND (?3 IS NULL OR sent_at_utc <= ?3)
+             ORDER BY sent_at_utc ASC LIMIT ?4"
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(rusqlite::params![group_id, from_utc, to_utc, limit], map_row)?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    })
+}
+
+/// 搜索消息（关键词命中原文；空关键词表示全部）。
+pub fn search(
+    db: &Db,
+    group_id: Option<&str>,
+    from_utc: Option<&str>,
+    to_utc: Option<&str>,
+    keyword: Option<&str>,
+    limit: i64,
+    offset: i64,
+) -> AppResult<(Vec<MsgRow>, i64)> {
+    let keyword_like = keyword
+        .map(|value| format!("%{}%", value.trim()))
+        .filter(|value| value.len() > 2);
+    db.with(|conn| {
+        let sql = format!(
+            "SELECT {COLUMNS} FROM msg
+             WHERE (?1 IS NULL OR group_id = ?1)
+               AND (?2 IS NULL OR sent_at_utc >= ?2)
+               AND (?3 IS NULL OR sent_at_utc <= ?3)
+               AND (?4 IS NULL OR text LIKE ?4)
+             ORDER BY sent_at_utc DESC LIMIT ?5 OFFSET ?6"
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(
+            rusqlite::params![group_id, from_utc, to_utc, keyword_like, limit, offset],
+            map_row,
+        )?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+
+        let total: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM msg
+             WHERE (?1 IS NULL OR group_id = ?1)
+               AND (?2 IS NULL OR sent_at_utc >= ?2)
+               AND (?3 IS NULL OR sent_at_utc <= ?3)
+               AND (?4 IS NULL OR text LIKE ?4)",
+            rusqlite::params![group_id, from_utc, to_utc, keyword_like],
+            |row| row.get(0),
+        )?;
+        Ok((out, total))
+    })
+}
+
+/// 单条消息。
+pub fn get(db: &Db, id: i64) -> AppResult<Option<MsgRow>> {
+    db.with(|conn| {
+        let sql = format!("SELECT {COLUMNS} FROM msg WHERE id = ?1");
+        let mut stmt = conn.prepare(&sql)?;
+        let mut rows = stmt.query([id])?;
+        match rows.next()? {
+            Some(row) => Ok(Some(map_row(row)?)),
+            None => Ok(None),
+        }
+    })
+}
+
+/// 按 dedupe_key 取 id。
+pub fn id_of_key(db: &Db, dedupe_key: &str) -> AppResult<Option<i64>> {
+    db.with(|conn| {
+        let mut stmt = conn.prepare("SELECT id FROM msg WHERE dedupe_key = ?1 LIMIT 1")?;
+        let mut rows = stmt.query([dedupe_key])?;
+        match rows.next()? {
+            Some(row) => Ok(Some(row.get(0)?)),
+            None => Ok(None),
+        }
+    })
+}
+
+/// 该群最近一条消息的 UTC 时间（覆盖游标起点参考）。
+pub fn latest_utc(db: &Db, group_id: &str) -> AppResult<Option<String>> {
+    db.with(|conn| {
+        let mut stmt = conn
+            .prepare("SELECT sent_at_utc FROM msg WHERE group_id = ?1 ORDER BY sent_at_utc DESC LIMIT 1")?;
+        let mut rows = stmt.query([group_id])?;
+        match rows.next()? {
+            Some(row) => Ok(Some(row.get(0)?)),
+            None => Ok(None),
+        }
+    })
+}
+
+/// 群内消息条数（S16 影响范围预览）。
+pub fn count_by_group(db: &Db, group_id: &str) -> AppResult<i64> {
+    db.with(|conn| {
+        Ok(conn.query_row(
+            "SELECT COUNT(*) FROM msg WHERE group_id = ?1",
+            [group_id],
+            |row| row.get(0),
+        )?)
+    })
+}
+
+/// 删除群内消息（S16 `purge=derived|all`）。
+pub fn delete_by_group(db: &Db, group_id: &str) -> AppResult<i64> {
+    db.with(|conn| Ok(conn.execute("DELETE FROM msg WHERE group_id = ?1", [group_id])? as i64))
+}
+
+/// 待分析消息（`candidate` 已入队且未分析）的原文，供分析批使用。
+pub fn by_ids(db: &Db, ids: &[i64]) -> AppResult<Vec<MsgRow>> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    db.with(|conn| {
+        let placeholders = ids
+            .iter()
+            .map(|_| "?")
+            .collect::<Vec<_>>()
+            .join(",");
+        let sql = format!("SELECT {COLUMNS} FROM msg WHERE id IN ({placeholders}) ORDER BY sent_at_utc ASC");
+        let mut stmt = conn.prepare(&sql)?;
+        let params: Vec<&dyn rusqlite::ToSql> = ids.iter().map(|id| id as &dyn rusqlite::ToSql).collect();
+        let rows = stmt.query_map(params.as_slice(), map_row)?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    })
+}
+
+/// 把存储行转换回 `RawMessage`（分析上下文需要）。
+pub fn to_raw(row: &MsgRow) -> RawMessage {
+    RawMessage {
+        server_id: None,
+        group_id: row.group_id.clone(),
+        group_name: String::new(),
+        sent_at: to_local_string(&row.sent_at),
+        sent_at_utc: row.sent_at_utc.clone(),
+        sender_id: row.sender_id.clone(),
+        sender_name: row.sender_name.clone(),
+        type_code: row.type_code,
+        type_full: None,
+        is_system: row.is_system,
+        is_pat: row.is_pat,
+        text: row.text.clone(),
+        text_decoded: row.text_decoded,
+        quote_key: row.quote_key.clone(),
+        withdraw_at: row.withdraw_at.clone(),
+        dedupe_key: row.dedupe_key.clone(),
+        source: crate::domain::model::SourceKind::from_str(&row.source),
+        local_key: None,
+    }
+}
+
+/// 取消息不存在时的统一错误。
+pub fn require(db: &Db, id: i64) -> AppResult<MsgRow> {
+    get(db, id)?.ok_or_else(|| AppError::new(ErrCode::NotFound).detail(format!("msg#{id}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::model::SourceKind;
+    use crate::store::db::Db;
+
+    fn sample(key: &str, text: &str) -> RawMessage {
+        RawMessage {
+            server_id: Some(key.to_string()),
+            group_id: "g1".to_string(),
+            group_name: "项目群".to_string(),
+            sent_at: "2026-12-12T10:00:00+08:00".to_string(),
+            sent_at_utc: "2026-12-12T02:00:00Z".to_string(),
+            sender_id: Some("u1".to_string()),
+            sender_name: Some("张三".to_string()),
+            type_code: 1,
+            type_full: None,
+            is_system: false,
+            is_pat: false,
+            text: text.to_string(),
+            text_decoded: true,
+            quote_key: None,
+            withdraw_at: None,
+            dedupe_key: format!("s:{key}"),
+            source: SourceKind::Builtin,
+            local_key: None,
+        }
+    }
+
+    #[test]
+    fn 重复写入只保留一条() {
+        let db = Db::in_memory().expect("建库");
+        let batch = vec![sample("101", "明天上午十点交周报"), sample("102", "下午三点开会")];
+        let (inserted, skipped) = insert_batch(&db, "acc", &batch).expect("首次写入");
+        assert_eq!((inserted, skipped), (2, 0));
+        let (inserted, skipped) = insert_batch(&db, "acc", &batch).expect("重复写入");
+        assert_eq!((inserted, skipped), (0, 2));
+    }
+
+    #[test]
+    fn 关键词搜索命中原文() {
+        let db = Db::in_memory().expect("建库");
+        insert_batch(&db, "acc", &[sample("101", "明天上午十点交周报")]).expect("写入");
+        let (items, total) = search(&db, Some("g1"), None, None, Some("周报"), 10, 0).expect("搜索");
+        assert_eq!(total, 1);
+        assert_eq!(items.len(), 1);
+    }
+}
