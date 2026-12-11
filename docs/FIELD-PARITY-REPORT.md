@@ -50,7 +50,7 @@
 | `groups_list` | `{}` | `GroupView[]` | 一致 |
 | `groups_apply` | `{selections: GroupSelection[]}` | `GroupView[]` | 一致（`GroupSelection{groupId,selected?,paused?,policy?,myAliases?}` 逐字段同形） |
 | `groups_purge_preview` | `{groupId}` | `PurgePreviewView{todos,messages,gaps,runs}` | 字段一致；**取数口径有缺陷，见 §4.1-B** |
-| `groups_remove` | `{groupId,purge}` | `PurgeResultView{removed,purged:{todos,messages}}` | 一致 |
+| `groups_remove` | `{groupId,purge}` | `PurgeResultView{removed,purged:{todos,messages}}` | 字段一致；**`purge='derived'` 语义与契约相反，见 §4.1-C** |
 
 ### 2.4 读取与覆盖（5/5 一致）
 
@@ -174,7 +174,33 @@
 
 - 位置：`src-tauri/src/ipc/cmd_group.rs:196` 调 `coverage_repo::gap_total(&state.db)`，SQL 为 `SELECT COUNT(*) FROM coverage_gap WHERE resolved_at IS NULL`（**无 group 过滤**）。
 - 影响：S16「先显示影响范围」的缺口数字会把**其他群**的缺口算进当前群，用户高估损失；`todos/messages/runs` 三项均已按群统计，只有 `gaps` 漏了。
-- 期望：`gaps` 应为「该群未解决缺口数」；参照 `run_count_for_groups` 的做法加 `group_id` 条件。
+- 期望：`gaps` 应为「该群未解决缺口数」。**`coverage_repo::gap_total_of_group` 已经存在**（`coverage_repo.rs:167`），修法只是把调用换成它，改动一行。
+
+**C. 【缺陷·中高·数据安全】`groups_remove` 的 `purge='derived'` 语义与契约错位（删错对象）**
+
+契约（设计文档 5.1 `groups_remove` 段）：
+- `'none'`：只停止后续读取与处理、**保留已有待办**；
+- `'derived'`：**清除原文、索引与衍生数据，保留手工待办**；
+- `'all'`：一并清除该群待办。
+
+实现（`cmd_group.rs:221-232`）：
+
+```rust
+if purge != "none" {
+    purged.todos = todo_repo::delete_by_group(&state.db, &group_id)?; // ← 无条件删全部待办
+    coverage_repo::delete_by_group(&state.db, &group_id)?;
+    queue_repo::drop_by_group(&state.db, &group_id)?;
+}
+if purge == "all" {
+    purged.messages = message_repo::delete_by_group(&state.db, &group_id)?; // ← 原文只在 all 才删
+}
+```
+
+两处与契约相反：
+1. **`'derived'` 把手待办一起删了**：`delete_by_group` 是全量 `DELETE ... WHERE group_id`，不区分 `origin='manual'/'rebuilt'`，用户选「清衍生数据、留手工待办」会连手工待办一起丢；
+2. **`'derived'` 反而不删原文**：契约说清除「原文」，实现只在 `'all'` 删 `msg` 行，`'derived'` 会留着聊天原文，与「清衍生数据」的用户预期相反（且与隐私诉求冲突）。
+
+期望：`'derived'` → 删 `msg` 原文 + 覆盖/缺口/排队 + 仅删 `origin IN ('assigned','myPromise','followUp','rebuilt'?)` 的机器生成待办，保留 `origin='manual'`；`'all'` → 再删剩余待办。返回的 `purged.todos/messages` 要如实反映实际删除条数。
 
 ### 4.2 契约声明 vs 实际发射（源码侧，路由：软件工程师 Alex，判定「补实现或改契约」二选一）
 
@@ -305,6 +331,7 @@
 ## 8. 结论
 
 - **字段对表：命令 52/52 一致，DTO 字段 52/52 一致，事件名 10/10 一致，keySource 三态、usage.cap*、advanced 只写、rules_list 含已撤销、perGroup 字段全部对得上。**
-- **未发现「测试侧写错」的断言**；发现 **2 处后端源码缺陷**（A4 非我任务跨读取失效＝高，S16 缺口预览未按群统计＝中）与 **1 处契约/实现不一致**（`wp://open-detail` 从不发射）。
+- **未发现「测试侧写错」的断言**；发现 **3 处后端源码缺陷**（A4 非我任务跨读取失效＝高，S16 缺口预览未按群统计＝中，S16 `purge='derived'` 删错对象＝中高/数据安全）与 **1 处契约/实现不一致**（`wp://open-detail` 从不发射）。
+- 「字段对表通过」**不等于**「功能可用」：本轮最有价值的两条结论（A4 复现、S16 语义错位）都不是靠编译或测试变绿发现的，而是靠逐行读实现 + 补断言 + 按契约文本反推。
 - 构建 4/5 项实测通过，第 5 项（NSIS）结果见回传。前端 19 项单测全绿。
 - 缺陷已按「源码 bug → 交后端工程师」路由，修完进入第 2 轮回归（最多 2 轮，不再扩轮）。
