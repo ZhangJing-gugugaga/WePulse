@@ -448,8 +448,12 @@ fn candidate_installs() -> Vec<PathBuf> {
 }
 
 /// 不是帐号目录的已知子目录（备份/缓存/资源目录，绝不当帐号）。
+///
+/// `xwechat_files` / `wechat_files` / `documents` 必须在这里：
+/// ini 会同时产生「父目录」候选，若父目录里的 `xwechat_files` 被子目录当成帐号，
+/// 就会把「数据根在但没登录」误判成「已就绪」（QA Round 1 反例）。
 fn is_non_account_dir(name: &str) -> bool {
-    const SKIP: [&str; 10] = [
+    const SKIP: [&str; 13] = [
         "all_users",
         "backup",
         "temp",
@@ -460,14 +464,27 @@ fn is_non_account_dir(name: &str) -> bool {
         "applet",
         "msg",
         "sqlite",
+        "xwechat_files",
+        "wechat_files",
+        "documents",
     ];
     SKIP.iter().any(|item| name.eq_ignore_ascii_case(item))
 }
 
+/// 目录名是否「像帐号」（微信 4.x 的帐号目录一律 `wxid_*`）。
+fn looks_like_account_name(name: &str) -> bool {
+    name.len() > 5 && name.to_ascii_lowercase().starts_with("wxid_")
+}
+
 /// 在数据根里挑一个帐号目录（优先「有 `db_storage` 的最新一个」）。
 ///
-/// 真机上 `xwechat_files` 下有多个 `wxid_*`、`all_users`、`Backup`；
-/// 旧实现误把 `all_users` 当帐号目录（导致「有数据也说没有」），这里按结构判定。
+/// 判定必须**按结构**，不能只看「是不是子目录」：
+/// - 真机上 `xwechat_files` 下有多个 `wxid_*`、`all_users`、`Backup`；
+/// - 旧实现误把 `all_users` 当帐号目录（「有数据也说没有」）；
+/// - 若还接受任意子目录，父目录候选里的 `xwechat_files` 又会被当成帐号
+///   （「没登录」被误判成「已就绪」）。
+///
+/// 因此只接受：`wxid_*` 命名的目录，或含 `db_storage` 的目录。
 pub fn pick_account(root: &Path) -> Option<PathBuf> {
     let entries = std::fs::read_dir(root).ok()?;
     let mut best: Option<(bool, std::time::SystemTime, PathBuf)> = None;
@@ -484,6 +501,10 @@ pub fn pick_account(root: &Path) -> Option<PathBuf> {
             continue;
         }
         let has_db = path.join("db_storage").is_dir();
+        if !has_db && !looks_like_account_name(&name) {
+            // 既不是 wxid_* 也没有 db_storage：不是帐号目录（资源/临时/父目录里的数据根）
+            continue;
+        }
         let modified = entry
             .metadata()
             .and_then(|meta| meta.modified())
@@ -783,6 +804,46 @@ mod tests {
         let only_meta = TempDir::new("meta");
         let meta_root = fake_wechat_tree(only_meta.path(), &[]);
         assert!(pick_account(&meta_root).is_none(), "只有 all_users/Backup 时应返回 None");
+    }
+
+    #[test]
+    fn 父目录候选里的xwechat_files不能被当成帐号() {
+        // QA Round 1 反例：ini 同时产生「父目录」与「父目录\xwechat_files」两个候选，
+        // 父目录里的 xwechat_files 曾被当成帐号目录 → 没登录也被判「已就绪」。
+        let temp = TempDir::new("parent-candidate");
+        let documents = temp.path().join("WeChat_files").join("Documents");
+        std::fs::create_dir_all(&documents).expect("建父目录");
+        let root = fake_wechat_tree(&documents, &[]); // 数据根存在但没有 wxid_* 帐号
+        assert!(root.is_dir());
+
+        // 父目录本身不该挑出任何帐号
+        assert!(
+            pick_account(&documents).is_none(),
+            "父目录里的 xwechat_files 不是帐号目录"
+        );
+        assert!(pick_account(&root).is_none(), "没有 wxid_* 时应返回 None");
+
+        let config = temp.path().join("config");
+        std::fs::create_dir_all(&config).expect("建配置目录");
+        std::fs::write(config.join("abc.ini"), documents.display().to_string()).expect("写 ini");
+
+        let probe = detect_ex(None, Some(&config), false);
+        assert_eq!(
+            probe.state(),
+            ProbeState::NoAccount,
+            "数据根在但没登录 → 不能误判成 ready（: {:?}）",
+            probe
+        );
+        assert!(!probe.has_storage(), "没有帐号时不得声称可读");
+        assert!(probe.account_dir.is_none(), "account_dir 必须是 None");
+        assert_eq!(
+            probe.storage_root.as_deref(),
+            Some(root.as_path()),
+            "storage_root 应停在 ...\\xwechat_files，而不是父目录"
+        );
+        assert!(!probe.need_path_setup(), "已定位数据根，不该让用户选路径");
+        assert!(probe.hint().is_some_and(|text| text.contains("登录")));
+        assert_eq!(probe.root_source, Some(RootSource::ConfigIni));
     }
 
     #[test]
