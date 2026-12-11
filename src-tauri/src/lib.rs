@@ -7,6 +7,10 @@
 //! 1. 日志 → 2. 单实例 → 3. 官方插件 → 4. 打开数据库 → 5. 注入 `AppState`
 //! → 6. 托盘 → 7. 浮层摆位与 Win32 行为 → 8. 调度与提醒 → 9. 注入命令表。
 
+// 单元测试用中文函数名（团队约定：见名知意），`non_snake_case` 会逐条误报；
+// 只在 `cfg(test)` 下关掉，产品代码仍受该 lint 约束。
+#![cfg_attr(test, allow(non_snake_case))]
+
 pub mod config;
 pub mod datasource;
 pub mod domain;
