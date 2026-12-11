@@ -64,11 +64,17 @@ pub fn groups_list(state: State<'_, AppState>) -> Result<Vec<GroupView>, AppErro
 }
 
 /// 从微信本地库重新发现群（需要数据库密钥；失败给出明确错误码）。
-#[tauri::command]
+///
+/// `(async)`：内部要做 contact.db 快照 + 逐库解密 + 遍历群，
+/// 真机上是百毫秒到数秒级，不能占着主线程（否则设置窗「发现群」期间整窗不响应）。
+#[tauri::command(async)]
 pub fn groups_discover(state: State<'_, AppState>) -> Result<Vec<GroupView>, AppError> {
     let state = state.inner();
-    discover_into_store(state)?;
-    list_views(state)
+    // 快照 + 解密 + 遍历群是阻塞活（真机百毫秒到数秒），隔离到独立线程
+    crate::util::run_blocking(|| {
+        discover_into_store(state)?;
+        list_views(state)
+    })
 }
 
 /// 发现并写库（供命令与读取流程复用）。

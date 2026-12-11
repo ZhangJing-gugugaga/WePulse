@@ -125,6 +125,36 @@ pub fn normalize_title(input: &str) -> String {
         .to_string()
 }
 
+/// 在独立线程里跑阻塞活，并把结果带回来。
+///
+/// 为什么需要：`#[tauri::command(async)]` 的函数体在 tokio worker 的**异步上下文**里执行。
+/// 在那里直接用 `reqwest::blocking`（它内部会建一个 runtime，用完就 drop）会 panic：
+/// `Cannot drop a runtime in a context where blocking is not allowed`。
+/// `rusqlite` + 文件遍历也别占着 async worker（几秒级会拖慢其他命令）。
+///
+/// `std::thread::scope` 允许闭包借用调用方的 `&AppState`（要求 `AppState: Sync`，已满足），
+/// 同时把阻塞隔离到新线程；调用线程只做 join。
+pub fn run_blocking<T, F>(work: F) -> crate::error::AppResult<T>
+where
+    T: Send,
+    F: FnOnce() -> crate::error::AppResult<T> + Send,
+{
+    std::thread::scope(|scope| {
+        let handle = std::thread::Builder::new()
+            .name("wepulse-blocking".to_string())
+            .spawn_scoped(scope, work)
+            .map_err(|error| {
+                crate::error::AppError::new(crate::error::ErrCode::Unknown)
+                    .detail(format!("后台线程创建失败：{error}"))
+            })?;
+        match handle.join() {
+            Ok(result) => result,
+            Err(_) => Err(crate::error::AppError::new(crate::error::ErrCode::Unknown)
+                .detail("后台线程异常退出")),
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -148,5 +178,19 @@ mod tests {
         let out = truncate_chars(&text, 120);
         assert_eq!(out.chars().count(), 121);
         assert!(out.ends_with('…'));
+    }
+
+    #[test]
+    fn 阻塞活可隔离到独立线程并带回结果() {
+        let caller = std::thread::current().id();
+        let worker = run_blocking(|| {
+            Ok(std::thread::current()
+                .name()
+                .unwrap_or("unnamed")
+                .to_string())
+        })
+        .expect("应带回结果");
+        assert_eq!(worker, "wepulse-blocking", "应跑在专用线程上");
+        assert_eq!(std::thread::current().id(), caller, "调用线程不变");
     }
 }

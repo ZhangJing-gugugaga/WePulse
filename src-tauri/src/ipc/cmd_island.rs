@@ -16,6 +16,11 @@ use crate::store::{settings_repo, todo_repo};
 pub fn island_state(
     state: State<'_, AppState>,
 ) -> Result<crate::domain::model::IslandView, AppError> {
+    // 前端每次事件后都会回查这份快照，用 debug 级记录执行线程（默认不打印）
+    tracing::debug!(
+        thread = std::thread::current().name().unwrap_or("unnamed"),
+        "island_state 被调用"
+    );
     Ok(state.inner().island_view())
 }
 

@@ -22,26 +22,32 @@ use crate::state::AppState;
 use crate::store::{account_repo, coverage_repo, settings_repo};
 
 /// 探测微信可用性（只读文件系统元信息，不打开微信数据库）。
-#[tauri::command]
+///
+/// `(async)`：真机上扫目录 + 读版本要几百毫秒到数秒，
+/// 必须离开主线程，否则设置窗会跟着卡住（Tauri 同步命令在主线程执行）。
+#[tauri::command(async)]
 pub fn wx_detect(state: State<'_, AppState>) -> Result<WxDetectView, AppError> {
     let state = state.inner();
-    let probe = probe::detect();
-    let source = WeChatSource::with_probe(probe.clone(), state.work_dir.clone());
-    let status = source.detect();
+    // 扫目录 + 读版本是阻塞活，隔离到独立线程（别占 async worker）
+    crate::util::run_blocking(|| {
+        let probe = probe::detect();
+        let source = WeChatSource::with_probe(probe.clone(), state.work_dir.clone());
+        let status = source.detect();
 
-    let has_local_record = account_repo::any(&state.db)?
-        || coverage_repo::latest_ok_at(&state.db)?.is_some();
+        let has_local_record = account_repo::any(&state.db)?
+            || coverage_repo::latest_ok_at(&state.db)?.is_some();
 
-    let last_ok_read_at = account_repo::current(&state.db)?.and_then(|row| row.last_ok_read_at);
+        let last_ok_read_at = account_repo::current(&state.db)?.and_then(|row| row.last_ok_read_at);
 
-    Ok(WxDetectView {
-        available: status.available,
-        wx_version: status.wx_version,
-        account_masked: status.account_masked,
-        storage_root: status.storage_root,
-        has_local_record,
-        last_ok_read_at,
-        reason: status.reason,
+        Ok(WxDetectView {
+            available: status.available,
+            wx_version: status.wx_version,
+            account_masked: status.account_masked,
+            storage_root: status.storage_root,
+            has_local_record,
+            last_ok_read_at,
+            reason: status.reason,
+        })
     })
 }
 
@@ -61,7 +67,11 @@ pub fn key_status(state: State<'_, AppState>) -> Result<KeyStatusView, AppError>
 /// 测试并保存密钥：**先测试、通过才落盘**；环境变量命中时只测试不写盘。
 ///
 /// 注意：`secret` 只在本次调用的栈上存在，函数结束即释放，绝不写日志。
-#[tauri::command]
+///
+/// **必须是 `(async)`**：`client.test()` 是同步 HTTP，超时按 `preset.timeout_ms = 20000`。
+/// 同步命令跑在主线程，网络不通时会把设置窗与托盘冻住最多 20 秒，
+/// 恰好掩盖产品要展示的「网络不通 + 唯一下一步」。
+#[tauri::command(async)]
 pub fn key_test_and_save(state: State<'_, AppState>, secret: String) -> Result<TestResult, AppError> {
     let state = state.inner();
     let trimmed = secret.trim().to_string();
@@ -75,7 +85,19 @@ pub fn key_test_and_save(state: State<'_, AppState>, secret: String) -> Result<T
         state.preset.timeout_ms,
         Some(credential),
     );
-    let result = client.test();
+    tracing::info!(
+        thread = std::thread::current().name().unwrap_or("unnamed"),
+        timeout_ms = state.preset.timeout_ms,
+        "开始测试识别服务连通性"
+    );
+    // HTTP 必须隔离到独立线程：命令体在 async 上下文里，`reqwest::blocking` 的
+    // 内部 runtime 若在异步上下文里被 drop 会 panic（实测过）。
+    let result = crate::util::run_blocking(|| Ok(client.test()))?;
+    tracing::info!(
+        ok = result.ok,
+        kind = result.kind.as_str(),
+        "连通性测试结束"
+    );
 
     // 记下最后一次测试结论（只有结论，没有密钥）
     if let Ok(value) = serde_json::to_value(&result) {
