@@ -74,8 +74,10 @@ fn 从同构ini发现自定义数据根_并判为可用() {
 }
 
 #[test]
-#[ignore = "已知缺陷（待 software-engineer 修 probe）：数据根存在但没有帐号目录时被误判为就绪。修复后请移除本 ignore 转为常规回归。手动复跑：cargo test --test qa_uxfix_probe -- --ignored --nocapture"]
-fn 已知缺陷_数据根空但存在时被误判为就绪() {
+fn 回归防护_数据根空但存在时不再误判为就绪() {
+    // 缺陷修复于 ba14524（is_non_account_dir SKIP 加 xwechat_files + pick_account 结构判定）。
+    // 修复前：account_dir=Some(…\xwechat_files)、has_storage=true、storage_root=父目录；
+    // 修复后应为 NoAccount：storage_root=…\xwechat_files、account_dir=None、hint 走「先登录」。
     let base = temp_dir("noacct");
     let parent = base.join("WeChat_files").join("Documents");
     let root = parent.join("xwechat_files");
@@ -95,13 +97,50 @@ fn 已知缺陷_数据根空但存在时被误判为就绪() {
         found.hint()
     );
 
-    assert_eq!(found.storage_root.as_deref(), Some(root.as_path()), "应定位到数据根");
+    assert_eq!(
+        found.storage_root.as_deref(),
+        Some(root.as_path()),
+        "storage_root 应停在 ...\\xwechat_files（不应退回到父目录）"
+    );
+    assert!(
+        found.account_dir.is_none(),
+        "没有 wxid_* 时不应识别出帐号：{:?}",
+        found.account_dir
+    );
+    assert!(!found.has_storage(), "无帐号时 has_storage 必须为 false（否则会假就绪）");
     assert!(
         !found.need_path_setup(),
         "数据根已找到，只是没帐号——这不是『选路径』场景"
     );
     let hint = found.hint().expect("该给『先登录』提示");
     assert!(hint.contains("登录"), "提示应引导先登录，实际：{hint}");
+
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn 父目录里的无关子目录也不被当成帐号() {
+    let base = temp_dir("sibling");
+    let parent = base.join("WeChat_files").join("Documents");
+    let root = parent.join("xwechat_files");
+    fs::create_dir_all(&root).expect("建空 xwechat_files");
+    // 父目录里除 xwechat_files 外还有无关子目录（如「某资料」）：二者都不能被当成帐号。
+    fs::create_dir_all(parent.join("某资料")).expect("建无关子目录");
+    let config = base.join("config");
+    write_ini(&config, &parent);
+
+    let found = probe::detect_ex(None, Some(&config), false);
+    assert_eq!(
+        found.storage_root.as_deref(),
+        Some(root.as_path()),
+        "storage_root 应为 ...\\xwechat_files"
+    );
+    assert!(
+        found.account_dir.is_none(),
+        "无关子目录与 xwechat_files 都不应被当成帐号：{:?}",
+        found.account_dir
+    );
+    assert!(!found.has_storage(), "不应假就绪");
 
     let _ = fs::remove_dir_all(&base);
 }
