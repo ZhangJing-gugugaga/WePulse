@@ -5,11 +5,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import type { ConfigView, CoverageView, GroupSelection, GroupView, WxDetect } from '../../ipc/contract';
 import { invokeCmd } from '../../ipc/client';
-import { toAppError, UI } from '../../lib/labels';
+import { toAppError, UI, PATH_SETUP } from '../../lib/labels';
 import { daysAgo, formatDateOnly, formatDateTime, fromLocalInput, toIsoLocal } from '../../lib/format';
 import { DiagnosticCopy } from '../../components/DiagnosticCopy';
 import { PathSetupGuide } from '../onboarding/PathSetupGuide';
-import { needsPathSetup } from '../onboarding/StepWeChat';
+import { needsPathSetup, isNotLoggedInYet } from '../onboarding/needsPathSetup';
 
 export interface WeChatReadProps {
   cfg: ConfigView;
@@ -108,6 +108,11 @@ export function WeChatRead({ cfg, onChanged }: WeChatReadProps): React.ReactElem
             onDetect={(res) => setDetect(res)}
             onResolved={(res) => setDetect(res)}
           />
+        ) : isNotLoggedInYet(detect) ? (
+          <>
+            <div className="wp-card-note">{PATH_SETUP.notLoggedIn.userMessage}</div>
+            <div className="wp-card-note">下一步：{PATH_SETUP.notLoggedIn.nextAction}</div>
+          </>
         ) : (
           <>
             <div className="wp-card-note">{detect?.reason?.userMessage ?? '还没有检测'}</div>

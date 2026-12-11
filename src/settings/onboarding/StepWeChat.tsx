@@ -9,13 +9,13 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import type { WxDetect } from '../../ipc/contract';
 import { invokeCmd } from '../../ipc/client';
-import { toAppError } from '../../lib/labels';
+import { toAppError, PATH_SETUP } from '../../lib/labels';
 import { formatRelative } from '../../lib/format';
 import { DiagnosticCopy } from '../../components/DiagnosticCopy';
 import { PathSetupGuide } from './PathSetupGuide';
-import { needsPathSetup } from './needsPathSetup';
+import { needsPathSetup, isNotLoggedInYet } from './needsPathSetup';
 
-export { needsPathSetup };
+export { needsPathSetup, isNotLoggedInYet };
 
 export interface StepWeChatProps {
   riskAccepted: boolean;
@@ -59,6 +59,7 @@ export function StepWeChat({
 
   const available = detect?.available === true;
   const showPathGuide = needsPathSetup(detect);
+  const notLoggedIn = isNotLoggedInYet(detect);
   const canNext = available && accepted;
 
   return (
@@ -88,6 +89,18 @@ export function StepWeChat({
             onDetect={(res) => setDetect(res)}
             onResolved={(res) => setDetect(res)}
           />
+        ) : notLoggedIn ? (
+          /* 数据根已找到、只是微信还没登录：不是路径问题，更不是「连接失败」 */
+          <div className="wp-card wp-card--warn">
+            <div className="wp-card-title">{PATH_SETUP.notLoggedIn.userMessage}</div>
+            <div className="wp-card-note">下一步：{PATH_SETUP.notLoggedIn.nextAction}</div>
+            <div className="wp-card-actions">
+              <button type="button" className="wp-btn wp-btn--ghost" onClick={() => void runDetect()} disabled={busy}>
+                重新检测
+              </button>
+              <DiagnosticCopy />
+            </div>
+          </div>
         ) : (
           <div className="wp-card wp-card--warn">
             <div className="wp-card-title">{detect.reason?.userMessage ?? '暂时连不上微信'}</div>

@@ -14,10 +14,12 @@ import {
   archiveBeforeToday,
   cancelRead,
   closeTodo,
+  commitDrag,
   completeTodo,
   ignoreKind,
   postponeTodo,
   quickAdd,
+  reportDrag,
   reportLayout,
   resolveOwnership,
   resolveTransfer,
@@ -28,13 +30,7 @@ import {
   updateTodo,
 } from '../state/queries';
 import { ISLAND_SIZES, clampPanelHeight } from './statusPriority';
-import {
-  DRAG_THRESHOLD_PX,
-  isDragStarted,
-  pickAnchorWithHysteresis,
-  pickOffset,
-  type ScreenRect,
-} from './dragAnchor';
+import { DRAG_THRESHOLD_PX, isDragStarted, toDragPoint } from './dragAnchor';
 import { startOfToday, toIsoLocal } from '../lib/format';
 import { ONBOARD_ENTRY } from '../lib/labels';
 import { useOnboarding } from './useOnboarding';
@@ -48,24 +44,17 @@ export const HOVER_DELAY_MS = 200;
 /** 胶囊移开后缩回细条的延时 */
 export const LEAVE_DELAY_MS = 260;
 
-/** 拖动会话：拖动中只改这里，**不写 React state**，松手后一次性提交 */
+/**
+ * 拖动会话：拖动中只改这里，**不写 React state**。
+ * 锚点 / 偏移由后端权威判定，前端只上报指针在岛窗口内的坐标。
+ */
 interface DragSession {
   startX: number;
   startY: number;
   started: boolean;
-  anchor: Anchor;
-  offset: number;
-}
-
-/** 读取屏幕可用尺寸（拿不到时退回窗口尺寸，保证不崩） */
-function readScreenRect(): ScreenRect {
-  if (typeof window === 'undefined') return { width: 1920, height: 1080 };
-  const availW = window.screen?.availWidth;
-  const availH = window.screen?.availHeight;
-  return {
-    width: typeof availW === 'number' && availW > 0 ? availW : window.innerWidth,
-    height: typeof availH === 'number' && availH > 0 ? availH : window.innerHeight,
-  };
+  /** 最后一个指针坐标（岛窗口内 CSS 坐标），松手时连同 commit 一起上报 */
+  lastX: number;
+  lastY: number;
 }
 
 export function IslandShell(): React.ReactElement {
@@ -84,17 +73,18 @@ export function IslandShell(): React.ReactElement {
   const leaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
   const draggingRef = useRef<DragSession | null>(null);
-  /** 已提交的 anchor / offset 的镜像，供拖动与上报读取最新值而不必进依赖 */
-  const anchorRef = useRef<Anchor>('top');
-  const offsetRef = useRef(0);
-  anchorRef.current = anchor;
-  offsetRef.current = offset;
+  /** 当前态的尺寸镜像，拖动上报时要用（不把尺寸放进拖动 effect 的依赖） */
+  const sizeRef = useRef<{ width: number; height: number }>(ISLAND_SIZES.strip);
+  /** 当前态的镜像，拖动上报时要用 */
+  const islandStateRef = useRef<IslandState>('strip');
 
   const { top, rest } = useMemo(() => derivePriority(state), [state]);
 
   const deps = useMemo(() => ({ state, dispatch, reload }), [state, dispatch, reload]);
 
   // ---- 初始配置：anchor / offset / reduceMotion / 覆盖 ----
+  // 注意：这里的 anchor / offset 只用于**界面渲染**（胶囊方向、样式类）。
+  // 拖动后的权威锚点由后端判定并落库，前端不自行回写。
   useEffect(() => {
     void (async () => {
       try {
@@ -114,6 +104,18 @@ export function IslandShell(): React.ReactElement {
     })();
   }, []);
 
+  // 拖动提交后，后端会把权威 anchor / offset 落库；这里同步回来只用于渲染方向。
+  // （拖动本身不触发这里——拖动中不写 state，只有 commit 后的同步会走到。）
+  const syncAnchorFromBackend = useCallback(async () => {
+    try {
+      const cfg = await invokeCmd('cfg_get', {});
+      setAnchor(cfg.display.anchor);
+      setOffset(cfg.display.offset);
+    } catch {
+      /* 拿不到就沿用当前渲染方向 */
+    }
+  }, []);
+
   // ---- 系统「减少动态效果」 ----
   const systemReduceMotion = useMemo(() => {
     if (typeof window === 'undefined' || !window.matchMedia) return false;
@@ -122,12 +124,13 @@ export function IslandShell(): React.ReactElement {
   const motionOff = reduceMotion || systemReduceMotion;
 
   // ---- 布局上报：态 / anchor / offset 变化时报告尺寸 ----
-  // 拖动过程中 anchor/offset 只存在 ref 里，不会触发这里；松手后一次性提交，
-  // 因此宿主只收到一次位置变更（后端做平滑移动），前端也不会在拖动中抖动。
+  // 拖动过程中不写 state，不会触发这里；拖动坐标走 reportDrag / commitDrag。
   useEffect(() => {
     const size = state.islandState === 'panel'
       ? { width: ISLAND_SIZES.panel.width, height: panelHeight }
       : ISLAND_SIZES[state.islandState];
+    sizeRef.current = size;
+    islandStateRef.current = state.islandState;
     void reportLayout(state.islandState, anchor, size.width, size.height, offset);
   }, [state.islandState, anchor, offset, panelHeight]);
 
@@ -269,19 +272,22 @@ export function IslandShell(): React.ReactElement {
 
   // ---- 拖动贴边 ----
   //
-  // 三条纪律（对应真机反馈的「抽搐瞬移」）：
-  // 1. 用**屏幕坐标**判定贴边，而不是灵动岛自己的窗口坐标（旧实现用 innerWidth/innerHeight，
-  //    窗口只有 320×40，稍微一动上下距离就互相反超，anchor 来回横跳）；
-  // 2. 换边带迟滞（`SWITCH_MARGIN_PX`），手抖级别的位移不会切 anchor；
-  // 3. 拖动中只写 ref、不写 state，松手后**一次性**提交 anchor / offset，
-  //    既不反复触发 island_layout，也不会让 DOM 在拖动中抖动。
+  // 分工（与后端对齐）：**锚点与偏移的权威判定在后端**（最近边 + 96 DIP 死区
+  // + 350ms 最小切换间隔 + 6 帧缓出平滑）。前端只做三件事：
+  // 1. 超过阈值才算拖动（否则是点击）；
+  // 2. 拖动中把指针在**岛窗口内**的 CSS 坐标上报给 `island_layout`（dragX / dragY），
+  //    **不传 anchor / offset**，也**不写 React state**（DOM 不抖动）；
+  // 3. 松手时带 `commit: true` 再报一次，由后端把权威锚点 / 偏移落库。
+  //
+  // 明确不做：`cfg_patch({patch:{display:{anchor, offset}}})`——
+  // 那里用的是窗口相对坐标，会把后端算好的权威值覆盖成错的。
   const onDragStart = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
     draggingRef.current = {
       startX: e.clientX,
       startY: e.clientY,
       started: false,
-      anchor: anchorRef.current,
-      offset: offsetRef.current,
+      lastX: e.clientX,
+      lastY: e.clientY,
     };
   }, []);
 
@@ -289,20 +295,20 @@ export function IslandShell(): React.ReactElement {
     const onMove = (e: PointerEvent): void => {
       const d = draggingRef.current;
       if (!d) return;
-      const dx = e.clientX - d.startX;
-      const dy = e.clientY - d.startY;
       if (!d.started) {
+        const dx = e.clientX - d.startX;
+        const dy = e.clientY - d.startY;
         if (!isDragStarted(dx, dy, DRAG_THRESHOLD_PX)) return;
         d.started = true;
-        // 只在真正开始拖动时打一次标记（关闭过渡），避免点击时误伤动效
+        // 只在真正开始拖动时打一次标记（关闭 DOM 过渡），避免点击时误伤动效
         setDragging(true);
       }
 
-      const screen = readScreenRect();
-      const point = { x: e.screenX, y: e.screenY };
-      const next = pickAnchorWithHysteresis(point, screen, d.anchor);
-      d.anchor = next;
-      d.offset = pickOffset(next, point, screen);
+      d.lastX = e.clientX;
+      d.lastY = e.clientY;
+      const { width, height } = sizeRef.current;
+      const { dragX, dragY } = toDragPoint(e.clientX, e.clientY);
+      void reportDrag(islandStateRef.current, width, height, dragX, dragY);
     };
 
     const onUp = (): void => {
@@ -311,20 +317,16 @@ export function IslandShell(): React.ReactElement {
       if (!d?.started) return;
       setDragging(false);
 
-      const anchorChanged = d.anchor !== anchorRef.current;
-      const offsetChanged = d.offset !== offsetRef.current;
-      if (!anchorChanged && !offsetChanged) return;
-
-      // 一次性提交：React state（驱动一次 island_layout）+ 持久化（cfg_patch）
-      setAnchor(d.anchor);
-      setOffset(d.offset);
-      void invokeCmd('cfg_patch', { patch: { display: { anchor: d.anchor, offset: d.offset } } }).catch(() => {
-        /* 记不住位置时下次启动回到默认 */
-      });
+      const { width, height } = sizeRef.current;
+      const { dragX, dragY } = toDragPoint(d.lastX, d.lastY);
+      // commit:true —— 后端把权威锚点 / 偏移落库；随后同步回来只用于渲染方向
+      void commitDrag(islandStateRef.current, width, height, dragX, dragY).then(() =>
+        syncAnchorFromBackend(),
+      );
     };
 
     const onCancel = (): void => {
-      // 指针被系统打断（失焦 / 右键菜单等）：丢弃本次拖动，回到拖动前的位置
+      // 指针被系统打断（失焦 / 右键菜单等）：丢弃本次拖动，不提交
       const d = draggingRef.current;
       draggingRef.current = null;
       if (d?.started) setDragging(false);
@@ -338,7 +340,7 @@ export function IslandShell(): React.ReactElement {
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onCancel);
     };
-  }, []);
+  }, [syncAnchorFromBackend]);
 
   // ---- 渲染 ----
   const rootClass = [

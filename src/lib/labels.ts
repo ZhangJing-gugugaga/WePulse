@@ -332,9 +332,14 @@ export const PATH_SETUP = {
     userMessage: '还没有填写位置',
     nextAction: '把微信「存储位置」里显示的那一串路径粘贴到上面的框里',
   },
-  failRejected: {
-    userMessage: '这个位置用不了',
-    nextAction: '确认路径是完整的一串（以盘符开头，例如 D:\\ ），再点「保存并开始读取」',
+  /** 前端本地形状检查不通过（不是后端返回的错误） */
+  failShape: {
+    userMessage: '这串路径看起来不完整',
+    nextAction: '从盘符开始整串复制（例如 D:\\WeChat_files\\Documents），再点「保存并开始读取」',
+  },
+  failNotFound: {
+    userMessage: '这台电脑上找不到这个文件夹',
+    nextAction: '核对路径有没有打错（盘符和斜杠都要对），再点「保存并开始读取」',
   },
   failNoFolder: {
     userMessage: '这个位置里没有找到聊天记录',
@@ -344,6 +349,14 @@ export const PATH_SETUP = {
     userMessage: '没能保存这个位置',
     nextAction: '点「重新检测」再试一次；还是不行就复制诊断信息发给管理员',
   },
+  /** 数据根找到了、但里面还没有帐号目录：不是路径问题，引导登录 */
+  notLoggedIn: {
+    userMessage: '位置没问题，只是微信还没登录',
+    nextAction: '打开电脑版微信并登录，登录后点「重新检测」',
+  },
+  /** 清除手动指定、回到自动查找 */
+  clear: '改回自动查找',
+  cleared: '已经改回自动查找，正在重新检测',
   /** 图文步骤（序号 + 标题 + 说明 + 示意图类型） */
   steps: [
     {

@@ -19,12 +19,13 @@ import type { AppError, WxDetect } from '../../ipc/contract';
 import { invokeCmd } from '../../ipc/client';
 import { toAppError, PATH_SETUP, PATH_SAMPLE } from '../../lib/labels';
 import { DiagnosticCopy } from '../../components/DiagnosticCopy';
+import { isNotLoggedInYet } from './needsPathSetup';
 
 /** 示意图类型（与 `PATH_SETUP.steps[].figure` 一一对应） */
 type FigureKind = 'app' | 'menu' | 'settings' | 'storage' | 'path';
 
 export interface PathSetupGuideProps {
-  /** 后端给的补充说明（没有就用内置文案） */
+  /** 后端给的补充说明与唯一下一步（已含「设置→账号与存储→存储位置」路径提示） */
   hint?: string;
   /** 后端给的失败原因（用于挑选失败文案，不直接展示技术细节） */
   reason?: AppError;
@@ -36,12 +37,19 @@ export interface PathSetupGuideProps {
   onDetect?: (detect: WxDetect) => void;
 }
 
-/** 把后端错误映射成「日常用语 + 具体下一步」，绝不把「连接失败」当终点 */
-function toGuideFailure(err: AppError): { userMessage: string; nextAction: string } {
-  if (err.code === 'INVALID_ARG') return PATH_SETUP.failRejected;
-  if (err.code === 'WX_NO_LOCAL_RECORD' || err.code === 'WX_NOT_LOGGED_IN') {
-    return PATH_SETUP.failNoFolder;
+/**
+ * 把后端错误映射成「日常用语 + 具体下一步」，绝不把「连接失败」当终点。
+ *
+ * 与后端对齐：`NOT_FOUND` = 目录不存在；`INVALID_ARG` = 目录存在但里面没有
+ * `xwechat_files`（其 `detail` 是日常用语，可直接展示）。
+ */
+function toGuideFailure(err: AppError): { userMessage: string; nextAction: string; detail?: string } {
+  if (err.code === 'NOT_FOUND') return PATH_SETUP.failNotFound;
+  if (err.code === 'INVALID_ARG') {
+    // 后端保证 INVALID_ARG 的 detail 是日常用语，可直接展示
+    return { ...PATH_SETUP.failNoFolder, detail: err.detail };
   }
+  if (err.code === 'WX_NO_LOCAL_RECORD') return PATH_SETUP.failNoFolder;
   return PATH_SETUP.failUnknown;
 }
 
@@ -62,7 +70,11 @@ export function PathSetupGuide({
 }: PathSetupGuideProps): React.ReactElement {
   const [path, setPath] = useState('');
   const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<{ userMessage: string; nextAction: string } | null>(null);
+  const [failure, setFailure] = useState<{
+    userMessage: string;
+    nextAction: string;
+    detail?: string;
+  } | null>(null);
   const [success, setSuccess] = useState(false);
   const [picking, setPicking] = useState(false);
 
@@ -78,15 +90,18 @@ export function PathSetupGuide({
     return h;
   }, [hint]);
 
-  const recheck = useCallback(async () => {
-    setBusy(true);
-    setFailure(null);
-    try {
-      const res = await invokeCmd('wx_detect', {});
+  /** 重新检测后的分支：成功 / 位置已对但未登录 / 仍需指定位置 / 其它 */
+  const applyDetect = useCallback(
+    (res: WxDetect): void => {
       onDetect?.(res);
       if (res.available) {
         setSuccess(true);
         onResolved(res);
+        return;
+      }
+      // 数据根找到了、只是微信还没登录：不是路径问题，引导登录
+      if (isNotLoggedInYet(res)) {
+        setFailure(PATH_SETUP.notLoggedIn);
         return;
       }
       if (res.needPathSetup === true) {
@@ -94,12 +109,21 @@ export function PathSetupGuide({
         return;
       }
       setFailure(reason ? toGuideFailure(reason) : PATH_SETUP.failNoFolder);
+    },
+    [onDetect, onResolved, reason],
+  );
+
+  const recheck = useCallback(async () => {
+    setBusy(true);
+    setFailure(null);
+    try {
+      applyDetect(await invokeCmd('wx_detect', {}));
     } catch (e) {
       setFailure(toGuideFailure(toAppError(e)));
     } finally {
       setBusy(false);
     }
-  }, [onDetect, onResolved, reason]);
+  }, [applyDetect]);
 
   const save = useCallback(async () => {
     const trimmed = path.trim();
@@ -108,7 +132,7 @@ export function PathSetupGuide({
       return;
     }
     if (!looksLikePath(trimmed)) {
-      setFailure(PATH_SETUP.failRejected);
+      setFailure(PATH_SETUP.failShape);
       return;
     }
 
@@ -117,21 +141,30 @@ export function PathSetupGuide({
     setSuccess(false);
     try {
       await invokeCmd('wx_set_storage_root', { path: trimmed });
-      const res = await invokeCmd('wx_detect', {});
-      onDetect?.(res);
-      if (res.available) {
-        setSuccess(true);
-        onResolved(res);
-        return;
-      }
-      // 保存成功但仍然读不到：路径里没有聊天记录，给出具体的下一步
-      setFailure(PATH_SETUP.failNoFolder);
+      // 保存成功后按约定再调一次 wx_detect 取最新形态
+      applyDetect(await invokeCmd('wx_detect', {}));
     } catch (e) {
       setFailure(toGuideFailure(toAppError(e)));
     } finally {
       setBusy(false);
     }
-  }, [path, onDetect, onResolved]);
+  }, [path, applyDetect]);
+
+  /** 清除手动指定、回到自动查找（后端约定：传空串即清除） */
+  const clearManual = useCallback(async () => {
+    setBusy(true);
+    setFailure(null);
+    setSuccess(false);
+    setPath('');
+    try {
+      await invokeCmd('wx_set_storage_root', { path: '' });
+      applyDetect(await invokeCmd('wx_detect', {}));
+    } catch (e) {
+      setFailure(toGuideFailure(toAppError(e)));
+    } finally {
+      setBusy(false);
+    }
+  }, [applyDetect]);
 
   /** 用系统选目录对话框挑位置；插件不可用时静默回退到手工粘贴 */
   const pickFolder = useCallback(async () => {
@@ -215,6 +248,14 @@ export function PathSetupGuide({
           >
             {PATH_SETUP.pickFolder}
           </button>
+          <button
+            type="button"
+            className="wp-btn wp-btn--ghost"
+            onClick={() => void clearManual()}
+            disabled={busy}
+          >
+            {PATH_SETUP.clear}
+          </button>
           {showRecheck ? (
             <button
               type="button"
@@ -231,6 +272,10 @@ export function PathSetupGuide({
         {failure ? (
           <div className="wp-pathguide-result wp-pathguide-result--fail" role="alert">
             <div className="wp-pathguide-result-title">{failure.userMessage}</div>
+            {/* 后端保证 INVALID_ARG 的 detail 是日常用语，可直接展示 */}
+            {failure.detail ? (
+              <div className="wp-pathguide-result-detail">{failure.detail}</div>
+            ) : null}
             <div className="wp-pathguide-result-next">下一步：{failure.nextAction}</div>
           </div>
         ) : null}

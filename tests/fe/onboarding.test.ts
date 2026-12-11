@@ -14,7 +14,7 @@ import assert from 'node:assert/strict';
 
 import * as labels from '../../src/lib/labels.ts';
 import { isOnboardDone, shouldAutoOpenSettings } from '../../src/island/onboardingLogic.ts';
-import { needsPathSetup } from '../../src/settings/onboarding/needsPathSetup.ts';
+import { needsPathSetup, isNotLoggedInYet } from '../../src/settings/onboarding/needsPathSetup.ts';
 import type { WxDetect } from '../../src/ipc/contract.ts';
 
 /** 用户可见文案禁用词（设计文档 9.5 + 本轮新增的路径指引相关禁用词） */
@@ -37,7 +37,7 @@ const FORBIDDEN = [
 ];
 
 function detectOf(over: Partial<WxDetect> = {}): WxDetect {
-  return { available: false, hasLocalRecord: false, ...over };
+  return { available: false, hasLocalRecord: false, needPathSetup: false, ...over };
 }
 
 // ---------------------------------------------------------------------------
@@ -85,11 +85,34 @@ test('后端给 needPathSetup=true 时走路径指引', () => {
   assert.equal(needsPathSetup(detectOf({ needPathSetup: true })), true);
 });
 
-test('available=false 但检测到微信版本（微信已安装）时也走路径指引', () => {
-  assert.equal(needsPathSetup(detectOf({ wxVersion: '4.2.0.53' })), true);
+test('needPathSetup=false 时一律不走路径指引（以字段为准，不再用微信版本猜）', () => {
+  // 数据根找到了但没登录：微信版本有值，但后端明确说不需要配路径
+  assert.equal(needsPathSetup(detectOf({ wxVersion: '4.2.0.53', needPathSetup: false })), false);
+  assert.equal(needsPathSetup(detectOf({ wxVersion: '4.2.0.53', needPathSetup: true })), true);
 });
 
-test('可用时不显示指引；没有任何线索的失败不误判成路径问题', () => {
+test('老版本后端缺字段时才用「装了微信但连不上」兜底', () => {
+  const legacy = { available: false, hasLocalRecord: false, wxVersion: '4.2.0.53' } as WxDetect;
+  assert.equal(needsPathSetup(legacy), true);
+  const legacyNoWx = { available: false, hasLocalRecord: false } as WxDetect;
+  assert.equal(needsPathSetup(legacyNoWx), false);
+});
+
+test('数据根已找到但未登录：引导登录，既不是路径问题也不是「连接失败」', () => {
+  const d = detectOf({
+    needPathSetup: false,
+    storageRoot: 'D:\\WeChat_files\\Documents\\xwechat_files',
+    reason: { code: 'WX_NOT_LOGGED_IN', userMessage: '请先打开并登录电脑版微信', nextAction: '登录后点「重新检测」', retryable: false },
+  });
+  assert.equal(isNotLoggedInYet(d), true);
+  assert.equal(needsPathSetup(d), false);
+  // 可用时 / 需要配路径时 / 其它错误码时都不算
+  assert.equal(isNotLoggedInYet(detectOf({ available: true, needPathSetup: false })), false);
+  assert.equal(isNotLoggedInYet(detectOf({ needPathSetup: true })), false);
+  assert.equal(isNotLoggedInYet(null), false);
+});
+
+test('可用时不显示指引', () => {
   assert.equal(needsPathSetup(detectOf({ available: true, needPathSetup: true })), false);
   assert.equal(needsPathSetup(detectOf({ available: true, wxVersion: '4.2.0.53' })), false);
   assert.equal(needsPathSetup(detectOf()), false);
@@ -119,15 +142,17 @@ test('路径指引五步齐全，且每步都有标题与说明', () => {
 test('路径指引的每个失败态都有具体的下一步（不停在「连接失败」）', () => {
   const fails = [
     labels.PATH_SETUP.failEmpty,
-    labels.PATH_SETUP.failRejected,
+    labels.PATH_SETUP.failShape,
+    labels.PATH_SETUP.failNotFound,
     labels.PATH_SETUP.failNoFolder,
     labels.PATH_SETUP.failUnknown,
+    labels.PATH_SETUP.notLoggedIn,
   ];
   fails.forEach((f, i) => {
     assert.ok(f.userMessage.length > 0, `失败态 ${i} 缺日常用语`);
     assert.ok(f.nextAction.length > 0, `失败态 ${i} 缺唯一下一步`);
   });
-  // 四个失败态的文案互不相同，成员能分清是哪一种
+  // 六个失败态的文案互不相同，成员能分清是哪一种
   assert.equal(new Set(fails.map((f) => f.userMessage)).size, fails.length);
   assert.equal(new Set(fails.map((f) => f.nextAction)).size, fails.length);
   // 任何失败态都不允许只说「连接失败」

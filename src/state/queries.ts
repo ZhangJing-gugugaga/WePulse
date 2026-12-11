@@ -314,3 +314,45 @@ export async function reportLayout(
     /* 布局上报失败不打断交互 */
   }
 }
+
+/**
+ * 上报拖动坐标（拖动过程中调用）。
+ *
+ * 锚点与偏移由后端权威判定（最近边 + 死区 + 最小切换间隔 + 平滑移动），
+ * 前端**不传 anchor / offset**，只报指针在岛窗口内的坐标。
+ * 失败只记录，不打断交互。
+ */
+export async function reportDrag(
+  state: IslandState,
+  width: number,
+  height: number,
+  dragX: number,
+  dragY: number,
+): Promise<void> {
+  try {
+    await invokeCmd('island_layout', { state, width, height, dragX, dragY });
+  } catch {
+    /* 布局上报失败不打断交互 */
+  }
+}
+
+/**
+ * 提交一次拖动（`pointerup` 时调用）。
+ *
+ * 带上最后的指针坐标并传 `commit: true`，由后端把权威锚点 / 偏移落库。
+ * **不要**再额外调 `cfg_patch({patch:{display:{anchor, offset}}})`：
+ * 那里用的是窗口相对坐标，会把后端算好的权威值覆盖成错的。
+ */
+export async function commitDrag(
+  state: IslandState,
+  width: number,
+  height: number,
+  dragX: number,
+  dragY: number,
+): Promise<void> {
+  try {
+    await invokeCmd('island_layout', { state, width, height, dragX, dragY, commit: true });
+  } catch {
+    /* 记不住位置时下次启动回到默认 */
+  }
+}

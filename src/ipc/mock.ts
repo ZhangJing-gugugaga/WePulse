@@ -10,7 +10,8 @@
  * - `nowx`：未登录微信
  * - `wxversion`：微信版本不支持
  * - `security`：被安全软件拦截
- * - `needpath`：检测到微信已安装、但找不到聊天记录存放位置（展示路径配置指引页）
+ * - `needpath`：找不到聊天记录存放位置（展示路径配置指引）
+ * - `notlogged`：数据根已找到、但微信还没登录（引导登录，不显示路径指引）
  * - `nokey`：没有密钥（识别降级 + 待分析）
  * - `balance`：余额不足（识别降级 + 待分析）
  * - `envkey`：密钥由开发环境注入（`keySource='env'`，界面只报来源、不显示密钥任何字符）
@@ -1285,18 +1286,32 @@ const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K>
   }),
 
   wx_detect: () => {
-    // needpath 场景：微信装好了，但找不到聊天记录存放位置 → 展示路径配置指引
+    // needpath 场景：找不到聊天记录存放位置 → 展示路径配置指引
     if (scenarioNeedsPath(scenario) && customStorageRoot === undefined) {
       return {
         available: false,
         wxVersion: cfg.account?.wxVersion,
-        accountMasked: cfg.account?.maskedId,
+        accountMasked: undefined,
         storageRoot: undefined,
         hasLocalRecord: false,
         lastOkReadAt: undefined,
         reason: makeAppError('WX_NO_LOCAL_RECORD', 'mock: 需要指定存储位置'),
         needPathSetup: true,
-        hint: '找到了电脑上的微信，但还没找到聊天记录存放在哪里。',
+        hint: '找到了电脑上的微信，但还没找到聊天记录存放在哪里。去微信的「设置」→「账号与存储」→「存储位置」看路径，再点「选择文件夹」。',
+      };
+    }
+    // notlogged 场景：数据根已找到，但里面还没有帐号目录（成员没登录微信）
+    if (scenario === 'notlogged') {
+      return {
+        available: false,
+        wxVersion: cfg.account?.wxVersion,
+        accountMasked: undefined,
+        storageRoot: 'D:\\Tencent\\Weixin\\xwechat_files',
+        hasLocalRecord: false,
+        lastOkReadAt: undefined,
+        reason: makeAppError('WX_NOT_LOGGED_IN', 'mock: 数据根在，但无帐号目录'),
+        needPathSetup: false,
+        hint: '位置没问题，只是微信还没登录。',
       };
     }
     const reason = scenarioWxError(scenario);
@@ -1315,15 +1330,24 @@ const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K>
 
   wx_set_storage_root: (args) => {
     const path = (args.path ?? '').trim();
+    // 空串 = 清除手动指定、回到自动探测
     if (path.length === 0) {
-      throw makeAppError('INVALID_ARG', 'mock: 路径为空');
+      customStorageRoot = undefined;
+      emitIslandView();
+      return undefined;
     }
+    const lower = path.toLowerCase();
     if (!/^[A-Za-z]:[\\/]/.test(path) && !path.startsWith('/')) {
       throw makeAppError('INVALID_ARG', 'mock: 路径形状不对');
     }
-    // mock 约定：路径里必须带 xwechat_files（与真实目录结构一致），否则视为「这里没有聊天记录」
-    if (!path.toLowerCase().includes('xwechat_files')) {
-      throw makeAppError('WX_NO_LOCAL_RECORD', 'mock: 该目录下没有 xwechat_files');
+    // 目录不存在 → NOT_FOUND（先判存在性，再判里面有没有聊天记录）
+    if (lower.includes('不存在') || lower.includes('missing')) {
+      throw makeAppError('NOT_FOUND', '找不到这个文件夹');
+    }
+    // mock 约定：路径里必须带 xwechat_files（或其父目录 Documents），
+    // 否则视为「目录存在但里面没有 xwechat_files」→ INVALID_ARG
+    if (!lower.includes('xwechat_files') && !lower.includes('documents')) {
+      throw makeAppError('INVALID_ARG', '这个文件夹里没有聊天记录');
     }
     customStorageRoot = path;
     emitIslandView();
@@ -1861,9 +1885,40 @@ const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K>
   island_state: () => islandViewOf(),
 
   island_layout: (args) => {
+    // 拖动坐标：模拟后端的「最近边 + 96 DIP 死区」权威判定。
+    // 真机上后端用自己的屏幕几何换算；mock 里用窗口自身尺寸近似即可（仅供浏览器验证）。
+    let nextAnchor = args.anchor ?? cfg.display.anchor;
+    let nextOffset = args.offset ?? cfg.display.offset;
+    if (typeof args.dragX === 'number' && typeof args.dragY === 'number') {
+      const w = Math.max(1, window.innerWidth);
+      const h = Math.max(1, window.innerHeight);
+      const dist = { top: args.dragY, bottom: h - args.dragY, left: args.dragX, right: w - args.dragX };
+      const order = ['top', 'bottom', 'left', 'right'] as const;
+      let best: (typeof order)[number] = 'top';
+      let bestDist = dist.top;
+      order.forEach((edge) => {
+        if (dist[edge] < bestDist) {
+          best = edge;
+          bestDist = dist[edge];
+        }
+      });
+      const current = cfg.display.anchor;
+      // 96 DIP 死区：候选边要比当前边近至少 96 才换边
+      const gain = dist[current] - dist[best];
+      nextAnchor = best === current || gain >= 96 ? best : current;
+      nextOffset =
+        nextAnchor === 'top' || nextAnchor === 'bottom'
+          ? Math.round(args.dragX - w / 2)
+          : Math.round(args.dragY - h / 2);
+      // commit 时把权威锚点 / 偏移落库
+      if (args.commit === true) {
+        cfg.display = { ...cfg.display, anchor: nextAnchor, offset: nextOffset };
+      }
+    }
+
     layoutLog.push({
       state: args.state,
-      anchor: args.anchor ?? cfg.display.anchor,
+      anchor: nextAnchor,
       width: args.width ?? 0,
       height: args.height ?? 0,
       at: nowIso(),

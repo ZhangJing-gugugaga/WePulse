@@ -305,11 +305,18 @@ export interface WxDetect {
   lastOkReadAt?: IsoUtc;
   reason?: AppError;
   /**
-   * 检测到电脑上的微信已安装、但找不到聊天记录存放位置时为 `true`。
-   * 后端未提供该字段时，前端一律按 `false` 处理（不得假设字段必然存在）。
+   * 找不到聊天记录存放位置（完全找不到数据根，或压根没装微信）时为 `true`。
+   *
+   * 语义（与后端对齐）：
+   * - `true`：展示「告诉我们聊天记录放在哪」的路径配置指引页；
+   * - `false` 且 `available=false`：数据根已找到但里面还没有帐号目录（`reason.code`
+   *   为 `WX_NOT_LOGGED_IN`），此时**不要**渲染成「连接失败」，要引导成员先登录微信；
+   * - `false` 且 `available=true`：正常。
+   *
+   * 前端不得把所有 `available=false` 一律渲染成「连接失败」。
    */
-  needPathSetup?: boolean;
-  /** 日常用语的补充说明（后端未提供时由前端兜底） */
+  needPathSetup: boolean;
+  /** 日常用语的补充说明与唯一下一步（后端已含「设置→账号与存储→存储位置」路径提示） */
   hint?: string;
 }
 
@@ -436,12 +443,25 @@ export interface IslandView {
   topPriority: TopPriority;
 }
 
+/**
+ * `island_layout` 入参。
+ *
+ * 贴边锚点与偏移的**权威判定在后端**（最近边 + 96 DIP 死区 + 350ms 最小切换间隔 + 平滑移动）。
+ * 前端拖动时只上报指针在岛窗口内的坐标，不自己算 anchor / offset，
+ * 也不要用 `cfg_patch` 回写 `display.anchor/offset`（会用窗口相对坐标覆盖后端的权威值）。
+ */
 export interface IslandLayoutArgs {
   state: IslandState;
   anchor?: Anchor;
   width?: number;
   height?: number;
   offset?: number;
+  /** 指针在岛窗口内的 CSS 坐标（`pointermove` 的 `clientX`），拖动时上报 */
+  dragX?: number;
+  /** 指针在岛窗口内的 CSS 坐标（`pointermove` 的 `clientY`），拖动时上报 */
+  dragY?: number;
+  /** 一次拖动结束时传 `true`，后端把权威锚点 / 偏移落库 */
+  commit?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -573,8 +593,14 @@ export interface CommandMap {
   // 微信连接与密钥
   wx_detect: { args: Record<string, never>; result: WxDetect };
   /**
-   * 成员手工指定聊天记录存放位置（路径由后端校验并写入本地设置）。
-   * 成功返回 void；路径不对时抛出 `AppError`（界面展示 userMessage + nextAction）。
+   * 成员手工指定聊天记录存放位置。
+   *
+   * - `path` 接受三种形态：`...\xwechat_files` 本身、它的父目录（如
+   *   `D:\WeChat_files\Documents`）、或某个帐号目录；后端会规范化后存到本地设置。
+   * - **传空串表示清除手动指定、回到自动探测**。
+   * - 成功返回 void；成功后调用方需再调一次 `wx_detect` 取最新形态。
+   * - 失败抛 `AppError`：目录不存在 → `NOT_FOUND`；目录存在但里面没有
+   *   `xwechat_files` → `INVALID_ARG`（其 `detail` 是日常用语，可直接展示）。
    */
   wx_set_storage_root: { args: { path: string }; result: void };
   key_status: { args: Record<string, never>; result: KeyStatus };
