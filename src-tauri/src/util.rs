@@ -125,6 +125,15 @@ pub fn normalize_title(input: &str) -> String {
         .to_string()
 }
 
+/// 是否长得像消息去重键（`s:<serverId>` / `l:<source>:<group>:<localKey>`）。
+///
+/// 「不是我的任务」这类单条消息规则用它区分两种存法：
+/// 新数据按**去重键**精确命中，旧数据（存标题）走标题兜底。
+pub fn looks_like_dedupe_key(text: &str) -> bool {
+    let trimmed = text.trim();
+    trimmed.starts_with("s:") || trimmed.starts_with("l:")
+}
+
 /// 在独立线程里跑阻塞活，并把结果带回来。
 ///
 /// 为什么需要：`#[tauri::command(async)]` 的函数体在 tokio worker 的**异步上下文**里执行。

@@ -16,7 +16,7 @@ use crate::ipc::dto::*;
 use crate::ipc::{emit_todos_changed, set_conn};
 use crate::state::AppState;
 use crate::store::{message_repo, rule_repo, todo_repo};
-use crate::util::{now_utc, truncate_chars};
+use crate::util::{normalize_title, now_utc, truncate_chars};
 
 // ---------------------------------------------------------------------------
 // 查询
@@ -209,19 +209,31 @@ fn normalize_local(input: &str) -> AppResult<String> {
 // ---------------------------------------------------------------------------
 
 /// 标记「不是我的任务」：落一条单条消息规则，并把当前待办置为已拒绝。
+///
+/// 规则里存**消息去重键**（`s:` / `l:`），分析前按 msgDedupeKey 精确丢弃，
+/// 所以同一条消息以后再读到也不会重新冒出来；撤销规则即恢复。
+/// 手工待办没有来源消息时退化为存归一标题（分析侧按标题相等兜底）。
 #[tauri::command]
 pub fn todo_set_not_mine(state: State<'_, AppState>, id: String) -> Result<RuleCreated, AppError> {
     let state = state.inner();
     let todo = todo_repo::require(&state.db, &id)?;
     let account = state.account();
     let rule_id = uuid::Uuid::new_v4().to_string();
+    let pattern = todo
+        .sources
+        .iter()
+        .find(|source| source.role == SourceRole::Primary)
+        .or_else(|| todo.sources.first())
+        .map(|source| source.msg_dedupe_key.clone())
+        .filter(|key| !key.trim().is_empty())
+        .unwrap_or_else(|| truncate_chars(&normalize_title(&todo.title), 60));
     rule_repo::insert(
         &state.db,
         &rule_id,
         &account,
         todo.group_id.as_deref(),
         rule_repo::kind::NOT_MINE_MSG,
-        Some(&truncate_chars(&todo.title, 60)),
+        Some(&pattern),
         "single",
     )?;
     todo_repo::set_status(&state.db, &todo.id, TodoStatus::Rejected, Some("user"))?;

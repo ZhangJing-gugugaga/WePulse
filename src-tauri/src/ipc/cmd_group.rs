@@ -194,7 +194,7 @@ pub fn groups_purge_preview(
     Ok(PurgePreviewView {
         todos: todo_repo::count_by_group(&state.db, &group_id)?,
         messages: message_repo::count_by_group(&state.db, &group_id)?,
-        gaps: coverage_repo::gap_total(&state.db)?,
+        gaps: coverage_repo::gap_total_of_group(&state.db, &group_id)?,
         runs: coverage_repo::run_count_for_groups(&state.db, &[group_id.clone()])?,
     })
 }
@@ -206,11 +206,15 @@ pub fn groups_remove(
     group_id: String,
     purge: String,
 ) -> Result<PurgeResultView, AppError> {
-    let state = state.inner();
-    if group_repo::get(&state.db, &group_id)?.is_none() {
+    purge_group(state.inner(), &group_id, &purge)
+}
+
+/// 移除群的实际逻辑（命令与测试共用，三种 purge 语义要能逐条断言）。
+pub fn purge_group(state: &AppState, group_id: &str, purge: &str) -> AppResult<PurgeResultView> {
+    if group_repo::get(&state.db, group_id)?.is_none() {
         return Err(AppError::new(ErrCode::NotFound).detail("群不存在"));
     }
-    if !matches!(purge.as_str(), "none" | "derived" | "all") {
+    if !matches!(purge, "none" | "derived" | "all") {
         return Err(AppError::new(ErrCode::InvalidArg).detail("purge 取值不合法"));
     }
 
@@ -218,18 +222,29 @@ pub fn groups_remove(
         todos: 0,
         messages: 0,
     };
-    if purge != "none" {
-        purged.todos = todo_repo::delete_by_group(&state.db, &group_id)?;
-        coverage_repo::delete_by_group(&state.db, &group_id)?;
-        queue_repo::drop_by_group(&state.db, &group_id)?;
+    // 契约（设计文档 5.1 groups_remove）：
+    // - none   ：只停止后续读取与处理，保留已有待办与原文；
+    // - derived：清原文 + 覆盖/缺口 + 排队，删**机器生成**的待办，保留手工待办；
+    // - all    ：在 derived 的基础上，再删剩下的（含手工）待办。
+    match purge {
+        "derived" => {
+            purged.messages = message_repo::delete_by_group(&state.db, group_id)?;
+            purged.todos = todo_repo::delete_by_group_keeping_manual(&state.db, group_id)?;
+            coverage_repo::delete_by_group(&state.db, group_id)?;
+            queue_repo::drop_by_group(&state.db, group_id)?;
+        }
+        "all" => {
+            purged.messages = message_repo::delete_by_group(&state.db, group_id)?;
+            purged.todos = todo_repo::delete_by_group(&state.db, group_id)?;
+            coverage_repo::delete_by_group(&state.db, group_id)?;
+            queue_repo::drop_by_group(&state.db, group_id)?;
+        }
+        _ => {}
     }
-    if purge == "all" {
-        purged.messages = message_repo::delete_by_group(&state.db, &group_id)?;
-    }
-    group_repo::delete(&state.db, &group_id)?;
+    group_repo::delete(&state.db, group_id)?;
 
     emit_todos_changed(state, "groupRemoved");
-    tracing::info!(group_id, purge = purge.as_str(), todos = purged.todos, messages = purged.messages, "群已移除");
+    tracing::info!(group_id, purge, todos = purged.todos, messages = purged.messages, "群已移除");
     Ok(PurgeResultView {
         removed: true,
         purged,

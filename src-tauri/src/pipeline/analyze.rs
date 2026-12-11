@@ -17,7 +17,7 @@ use crate::pipeline::validate::{self, ValidateScope};
 use crate::pipeline::{ModelClient, ModelResult};
 use crate::store::db::Db;
 use crate::store::{message_repo, queue_repo, todo_repo};
-use crate::util::{now_utc, truncate_chars};
+use crate::util::{looks_like_dedupe_key, normalize_title, now_utc, truncate_chars};
 
 /// 分析参数。
 #[derive(Debug, Clone)]
@@ -47,6 +47,37 @@ pub struct AnalyzeOutcome {
     pub kept: i64,
 }
 
+/// 规则的作用范围是否覆盖当前群（`single` 由消息键 / 标题相等自行限定）。
+fn rule_scope_matches(reject: &RejectRule, group_id: &str) -> bool {
+    match reject.scope.as_str() {
+        "group" => reject.group_id.as_deref() == Some(group_id),
+        _ => true,
+    }
+}
+
+/// 归一标题是否命中「忽略此类 / 不是我的任务」规则。
+///
+/// 规则存的是**归一标题**（`todo.title`），模型标题也按同一口径归一后比较，
+/// 不再用原文包含（标题通常不是原文子串，那是「再次读取又冒出来」的根因）。
+fn title_is_ignored(action: &str, ignored_titles: &[String]) -> bool {
+    if ignored_titles.is_empty() {
+        return false;
+    }
+    let title = normalize_title(&truncate_chars(action.trim(), 120));
+    ignored_titles.iter().any(|pattern| *pattern == title)
+}
+
+/// 把命中忽略规则的条目从模型输出里剔掉（其余照常提交）。
+fn suppress_ignored_titles(mut output: ModelOutput, ignored_titles: &[String]) -> ModelOutput {
+    if ignored_titles.is_empty() {
+        return output;
+    }
+    output
+        .items
+        .retain(|item| !title_is_ignored(&item.action, ignored_titles));
+    output
+}
+
 /// 分析一个群的一批消息。
 pub fn analyze_group(
     db: &Db,
@@ -64,17 +95,53 @@ pub fn analyze_group(
 
     // 1) 本地预筛 + 入队（保留 msg_id 供失败重放）
     let rules = std::slice::from_ref(rule);
-    let reject_patterns: Vec<String> = reject_rules
-        .iter()
-        .filter_map(|reject| reject.pattern.clone())
-        .filter(|pattern| !pattern.trim().is_empty())
-        .collect();
+    // 规则分三类用（同一根因：规则命中的是「模型标题」，原文里通常没有这几个字）：
+    // - not_mine 按**消息去重键**精确命中（新数据），旧数据退化为标题相等；
+    // - ignore_kind / not_mine_pattern 按**归一标题**相等命中，原文包含只作兜底；
+    // - 其余规则（transfer_out 等）仍按原文包含。
+    let mut not_mine_keys: HashSet<String> = HashSet::new();
+    let mut ignored_titles: Vec<String> = Vec::new();
+    let mut reject_patterns: Vec<String> = Vec::new();
+    for reject in reject_rules {
+        let Some(pattern) = reject
+            .pattern
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        else {
+            continue;
+        };
+        let scope_ok = rule_scope_matches(reject, &rule.group_id);
+        match reject.kind.as_str() {
+            crate::store::rule_repo::kind::NOT_MINE_MSG if looks_like_dedupe_key(pattern) => {
+                not_mine_keys.insert(pattern.to_string());
+            }
+            crate::store::rule_repo::kind::NOT_MINE_MSG
+            | crate::store::rule_repo::kind::NOT_MINE_PATTERN
+            | crate::store::rule_repo::kind::IGNORE_KIND => {
+                if scope_ok {
+                    ignored_titles.push(pattern.to_string());
+                }
+                reject_patterns.push(pattern.to_string());
+            }
+            _ => {
+                if scope_ok {
+                    reject_patterns.push(pattern.to_string());
+                }
+            }
+        }
+    }
     let mut kept: Vec<(i64, RawMessage)> = Vec::new();
     for message in messages {
         let msg_id = match message_repo::id_of_key(db, &message.dedupe_key)? {
             Some(id) => id,
             None => continue, // 还没落库的消息不参与分析
         };
+        // 「不是我的任务」：按消息键直接丢弃，点过一次之后这条消息不会再生成待办
+        if not_mine_keys.contains(&message.dedupe_key) {
+            queue_repo::mark_filtered(db, msg_id, &message.group_id, Some("not_mine"))?;
+            continue;
+        }
         match prefilter::judge(message, rules, &reject_patterns) {
             prefilter::Verdict::Keep | prefilter::Verdict::KeepTruncated(_) => {
                 queue_repo::enqueue(db, msg_id, &message.group_id, None)?;
@@ -112,6 +179,10 @@ pub fn analyze_group(
             }
             for (_, message) in &kept {
                 let item = local_item(message, rule);
+                // 降级路径同样要尊重「忽略此类 / 不是我的任务」规则
+                if title_is_ignored(&item.action, &ignored_titles) {
+                    continue;
+                }
                 commit_item(db, account_id, &item, message, None, settings, &mut outcome, false)?;
             }
             outcome.degraded = true;
@@ -129,6 +200,8 @@ pub fn analyze_group(
         todo_ids,
     };
     let cleaned = validate::validate(&result.output, &scope)?;
+    // 「忽略此类」的兜底：模型标题归一后与规则标题相等 → 不建待办
+    let cleaned = suppress_ignored_titles(cleaned, &ignored_titles);
 
     // 5) 提交
     commit_output(db, account_id, &cleaned, &kept, rule, settings, &mut outcome)?;

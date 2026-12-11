@@ -539,9 +539,27 @@ pub fn count_by_group(db: &Db, group_id: &str) -> AppResult<i64> {
 
 /// 删除群内待办及其来源与事件（S16 `purge=all`）。
 pub fn delete_by_group(db: &Db, group_id: &str) -> AppResult<i64> {
+    delete_by_group_filtered(db, group_id, true)
+}
+
+/// 删除群内**机器生成**的待办（保留 `origin='manual'`，S16 `purge=derived`）。
+///
+/// 契约：「清衍生数据、保留手工待办」。手工建的待办（`origin='manual'`）是用户自己
+/// 记的东西，不该因为移除了一个群就被连带删掉。
+pub fn delete_by_group_keeping_manual(db: &Db, group_id: &str) -> AppResult<i64> {
+    delete_by_group_filtered(db, group_id, false)
+}
+
+/// `include_manual = true` 删全部；`false` 只删机器生成的（保留手工）。
+fn delete_by_group_filtered(db: &Db, group_id: &str, include_manual: bool) -> AppResult<i64> {
     db.transaction(|tx| {
+        let sql = if include_manual {
+            "SELECT id FROM todo WHERE group_id = ?1"
+        } else {
+            "SELECT id FROM todo WHERE group_id = ?1 AND origin <> 'manual'"
+        };
         let ids: Vec<String> = {
-            let mut stmt = tx.prepare("SELECT id FROM todo WHERE group_id = ?1")?;
+            let mut stmt = tx.prepare(sql)?;
             let rows = stmt.query_map([group_id], |row| row.get::<_, String>(0))?;
             let mut out = Vec::new();
             for row in rows {
@@ -552,8 +570,8 @@ pub fn delete_by_group(db: &Db, group_id: &str) -> AppResult<i64> {
         for id in &ids {
             tx.execute("DELETE FROM todo_source WHERE todo_id = ?1", [id])?;
             tx.execute("DELETE FROM todo_event WHERE todo_id = ?1", [id])?;
+            tx.execute("DELETE FROM todo WHERE id = ?1", [id])?;
         }
-        tx.execute("DELETE FROM todo WHERE group_id = ?1", [group_id])?;
         Ok(ids.len() as i64)
     })
 }

@@ -163,6 +163,17 @@ pub fn gap_total(db: &Db) -> AppResult<i64> {
     })
 }
 
+/// 某个群的未解决缺口数（移除群前的预览要按群统计，别把别的群算进来）。
+pub fn gap_total_of_group(db: &Db, group_id: &str) -> AppResult<i64> {
+    db.with(|conn| {
+        Ok(conn.query_row(
+            "SELECT COUNT(*) FROM coverage_gap WHERE resolved_at IS NULL AND group_id = ?1",
+            [group_id],
+            |row| row.get::<_, i64>(0),
+        )?)
+    })
+}
+
 /// 删除群覆盖与缺口（S16）。
 pub fn delete_by_group(db: &Db, group_id: &str) -> AppResult<i64> {
     db.transaction(|tx| {

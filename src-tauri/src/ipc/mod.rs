@@ -43,10 +43,18 @@ pub mod events {
     /// 连接状态变化。
     pub const CONN_CHANGED: &str = "wp://conn-changed";
     /// 请求前端打开某条待办详情（托盘 / 通知点击）。
+    ///
+    /// **当前无发射点**（`contract.ts::EventMap` 声明了它，前端也监听了，但后端没有触发源）：
+    /// - 系统通知：`tauri-plugin-notification` 的 `builder().show()` 不返回点击回调，
+    ///   没有带 `todoId` 的点击事件可用；
+    /// - 托盘「打开待办」：语义是「展开列表」而非「打开某条详情」，走 `TRAY_OPEN_TODOS`。
+    ///
+    /// 处理口径：等通知点击回调（或岛内卡片点击）真正带上 `todoId` 时再接上；
+    /// 在那之前这条契约属于空头承诺，前端应从 `EventMap` 删除或标注「暂未启用」。
     pub const OPEN_DETAIL: &str = "wp://open-detail";
     /// 引导步骤推进。
     pub const ONBOARD_STEP: &str = "wp://onboard-step";
-    /// 托盘「打开待办」（自管事件，前端用于展开面板）。
+    /// 托盘「打开待办」：**后端私有信号**（托盘内部用），不在 `EventMap` 里，前端不监听。
     pub const TRAY_OPEN_TODOS: &str = "wp://tray-open-todos";
 }
 

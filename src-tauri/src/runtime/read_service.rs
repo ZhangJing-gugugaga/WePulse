@@ -402,12 +402,9 @@ fn read_with(
     // 收尾强制刷一次，保证快照与事件都停在最终状态
     record_progress(state, run_id, &per_group, total, true);
 
-    let gaps = if let Some(app) = state.app() {
-        let _ = app.emit(EVENT_TODOS_CHANGED, serde_json::json!({"reason": "read"}));
-        coverage_repo::gap_total(&state.db)?
-    } else {
-        coverage_repo::gap_total(&state.db)?
-    };
+    // 统一走 `ipc::emit_todos_changed`（载荷含 changedIds / counts，与命令层同源）
+    crate::ipc::emit_todos_changed(state, "read");
+    let gaps = coverage_repo::gap_total(&state.db)?;
     Ok((inserted_total, gaps, per_group))
 }
 
@@ -591,6 +588,9 @@ pub fn cancel(state: &AppState, run_id: &str) -> AppResult<()> {
 }
 
 /// 事件载荷里的 `AppHandle` 便利函数（`runtime` 内部用）。
+///
+/// 等价于 `crate::ipc::emit_todos_changed`，但只拿得到 `AppHandle` 时用它；
+/// 有 `&AppState` 时优先用 ipc 版本（载荷更完整）。
 pub fn emit_todos_changed(app: &AppHandle, reason: &str) {
     let _ = app.emit(EVENT_TODOS_CHANGED, serde_json::json!({"reason": reason}));
 }
