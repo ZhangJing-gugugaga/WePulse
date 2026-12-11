@@ -33,8 +33,20 @@
   transition:
     width var(--wp-dur) var(--wp-ease),
     height var(--wp-dur) var(--wp-ease),
-    border-radius var(--wp-dur) var(--wp-ease);
-  will-change: width, height;
+    border-radius var(--wp-dur) var(--wp-ease),
+    transform var(--wp-dur-slow) var(--wp-ease),
+    opacity var(--wp-dur) var(--wp-ease);
+  will-change: width, height, transform;
+}
+
+/*
+ * 拖动中关闭过渡：拖动期间位置 / 尺寸由宿主跟随指针，
+ * 这里若还跑过渡会叠加出「抽搐瞬移」的观感。松手后恢复过渡，由宿主做一次平滑归位。
+ */
+.wp-island--dragging,
+.wp-island--dragging * {
+  transition: none !important;
+  cursor: grabbing;
 }
 
 .wp-island *,
@@ -141,6 +153,60 @@
   display: inline-flex;
   gap: 2px;
   flex: 0 0 auto;
+}
+
+/* 引导未完成时的可跳过入口（胶囊上）：显眼但不抢主信息 */
+.wp-capsule-entry {
+  appearance: none;
+  flex: 0 0 auto;
+  border: 1px solid transparent;
+  background: var(--wp-accent);
+  color: #fff;
+  font: inherit;
+  font-size: 11px;
+  line-height: 1;
+  padding: 4px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--wp-dur) var(--wp-ease);
+}
+
+.wp-capsule-entry:hover {
+  background: #6ba0ff;
+}
+
+/* 引导未完成时的可跳过入口（面板上） */
+.wp-onboard-entry {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--wp-line);
+  background: rgba(76, 141, 255, 0.14);
+}
+
+.wp-onboard-entry-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.wp-onboard-entry-title {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.wp-onboard-entry-sub {
+  font-size: 11px;
+  color: var(--wp-fg-dim);
+}
+
+.wp-onboard-entry-btn {
+  align-self: flex-start;
 }
 
 /* ---------------------------------------------------------------- 状态灯 */

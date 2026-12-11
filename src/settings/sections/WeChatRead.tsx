@@ -8,6 +8,8 @@ import { invokeCmd } from '../../ipc/client';
 import { toAppError, UI } from '../../lib/labels';
 import { daysAgo, formatDateOnly, formatDateTime, fromLocalInput, toIsoLocal } from '../../lib/format';
 import { DiagnosticCopy } from '../../components/DiagnosticCopy';
+import { PathSetupGuide } from '../onboarding/PathSetupGuide';
+import { needsPathSetup } from '../onboarding/StepWeChat';
 
 export interface WeChatReadProps {
   cfg: ConfigView;
@@ -99,6 +101,13 @@ export function WeChatRead({ cfg, onChanged }: WeChatReadProps): React.ReactElem
               <div className="wp-card-row">上次成功读取：{formatDateTime(detect.lastOkReadAt)}</div>
             ) : null}
           </>
+        ) : needsPathSetup(detect) ? (
+          <PathSetupGuide
+            hint={detect?.hint}
+            reason={detect?.reason}
+            onDetect={(res) => setDetect(res)}
+            onResolved={(res) => setDetect(res)}
+          />
         ) : (
           <>
             <div className="wp-card-note">{detect?.reason?.userMessage ?? '还没有检测'}</div>
@@ -109,7 +118,7 @@ export function WeChatRead({ cfg, onChanged }: WeChatReadProps): React.ReactElem
           <button type="button" className="wp-btn wp-btn--ghost" onClick={() => void load()}>
             重新检测
           </button>
-          <DiagnosticCopy />
+          {!detect?.available && !needsPathSetup(detect) ? <DiagnosticCopy /> : null}
         </div>
       </div>
 

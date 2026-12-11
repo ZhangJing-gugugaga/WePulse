@@ -28,7 +28,16 @@ import {
   updateTodo,
 } from '../state/queries';
 import { ISLAND_SIZES, clampPanelHeight } from './statusPriority';
+import {
+  DRAG_THRESHOLD_PX,
+  isDragStarted,
+  pickAnchorWithHysteresis,
+  pickOffset,
+  type ScreenRect,
+} from './dragAnchor';
 import { startOfToday, toIsoLocal } from '../lib/format';
+import { ONBOARD_ENTRY } from '../lib/labels';
+import { useOnboarding } from './useOnboarding';
 import { Strip } from './Strip';
 import { Capsule } from './Capsule';
 import { Panel } from './Panel';
@@ -39,6 +48,26 @@ export const HOVER_DELAY_MS = 200;
 /** 胶囊移开后缩回细条的延时 */
 export const LEAVE_DELAY_MS = 260;
 
+/** 拖动会话：拖动中只改这里，**不写 React state**，松手后一次性提交 */
+interface DragSession {
+  startX: number;
+  startY: number;
+  started: boolean;
+  anchor: Anchor;
+  offset: number;
+}
+
+/** 读取屏幕可用尺寸（拿不到时退回窗口尺寸，保证不崩） */
+function readScreenRect(): ScreenRect {
+  if (typeof window === 'undefined') return { width: 1920, height: 1080 };
+  const availW = window.screen?.availWidth;
+  const availH = window.screen?.availHeight;
+  return {
+    width: typeof availW === 'number' && availW > 0 ? availW : window.innerWidth,
+    height: typeof availH === 'number' && availH > 0 ? availH : window.innerHeight,
+  };
+}
+
 export function IslandShell(): React.ReactElement {
   const { state, dispatch, reload, openDetail, closeDetail } = useStore();
   const [anchor, setAnchor] = useState<Anchor>('top');
@@ -46,11 +75,20 @@ export function IslandShell(): React.ReactElement {
   const [reduceMotion, setReduceMotion] = useState(false);
   const [coverages, setCoverages] = useState<CoverageView[]>([]);
   const [panelHeight, setPanelHeight] = useState(ISLAND_SIZES.panel.height);
+  /** 拖动中：给根节点打标记，CSS 关闭过渡避免拖动时尺寸/位置跳变 */
+  const [dragging, setDragging] = useState(false);
+
+  const onboarding = useOnboarding();
 
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const leaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
-  const dragging = useRef<{ startX: number; startY: number; moved: boolean } | null>(null);
+  const draggingRef = useRef<DragSession | null>(null);
+  /** 已提交的 anchor / offset 的镜像，供拖动与上报读取最新值而不必进依赖 */
+  const anchorRef = useRef<Anchor>('top');
+  const offsetRef = useRef(0);
+  anchorRef.current = anchor;
+  offsetRef.current = offset;
 
   const { top, rest } = useMemo(() => derivePriority(state), [state]);
 
@@ -83,7 +121,9 @@ export function IslandShell(): React.ReactElement {
   }, []);
   const motionOff = reduceMotion || systemReduceMotion;
 
-  // ---- 布局上报：态变化时按 anchor 报告尺寸 ----
+  // ---- 布局上报：态 / anchor / offset 变化时报告尺寸 ----
+  // 拖动过程中 anchor/offset 只存在 ref 里，不会触发这里；松手后一次性提交，
+  // 因此宿主只收到一次位置变更（后端做平滑移动），前端也不会在拖动中抖动。
   useEffect(() => {
     const size = state.islandState === 'panel'
       ? { width: ISLAND_SIZES.panel.width, height: panelHeight }
@@ -228,49 +268,77 @@ export function IslandShell(): React.ReactElement {
   }, [dispatch, goState, rest]);
 
   // ---- 拖动贴边 ----
+  //
+  // 三条纪律（对应真机反馈的「抽搐瞬移」）：
+  // 1. 用**屏幕坐标**判定贴边，而不是灵动岛自己的窗口坐标（旧实现用 innerWidth/innerHeight，
+  //    窗口只有 320×40，稍微一动上下距离就互相反超，anchor 来回横跳）；
+  // 2. 换边带迟滞（`SWITCH_MARGIN_PX`），手抖级别的位移不会切 anchor；
+  // 3. 拖动中只写 ref、不写 state，松手后**一次性**提交 anchor / offset，
+  //    既不反复触发 island_layout，也不会让 DOM 在拖动中抖动。
   const onDragStart = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    dragging.current = { startX: e.clientX, startY: e.clientY, moved: false };
+    draggingRef.current = {
+      startX: e.clientX,
+      startY: e.clientY,
+      started: false,
+      anchor: anchorRef.current,
+      offset: offsetRef.current,
+    };
   }, []);
 
   useEffect(() => {
     const onMove = (e: PointerEvent): void => {
-      const d = dragging.current;
+      const d = draggingRef.current;
       if (!d) return;
       const dx = e.clientX - d.startX;
       const dy = e.clientY - d.startY;
-      if (!d.moved && Math.hypot(dx, dy) < 8) return;
-      d.moved = true;
-      const w = window.innerWidth;
-      const h = window.innerHeight;
-      const distTop = e.clientY;
-      const distBottom = h - e.clientY;
-      const distLeft = e.clientX;
-      const distRight = w - e.clientX;
-      const min = Math.min(distTop, distBottom, distLeft, distRight);
-      let next: Anchor = 'top';
-      if (min === distTop) next = 'top';
-      else if (min === distBottom) next = 'bottom';
-      else if (min === distLeft) next = 'left';
-      else next = 'right';
-      setAnchor(next);
-      setOffset(next === 'top' || next === 'bottom' ? Math.round(e.clientX - w / 2) : Math.round(e.clientY - h / 2));
-    };
-    const onUp = (): void => {
-      const d = dragging.current;
-      dragging.current = null;
-      if (d?.moved) {
-        void invokeCmd('cfg_patch', { patch: { display: { anchor, offset } } }).catch(() => {
-          /* 记不住位置时下次启动回到默认 */
-        });
+      if (!d.started) {
+        if (!isDragStarted(dx, dy, DRAG_THRESHOLD_PX)) return;
+        d.started = true;
+        // 只在真正开始拖动时打一次标记（关闭过渡），避免点击时误伤动效
+        setDragging(true);
       }
+
+      const screen = readScreenRect();
+      const point = { x: e.screenX, y: e.screenY };
+      const next = pickAnchorWithHysteresis(point, screen, d.anchor);
+      d.anchor = next;
+      d.offset = pickOffset(next, point, screen);
     };
+
+    const onUp = (): void => {
+      const d = draggingRef.current;
+      draggingRef.current = null;
+      if (!d?.started) return;
+      setDragging(false);
+
+      const anchorChanged = d.anchor !== anchorRef.current;
+      const offsetChanged = d.offset !== offsetRef.current;
+      if (!anchorChanged && !offsetChanged) return;
+
+      // 一次性提交：React state（驱动一次 island_layout）+ 持久化（cfg_patch）
+      setAnchor(d.anchor);
+      setOffset(d.offset);
+      void invokeCmd('cfg_patch', { patch: { display: { anchor: d.anchor, offset: d.offset } } }).catch(() => {
+        /* 记不住位置时下次启动回到默认 */
+      });
+    };
+
+    const onCancel = (): void => {
+      // 指针被系统打断（失焦 / 右键菜单等）：丢弃本次拖动，回到拖动前的位置
+      const d = draggingRef.current;
+      draggingRef.current = null;
+      if (d?.started) setDragging(false);
+    };
+
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onCancel);
     return () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
     };
-  }, [anchor, offset]);
+  }, []);
 
   // ---- 渲染 ----
   const rootClass = [
@@ -278,6 +346,7 @@ export function IslandShell(): React.ReactElement {
     `wp-island--${state.islandState}`,
     `wp-island--anchor-${anchor}`,
     motionOff ? 'wp-island--still' : '',
+    dragging ? 'wp-island--dragging' : '',
   ]
     .filter(Boolean)
     .join(' ');
@@ -286,12 +355,16 @@ export function IslandShell(): React.ReactElement {
     ? { width: ISLAND_SIZES.panel.width, height: panelHeight }
     : ISLAND_SIZES[state.islandState];
 
+  /** 引导未完成且成员没关掉入口时，给一个显眼但可跳过的入口 */
+  const showOnboardEntry = onboarding.pending && !onboarding.dismissed;
+
   return (
     <div
       className={rootClass}
       style={{ width: `${size.width}px`, height: `${size.height}px` }}
       data-state={state.islandState}
       data-anchor={anchor}
+      data-dragging={dragging ? 'true' : 'false'}
     >
       <div className="wp-island-inner" ref={contentRef}>
         {state.islandState === 'strip' ? (
@@ -314,6 +387,11 @@ export function IslandShell(): React.ReactElement {
             onPointerEnter={handleCapsuleEnter}
             onPointerLeave={handleCapsuleLeave}
             onDragStart={onDragStart}
+            onboardEntry={
+              showOnboardEntry
+                ? { text: ONBOARD_ENTRY.capsule, onClick: onboarding.openSettings }
+                : undefined
+            }
           />
         ) : null}
 
@@ -347,6 +425,18 @@ export function IslandShell(): React.ReactElement {
             onOpenSettings={() => void invokeCmd('settings_open', {}).catch(() => {
               /* 设置窗口打不开时不影响清单 */
             })}
+            onboardEntry={
+              showOnboardEntry
+                ? {
+                    title: ONBOARD_ENTRY.panelTitle,
+                    action: ONBOARD_ENTRY.panelAction,
+                    dismiss: ONBOARD_ENTRY.panelDismiss,
+                    opened: onboarding.justOpened ? ONBOARD_ENTRY.opened : undefined,
+                    onOpen: onboarding.openSettings,
+                    onDismiss: onboarding.dismiss,
+                  }
+                : undefined
+            }
             onRequestFocus={() => {
               void import('@tauri-apps/api/window')
                 .then((mod) => mod.getCurrentWindow().setFocus())

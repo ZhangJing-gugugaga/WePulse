@@ -47,6 +47,16 @@ export interface PanelProps {
   onDismissUndo: () => void;
   onOpenSettings: () => void;
   onRequestFocus: () => void;
+  /** 引导未完成时的可跳过入口（不传则不展示） */
+  onboardEntry?: {
+    title: string;
+    action: string;
+    dismiss: string;
+    /** 刚刚自动打开过设置窗口时的一次性说明 */
+    opened?: string;
+    onOpen: () => void;
+    onDismiss: () => void;
+  };
 }
 
 export function Panel(props: PanelProps): React.ReactElement {
@@ -88,6 +98,34 @@ export function Panel(props: PanelProps): React.ReactElement {
           </button>
         </div>
       </header>
+
+      {/* 首次引导入口：显眼但可跳过 */}
+      {props.onboardEntry ? (
+        <div className="wp-onboard-entry" role="status">
+          <div className="wp-onboard-entry-main">
+            <div className="wp-onboard-entry-title">{props.onboardEntry.title}</div>
+            {props.onboardEntry.opened ? (
+              <div className="wp-onboard-entry-sub">{props.onboardEntry.opened}</div>
+            ) : null}
+            <button
+              type="button"
+              className="wp-btn wp-btn--primary wp-onboard-entry-btn"
+              onClick={props.onboardEntry.onOpen}
+            >
+              {props.onboardEntry.action}
+            </button>
+          </div>
+          <button
+            type="button"
+            className="wp-icon-btn wp-icon-btn--tiny"
+            onClick={props.onboardEntry.onDismiss}
+            aria-label={props.onboardEntry.dismiss}
+            title={props.onboardEntry.dismiss}
+          >
+            ✕
+          </button>
+        </div>
+      ) : null}
 
       {/* 一次性提示 */}
       {state.banner ? (

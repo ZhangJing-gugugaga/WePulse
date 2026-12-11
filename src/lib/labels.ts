@@ -294,6 +294,89 @@ export const ONBOARD_TITLES: readonly string[] = [
   '开始读取',
 ];
 
+/**
+ * 首次引导入口文案（灵动岛胶囊 / 面板上的可跳过入口）。
+ * 引导未完成时展示，点击后打开设置窗口继续做。
+ */
+export const ONBOARD_ENTRY = {
+  /** 胶囊上的短入口 */
+  capsule: '还没设置好？点这里跟着做',
+  /** 面板上的完整入口 */
+  panelTitle: '还差几步就能开始用了',
+  panelAction: '还没设置好？点这里跟着做',
+  panelDismiss: '先不提示',
+  /** 自动打开设置窗口后的一次性提示 */
+  opened: '已经帮你打开设置，跟着做完这几步就能用了',
+} as const;
+
+/**
+ * 「告诉我们聊天记录放在哪」的指引文案（本轮核心）。
+ *
+ * 全部日常用语；「存储位置」「聊天记录」「设置」「账号与存储」是微信界面上的原词，允许出现。
+ * 占位符用中性示例，不使用任何真实用户目录名。
+ */
+export const PATH_SETUP = {
+  title: '找到了电脑上的微信，但还没找到聊天记录存放在哪里',
+  lead: '只要把聊天记录存放的位置告诉我们，剩下的就交给我们。照着下面五步做，两分钟就好。',
+  /** 示例占位符（中性示例，非真实目录） */
+  placeholder: 'D:\\WeChat_files\\Documents',
+  inputLabel: '聊天记录存放的位置',
+  inputHint: '把微信里「存储位置」后面显示的那一串完整路径复制过来，粘贴到上面的框里。',
+  save: '保存并开始读取',
+  saving: '正在保存…',
+  pickFolder: '选择文件夹',
+  recheck: '重新检测',
+  success: '找到了，正在读取聊天记录',
+  /** 失败态：每一个都带具体的下一步，绝不停在「连接失败」 */
+  failEmpty: {
+    userMessage: '还没有填写位置',
+    nextAction: '把微信「存储位置」里显示的那一串路径粘贴到上面的框里',
+  },
+  failRejected: {
+    userMessage: '这个位置用不了',
+    nextAction: '确认路径是完整的一串（以盘符开头，例如 D:\\ ），再点「保存并开始读取」',
+  },
+  failNoFolder: {
+    userMessage: '这个位置里没有找到聊天记录',
+    nextAction: '回到微信的「存储位置」，把那一串路径原样复制过来再试一次',
+  },
+  failUnknown: {
+    userMessage: '没能保存这个位置',
+    nextAction: '点「重新检测」再试一次；还是不行就复制诊断信息发给管理员',
+  },
+  /** 图文步骤（序号 + 标题 + 说明 + 示意图类型） */
+  steps: [
+    {
+      title: '打开电脑版微信',
+      detail: '先在电脑上把微信打开，并保持已登录。',
+      figure: 'app',
+    },
+    {
+      title: '点左下角的三横线',
+      detail: '微信窗口左下角有一个「≡」形状的按钮，点它。',
+      figure: 'menu',
+    },
+    {
+      title: '点「设置」',
+      detail: '弹出来的小菜单里找到「设置」，点进去。',
+      figure: 'settings',
+    },
+    {
+      title: '点「账号与存储」',
+      detail: '设置窗口左侧的列表里找到「账号与存储」，点它。',
+      figure: 'storage',
+    },
+    {
+      title: '找到「存储位置」',
+      detail: '这一行后面显示的那一串路径，就是我们要的。整串复制下来，粘贴到下面的框里。',
+      figure: 'path',
+    },
+  ],
+} as const;
+
+/** 「存储位置」示意图里的示例路径（中性示例，不含任何真实用户目录） */
+export const PATH_SAMPLE = 'D:\\WeChat_files\\Documents\\xwechat_…';
+
 /** 把任意未知异常归一为 AppError（前端兜底，保证界面永远只显示日常用语） */
 export function toAppError(e: unknown): AppError {
   if (e && typeof e === 'object' && 'code' in e && 'userMessage' in e) {

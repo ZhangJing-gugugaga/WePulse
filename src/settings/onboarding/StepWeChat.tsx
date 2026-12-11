@@ -1,7 +1,9 @@
 /**
  * 引导第 2 步：连接微信（检测帐号 + 确认风险提示）。
  *
- * 失败时只给一个下一步：登录后重试，或复制诊断信息发给管理员。
+ * 检测到微信已安装但找不到聊天记录存放位置时，**不显示「连接失败」死胡同**，
+ * 改为展示「告诉我们聊天记录放在哪」的图文指引页（`PathSetupGuide`）。
+ * 失败时永远给一个可执行的下一步：填路径、重新检测，或复制诊断信息发给管理员。
  */
 
 import React, { useCallback, useEffect, useState } from 'react';
@@ -10,6 +12,10 @@ import { invokeCmd } from '../../ipc/client';
 import { toAppError } from '../../lib/labels';
 import { formatRelative } from '../../lib/format';
 import { DiagnosticCopy } from '../../components/DiagnosticCopy';
+import { PathSetupGuide } from './PathSetupGuide';
+import { needsPathSetup } from './needsPathSetup';
+
+export { needsPathSetup };
 
 export interface StepWeChatProps {
   riskAccepted: boolean;
@@ -52,6 +58,7 @@ export function StepWeChat({
   }, [runDetect]);
 
   const available = detect?.available === true;
+  const showPathGuide = needsPathSetup(detect);
   const canNext = available && accepted;
 
   return (
@@ -74,6 +81,13 @@ export function StepWeChat({
               我们只读取你选中的群，不会发消息，也不会改动微信里的任何内容。
             </div>
           </div>
+        ) : showPathGuide ? (
+          <PathSetupGuide
+            hint={detect.hint}
+            reason={detect.reason}
+            onDetect={(res) => setDetect(res)}
+            onResolved={(res) => setDetect(res)}
+          />
         ) : (
           <div className="wp-card wp-card--warn">
             <div className="wp-card-title">{detect.reason?.userMessage ?? '暂时连不上微信'}</div>

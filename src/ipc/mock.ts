@@ -10,6 +10,7 @@
  * - `nowx`：未登录微信
  * - `wxversion`：微信版本不支持
  * - `security`：被安全软件拦截
+ * - `needpath`：检测到微信已安装、但找不到聊天记录存放位置（展示路径配置指引页）
  * - `nokey`：没有密钥（识别降级 + 待分析）
  * - `balance`：余额不足（识别降级 + 待分析）
  * - `envkey`：密钥由开发环境注入（`keySource='env'`，界面只报来源、不显示密钥任何字符）
@@ -163,6 +164,11 @@ function scenarioWxError(scenario: string): AppError | undefined {
   }
 }
 
+/** 该场景是否需要成员手工指定聊天记录存放位置 */
+function scenarioNeedsPath(scenario: string): boolean {
+  return scenario === 'needpath';
+}
+
 /** 识别服务是否可用（不可用时走本地规则降级 + 待分析） */
 function analysisDegraded(scenario: string): boolean {
   return scenario === 'nokey' || scenario === 'balance';
@@ -225,6 +231,8 @@ let keyPresent = scenario !== 'nokey';
 /** 密钥是否来自开发环境注入（`?mock=envkey` 场景） */
 let keyFromEnv = scenario === 'envkey';
 let lastTestResult: TestResult | undefined = undefined;
+/** 成员手工指定的聊天记录存放位置（`wx_set_storage_root` 写入；undefined 表示还没指定） */
+let customStorageRoot: string | undefined = undefined;
 let notifyPaused = false;
 let notifyUntil: string | undefined = undefined;
 let forcedIslandState: IslandState | null = null;
@@ -795,6 +803,7 @@ function reset(clearPersisted = false): void {
   notifyUntil = undefined;
   forcedIslandState = null;
   firstReadDone = false;
+  customStorageRoot = undefined;
   readTimers.forEach((t) => clearTimeout(t));
   readTimers = [];
   currentRunId = null;
@@ -1276,17 +1285,49 @@ const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K>
   }),
 
   wx_detect: () => {
+    // needpath 场景：微信装好了，但找不到聊天记录存放位置 → 展示路径配置指引
+    if (scenarioNeedsPath(scenario) && customStorageRoot === undefined) {
+      return {
+        available: false,
+        wxVersion: cfg.account?.wxVersion,
+        accountMasked: cfg.account?.maskedId,
+        storageRoot: undefined,
+        hasLocalRecord: false,
+        lastOkReadAt: undefined,
+        reason: makeAppError('WX_NO_LOCAL_RECORD', 'mock: 需要指定存储位置'),
+        needPathSetup: true,
+        hint: '找到了电脑上的微信，但还没找到聊天记录存放在哪里。',
+      };
+    }
     const reason = scenarioWxError(scenario);
     const available = reason === undefined;
     return {
       available,
       wxVersion: available ? cfg.account?.wxVersion : undefined,
       accountMasked: available ? cfg.account?.maskedId : undefined,
-      storageRoot: available ? 'D:\\Tencent\\Weixin\\xwechat_files' : undefined,
+      storageRoot: available ? (customStorageRoot ?? 'D:\\Tencent\\Weixin\\xwechat_files') : undefined,
       hasLocalRecord: available,
       lastOkReadAt: cfg.account?.lastOkReadAt,
       reason,
+      needPathSetup: false,
     };
+  },
+
+  wx_set_storage_root: (args) => {
+    const path = (args.path ?? '').trim();
+    if (path.length === 0) {
+      throw makeAppError('INVALID_ARG', 'mock: 路径为空');
+    }
+    if (!/^[A-Za-z]:[\\/]/.test(path) && !path.startsWith('/')) {
+      throw makeAppError('INVALID_ARG', 'mock: 路径形状不对');
+    }
+    // mock 约定：路径里必须带 xwechat_files（与真实目录结构一致），否则视为「这里没有聊天记录」
+    if (!path.toLowerCase().includes('xwechat_files')) {
+      throw makeAppError('WX_NO_LOCAL_RECORD', 'mock: 该目录下没有 xwechat_files');
+    }
+    customStorageRoot = path;
+    emitIslandView();
+    return undefined;
   },
 
   key_status: () => ({ present: keyPresent, lastResult: lastTestResult }),

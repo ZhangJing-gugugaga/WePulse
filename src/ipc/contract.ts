@@ -304,6 +304,13 @@ export interface WxDetect {
   hasLocalRecord: boolean;
   lastOkReadAt?: IsoUtc;
   reason?: AppError;
+  /**
+   * 检测到电脑上的微信已安装、但找不到聊天记录存放位置时为 `true`。
+   * 后端未提供该字段时，前端一律按 `false` 处理（不得假设字段必然存在）。
+   */
+  needPathSetup?: boolean;
+  /** 日常用语的补充说明（后端未提供时由前端兜底） */
+  hint?: string;
 }
 
 export type TestKind = 'ok' | 'auth' | 'balance' | 'network' | 'badModel' | 'unknown';
@@ -565,6 +572,11 @@ export interface CommandMap {
 
   // 微信连接与密钥
   wx_detect: { args: Record<string, never>; result: WxDetect };
+  /**
+   * 成员手工指定聊天记录存放位置（路径由后端校验并写入本地设置）。
+   * 成功返回 void；路径不对时抛出 `AppError`（界面展示 userMessage + nextAction）。
+   */
+  wx_set_storage_root: { args: { path: string }; result: void };
   key_status: { args: Record<string, never>; result: KeyStatus };
   key_test_and_save: { args: { secret: string }; result: TestResult };
   key_clear: { args: Record<string, never>; result: void };
@@ -686,6 +698,7 @@ export const CMD = {
   cfgPatch: 'cfg_patch',
   appInfo: 'app_info',
   wxDetect: 'wx_detect',
+  wxSetStorageRoot: 'wx_set_storage_root',
   keyStatus: 'key_status',
   keyTestAndSave: 'key_test_and_save',
   keyClear: 'key_clear',

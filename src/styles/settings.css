@@ -668,6 +668,301 @@
   padding: 2px 0;
 }
 
+/* ---------------------------------------------------------------- 路径配置指引 */
+
+.wp-pathguide {
+  padding: var(--wp-sp-4);
+  margin-bottom: var(--wp-sp-4);
+  border-radius: var(--wp-radius-md);
+  background: var(--wp-surface-3);
+  border: 1px solid var(--wp-hairline);
+}
+
+.wp-pathguide-title {
+  font-size: var(--wp-fs-lg);
+  font-weight: var(--wp-fw-medium);
+  margin: 0 0 var(--wp-sp-2);
+  line-height: var(--wp-lh-tight);
+}
+
+.wp-pathguide-lead {
+  font-size: var(--wp-fs-sm);
+  color: var(--wp-text-2);
+  line-height: var(--wp-lh-normal);
+  margin: 0 0 var(--wp-sp-4);
+}
+
+.wp-pathguide-steps {
+  list-style: none;
+  margin: 0 0 var(--wp-sp-4);
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--wp-sp-3);
+}
+
+.wp-pathguide-step {
+  display: flex;
+  align-items: center;
+  gap: var(--wp-sp-3);
+  padding: var(--wp-sp-3);
+  border-radius: var(--wp-radius-sm);
+  background: var(--wp-surface-1);
+}
+
+.wp-pathguide-num {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--wp-radius-pill);
+  background: var(--wp-accent-strong);
+  color: #fff;
+  font-size: var(--wp-fs-sm);
+  font-weight: var(--wp-fw-bold);
+}
+
+.wp-pathguide-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.wp-pathguide-step-title {
+  font-size: var(--wp-fs-md);
+  font-weight: var(--wp-fw-medium);
+}
+
+.wp-pathguide-step-detail {
+  margin-top: 2px;
+  font-size: var(--wp-fs-sm);
+  color: var(--wp-text-2);
+  line-height: var(--wp-lh-normal);
+}
+
+.wp-pathguide-form {
+  padding: var(--wp-sp-4);
+  border-radius: var(--wp-radius-sm);
+  background: var(--wp-surface-1);
+}
+
+.wp-pathguide-label {
+  display: block;
+  font-size: var(--wp-fs-md);
+  font-weight: var(--wp-fw-medium);
+  margin-bottom: var(--wp-sp-2);
+}
+
+/* 大字号输入框：路径很长，小字容易看错 */
+.wp-pathguide-input {
+  padding: 10px 12px;
+  font-size: var(--wp-fs-lg);
+  font-family: var(--wp-font-mono);
+  line-height: var(--wp-lh-tight);
+}
+
+.wp-pathguide-hint {
+  margin-top: var(--wp-sp-2);
+  font-size: var(--wp-fs-sm);
+  color: var(--wp-text-2);
+  line-height: var(--wp-lh-normal);
+}
+
+.wp-pathguide-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--wp-sp-2);
+  margin-top: var(--wp-sp-3);
+}
+
+.wp-pathguide-save {
+  padding: 8px 18px;
+  font-size: var(--wp-fs-md);
+}
+
+.wp-pathguide-result {
+  margin-top: var(--wp-sp-3);
+  padding: var(--wp-sp-3);
+  border-radius: var(--wp-radius-sm);
+  font-size: var(--wp-fs-sm);
+  line-height: var(--wp-lh-normal);
+}
+
+.wp-pathguide-result--fail {
+  background: rgba(240, 169, 59, 0.14);
+  border: 1px solid rgba(240, 169, 59, 0.45);
+}
+
+.wp-pathguide-result--ok {
+  background: rgba(67, 181, 129, 0.14);
+  border: 1px solid rgba(67, 181, 129, 0.45);
+}
+
+.wp-pathguide-result-title {
+  font-size: var(--wp-fs-md);
+  font-weight: var(--wp-fw-medium);
+}
+
+.wp-pathguide-result-next {
+  margin-top: 2px;
+  color: var(--wp-text-2);
+}
+
+/* ---- 示意图（纯 CSS 绘制，无图片资源） ---- */
+
+.wp-fig {
+  flex: 0 0 auto;
+  width: 132px;
+  border-radius: var(--wp-radius-sm);
+  background: var(--wp-surface-2);
+  border: 1px solid var(--wp-hairline-strong);
+  overflow: hidden;
+}
+
+.wp-fig-bar {
+  display: flex;
+  gap: 3px;
+  padding: 4px 6px;
+  background: var(--wp-surface-3);
+  border-bottom: 1px solid var(--wp-hairline);
+}
+
+.wp-fig-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--wp-text-3);
+}
+
+.wp-fig-body {
+  padding: 6px;
+}
+
+.wp-fig-cols {
+  display: flex;
+  gap: 6px;
+}
+
+.wp-fig-side {
+  flex: 0 0 26px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.wp-fig-side--list {
+  flex: 0 0 56px;
+  align-items: stretch;
+}
+
+.wp-fig-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.wp-fig-avatar {
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  background: var(--wp-hairline-strong);
+}
+
+.wp-fig-line {
+  display: block;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--wp-hairline-strong);
+}
+
+.wp-fig-line--wide {
+  width: 100%;
+}
+
+.wp-fig-line--short {
+  width: 55%;
+}
+
+.wp-fig-ham {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 4px;
+  border: 1px solid transparent;
+}
+
+.wp-fig-ham i {
+  display: block;
+  width: 12px;
+  height: 1.5px;
+  background: var(--wp-text-2);
+}
+
+.wp-fig-pop {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 4px;
+  border-radius: 4px;
+  background: var(--wp-surface-3);
+  border: 1px solid var(--wp-hairline-strong);
+}
+
+.wp-fig-pop-item {
+  display: block;
+  padding: 2px 4px;
+  border-radius: 3px;
+  font-size: 10px;
+  line-height: 1.3;
+  color: var(--wp-text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border: 1px solid transparent;
+}
+
+.wp-fig-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.wp-fig-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.wp-fig-row-label {
+  font-size: 10px;
+  color: var(--wp-text-3);
+}
+
+.wp-fig-row-value {
+  padding: 2px 4px;
+  border-radius: 3px;
+  font-size: 10px;
+  font-family: var(--wp-font-mono);
+  color: var(--wp-text-1);
+  background: var(--wp-surface-1);
+  border: 1px solid transparent;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 这一步该点哪里：红色描边 + 轻微底色 */
+.wp-fig-hot {
+  border-color: var(--wp-tone-danger) !important;
+  background: rgba(239, 91, 91, 0.18) !important;
+}
+
 /* ---------------------------------------------------------------- 诊断 */
 
 .wp-diag {

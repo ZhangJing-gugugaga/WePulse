@@ -20,6 +20,8 @@ export interface CapsuleProps {
   onPointerEnter: () => void;
   onPointerLeave: () => void;
   onDragStart?: (e: React.PointerEvent<HTMLDivElement>) => void;
+  /** 引导未完成时的可跳过入口（点击打开设置窗口，不触发胶囊展开） */
+  onboardEntry?: { text: string; onClick: () => void };
 }
 
 export function Capsule({
@@ -30,6 +32,7 @@ export function Capsule({
   onPointerEnter,
   onPointerLeave,
   onDragStart,
+  onboardEntry,
 }: CapsuleProps): React.ReactElement {
   const [index, setIndex] = useState(0);
   const [previewing, setPreviewing] = useState(false);
@@ -92,6 +95,19 @@ export function Capsule({
       <span className="wp-capsule-text" title={text}>
         {text}
       </span>
+      {onboardEntry ? (
+        <button
+          type="button"
+          className="wp-capsule-entry"
+          onClick={(e) => {
+            e.stopPropagation();
+            onboardEntry.onClick();
+          }}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          {onboardEntry.text}
+        </button>
+      ) : null}
       {preview.length > 1 ? (
         <span className="wp-capsule-arrows" onClick={(e) => e.stopPropagation()}>
           <button
