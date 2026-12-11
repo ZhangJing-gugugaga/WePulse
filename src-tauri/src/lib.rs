@@ -43,7 +43,7 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(
             |app: &AppHandle, _argv: Vec<String>, _cwd: String| {
                 tracing::info!("检测到第二个实例，唤起已有浮层");
-                let _ = platform::windows::show_panel(app);
+                crate::ipc::show_panel_from_settings(app);
                 let _ = app.emit(events::TRAY_OPEN_TODOS, serde_json::json!({}));
             },
         ))
@@ -89,6 +89,7 @@ pub fn run() {
             ipc::cmd_config::app_info,
             // 微信连接与密钥
             ipc::cmd_wechat::wx_detect,
+            ipc::cmd_wechat::wx_set_storage_root,
             ipc::cmd_wechat::key_status,
             ipc::cmd_wechat::key_test_and_save,
             ipc::cmd_wechat::key_clear,

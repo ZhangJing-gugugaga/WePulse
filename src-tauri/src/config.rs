@@ -166,6 +166,8 @@ pub mod keys {
     pub const NOTIFY_PAUSED_UNTIL: &str = "notify.pausedUntil";
     pub const KEY_LAST_TEST: &str = "key.lastTest";
     pub const SCHED_LAST_RUN: &str = "sched.lastRunAt";
+    /// 用户在设置里手动指定的微信数据根（`...\xwechat_files`；空串 = 未指定）。
+    pub const WX_STORAGE_ROOT: &str = "wx.storageRoot";
 }
 
 #[cfg(test)]

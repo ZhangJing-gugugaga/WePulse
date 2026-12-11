@@ -116,6 +116,16 @@ pub fn all(db: &Db) -> AppResult<std::collections::BTreeMap<String, String>> {
     })
 }
 
+/// 读灵动岛的「锚点 / 偏移 / 是否减少动效」（多处复用，单一事实源）。
+///
+/// `island_layout` 命令、托盘唤起、启动摆放都从这里取，避免各自兜底口径不一致。
+pub fn island_layout(db: &Db) -> AppResult<(String, f64, bool)> {
+    let anchor = get_or(db, config::keys::ISLAND_ANCHOR, Defaults::ISLAND_ANCHOR)?;
+    let offset = get_i64_or(db, config::keys::ISLAND_OFFSET, Defaults::ISLAND_OFFSET)? as f64;
+    let reduce_motion = get_bool_or(db, config::keys::REDUCE_MOTION, false)?;
+    Ok((anchor, offset, reduce_motion))
+}
+
 /// 首次运行判定：`meta.firstRunAt` 不存在则视为首次。
 pub fn is_first_run(db: &Db) -> AppResult<bool> {
     let exists = db.with(|conn| {

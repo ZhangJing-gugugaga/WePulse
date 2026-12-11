@@ -47,14 +47,19 @@ impl MessageSource for WeChatSource {
 
     fn detect(&self) -> SourceStatus {
         // 无 xwechat_files（未登录/未产生数据）时给出明确降级，不 panic。
+        // 已定位数据根但里面没有帐号 → 报「请先登录」，比笼统的「不支持自动读取」更有指导意义。
         if !self.probe.has_storage() {
+            let code = match self.probe.state() {
+                crate::datasource::wechat::probe::ProbeState::NoAccount => ErrCode::WxNotLoggedIn,
+                _ => ErrCode::WxKeyUnavailable,
+            };
             return SourceStatus {
                 available: false,
                 kind: SourceKind::Builtin,
                 account_masked: None,
                 wx_version: self.probe.wx_version.clone(),
                 storage_root: None,
-                reason: Some(AppError::new(ErrCode::WxKeyUnavailable)),
+                reason: Some(AppError::new(code)),
             };
         }
         SourceStatus {
@@ -130,6 +135,7 @@ mod tests {
             storage_root: None,
             account_dir: None,
             wx_version: None,
+            ..Default::default()
         };
         let source = WeChatSource::with_probe(probe, std::env::temp_dir().join("wepulse-test"));
         let status = source.detect();
@@ -138,5 +144,25 @@ mod tests {
         assert_eq!(reason.code, ErrCode::WxKeyUnavailable);
         // 读取也必须返回错误而不是 panic
         assert!(source.read(&ReadRequest::new(Vec::new())).is_err());
+    }
+
+    #[test]
+    fn 已定位数据根但没帐号时提示先登录() {
+        let temp = std::env::temp_dir().join(format!("wepulse-no-account-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(temp.join("all_users")).expect("建目录");
+        let probe = WeChatProbe {
+            storage_root: Some(temp.clone()),
+            account_dir: None,
+            ..Default::default()
+        };
+        let source = WeChatSource::with_probe(probe, std::env::temp_dir().join("wepulse-test"));
+        let status = source.detect();
+        assert!(!status.available);
+        assert_eq!(
+            status.reason.expect("必须有原因").code,
+            ErrCode::WxNotLoggedIn,
+            "目录找到但没帐号时应提示登录"
+        );
+        let _ = std::fs::remove_dir_all(&temp);
     }
 }

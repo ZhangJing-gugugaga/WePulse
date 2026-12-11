@@ -552,6 +552,11 @@ pub struct AppInfoView {
 // ---------------------------------------------------------------------------
 
 /// 微信探测结果。
+///
+/// 三态指引（用户反馈：「找不到路径时指引配置路径，而不是直接显示失败」）：
+/// - `available=true`：读到数据根与帐号，可以读取；
+/// - `available=false` + `needPathSetup=true`：没找到数据根，界面应引导「选择数据目录」；
+/// - `available=false` + `needPathSetup=false`：数据根在但没帐号，界面应引导「先登录微信」。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WxDetectView {
@@ -567,6 +572,11 @@ pub struct WxDetectView {
     pub last_ok_read_at: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<AppError>,
+    /// 是否该引导用户手动指定数据根（**必填布尔**，前端据此切换「选择数据目录」）。
+    pub need_path_setup: bool,
+    /// 日常用语提示（不含群名/聊天内容/密钥，可直接显示在界面上）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
 }
 
 /// 密钥状态（**只有布尔与上次测试结论，没有密钥**）。

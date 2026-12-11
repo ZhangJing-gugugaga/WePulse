@@ -4,6 +4,7 @@
 //! 所有可变字段都用 `Mutex` 包住；`AppHandle` 延迟注入（`setup` 阶段）。
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use tauri::AppHandle;
@@ -26,6 +27,8 @@ pub struct IslandCache {
     pub tray_only: bool,
     pub reading: bool,
     pub conn: String,
+    /// 上次锚点切换时刻（防抖用：太快的翻转直接压住）。
+    pub last_anchor_switch: Option<std::time::Instant>,
 }
 
 impl Default for IslandCache {
@@ -37,6 +40,7 @@ impl Default for IslandCache {
             tray_only: false,
             reading: false,
             conn: "disconnected".to_string(),
+            last_anchor_switch: None,
         }
     }
 }
@@ -84,6 +88,11 @@ pub struct AppState {
     pub cancel: Arc<std::sync::atomic::AtomicBool>,
     pub account_id: Mutex<Option<String>>,
     pub app: Mutex<Option<AppHandle>>,
+    /// 布局序号（单调递增）：用于**打断**正在进行的平滑移动。
+    ///
+    /// 拖动时前端会连续上报布局，如果每个请求都完整滑完，动画会排队成「抽搐瞬移」；
+    /// 新请求推进序号后，旧动画在下一帧检测到序号变化即让位，只保留最新目标。
+    pub island_seq: AtomicU64,
 }
 
 impl AppState {
@@ -104,7 +113,13 @@ impl AppState {
             cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             account_id: Mutex::new(None),
             app: Mutex::new(None),
+            island_seq: AtomicU64::new(0),
         }
+    }
+
+    /// 推进布局序号并返回本次令牌（用于打断旧动画）。
+    pub fn bump_island_seq(&self) -> u64 {
+        self.island_seq.fetch_add(1, Ordering::SeqCst) + 1
     }
 
     /// 注入 `AppHandle`（`setup` 调用一次）。

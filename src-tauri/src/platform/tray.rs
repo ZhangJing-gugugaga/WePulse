@@ -66,7 +66,7 @@ pub fn setup(app: &AppHandle) -> AppResult<()> {
             } = event
             {
                 let app = tray.app_handle();
-                let _ = windows::show_panel(app);
+                crate::ipc::show_panel_from_settings(app);
                 let _ = app.emit(events::TRAY_OPEN_TODOS, serde_json::json!({}));
             }
         });
@@ -83,7 +83,7 @@ pub fn setup(app: &AppHandle) -> AppResult<()> {
 fn handle_menu(app: &AppHandle, id: &str) {
     match id {
         ids::OPEN_TODOS => {
-            let _ = windows::show_panel(app);
+            crate::ipc::show_panel_from_settings(app);
             let _ = app.emit(events::TRAY_OPEN_TODOS, serde_json::json!({}));
         }
         ids::READ_NOW => trigger_read(app),

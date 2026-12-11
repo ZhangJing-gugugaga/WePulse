@@ -8,6 +8,9 @@
 //! | panel | 380 × min(内容高, 屏高 55%) |
 //! | toast | 340 × 112 |
 
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
 use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 use crate::error::{AppError, AppResult, ErrCode};
@@ -151,6 +154,204 @@ pub fn compute_position(anchor: &str, monitor: Rect, width: i32, height: i32, of
     win32::clamp_position(x, y, width, height, monitor)
 }
 
+// ---------------------------------------------------------------------------
+// 贴边吸附：死区判定 + 拖动落点换算（纯函数，可单测）
+// ---------------------------------------------------------------------------
+
+/// 默认贴边边距（DIP）。
+pub const DEFAULT_OFFSET_DIP: f64 = 8.0;
+/// 吸附迟滞（DIP）：候选边必须比当前边**近**这么多才允许换边。
+///
+/// 与前端 `src/island/dragAnchor.ts` 的 `SWITCH_MARGIN_PX` 同一规则同一取值，
+/// 两边判定必须一致，否则「窗口贴下边、DOM 却按上边排版」。
+/// 等价于旧实现缺失的那条规则：要换边必须**越过屏幕中线**足够距离。
+pub const ANCHOR_SWITCH_MARGIN_DIP: f64 = 32.0;
+/// 平滑移动分帧数（6 帧 × 20ms ≈ 120ms）。
+pub const SLIDE_FRAMES: usize = 6;
+/// 每帧间隔（毫秒）。
+pub const SLIDE_FRAME_MS: u64 = 20;
+/// 两次锚点切换的最小间隔（毫秒）：更快的翻转一律忽略 —— 防「抽搐」的最后一道闸。
+pub const ANCHOR_SWITCH_MIN_INTERVAL_MS: u64 = 350;
+
+/// 是否允许改锚点（纯函数）：同锚点不动；两次切换间隔太短则压住。
+pub fn should_switch_anchor(
+    current: Anchor,
+    next: Anchor,
+    since_last_switch: Option<Duration>,
+    min_interval: Duration,
+) -> bool {
+    if next == current {
+        return false;
+    }
+    match since_last_switch {
+        Some(elapsed) => elapsed >= min_interval,
+        None => true,
+    }
+}
+
+/// 缓动曲线（纯函数）：`t∈[0,1] → 0..1`，前段快、后段慢。
+pub fn ease_out_cubic(t: f64) -> f64 {
+    let t = t.clamp(0.0, 1.0);
+    1.0 - (1.0 - t).powi(3)
+}
+
+/// 计算分帧路径（纯函数）：最后一帧必然是目标点，第一帧之后单调靠近。
+pub fn slide_path(from: (i32, i32), to: (i32, i32), frames: usize) -> Vec<(i32, i32)> {
+    let frames = frames.max(1);
+    (1..=frames)
+        .map(|step| {
+            if step == frames {
+                return to;
+            }
+            let t = ease_out_cubic(step as f64 / frames as f64);
+            let x = from.0 as f64 + (to.0 - from.0) as f64 * t;
+            let y = from.1 as f64 + (to.1 - from.1) as f64 * t;
+            (x.round() as i32, y.round() as i32)
+        })
+        .collect()
+}
+
+/// 指针（屏幕物理坐标）到四边最近的锚点（纯函数，平局按 上→下→左→右 固定顺序）。
+pub fn nearest_anchor(point: (i32, i32), monitor: Rect) -> Anchor {
+    let dist_top = point.1 - monitor.top;
+    let dist_bottom = monitor.bottom() - point.1;
+    let dist_left = point.0 - monitor.left;
+    let dist_right = monitor.right() - point.0;
+    let mut best = dist_top;
+    let mut anchor = Anchor::Top;
+    if dist_bottom < best {
+        best = dist_bottom;
+        anchor = Anchor::Bottom;
+    }
+    if dist_left < best {
+        best = dist_left;
+        anchor = Anchor::Left;
+    }
+    if dist_right < best {
+        anchor = Anchor::Right;
+    }
+    anchor
+}
+/// 指针到某条边的距离（纯函数，负数按 0 处理，越界不影响判定）。
+pub fn edge_distance(anchor: Anchor, point: (i32, i32), monitor: Rect) -> i32 {
+    let raw = match anchor {
+        Anchor::Top => point.1 - monitor.top,
+        Anchor::Bottom => monitor.bottom() - point.1,
+        Anchor::Left => point.0 - monitor.left,
+        Anchor::Right => monitor.right() - point.0,
+    };
+    raw.max(0)
+}
+
+/// 是否该切换锚点（纯函数，带迟滞）。
+///
+/// 规则（与前端 `pickAnchorWithHysteresis` 逐条一致）：
+/// 1. 先取「最近边」；
+/// 2. 只有当最近边比当前边**近** `margin_px` 时才换边，否则保持当前锚点。
+///
+/// 这一条直接消掉了「稍微一动就从上面吸到下面」：窗口只有 40 DIP 高，
+/// 指针在边界附近挪 1px，两条边的距离差只有 2px，永远达不到 32 DIP 的门槛。
+pub fn decide_anchor(current: Anchor, point: (i32, i32), monitor: Rect, margin_px: i32) -> Anchor {
+    let nearest = nearest_anchor(point, monitor);
+    if nearest == current {
+        return current;
+    }
+    let gain = edge_distance(current, point, monitor) - edge_distance(nearest, point, monitor);
+    if gain >= margin_px.max(0) {
+        nearest
+    } else {
+        current
+    }
+}
+
+/// 拖动落点 → 贴边偏移（DIP）：偏移语义与 [`compute_position`] 一致（贴边方向的边距）。
+///
+/// 上限 200 DIP 与 `cfg_patch` 的入参校验（-200~200）保持一致，避免存进去的值下次被判非法。
+pub fn drag_offset_dip(anchor: Anchor, point: (i32, i32), monitor: Rect, scale: f64) -> f64 {
+    let scale = if scale > 0.0 { scale } else { 1.0 };
+    let raw = match anchor {
+        Anchor::Top => (point.1 - monitor.top) as f64,
+        Anchor::Bottom => (monitor.bottom() - point.1) as f64,
+        Anchor::Left => (point.0 - monitor.left) as f64,
+        Anchor::Right => (monitor.right() - point.0) as f64,
+    } / scale;
+    raw.clamp(DEFAULT_OFFSET_DIP, MAX_OFFSET_DIP)
+}
+
+/// 贴边偏移上限（DIP），与 `cfg_patch` 校验的 -200~200 同源。
+pub const MAX_OFFSET_DIP: f64 = 200.0;
+
+/// 把「窗口内 CSS 坐标」换算成屏幕物理坐标，并解析出锚点与偏移。
+///
+/// 前端只报指针在岛窗口里的位置（`dragX` / `dragY`），
+/// 屏幕几何由这里算 —— 前端拿不到真实屏幕尺寸，按窗口尺寸算就是旧 bug。
+pub fn resolve_drag_layout(
+    app: &AppHandle,
+    current: Anchor,
+    client_x: f64,
+    client_y: f64,
+) -> Option<(Anchor, f64)> {
+    let window = app.get_webview_window(ISLAND_LABEL)?;
+    let monitor = window
+        .current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| window.primary_monitor().ok().flatten())?;
+    let scale = window.scale_factor().ok()?;
+    let origin = window.outer_position().ok()?;
+    let monitor_rect = Rect::new(
+        monitor.position().x,
+        monitor.position().y,
+        monitor.size().width as i32,
+        monitor.size().height as i32,
+    );
+    let point = (
+        origin.x + (client_x * scale).round() as i32,
+        origin.y + (client_y * scale).round() as i32,
+    );
+    let dead_zone_px = ((ANCHOR_SWITCH_MARGIN_DIP * scale).round() as i32)
+        .min(monitor_rect.width.min(monitor_rect.height) / 4);
+    let anchor = decide_anchor(current, point, monitor_rect, dead_zone_px);
+    let offset = drag_offset_dip(anchor, point, monitor_rect, scale);
+    Some((anchor, offset))
+}
+
+/// 平滑移动到目标点（分帧 `set_position`，中途可被更新的请求打断）。
+///
+/// `watch` + `token`：新请求推进序号后，本动画在下一帧立即让位（不排队、不抽搐）。
+fn slide_window(
+    window: &WebviewWindow,
+    from: (i32, i32),
+    to: (i32, i32),
+    reduce_motion: bool,
+    watch: Option<&AtomicU64>,
+    token: u64,
+) -> AppResult<()> {
+    if from == to {
+        return Ok(());
+    }
+    if reduce_motion {
+        // 尊重系统/设置的「减少动态效果」：直接落位
+        window.set_position(PhysicalPosition::new(to.0, to.1))?;
+        return Ok(());
+    }
+    let path = slide_path(from, to, SLIDE_FRAMES);
+    let total = path.len();
+    for (index, point) in path.into_iter().enumerate() {
+        if let Some(counter) = watch {
+            if counter.load(Ordering::SeqCst) != token {
+                tracing::debug!("平滑移动被更新的布局请求打断");
+                return Ok(());
+            }
+        }
+        window.set_position(PhysicalPosition::new(point.0, point.1))?;
+        if index + 1 < total {
+            std::thread::sleep(Duration::from_millis(SLIDE_FRAME_MS));
+        }
+    }
+    Ok(())
+}
+
 /// 浮层窗口的行为兜底：不进任务栏/Alt+Tab、点击不抢焦点。
 pub fn enforce_overlay_flags(window: &WebviewWindow) {
     if let Err(error) = window.set_skip_taskbar(true) {
@@ -168,12 +369,30 @@ pub fn enforce_overlay_flags(window: &WebviewWindow) {
 }
 
 /// 应用布局（`island_layout` 命令的落地点）。
+///
+/// 与旧实现的唯一差别：位置不再一次 `set_position` 瞬移，而是分帧滑过去
+/// （`reduce_motion=true` 时尊重「减少动态效果」，直接落位）。
 pub fn apply_layout(
     app: &AppHandle,
     state: &str,
     anchor: &str,
     custom: Option<Size>,
     offset_dip: Option<f64>,
+    reduce_motion: bool,
+) -> AppResult<()> {
+    apply_layout_watched(app, state, anchor, custom, offset_dip, reduce_motion, None, 0)
+}
+
+/// 同上，但带「被打断」令牌：新请求推进序号后旧动画立即让位。
+pub fn apply_layout_watched(
+    app: &AppHandle,
+    state: &str,
+    anchor: &str,
+    custom: Option<Size>,
+    offset_dip: Option<f64>,
+    reduce_motion: bool,
+    watch: Option<&AtomicU64>,
+    token: u64,
 ) -> AppResult<()> {
     if !is_state(state) {
         return Err(AppError::new(ErrCode::InvalidArg).detail("未知的岛状态"));
@@ -203,10 +422,24 @@ pub fn apply_layout(
     let width_px = (size.width * scale).round() as i32;
     let height_px = (size.height * scale).round() as i32;
 
+    // 先记下原位再改尺寸：改尺寸后 `outer_position()` 仍是左上角，不受尺寸影响
+    let from = window
+        .outer_position()
+        .ok()
+        .map(|position| (position.x, position.y));
+
     window.set_size(PhysicalSize::new(width_px as u32, height_px as u32))?;
-    let offset_px = (offset_dip.unwrap_or(8.0) * scale).round() as i32;
+    let offset_px = (offset_dip.unwrap_or(DEFAULT_OFFSET_DIP) * scale).round() as i32;
     let (x, y) = compute_position(anchor, monitor_rect, width_px, height_px, offset_px);
-    window.set_position(PhysicalPosition::new(x, y))?;
+
+    match from {
+        Some(from) if from != (x, y) => {
+            slide_window(&window, from, (x, y), reduce_motion, watch, token)?;
+        }
+        _ => {
+            window.set_position(PhysicalPosition::new(x, y))?;
+        }
+    }
 
     if !window.is_visible().unwrap_or(false) {
         window.show()?;
@@ -297,13 +530,15 @@ pub fn close_note(app: &AppHandle, todo_id: &str) -> AppResult<()> {
     Ok(())
 }
 
-/// 显示并展开岛（托盘/通知点击）。
-pub fn show_panel(app: &AppHandle) -> AppResult<()> {
+/// 显示岛窗口（摆位交给 `ipc::apply_layout_for`，避免这里硬编码锚点）。
+///
+/// 旧实现在托盘唤起时写死 `"top"` + 偏移 `None`，
+/// 用户把岛贴在下边，打开面板却瞬移到屏幕顶部 —— 与「抽搐瞬移」同源。
+pub fn show_island_window(app: &AppHandle) -> AppResult<()> {
     let window = app
         .get_webview_window(ISLAND_LABEL)
         .ok_or_else(|| AppError::new(ErrCode::NotFound).detail("island 窗口不存在"))?;
     window.show()?;
-    apply_layout(app, "panel", "top", None, None)?;
     Ok(())
 }
 
@@ -355,5 +590,145 @@ mod tests {
         assert!(!is_state("fullscreen"));
         assert!(is_anchor("bottom"));
         assert!(!is_anchor("center"));
+    }
+
+    #[test]
+    fn 缓动曲线首尾与单调() {
+        assert!(ease_out_cubic(0.0).abs() < 1e-9);
+        assert!((ease_out_cubic(1.0) - 1.0).abs() < 1e-9);
+        assert!((ease_out_cubic(0.5) - 0.875).abs() < 1e-9, "缓出曲线中点应已走完大半");
+        let mut last = -1.0;
+        for step in 0..=20 {
+            let value = ease_out_cubic(step as f64 / 20.0);
+            assert!(value >= last, "必须单调不减");
+            last = value;
+        }
+    }
+
+    #[test]
+    fn 分帧路径末帧命中目标且不越界() {
+        let from = (100, 8);
+        let to = (100, 520);
+        let path = slide_path(from, to, SLIDE_FRAMES);
+        assert_eq!(path.len(), SLIDE_FRAMES, "应分 6 帧");
+        assert_eq!(path.last().copied(), Some(to), "最后一帧必须是目标");
+        let mut previous = from;
+        for point in &path {
+            assert!(point.1 >= previous.1, "纵向应单向推进：{point:?}");
+            assert!(point.1 <= to.1, "不得越过目标：{point:?}");
+            previous = *point;
+        }
+        // 极点情况：1 帧 = 直接到目标
+        assert_eq!(slide_path(from, to, 1), vec![to]);
+        assert_eq!(slide_path(from, from, SLIDE_FRAMES).last().copied(), Some(from));
+    }
+
+    #[test]
+    fn 最近边判定四个方向() {
+        let monitor = Rect::new(0, 0, 1920, 1080);
+        assert_eq!(nearest_anchor((960, 4), monitor), Anchor::Top);
+        assert_eq!(nearest_anchor((960, 1070), monitor), Anchor::Bottom);
+        assert_eq!(nearest_anchor((4, 540), monitor), Anchor::Left);
+        assert_eq!(nearest_anchor((1900, 540), monitor), Anchor::Right);
+        // 多屏：显示器原点不在 (0,0) 也要正确
+        let second = Rect::new(1920, 0, 1920, 1080);
+        assert_eq!(nearest_anchor((1930, 540), second), Anchor::Left);
+    }
+
+    #[test]
+    fn 迟滞阻止微动翻转锚点() {
+        let monitor = Rect::new(0, 0, 1920, 1080);
+        let margin = ANCHOR_SWITCH_MARGIN_DIP as i32;
+
+        // 贴在上边：指针在屏幕上沿附近，最近边就是 top，不变
+        assert_eq!(decide_anchor(Anchor::Top, (960, 30), monitor, margin), Anchor::Top);
+        assert_eq!(decide_anchor(Anchor::Top, (960, 200), monitor, margin), Anchor::Top);
+
+        // 刚好越过中线一点点：距离差只有十几像素，达不到门槛 → 仍是 top
+        // （旧实现就是在这里 top↔bottom 反复抽搐）
+        assert_eq!(decide_anchor(Anchor::Top, (960, 540 + 8), monitor, margin), Anchor::Top);
+        assert_eq!(
+            decide_anchor(Anchor::Top, (960, 540 + margin / 2 - 1), monitor, margin),
+            Anchor::Top
+        );
+
+        // 越过中线且距离差达到迟滞门槛：才切到 bottom
+        assert_eq!(
+            decide_anchor(Anchor::Top, (960, 540 + margin / 2), monitor, margin),
+            Anchor::Bottom
+        );
+
+        // 反向对称
+        assert_eq!(
+            decide_anchor(Anchor::Bottom, (960, 540 - margin / 2 + 1), monitor, margin),
+            Anchor::Bottom
+        );
+        assert_eq!(
+            decide_anchor(Anchor::Bottom, (960, 540 - margin / 2), monitor, margin),
+            Anchor::Top
+        );
+
+        // 水平互切：同样的迟滞规则（最近边要是 left/right 才谈得上换）
+        assert_eq!(
+            decide_anchor(Anchor::Left, (margin / 2, 540), monitor, margin),
+            Anchor::Left
+        );
+        assert_eq!(decide_anchor(Anchor::Left, (60, 540), monitor, margin), Anchor::Left);
+        assert_eq!(decide_anchor(Anchor::Right, (1900, 540), monitor, margin), Anchor::Right);
+        assert_eq!(decide_anchor(Anchor::Right, (1860, 540), monitor, margin), Anchor::Right);
+
+        // 换轴：从 top 拖到屏幕左缘，距离差足够大才换成 left
+        assert_eq!(decide_anchor(Anchor::Top, (30, 540), monitor, margin), Anchor::Left);
+
+        // 门槛为 0 时退化为「最近边直接生效」
+        assert_eq!(decide_anchor(Anchor::Top, (960, 541), monitor, 0), Anchor::Bottom);
+    }
+
+    #[test]
+    fn 迟滞规则与前端dragAnchor口径一致() {
+        let monitor = Rect::new(0, 0, 1920, 1080);
+        assert!((ANCHOR_SWITCH_MARGIN_DIP - 32.0).abs() < 0.001, "必须与 SWITCH_MARGIN_PX 同为 32");
+        // 任意点：判定结果与「最近边 + 距离差 ≥ 32」等价
+        for y in [0, 100, 500, 540, 550, 556, 560, 700, 1080] {
+            let point = (960, y);
+            let nearest = nearest_anchor(point, monitor);
+            let gain = edge_distance(Anchor::Top, point, monitor) - edge_distance(nearest, point, monitor);
+            let expected = if nearest == Anchor::Top || gain >= 32 { nearest } else { Anchor::Top };
+            assert_eq!(decide_anchor(Anchor::Top, point, monitor, 32), expected, "y={y}");
+        }
+    }
+
+    #[test]
+    fn 锚点防抖按最小间隔压住翻转() {
+        let min = Duration::from_millis(ANCHOR_SWITCH_MIN_INTERVAL_MS);
+        assert!(!should_switch_anchor(Anchor::Top, Anchor::Top, None, min), "同锚点不应切换");
+        assert!(should_switch_anchor(Anchor::Top, Anchor::Bottom, None, min), "首次切换放行");
+        assert!(
+            !should_switch_anchor(Anchor::Top, Anchor::Bottom, Some(Duration::from_millis(100)), min),
+            "间隔太短必须压住（抽搐根因）"
+        );
+        assert!(should_switch_anchor(
+            Anchor::Top,
+            Anchor::Bottom,
+            Some(Duration::from_millis(ANCHOR_SWITCH_MIN_INTERVAL_MS)),
+            min
+        ));
+    }
+
+    #[test]
+    fn 拖动偏移按贴边方向换算并夹紧() {
+        let monitor = Rect::new(0, 0, 1920, 1080);
+        // 贴上边、指针距顶 24 物理像素、缩放 1.0 → 偏移 24 DIP
+        assert!((drag_offset_dip(Anchor::Top, (960, 24), monitor, 1.0) - 24.0).abs() < 0.001);
+        // 205% 缩放：24px → 约 12 DIP
+        assert!((drag_offset_dip(Anchor::Top, (960, 24), monitor, 1.25) - 19.2).abs() < 0.001);
+        // 贴得太死也要留最小边距
+        assert!((drag_offset_dip(Anchor::Top, (960, 0), monitor, 1.0) - DEFAULT_OFFSET_DIP).abs() < 0.001);
+        // 拖很远按契约上限夹紧
+        assert!((drag_offset_dip(Anchor::Bottom, (960, 100), monitor, 1.0) - MAX_OFFSET_DIP).abs() < 0.001);
+        // 贴左边按横向算
+        assert!((drag_offset_dip(Anchor::Left, (60, 540), monitor, 1.0) - 60.0).abs() < 0.001);
+        // 非法缩放不 panic
+        assert!(drag_offset_dip(Anchor::Top, (960, 24), monitor, 0.0).is_finite());
     }
 }

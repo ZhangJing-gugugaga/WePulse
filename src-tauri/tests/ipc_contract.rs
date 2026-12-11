@@ -15,8 +15,8 @@ use wepulse_lib::ipc::COMMAND_NAMES;
 
 #[test]
 fn 命令名清单与前端契约一致() {
-    // contract.ts 的 CommandMap 共 52 条命令（含 rules_list）
-    assert_eq!(COMMAND_NAMES.len(), 52, "命令数量必须与 contract.ts 一致");
+    // contract.ts 的 CommandMap 共 53 条命令（含 rules_list 与 wx_set_storage_root）
+    assert_eq!(COMMAND_NAMES.len(), 53, "命令数量必须与 contract.ts 一致");
 
     for required in [
         "rules_list",
@@ -24,6 +24,7 @@ fn 命令名清单与前端契约一致() {
         "island_layout",
         "todo_rebuild_from_message",
         "diag_text",
+        "wx_set_storage_root",
     ] {
         assert!(
             COMMAND_NAMES.contains(&required),
@@ -142,6 +143,47 @@ fn 设置补丁能接收用量上限() {
     let usage = patch.usage.expect("usage 段");
     assert_eq!(usage.cap_daily_calls, Some(0));
     assert_eq!(usage.cap_monthly_calls, None);
+}
+
+/// 微信探测的三态指引字段（用户反馈：不能只显示「连接失败」）。
+///
+/// `needPathSetup` 是**必填布尔**，`hint` 是可选日常用语；两者都不许带路径/帐号/密钥明文外发口径下的敏感内容。
+#[test]
+fn 微信探测视图的指引字段形状锁定() {
+    use wepulse_lib::error::{AppError, ErrCode};
+    use wepulse_lib::ipc::dto::WxDetectView;
+
+    let need = WxDetectView {
+        available: false,
+        wx_version: None,
+        account_masked: None,
+        storage_root: None,
+        has_local_record: false,
+        last_ok_read_at: None,
+        reason: Some(AppError::new(ErrCode::WxKeyUnavailable)),
+        need_path_setup: true,
+        hint: Some("已检查 12 个常见位置，请点「选择数据目录」指定微信数据目录".to_string()),
+    };
+    let value = serde_json::to_value(&need).expect("序列化");
+    assert_eq!(value["available"], json!(false));
+    assert_eq!(value["needPathSetup"], json!(true), "必须带 needPathSetup 供前端切换指引");
+    assert!(value["hint"].is_string(), "必须带日常用语提示");
+    assert_eq!(value["reason"]["code"], json!("WX_KEY_UNAVAILABLE"));
+    let text = value.to_string().to_lowercase();
+    for banned in ["wxid_", "sk-", "secret", "bearer"] {
+        assert!(!text.contains(banned), "探测视图不得含敏感内容 {banned}：{text}");
+    }
+
+    // 可读时：hint 缺省、needPathSetup 为 false
+    let ready = WxDetectView {
+        available: true,
+        need_path_setup: false,
+        hint: None,
+        ..need
+    };
+    let value = serde_json::to_value(&ready).expect("序列化");
+    assert_eq!(value["needPathSetup"], json!(false));
+    assert!(value.get("hint").is_none(), "无需指引时应省略 hint");
 }
 
 #[test]

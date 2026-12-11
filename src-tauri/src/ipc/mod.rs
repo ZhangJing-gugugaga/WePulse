@@ -17,7 +17,6 @@ pub mod dto;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::config::keys;
 use crate::error::AppResult;
 use crate::platform::windows;
 use crate::state::AppState;
@@ -66,6 +65,7 @@ pub const COMMAND_NAMES: &[&str] = &[
     "app_info",
     // 微信连接与密钥
     "wx_detect",
+    "wx_set_storage_root",
     "key_status",
     "key_test_and_save",
     "key_clear",
@@ -165,30 +165,60 @@ pub fn set_conn(state: &AppState, conn: &str) {
 
 /// 按设置里的锚点/偏移重摆浮层（设置变更后立即生效）。
 pub fn apply_saved_layout(state: &AppState) {
-    let Some(app) = state.app() else {
-        return;
-    };
-    let anchor = crate::store::settings_repo::get_or(
-        &state.db,
-        keys::ISLAND_ANCHOR,
-        crate::config::Defaults::ISLAND_ANCHOR,
-    )
-    .unwrap_or_else(|_| crate::config::Defaults::ISLAND_ANCHOR.to_string());
-    let offset = crate::store::settings_repo::get_i64_or(
-        &state.db,
-        keys::ISLAND_OFFSET,
-        crate::config::Defaults::ISLAND_OFFSET,
-    )
-    .unwrap_or(crate::config::Defaults::ISLAND_OFFSET);
     let current = state
         .island
         .lock()
         .map(|slot| slot.state)
         .unwrap_or(crate::platform::windows::IslandState::Strip);
-    let _ = windows::apply_layout(&app, current.as_str(), &anchor, None, Some(offset as f64));
+    apply_layout_for(state, current, true);
+}
+
+/// 按设置摆放某个态的浮层（托盘唤起 / 设置变更 / 启动共用）。
+///
+/// `animate`：是否用分帧平滑移动（用户拖动/状态切换要动效，启动时直接落位）。
+pub fn apply_layout_for(state: &AppState, target: crate::platform::windows::IslandState, animate: bool) {
+    let Some(app) = state.app() else {
+        return;
+    };
+    let (anchor, offset, reduce_motion) = crate::store::settings_repo::island_layout(&state.db)
+        .unwrap_or_else(|_| {
+            (
+                crate::config::Defaults::ISLAND_ANCHOR.to_string(),
+                crate::config::Defaults::ISLAND_OFFSET as f64,
+                false,
+            )
+        });
+    // 每次布局都推进序号：正在滑动的旧动画检测到序号变化会立刻让位给新目标
+    let token = state.bump_island_seq();
+    if let Some(parsed) = crate::platform::windows::Anchor::parse(&anchor) {
+        if let Ok(mut slot) = state.island.lock() {
+            slot.anchor = parsed;
+        }
+    }
+    let _ = windows::apply_layout_watched(
+        &app,
+        target.as_str(),
+        &anchor,
+        None,
+        Some(offset),
+        reduce_motion || !animate,
+        Some(&state.island_seq),
+        token,
+    );
     if let Some(window) = app.get_webview_window(windows::ISLAND_LABEL) {
         windows::enforce_overlay_flags(&window);
     }
+}
+
+/// 托盘 / 单实例唤起：展开面板并贴回用户设置的位置（带平滑移动）。
+pub fn show_panel_from_settings(app: &AppHandle) {
+    let state = state_of(app);
+    let inner = state.inner();
+    if let Err(error) = windows::show_island_window(app) {
+        // 窗口还没建好时只记日志：托盘点击不该因此失败
+        tracing::warn!(%error, "显示岛窗口失败");
+    }
+    apply_layout_for(inner, crate::platform::windows::IslandState::Panel, true);
 }
 
 /// 序列化广播的统一入口（失败只记日志，不让命令莫名报错）。

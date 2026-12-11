@@ -5,7 +5,7 @@
 
 use tauri::State;
 
-use crate::datasource::wechat::{probe, WeChatSource};
+use crate::datasource::wechat::WeChatSource;
 use crate::datasource::MessageSource;
 use crate::error::{AppError, AppResult};
 use crate::ipc::dto::DiagTextView;
@@ -15,7 +15,8 @@ use crate::store::{account_repo, coverage_repo, queue_repo, usage_repo};
 
 /// 生成诊断文本（托盘「复制诊断信息」也走这里）。
 pub fn build_diag_text(state: &AppState) -> AppResult<String> {
-    let probe = probe::detect();
+    // 与 `wx_detect` 同一口径：用户手动指定的数据根优先（诊断文本只报来源，不报路径）
+    let probe = crate::ipc::cmd_wechat::probe_of(state);
     let source = WeChatSource::with_probe(probe.clone(), state.work_dir.clone());
     let status = source.detect();
     let account = account_repo::current(&state.db)?;

@@ -5,6 +5,8 @@
 //! - 来源只有三种：`env` / `dpapi` / `none`，由 `resolve_credential()` 单点判定；
 //! - 环境变量命中时不覆盖 DPAPI 已存值（`save_credential` 内部保证）。
 
+use std::path::PathBuf;
+
 use tauri::State;
 
 use crate::config::keys;
@@ -21,6 +23,52 @@ use crate::pipeline::model_client::{
 use crate::state::AppState;
 use crate::store::{account_repo, coverage_repo, settings_repo};
 
+/// 读取用户在设置里手动指定的数据根（未指定或空串则为 `None`）。
+pub fn saved_storage_root(state: &AppState) -> Option<PathBuf> {
+    saved_storage_root_of(&state.db)
+}
+
+/// 同上，只要一个 `Db`（诊断等没有 `AppState` 的入口复用）。
+pub fn saved_storage_root_of(db: &crate::store::db::Db) -> Option<PathBuf> {
+    settings_repo::get(db, keys::WX_STORAGE_ROOT)
+        .ok()
+        .flatten()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+}
+
+/// 探测一次（用户指定路径优先，其次 ini 配置 / 用户目录 / 盘符扫描）。
+///
+/// 阻塞活（扫盘 + 读配置），调用方负责放到独立线程。
+pub fn probe_of(state: &AppState) -> probe::WeChatProbe {
+    let hint = saved_storage_root(state);
+    probe::detect_with(hint.as_deref())
+}
+
+/// 组装探测视图（`wx_detect` / `wx_set_storage_root` 共用同一口径）。
+pub fn detect_view(state: &AppState) -> AppResult<WxDetectView> {
+    let probe = probe_of(state);
+    let source = WeChatSource::with_probe(probe.clone(), state.work_dir.clone());
+    let status = source.detect();
+
+    let has_local_record = account_repo::any(&state.db)?
+        || coverage_repo::latest_ok_at(&state.db)?.is_some();
+    let last_ok_read_at = account_repo::current(&state.db)?.and_then(|row| row.last_ok_read_at);
+
+    Ok(WxDetectView {
+        available: status.available,
+        wx_version: status.wx_version,
+        account_masked: status.account_masked,
+        storage_root: status.storage_root,
+        has_local_record,
+        last_ok_read_at,
+        reason: status.reason,
+        need_path_setup: probe.need_path_setup(),
+        hint: probe.hint(),
+    })
+}
+
 /// 探测微信可用性（只读文件系统元信息，不打开微信数据库）。
 ///
 /// `(async)`：真机上扫目录 + 读版本要几百毫秒到数秒，
@@ -29,26 +77,38 @@ use crate::store::{account_repo, coverage_repo, settings_repo};
 pub fn wx_detect(state: State<'_, AppState>) -> Result<WxDetectView, AppError> {
     let state = state.inner();
     // 扫目录 + 读版本是阻塞活，隔离到独立线程（别占 async worker）
-    crate::util::run_blocking(|| {
-        let probe = probe::detect();
-        let source = WeChatSource::with_probe(probe.clone(), state.work_dir.clone());
-        let status = source.detect();
+    crate::util::run_blocking(|| detect_view(state))
+}
 
-        let has_local_record = account_repo::any(&state.db)?
-            || coverage_repo::latest_ok_at(&state.db)?.is_some();
+/// 用户手动指定微信数据根（`...\xwechat_files` 或其父目录）。
+///
+/// 用户反馈：「找不到路径时指引用户配置路径」——这个命令就是那条「配置路径」的路。
+/// 传空串表示清除已保存的路径（回到自动探测）。
+///
+/// 约定（与 `contract.ts` 一致）：返回 `void`，调用方随后再调一次 `wx_detect` 取最新形态。
+///
+/// 纪律：只把路径写进本机 settings 表；诊断文本只报「来源类型」，
+/// 绝不把用户给的路径明文外发。
+#[tauri::command(async)]
+pub fn wx_set_storage_root(state: State<'_, AppState>, path: String) -> Result<(), AppError> {
+    let state = state.inner();
+    let trimmed = path.trim().to_string();
 
-        let last_ok_read_at = account_repo::current(&state.db)?.and_then(|row| row.last_ok_read_at);
+    if trimmed.is_empty() {
+        settings_repo::set(&state.db, keys::WX_STORAGE_ROOT, "")?;
+        tracing::info!("已清除手动指定的微信数据目录，恢复自动探测");
+        return Ok(());
+    }
 
-        Ok(WxDetectView {
-            available: status.available,
-            wx_version: status.wx_version,
-            account_masked: status.account_masked,
-            storage_root: status.storage_root,
-            has_local_record,
-            last_ok_read_at,
-            reason: status.reason,
-        })
-    })
+    // 目录不存在（被删/写错盘符）→ NOT_FOUND；存在但结构不对 → INVALID_ARG
+    if !PathBuf::from(&trimmed).exists() {
+        return Err(AppError::new(ErrCode::NotFound).detail("这个目录不存在，请重新选择"));
+    }
+    let root = probe::validate_storage_root(&trimmed)
+        .map_err(|message| AppError::new(ErrCode::InvalidArg).detail(message))?;
+    settings_repo::set(&state.db, keys::WX_STORAGE_ROOT, &root.display().to_string())?;
+    tracing::info!(source = "userSetting", "已保存用户指定的微信数据目录");
+    Ok(())
 }
 
 /// 密钥状态（只有「有没有」与「上次测试结论」）。
@@ -182,5 +242,63 @@ mod tests {
         assert!(text.contains("\"present\":true"));
         assert!(!text.to_lowercase().contains("secret"));
         assert!(!text.contains("sk-"));
+    }
+
+    #[test]
+    fn 指定数据根后探测视图可用且不再要求选路径() {
+        let state = state();
+        let temp = std::env::temp_dir().join(format!("wepulse-wx-root-{}", uuid::Uuid::new_v4()));
+        let root = temp.join("xwechat_files");
+        std::fs::create_dir_all(root.join("wxid_abcdefg123_aaaa").join("db_storage")).expect("建假树");
+
+        settings_repo::set(&state.db, keys::WX_STORAGE_ROOT, &root.display().to_string()).expect("写设置");
+        let view = detect_view(&state).expect("探测");
+        assert!(view.available, "指定路径后应可用");
+        assert!(!view.need_path_setup, "已定位路径就不该再要求选路径");
+        assert!(view.hint.is_none(), "可用时无提示");
+        assert_eq!(view.storage_root.as_deref(), Some(root.display().to_string().as_str()));
+        assert!(view.account_masked.is_some());
+
+        // 清除后回到自动探测（不 panic，返回结构化结果）
+        settings_repo::set(&state.db, keys::WX_STORAGE_ROOT, "").expect("清空");
+        assert!(saved_storage_root(&state).is_none());
+        let _ = detect_view(&state).expect("清空后仍要返回视图");
+
+        let _ = std::fs::remove_dir_all(&temp);
+    }
+
+    #[test]
+    fn 找不到路径时视图必须带下一步指引() {
+        let state = state();
+        settings_repo::set(&state.db, keys::WX_STORAGE_ROOT, "").expect("清空");
+        let view = detect_view(&state).expect("探测");
+        if !view.available {
+            assert!(
+                view.need_path_setup || view.hint.is_some(),
+                "不可用时必须给出「选路径」或「先登录」的指引"
+            );
+            let hint = view.hint.expect("不可用时必须带提示");
+            assert!(!hint.contains('\\'), "提示里不应回显真实路径：{hint}");
+            assert!(!hint.to_lowercase().contains("wxid"), "提示里不得出现帐号 id：{hint}");
+        }
+    }
+
+    #[test]
+    fn 探测视图序列化带camelCase字段() {
+        let view = WxDetectView {
+            available: false,
+            wx_version: None,
+            account_masked: None,
+            storage_root: None,
+            has_local_record: false,
+            last_ok_read_at: None,
+            reason: None,
+            need_path_setup: true,
+            hint: Some("请选择数据目录".to_string()),
+        };
+        let value = serde_json::to_value(&view).expect("序列化");
+        assert_eq!(value["needPathSetup"], serde_json::json!(true));
+        assert_eq!(value["hint"], serde_json::json!("请选择数据目录"));
+        assert!(value.get("storageRoot").is_none(), "空字段应省略");
     }
 }
