@@ -173,6 +173,16 @@ pub fn apply_saved_layout(state: &AppState) {
     apply_layout_for(state, current, true);
 }
 
+/// 当前态的「按设置直接落位」（启动用）：不做平滑，别把启动拖慢 120ms。
+pub fn apply_saved_layout_instant(state: &AppState) {
+    let current = state
+        .island
+        .lock()
+        .map(|slot| slot.state)
+        .unwrap_or(crate::platform::windows::IslandState::Strip);
+    apply_layout_for(state, current, false);
+}
+
 /// 按设置摆放某个态的浮层（托盘唤起 / 设置变更 / 启动共用）。
 ///
 /// `animate`：是否用分帧平滑移动（用户拖动/状态切换要动效，启动时直接落位）。

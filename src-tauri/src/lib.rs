@@ -77,7 +77,7 @@ pub fn run() {
             if let Err(error) = cmd_notify::restore_state(inner) {
                 tracing::warn!(%error, "恢复提醒暂停状态失败");
             }
-            ipc::apply_saved_layout(inner);
+            ipc::apply_saved_layout_instant(inner);
             start_scheduler(&handle);
             tracing::info!(version = env!("CARGO_PKG_VERSION"), "WePulse 启动完成");
             Ok(())
