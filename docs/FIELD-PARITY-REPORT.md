@@ -259,15 +259,19 @@
 | `tests/read_snapshot.rs` | 3 | `tests/reader_fixture.rs` | 4 |
 | `tests/store_migration.rs` | 4 | **合计** | **200 passed / 0 failed** |
 
-### 5.2 NSIS 打包（第 2 轮：成功）
+### 5.2 NSIS 打包（第 2 轮：成功，产物路径见下）
 
 - 命令：`npm run app:build`（等价 `npm run build && tauri build --bundles nsis`），`bundle.targets=["nsis"]`，`frontendDist="../dist"`。
-- 实测原文：`Finished 'release' profile [optimized] target(s) in 4m 35s` → `Built application at: src-tauri\target\release\wepulse.exe`
-  → `Running makensis to produce ...\bundle\nsis\WePulse_0.1.0_x64-setup.exe` → `Finished 1 bundle`。
+- 实测原文（HEAD `0e87c3f` 上重跑）：`Finished 'release' profile [optimized] target(s) in 3m 31s`
+  → `Built application at: src-tauri\target\release\wepulse.exe`
+  → `Running makensis to produce ...\bundle\nsis\WePulse_0.1.0_x64-setup.exe`
+  → `Finished 1 bundle at: ...\WePulse_0.1.0_x64-setup.exe (2.57 MiB)`。
 - **产物路径**：`src-tauri/target/release/bundle/nsis/WePulse_0.1.0_x64-setup.exe`
-  **大小**：2 700 335 字节（2.58 MiB，文件时间 2026-12-12 01:53）。
-- 说明：`tauri build` 的产物目录是 `src-tauri/target/release/bundle/nsis/`（不带 `x86_64-pc-windows-msvc` 这一层），与 `cargo build --target` 的可执行文件路径
-  `src-tauri/target/x86_64-pc-windows-msvc/release/` 不是同一层，记录时别混。
+  **字节数：2 699 464 字节**（2.57 MiB，文件时间 2026-12-12 02:02:31）。
+  （同一次回归里 `7b81dd3` 后首次打包为 2 700 335 字节 / 2.58 MiB，差异仅来自前端资源指纹变动，均属正常。）
+- **路径口径（容易记错，已实测）**：`tauri build` 的安装包写在 `src-tauri/target/release/bundle/nsis/`，
+  **不存在** `src-tauri/target/x86_64-pc-windows-msvc/release/bundle/` 这一层；`--target` 只影响
+  `cargo` 的可执行文件路径。`ls -la` 核过两次，x64 层的 `bundle` 目录确实不存在。
 - 第 1 轮失败原因留档（已被修复覆盖）：当时工作区处于工程师改动的中间态，`analyze.rs` 报 3 个 `E0425`
   （`rule_scope_matches` / `title_is_ignored` / `suppress_ignored_titles`），**不是打包工具缺依赖**
   （NSIS 3.13 缓存与 WebView2 离线安装器均在位）。
@@ -385,7 +389,7 @@
 - `npm run build` 通过（`dist/index.html` 存在）；`cargo check --target x86_64-pc-windows-msvc` 0 error 0 warning；
 - `cargo test --tests` → **200 passed / 0 failed / 0 warning**（13 个 target，详见 §5.1）；
 - `npm run test:fe` → **19/19**；
-- `npm run app:build` → **成功**，产物 `src-tauri/target/release/bundle/nsis/WePulse_0.1.0_x64-setup.exe`，**2 700 335 字节（2.58 MiB）**。
+- `npm run app:build` → **成功**，产物 `src-tauri/target/release/bundle/nsis/WePulse_0.1.0_x64-setup.exe`，**2 699 464 字节（2.57 MiB）**（`ls -la` 实测，文件时间 2026-12-12 02:02:31）。
 
 **必须说清的三件事**
 1. 「字段对表通过」**不等于**「功能可用」：本轮最值钱的两条结论（A4 复现、C 删错对象）都不是编译或跑绿发现的，而是逐行读实现 + 补断言 + 按契约文本反推。
