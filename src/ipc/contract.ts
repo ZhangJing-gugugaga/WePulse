@@ -518,7 +518,13 @@ export interface OnboardStepPayload {
   step: number;
 }
 
-/** 事件名 → 载荷类型 */
+/**
+ * 事件名 → 载荷类型
+ *
+ * `wp://open-detail` 暂未启用：通知点击回调拿不到 todoId，等具备触发源再接。
+ * 后端全仓无任何发射点，故不在本表内声明，前端也不监听；
+ * 清单内点标题进详情走 `IslandShell` 直接调用本地 `openDetail`，不经过事件。
+ */
 export interface EventMap {
   'wp://todos-changed': TodosChangedPayload;
   'wp://island-view': IslandView;

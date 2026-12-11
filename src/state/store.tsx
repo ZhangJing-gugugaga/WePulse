@@ -280,7 +280,8 @@ export function StoreProvider({ children, subscribe = true }: StoreProviderProps
       },
     });
     return un;
-  }, [subscribe, reload, openDetail]);
+    // 订阅里不再有 openDetail：详情由 IslandShell 直接调用本地 openDetail，不经事件
+  }, [subscribe, reload]);
 
   // 初始视图
   useEffect(() => {
