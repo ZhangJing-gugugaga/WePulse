@@ -238,8 +238,11 @@ pub fn apply_patch(state: &AppState, patch: &ConfigPatch) -> AppResult<()> {
             pairs.push((keys::ISLAND_ANCHOR, anchor.to_string()));
         }
         if let Some(offset) = display.offset {
-            if offset < -200 || offset > 200 {
-                return Err(AppError::new(ErrCode::InvalidArg).detail("贴边偏移需在 -200~200 之间"));
+            // 沿边滑动量（相对屏幕中心）；范围给足任何屏幕宽度，落位时再拉回屏内
+            let limit = crate::platform::windows::MAX_OFFSET_DIP as i64;
+            if offset < -limit || offset > limit {
+                return Err(AppError::new(ErrCode::InvalidArg)
+                    .detail(format!("沿边偏移需在 -{limit}~{limit} 之间")));
             }
             pairs.push((keys::ISLAND_OFFSET, offset.to_string()));
         }

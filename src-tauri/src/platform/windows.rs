@@ -141,15 +141,27 @@ pub fn size_for(state: &str, screen_height_dip: f64, custom: Option<Size>) -> Si
     }
 }
 
-/// **纯函数**：按锚点计算窗口物理坐标。
-pub fn compute_position(anchor: &str, monitor: Rect, width: i32, height: i32, offset: i32) -> (i32, i32) {
+/// **纯函数**：按锚点 + 沿边位置计算窗口物理坐标。
+///
+/// `offset_px` 是**沿边滑动量**（相对屏幕中心，正为右/下），不是「离边距离」：
+/// 离边留白固定为 `gap_px`，所以用户横向拖动不会把岛拖离它贴着的那条边
+/// （旧口径把 offset 当「离边距离」，横向拖动会把岛往下推 —— 真机上就是「跑偏」）。
+pub fn compute_position(
+    anchor: &str,
+    monitor: Rect,
+    width: i32,
+    height: i32,
+    offset_px: i32,
+    gap_px: i32,
+) -> (i32, i32) {
     let centered_x = monitor.left + (monitor.width - width) / 2;
     let centered_y = monitor.top + (monitor.height - height) / 2;
+    let gap = gap_px.max(0);
     let (x, y) = match anchor {
-        "bottom" => (centered_x, monitor.bottom() - height - offset),
-        "left" => (monitor.left + offset, centered_y),
-        "right" => (monitor.right() - width - offset, centered_y),
-        _ => (centered_x, monitor.top + offset),
+        "bottom" => (centered_x + offset_px, monitor.bottom() - height - gap),
+        "left" => (monitor.left + gap, centered_y + offset_px),
+        "right" => (monitor.right() - width - gap, centered_y + offset_px),
+        _ => (centered_x + offset_px, monitor.top + gap),
     };
     win32::clamp_position(x, y, width, height, monitor)
 }
@@ -158,8 +170,10 @@ pub fn compute_position(anchor: &str, monitor: Rect, width: i32, height: i32, of
 // 贴边吸附：死区判定 + 拖动落点换算（纯函数，可单测）
 // ---------------------------------------------------------------------------
 
-/// 默认贴边边距（DIP）。
+/// 默认沿边位置（DIP，0 = 屏幕居中）。
 pub const DEFAULT_OFFSET_DIP: f64 = 8.0;
+/// 岛与屏幕边缘的固定留白（DIP）：`offset` 只负责沿边滑动，不再兼任「离边距离」。
+pub const EDGE_GAP_DIP: f64 = 8.0;
 /// 吸附迟滞（DIP）：候选边必须比当前边**近**这么多才允许换边。
 ///
 /// 与前端 `src/island/dragAnchor.ts` 的 `SWITCH_MARGIN_PX` 同一规则同一取值，
@@ -264,22 +278,25 @@ pub fn decide_anchor(current: Anchor, point: (i32, i32), monitor: Rect, margin_p
     }
 }
 
-/// 拖动落点 → 贴边偏移（DIP）：偏移语义与 [`compute_position`] 一致（贴边方向的边距）。
+/// 拖动落点 → 沿边滑动量（DIP，相对屏幕中心）。
 ///
-/// 上限 200 DIP 与 `cfg_patch` 的入参校验（-200~200）保持一致，避免存进去的值下次被判非法。
+/// 与 `cfg_get.display.offset` / 前端 `pickOffset` 同一口径：
+/// 上下贴边看横向位移，左右贴边看纵向位移；上限由 [`MAX_OFFSET_DIP`] 兜住。
 pub fn drag_offset_dip(anchor: Anchor, point: (i32, i32), monitor: Rect, scale: f64) -> f64 {
     let scale = if scale > 0.0 { scale } else { 1.0 };
     let raw = match anchor {
-        Anchor::Top => (point.1 - monitor.top) as f64,
-        Anchor::Bottom => (monitor.bottom() - point.1) as f64,
-        Anchor::Left => (point.0 - monitor.left) as f64,
-        Anchor::Right => (monitor.right() - point.0) as f64,
+        Anchor::Top | Anchor::Bottom => {
+            (point.0 - (monitor.left + monitor.width / 2)) as f64
+        }
+        Anchor::Left | Anchor::Right => {
+            (point.1 - (monitor.top + monitor.height / 2)) as f64
+        }
     } / scale;
-    raw.clamp(DEFAULT_OFFSET_DIP, MAX_OFFSET_DIP)
+    raw.clamp(-MAX_OFFSET_DIP, MAX_OFFSET_DIP)
 }
 
-/// 贴边偏移上限（DIP），与 `cfg_patch` 校验的 -200~200 同源。
-pub const MAX_OFFSET_DIP: f64 = 200.0;
+/// 沿边偏移上限（DIP）。给足任何屏幕宽度，实际位置再由 `clamp_position` 拉回屏内。
+pub const MAX_OFFSET_DIP: f64 = 2000.0;
 
 /// 把「窗口内 CSS 坐标」换算成屏幕物理坐标，并解析出锚点与偏移。
 ///
@@ -430,7 +447,8 @@ pub fn apply_layout_watched(
 
     window.set_size(PhysicalSize::new(width_px as u32, height_px as u32))?;
     let offset_px = (offset_dip.unwrap_or(DEFAULT_OFFSET_DIP) * scale).round() as i32;
-    let (x, y) = compute_position(anchor, monitor_rect, width_px, height_px, offset_px);
+    let gap_px = (EDGE_GAP_DIP * scale).round() as i32;
+    let (x, y) = compute_position(anchor, monitor_rect, width_px, height_px, offset_px, gap_px);
 
     match from {
         Some(from) if from != (x, y) => {
@@ -570,16 +588,28 @@ mod tests {
     #[test]
     fn 四个锚点位置() {
         let monitor = Rect::new(0, 0, 1920, 1080);
-        assert_eq!(compute_position("top", monitor, 380, 44, 8), (770, 8));
-        assert_eq!(compute_position("bottom", monitor, 380, 44, 8), (770, 1028));
-        assert_eq!(compute_position("left", monitor, 380, 44, 8), (8, 518));
-        assert_eq!(compute_position("right", monitor, 380, 44, 8), (1532, 518));
+        let gap = 8;
+        // offset = 沿边滑动量（+8 = 向屏幕中心右侧 8px），离边留白固定 8px
+        assert_eq!(compute_position("top", monitor, 380, 44, 8, gap), (778, 8));
+        assert_eq!(compute_position("bottom", monitor, 380, 44, 8, gap), (778, 1028));
+        assert_eq!(compute_position("left", monitor, 380, 44, 8, gap), (8, 526));
+        assert_eq!(compute_position("right", monitor, 380, 44, 8, gap), (1532, 526));
+
+        // 沿边滑到最右：仍贴在同一条边上（离边距离不变，只是横向移动），并被拉回屏内
+        let (x, y) = compute_position("top", monitor, 380, 44, 5000, gap);
+        assert_eq!(y, 8, "横向滑动不能把岛推离上边");
+        assert_eq!(x + 380, 1920, "越界应被拉回屏内");
+
+        // 沿边滑到最左
+        let (x, y) = compute_position("top", monitor, 380, 44, -5000, gap);
+        assert_eq!(y, 8);
+        assert_eq!(x, 0);
     }
 
     #[test]
     fn 断屏位置被拉回主屏() {
         let monitor = Rect::new(0, 0, 1920, 1080);
-        let (x, y) = compute_position("top", monitor, 380, 44, 8);
+        let (x, y) = compute_position("top", monitor, 380, 44, 8, 8);
         assert!(x >= 0 && x + 380 <= 1920);
         assert!(y >= 0 && y + 44 <= 1080);
     }
@@ -716,19 +746,22 @@ mod tests {
     }
 
     #[test]
-    fn 拖动偏移按贴边方向换算并夹紧() {
+    fn 拖动偏移按沿边滑动换算并夹紧() {
         let monitor = Rect::new(0, 0, 1920, 1080);
-        // 贴上边、指针距顶 24 物理像素、缩放 1.0 → 偏移 24 DIP
-        assert!((drag_offset_dip(Anchor::Top, (960, 24), monitor, 1.0) - 24.0).abs() < 0.001);
-        // 205% 缩放：24px → 约 12 DIP
-        assert!((drag_offset_dip(Anchor::Top, (960, 24), monitor, 1.25) - 19.2).abs() < 0.001);
-        // 贴得太死也要留最小边距
-        assert!((drag_offset_dip(Anchor::Top, (960, 0), monitor, 1.0) - DEFAULT_OFFSET_DIP).abs() < 0.001);
-        // 拖很远按契约上限夹紧
-        assert!((drag_offset_dip(Anchor::Bottom, (960, 100), monitor, 1.0) - MAX_OFFSET_DIP).abs() < 0.001);
-        // 贴左边按横向算
-        assert!((drag_offset_dip(Anchor::Left, (60, 540), monitor, 1.0) - 60.0).abs() < 0.001);
+        // 贴上边：指针在屏幕正中 → 滑动量 0（岛居中）
+        assert!(drag_offset_dip(Anchor::Top, (960, 24), monitor, 1.0).abs() < 0.001);
+        // 指针偏右 140 物理像素 → +140 DIP（与前端 pickOffset 同口径）
+        assert!((drag_offset_dip(Anchor::Top, (1100, 24), monitor, 1.0) - 140.0).abs() < 0.001);
+        // 125% 缩放：140px → 112 DIP
+        assert!((drag_offset_dip(Anchor::Top, (1100, 24), monitor, 1.25) - 112.0).abs() < 0.001);
+        // 贴左边：滑动量看纵向位移
+        assert!((drag_offset_dip(Anchor::Left, (60, 540), monitor, 1.0)).abs() < 0.001);
+        assert!((drag_offset_dip(Anchor::Left, (60, 1000), monitor, 1.0) - 460.0).abs() < 0.001);
+        // 越界按契约上限夹紧（位置最终由 clamp_position 拉回屏内）
+        assert!(
+            (drag_offset_dip(Anchor::Bottom, (5000, 100), monitor, 1.0) - MAX_OFFSET_DIP).abs() < 0.001
+        );
         // 非法缩放不 panic
-        assert!(drag_offset_dip(Anchor::Top, (960, 24), monitor, 0.0).is_finite());
+        assert!(drag_offset_dip(Anchor::Top, (1100, 24), monitor, 0.0).is_finite());
     }
 }

@@ -328,8 +328,15 @@ mod tests {
         assert_eq!(anchor, "bottom");
         assert_eq!(offset.round() as i64, 42);
 
-        // 超出契约范围（-200~200）时夹紧，避免下次 `cfg_patch` 判非法
-        persist_island_placement(&state, Anchor::Right, 900.0).expect("夹紧写入");
+        // 沿边偏移可以是负数（屏幕中线左侧）
+        persist_island_placement(&state, Anchor::Bottom, -760.0).expect("负数写入");
+        let (anchor, offset, _) = settings_repo::island_layout(&state.db).expect("读回");
+        assert_eq!(anchor, "bottom");
+        assert_eq!(offset.round() as i64, -760);
+
+        // 超出契约范围（±MAX_OFFSET_DIP）时夹紧，避免下次 `cfg_patch` 判非法
+        persist_island_placement(&state, Anchor::Right, windows::MAX_OFFSET_DIP + 4000.0)
+            .expect("夹紧写入");
         let (anchor, offset, _) = settings_repo::island_layout(&state.db).expect("读回");
         assert_eq!(anchor, "right");
         assert_eq!(offset.round() as i64, windows::MAX_OFFSET_DIP as i64);
