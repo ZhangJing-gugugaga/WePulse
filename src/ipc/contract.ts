@@ -514,10 +514,6 @@ export interface ConnChangedPayload {
   reason?: AppError;
 }
 
-export interface OpenDetailPayload {
-  todoId: string;
-}
-
 export interface OnboardStepPayload {
   step: number;
 }
@@ -532,7 +528,6 @@ export interface EventMap {
   'wp://toast': ToastPayload;
   'wp://usage-changed': UsageChangedPayload;
   'wp://conn-changed': ConnChangedPayload;
-  'wp://open-detail': OpenDetailPayload;
   'wp://onboard-step': OnboardStepPayload;
 }
 
@@ -548,7 +543,6 @@ export const EVT = {
   toast: 'wp://toast',
   usageChanged: 'wp://usage-changed',
   connChanged: 'wp://conn-changed',
-  openDetail: 'wp://open-detail',
   onboardStep: 'wp://onboard-step',
 } as const satisfies Record<string, EventName>;
 

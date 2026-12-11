@@ -278,10 +278,6 @@ export function StoreProvider({ children, subscribe = true }: StoreProviderProps
           /* 忽略 */
         });
       },
-      [EVT.openDetail]: (p) => {
-        void openDetail(p.todoId);
-        dispatch({ type: 'setIslandState', state: 'panel' });
-      },
     });
     return un;
   }, [subscribe, reload, openDetail]);
