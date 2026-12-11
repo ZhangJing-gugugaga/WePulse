@@ -1,0 +1,59 @@
+# WePulse 组件登记、校验与分发
+
+## 登记项
+
+当前为文档阶段。待办行、原话详情、浮层入口、托盘状态、连接步骤和 Pin 便签是拟建立的组件条目。实现落地后以组件代码及可运行样例建立登记。
+
+| 字段 | 内容 |
+| --- | --- |
+| 名称及入口 | 组件用途、源码位置、正常使用页面或窗口 |
+| 接口及状态 | 参数、事件、输入验证、异步错误、空态与权限状态 |
+| 依赖与许可 | 对应版本、直接依赖、上游地址、许可证及署名要求 |
+| 验证记录 | 构建来源、键盘、主题、缩放、Windows 实测记录与已知限制 |
+| 分发信息 | 随应用内置或经批准独立分发，记录产物版本和完整性校验 |
+
+## 复用怎么做
+
+1. **优先使用现成 API 或正式包。** 先检查仓库已有实现，再查 Tauri、Windows 和维护中的库。先用官方的窗口、托盘、单实例、通知和窗口状态接口。应用数据优先评估 `rusqlite` 和 SQLite，序列化用 `serde`；需要图标、CSV 或 Word 时，可以先评估 Lucide、`csv` 和 `docx-rs`。选适配项目的发行版，锁版本并验证功能。 [Tauri 托盘](https://v2.tauri.app/learn/system-tray/) · [单实例](https://v2.tauri.app/plugin/single-instance/) · [通知](https://v2.tauri.app/plugin/notification/) · [窗口状态](https://v2.tauri.app/plugin/window-state/) · [rusqlite](https://github.com/rusqlite/rusqlite) · [Serde](https://github.com/serde-rs/serde) · [Lucide](https://github.com/lucide-icons/lucide) · [CSV](https://github.com/BurntSushi/rust-csv) · [DOCX](https://github.com/bokuweb/docx-rs)
+2. **需要借用实现时，只移植匹配的模块。** 找到源码、许可证以及所需类型和调用依赖。用小样例验证它确实能省下目标工作，再移植具体函数或模块，保留版权与许可文本，在应用边界接入。优先移植纯几何、纯状态转换、格式处理等可单独验证的部分。异构应用的经验可以用于设计本项目的适配层。
+3. **借鉴交互或算法时写出可观察行为。** 例如「拔掉副屏后窗口要回到主屏工作区」「先按群和日期过滤，再做全文搜索」。只根据行为和产品需求独立实现，用对应场景验收。源码许可证未查到、禁止再分发、带非商业条款或与项目发行政策未对齐的项目，暂按这一层使用。资产与品牌标记单独核对权利。
+4. **通用能力确需自写时留下理由。** 写明看过哪些现成方案、为何在 Windows、许可、依赖或行为上不合适，以及自写部分如何验收。待办归属、纠偏持久化、覆盖语义和提醒优先级按 WePulse 用户故事实现。
+
+下列核查以 2026-12-11 查到的公开上游为准。源码链接固定到查阅提交，便于开发者一次定位。记录代表上游文件与许可检查，Windows 集成效果在实际复用时验证。
+
+## 桌面能力的复用地图
+
+| 要做的能力 | 参考入口与采用方式 | 用 WePulse 场景验证 |
+| --- | --- | --- |
+| 双形态与窗口配合 | **Mintu，MIT。** 看 `IslandController` 的收起／展开状态和 Rust 入口的窗口与托盘组织。优先考虑移植独立的尺寸和交互逻辑，窗口生命周期用官方 Tauri API 接入。 [IslandController.ts](https://github.com/HuseynDeveloper/Mintu/blob/4dd0d2e31340395c57ad82088af2fcc726e0c1eb/src/island/IslandController.ts) · [lib.rs](https://github.com/HuseynDeveloper/Mintu/blob/4dd0d2e31340395c57ad82088af2fcc726e0c1eb/src-tauri/src/lib.rs) | 在 Windows 打开两种浮层形态、切换后数据一致、关设置后托盘仍可找回。 |
+| 多屏、缩放、贴边与位置恢复 | **desktop-todo-widget，MIT。** 先做小样例验证 `geometry.rs` 的逻辑坐标和物理坐标转换、显示器身份选取及回退，再移植适用函数。 [geometry.rs](https://github.com/alanfloyd-dev/desktop-todo-widget/blob/01aae73f0e8410b10c7e2fd1300e400017668dd6/src-tauri/src/product_window/geometry.rs) | 双屏不同比例下拖动，拔掉副屏后回到可见工作区，重启恢复位置。 |
+| 桌宠点击、拖动与任务排序 | **TODOList-DesktopPet，MIT。** 旧仓库名 `TODOList-WindowsPet` 已指向新名。优先复用拖动阈值和可独立使用的任务排序逻辑，Electron 部分仅参考交互，具体窗口调用接 Tauri。Moocha 当前返回 404，角色状态和资产以自己的设计为准。 [windowDrag.ts](https://github.com/xiaohei366/TODOList-DesktopPet/blob/088c95c5452b1f6e392fcb7f77a6710ae5a731fa/src/renderer/src/windowDrag.ts) · [todoOrdering.ts](https://github.com/xiaohei366/TODOList-DesktopPet/blob/088c95c5452b1f6e392fcb7f77a6710ae5a731fa/src/renderer/src/todoOrdering.ts) | 普通点击展开、超过阈值才拖动、键盘仍能打开和处理、切换形态后顺序一致。 |
+| 灵动岛命中区与收起预览 | **Widgeto，MIT。** 看 `island.rs` 对光标、窗口位置和缩放的处理，只考虑与收起态命中相关的片段。**dynamic-island-4win，GPL-3.0**，用 `CompactIsland.tsx` 理解紧凑信息摆放。**MemoPad** 的 README 明确源码未公开，仅参考公开演示的交互。 [Widgeto island.rs](https://github.com/Mxqius/Widgeto/blob/7043799b03253de04a2d6489777705512fc79869/src-tauri/src/island.rs) · [CompactIsland.tsx](https://github.com/souverth/dynamic-island-4win/blob/f0a1ad52dc6bd0d397c8e8a9d29d3957b0aa831c/src/components/CompactIsland.tsx) · [MemoPad 说明](https://github.com/kejizhixing/MemoPad/blob/ce52e687f69306e49901d1afdee28c27d45471ab/README.md) | 收起状态能用滚轮或键盘访问待办，留出浏览器滚动条，展开和收起位置可预期。 |
+| 屏幕边缘让位 | **HopperDock，GPL-3.0。** 参考 Windows AppBar 停靠后与最大化窗口的相处方式。在产品里先验证需要保留系统工作区的场景；浮层只在相应位置与状态占用空间。 [HopperDock README](https://github.com/scarylasers/HopperDock/blob/312c9697d8c392c0a38c4f3362cf36c5310b5b31/README.md) | 全屏、最大化、靠边和正常工作都能找到浮层，遮挡处可让位。 |
+| 单条 Pin 与录屏保护 | **Snapboard、ScreenPrompt，MIT。** 先用 Tauri 创建置顶小窗和本窗内容保护；以 Snapboard 便签的拖动、关闭和焦点行为作为参考，处理特定 Windows 差异时再对照 ScreenPrompt 的窗口保护实现或移植最小片段。实际支持范围按采集方式和系统版本记录。 [Snapboard PinWindow](https://github.com/Flowdesktech/Snapboard/blob/379651086cd7ce6eb50733925ffe4c74f006fdab/Snapboard/PinWindow.xaml.cs) · [Snapboard CaptureAffinity](https://github.com/Flowdesktech/Snapboard/blob/379651086cd7ce6eb50733925ffe4c74f006fdab/Snapboard/Helpers/CaptureAffinity.cs) · [ScreenPrompt Windows 实现](https://github.com/dan0dev/ScreenPrompt/blob/f2c07e37d3189fd00ce364c976e446b8e8b01557/screenprompt-tauri/src-tauri/src/windows_api.rs) | Pin 与任务同步、可关闭、全屏和多屏可恢复。用目标截图或会议工具核对该应用窗口的保护效果。 |
+
+## 数据与深度能力的复用地图
+
+| 要做的能力 | 参考入口与采用方式 |
+| --- | --- |
+| 微信本机只读读取 | **群迹（`WenNinghan/local-chat-insights`），MIT。** 已核对本机副本 `E:\Desktop\work\WxProject\local-chat-insights`（提交 `7e38e74`）。`core/wechat.py` 与 `skills/local-chat-insights/references/wechat-local.md` 实现了经验证的 WeChat 4.x（4096 字节页、80 字节保留区、AES-CBC、HMAC-SHA512）只读快照、WAL 提交帧校验、按页认证解密、联系人和群发现、分片提取与类型解析。优先按 MIT 许可移植核心只读逻辑到 WePulse（保留版权与署名），并以同一夹具对照原 Python 版输出。**明确缺口**：群迹只接受已有派生密钥缓存，不读取进程、不获取密钥；面向不懂技术的成员，WePulse 需另行验证和实现本机密钥获取，或明确不支持的环境。外部导出文件导入（群迹标准 JSON，见 `data-schema.md`；以及 `imldy/chatlog` 的 Apache-2.0 格式参考，提交 `a7162bc`）仅保留在高级设置中供开发与问题复现，不作为成员使用路径。原 `sjzar/chatlog` 当前只保留移除说明。 [local-chat-insights](https://github.com/WenNinghan/local-chat-insights/tree/7e38e74) · [imldy 文档](https://github.com/imldy/chatlog/blob/a7162bca9454fa43b5950a2414670983fe180e56/README.md) · [Apache-2.0 许可](https://github.com/imldy/chatlog/blob/a7162bca9454fa43b5950a2414670983fe180e56/LICENSE) · [原上游说明](https://github.com/sjzar/chatlog) |
+| WePulse 的凭证保管 | PRD 提到 **`Sherlock488/wechat-chatlog-plus`**。实现选用 Windows 系统保护接口或已审查的系统凭证库，保护范围限定为 WePulse 自己的模型 Key、邮件凭证和连接器令牌。分别验证 Windows 账户隔离、重启后的读取和诊断日志脱敏。 [Windows 数据保护 API](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata) |
+| 跨群搜索 | **liaoji 的第一方源码仅授权自建使用，未授予再分发。** `search.py` 可用于理解字符片段、发送者筛选与分页排序。实现用 SQLite FTS5 和 `rusqlite`，先用中文短词、群名／发言人／日期组合和分页样本检验分词效果，再评估是否需引入 `jieba-rs`。 [liaoji 搜索源码](https://github.com/LonglongLab/liaoji/blob/ff34af88a407279441db0c533cd97faec4d2f17a/chat-archive/backend/src/chat_archive/search.py) · [许可](https://github.com/LonglongLab/liaoji/blob/ff34af88a407279441db0c533cd97faec4d2f17a/SOURCE-LICENSE.txt) · [SQLite FTS5](https://sqlite.org/fts5.html) · [jieba-rs](https://github.com/messense/jieba-rs) |
+| 历史面板与热力图 | **WeFlow 的根许可证是 CC BY-NC-SA 4.0**，参考其星期 × 小时的呈现及筛选方式；`wechat-history-dashboard` 在查阅提交根目录未找到许可证，只参考公开展示与页面交互。基于本应用的覆盖模型聚合，分别渲染零消息和未覆盖。 [WeFlow 热力图](https://github.com/hicccc77/WeFlow/blob/477956c6b5bb97131dbac02a65afd3cea01801cf/apps/desktop/src/renderer/src/components/charts/WeekdayHourHeatmap.tsx) · [WeFlow 许可](https://github.com/hicccc77/WeFlow/blob/477956c6b5bb97131dbac02a65afd3cea01801cf/LICENSE) · [历史看板说明](https://github.com/allen7u/wechat-history-dashboard/blob/8aa3bccc7dc7bd92c0f66e342f043d532ea90a34/README.md) |
+| 多格式导出 | `dengzi111/wechat-chat-export` 在查阅提交根目录未找到许可证，作为历史候选记录。实际用本应用已授权的对话片段作为输入，优先由 `csv` 和 `docx-rs` 生成 CSV、Word，Markdown 和 HTML 用成熟格式化方式及转义能力。用干净环境打开导出件，验证中文、引用、链接、脱敏和记录范围。 [CSV](https://github.com/BurntSushi/rust-csv) · [DOCX](https://github.com/bokuweb/docx-rs) |
+| 主题、观点与周报 | `vx_chat_analysis` 在查阅提交根目录未找到许可证，从 `topic_builder.py` 了解时间窗口与回复关系如何聚类。**chatlog-summarizer，MIT**，可从摘要文件参考 JSON 输出和时间范围。报告输入统一为已授权、可追溯的本地记录，重点验证证据引用与结论一致、分歧保留和已确认消项。 [TopicBuilder](https://github.com/Weihong-Liu/vx_chat_analysis/blob/b8bb31af0f71551b17876992ef2e4a88404f6b07/src/wia/analysis/topic_builder.py) · [摘要格式](https://github.com/ronething/chatlog-summarizer/blob/ae1df3d2b6d9edf2200aa9263dc5eb5ab2a17e28/chatlog_summary.py) |
+| 灵感与本地笔记 | `dailybot` 在查阅提交根目录未找到许可证，参考 `content_extractor.py` 的内容适配与 `obsidian_manager.py` 的归档组织。**TrendRadar，GPL-3.0**，参考 `filter_pipeline.py` 的分类、过滤与结果保存顺序。接入实际抓取或分析服务前对 URL、群聊上下文、接收方和归档路径分别处理授权。用重复链接、读取失败和预算降级案例验收。 [dailybot 内容处理](https://github.com/minghchen/dailybot/blob/fb77a58f2c0a333ddb6e8ba443f0d98561884383/services/content_extractor.py) · [dailybot 本地归档](https://github.com/minghchen/dailybot/blob/fb77a58f2c0a333ddb6e8ba443f0d98561884383/services/obsidian_manager.py) · [TrendRadar 筛选流程](https://github.com/sansan0/TrendRadar/blob/c4dd6063814018585399bcbc3d1a3d06c02bc7aa/trendradar/ai/filter_pipeline.py) |
+
+## 实际复用怎么登记
+
+每次引入时在此登记一行，开发完成后用测试结果更新。移植代码时在目标模块和许可证清单保留上游归属、版本和改动说明。包直接走项目锁文件；少量源文件移植时按单一功能组织，升级时可追溯原始文件。参考交互同样登记来源和对应验收，便于后来解释为何选择该做法。
+
+| 功能 | 采用方式 | 包版本或上游提交与文件 | 许可证和署名 | 引入的范围及改动 | Windows 验证 | 结论 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 例：多屏拔插 | 小模块移植候选 | 固定提交的窗口几何函数 | 核查该文件与引用类型的许可 | 坐标转换和回退，接到自己的窗口状态 | 双屏不同缩放、拔除副屏、重启 | 待开发验证 |
+
+历史问题见 [原型复盘](../CHANGELOG.md#原型复盘)，开发 Agent 的入口见 [Goal Prompt](DEVELOPMENT.md#开发-agent-goal-prompt)。
+
+## 构建与分发
+
+只有组件需要独立复用时才建立单独构建产物和版本。使用项目锁定的工具，验证干净环境可复现、示例状态齐全、构建物不含个人数据或密钥。建立发布记录后随应用交付，外部注册表或公开示例需批准。实际桌面能力用目标 Windows 环境验证，组件样例与分发工程记录可独立复核。 [开发流程](DEVELOPMENT.md)
