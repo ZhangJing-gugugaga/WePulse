@@ -218,13 +218,13 @@
 | `s16_purge::derived删待办不留来源与事件孤儿行` | 关联一致性：机器待办的 `todo_source`/`todo_event` 无孤儿；手工待办的来源与事件保留 |
 | `s16_purge::预览四项取数与执行范围同源` | 预览 `todos/messages/gaps/runs` 与实际删除同源（`messages` 精确相等、`todos` 删 ≤ 预览） |
 | `s16_purge::none之后不再进读取目标但数据保留` | `none` 后群行删除、不再出现在 `list()`/`selected()`，但待办与原文保留 |
-| `s16_purge::purge_derived把补建待办当衍生一起删_口径待确认` | **口径待产品确认**：`origin='rebuilt'`（从原话补建）当前按机器衍生一起删；若产品认为补建算用户手工，应改成 `origin NOT IN ('manual','rebuilt')` |
+| `s16_purge::purge_derived把补建待办当机器衍生一起删` | **口径已定稿**（工程师 `7b81dd3` 回述，QA 复核接受）：`rebuilt` 源自 `todo_rebuild_from_message`（从原文重建），不是用户手写；`derived` 要删原文，留 rebuilt 会成「点开原话已清掉」的孤儿。**用户手工只有 `origin='manual'`**，故过滤条件 `origin <> 'manual'`。若产品后续要保 rebuilt，改一处 SQL 常量即可 |
 
 ### 4.2 契约声明 vs 实际发射——已收口
 
 | 事件 | 第 1 轮问题 | 第 2 轮处置 |
 | --- | --- | --- |
-| `wp://open-detail` | `EventMap` 声明 + 前端 `store.tsx` 已监听，但后端**从不 emit**（只有常量定义），属空头契约 + 死监听 | 后端判定**不补发射点**（通知点击回调拿不到 todoId；托盘「打开待办」语义是展开列表，走私有 `wp://tray-open-todos` + `show_panel`，硬造 emit 只会变死代码）。前端 `3873ab7` 删除 `EventMap` 条目、`EVT.openDetail`、`OpenDetailPayload` 与 `store.tsx` 监听；后端 `c813421` 给常量补「暂未启用」注释。**现状：无死监听、无空头契约**（详情改由 `IslandShell` 直接调用本地 `openDetail`） |
+| `wp://open-detail` | `EventMap` 声明 + 前端 `store.tsx` 已监听，但后端**从不 emit**（只有常量定义），属空头契约 + 死监听 | 后端判定**不补发射点**（通知点击回调拿不到 todoId；托盘「打开待办」语义是展开列表，走私有 `wp://tray-open-todos` + `show_panel`，硬造 emit 只会变死代码）。前端 `3873ab7` 删除 `EventMap` 条目、`EVT.openDetail`、`OpenDetailPayload` 与 `store.tsx` 监听，`c813421` 补「暂未启用」注释并清掉订阅依赖数组里的悬空 `openDetail`；后端保留 `ipc::events::OPEN_DETAIL` 常量 + 「等通知点击回调再接」注释；**架构文档已同步**（`docs/IMPLEMENTATION-DESIGN.md:811` 标「暂未启用」、`:818` 注明「本节有效事件为 9 条」）。**现状：同一事实源三处一致——死契约已删、无死监听、有效事件 9 条**（详情由 `IslandShell` 直接调用本地 `openDetail`，不经事件） |
 | `wp://todos-changed` | `read_service` 两处只发 `{reason}`，与契约的 `{reason, changedIds, counts}` 不齐 | `7b81dd3` 已统一走 `ipc::emit_todos_changed`（含 `changedIds`/`counts`）；残留的 `AppHandle` 版仅在没有 `&AppState` 时用，已补注释 |
 | `wp://tray-open-todos` | 后端私有 emit，不在 `EventMap` | 保留 + 注释「后端私有信号，不在 EventMap，前端不监听」，避免下轮误读 |
 
@@ -320,7 +320,7 @@
 | 撤销规则后恢复 | `tests/rule_reread.rs::撤销规则后再次读取会重新建待办`、`store/rule_repo.rs::规则可撤销且按作用域命中` | 覆盖（PASS） |
 | 补建不重复 | 无（`todo_rebuild_from_message` 的 `dedupe_hash` 口径无断言） | 未覆盖 |
 | 疑似完成必须经用户确认 | 无（`analyze.rs:195` 置 `SuspectDone`、`todo_complete(mode='confirmSuspected')` 均无断言；`todo_repo.rs:297` 把 `suspectDone` 归 `mine` 桶） | 未覆盖 |
-| 移除群后补建待办的归属口径 | `tests/s16_purge.rs::purge_derived把补建待办当衍生一起删_口径待确认` | 部分（断言当前行为；**口径需产品拍板**） |
+| 移除群后补建待办的归属口径 | `tests/s16_purge.rs::purge_derived把补建待办当机器衍生一起删` | 覆盖（口径**已定稿**：`rebuilt` 算机器衍生，`derived` 一并删除；用户手工只有 `origin='manual'`） |
 
 ### A5 覆盖与降级（完整/缺段/微信升级失效各有状态；模型超时/触顶/恢复时待分析数、降级标注、积压合并正确）
 
@@ -346,7 +346,7 @@
 
 ### 覆盖缺口汇总（第 2 轮后按风险排序）
 
-1. ~~移除群清理（S16）无任何自动化~~ → **已补齐**（`group_purge` 6 + `s16_purge` 6；**遗留 1 条口径待产品确认**：`derived` 是否该保留 `origin='rebuilt'` 的补建待办）。
+1. ~~移除群清理（S16）无任何自动化~~ → **已补齐**（`group_purge` 6 + `s16_purge` 6；`rebuilt` 归属口径**已定稿**：算机器衍生、`derived` 一并删，用户手工只有 `origin='manual'`）。
 2. **疑似完成必须经用户确认无断言**（A4）——规则正确性风险，仍未覆盖。
 3. **补建待办不重复无断言**（A4）——重复待办风险，仍未覆盖。
 4. **推迟（`todo_postpone`）无断言**（A3）——S10 核心动作，仍未覆盖。
@@ -379,7 +379,7 @@
 | A | A4「不是我的任务」再次读取会复现 | 高 | 已修复 `7b81dd3`；`rule_reread::非我任务规则应使再次读取不复现` 由 FAILED → **PASS** |
 | B | S16 缺口预览未按群统计 | 中 | 已修复 `7b81dd3`（改用 `gap_total_of_group`）；`group_purge::缺口预览只统计本群`、`s16_purge::预览四项取数与执行范围同源` PASS |
 | C | S16 `purge='derived'` 删错对象（手工待办被删、原文未删） | 中高/数据安全 | 已修复 `7b81dd3`（`purge_group` 三档重排 + `delete_by_group_keeping_manual`）；`group_purge` 6 条 + `s16_purge` 6 条全 PASS |
-| D | `wp://open-detail` 空头契约 + 前端死监听 | 中 | 已收口：后端判定不补发射点，前端 `3873ab7` 删契约与监听，后端 `c813421` 补「暂未启用」注释 |
+| D | `wp://open-detail` 空头契约 + 前端死监听 | 中 | 已收口（**同一事实源三处一致**）：后端判定不补发射点并保留常量注释，前端 `3873ab7` 删契约与监听 + `c813421` 补注释与依赖数组，架构文档 `IMPLEMENTATION-DESIGN.md:811/:818` 标「暂未启用、有效事件 9 条」 |
 
 **构建与测试（第 2 轮实测，全绿）**
 - `npm run build` 通过（`dist/index.html` 存在）；`cargo check --target x86_64-pc-windows-msvc` 0 error 0 warning；
@@ -390,4 +390,4 @@
 **必须说清的三件事**
 1. 「字段对表通过」**不等于**「功能可用」：本轮最值钱的两条结论（A4 复现、C 删错对象）都不是编译或跑绿发现的，而是逐行读实现 + 补断言 + 按契约文本反推。
 2. **真实 API 通道本轮未复验**：本机既无 `WEPULSE_API_KEY` 环境变量也无 DPAPI 密文（只查存在性，未读取任何值），沿用主代理此前 HTTP 200 证据，见 §7。
-3. **仍有 4 处自动化缺口**（疑似完成确认、补建不重复、推迟、重启后仍一条）与 **1 条口径待产品拍板**（`derived` 是否保留 `origin='rebuilt'`）；按「最多 2 轮」纪律不再扩轮，以「已知未覆盖」交付。真机项（灵动岛四态、托盘、关设置不退出、全屏让位、No-Activate、显式退出无残留）不在 QA 自动化范围，由主代理从正常入口执行。
+3. **仍有 4 处自动化缺口**（疑似完成确认、补建不重复、推迟、重启后仍一条），按「最多 2 轮」纪律不再扩轮，以「已知未覆盖」交付。`derived` 与 `rebuilt` 的口径**已定稿**（`rebuilt` 算机器衍生，一并删除；用户手工只有 `origin='manual'`），不再是待拍板项。真机项（灵动岛四态、托盘、关设置不退出、全屏让位、No-Activate、显式退出无残留）不在 QA 自动化范围，由主代理从正常入口执行。

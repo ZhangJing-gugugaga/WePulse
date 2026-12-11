@@ -310,18 +310,19 @@ fn none之后不再进读取目标但数据保留() {
     assert_eq!(message_repo::count_by_group(&state.db, G1).expect("数原文"), 1, "none 保留原文");
 }
 
-/// **口径待产品确认**：`derived` 目前把 `origin='rebuilt'`（从原话补建）当机器衍生一起删。
+/// `derived` 把 `origin='rebuilt'`（从原话补建）按**机器衍生**一起删 —— **口径已定稿**。
 ///
-/// 契约只写了「保留手工待办」，没写「补建」算手工还是衍生。这里按当前实现断言，
-/// 并在报告 §4.1-C 标注该口径需产品拍板：若产品认为补建属用户手工，则 `derived` 应改成
-/// `origin NOT IN ('manual','rebuilt')`。
+/// 定稿理由（工程师 `7b81dd3` 回述，QA 复核后接受）：`rebuilt` 来源是 `todo_rebuild_from_message`
+/// （从某条消息原文重建），不是用户手写内容；而 `derived` 恰恰要删原文，留着 rebuilt 待办会变成
+/// 「点开原话已被清掉」的孤儿。**用户手工只有 `origin='manual'`**（`todo_create_manual`），
+/// 所以过滤条件是 `origin <> 'manual'`。若产品后续改主意要保 rebuilt，改一处 SQL 常量即可。
 #[test]
-fn purge_derived把补建待办当衍生一起删_口径待确认() {
+fn purge_derived把补建待办当机器衍生一起删() {
     let state = seed_two_groups("wepulse-s16-rebuilt");
     insert_todo(&state, "t1-rebuilt", G1, "rebuilt");
 
     let result = purge_group(&state, G1, "derived").expect("移除 g1");
-    assert_eq!(result.purged.todos, 2, "当前实现：机器 + 补建各 1 条一起删");
+    assert_eq!(result.purged.todos, 2, "机器生成的 1 条 + 补建的 1 条，一起删");
 
     let left: Vec<String> = todo_repo::list(&state.db, None, true, 50, 0)
         .expect("列待办")
@@ -330,5 +331,5 @@ fn purge_derived把补建待办当衍生一起删_口径待确认() {
         .map(|item| item.id)
         .collect();
     assert!(left.contains(&"t1-manual".to_string()), "手工待办必须留着");
-    assert!(!left.contains(&"t1-rebuilt".to_string()), "当前实现会删掉补建待办");
+    assert!(!left.contains(&"t1-rebuilt".to_string()), "补建待办按机器衍生一并删除");
 }
