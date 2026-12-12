@@ -4,11 +4,15 @@ WePulse 是一张常驻 Windows 桌面的个人待办清单。首次打开可以
 
 **当前为灵动岛候选版。** Windows 桌面与本机清单已做实机检查。选群读取、识别与纠偏有合成数据测试，真实微信读取仍缺少可交付的本地访问方案。检测到目录不能保证能读取。详细边界与复测步骤见 [本轮验收记录](docs/ISLAND-ACCEPTANCE.md)。未发布。
 
+下一阶段见 [灵动岛任务清单](TODO.md) 和 [26 个用户故事的差距分析](docs/ISLAND-GAPS.md)。桌宠暂不排期。
+
+**当前候选版注意事项**　含群来源的备份可能包含消息正文，按敏感文件保管。「归档今天之前的」可能影响旧手记和需跟进事项。覆盖起止时间不能证明中间没有缺段。三项均已列入首批修复，尚未修复。
+
 ## 快速开始
 
 1. 阅读 [产品规范](docs/PROJECT-SPEC.md)，了解首轮要验证的防漏事流程、数据边界和后续范围。
 2. 对照 [界面结构](docs/PAGE-STRUCTURE.md) 和 [设计规范](DESIGN.md)，从第一次打开一路走到桌面处理一条待办。
-3. 进入 [开发计划](TODO.md)，查看文档完成情况与后续 Windows 验证任务。交接开发时把 [Goal Prompt](docs/DEVELOPMENT.md#开发-agent-goal-prompt) 发给开发 Agent。
+3. 进入 [开发计划](TODO.md)，按任务号查看依赖和 Windows 验证方法。交接时附上 [开发说明](docs/DEVELOPMENT.md#开发-agent-goal-prompt) 与当前验收记录。
 
 ## 技术方向
 
