@@ -86,10 +86,10 @@ pub fn advance(
                                         last_ok_at, cursor_utc, gap_count)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?5, 0)
              ON CONFLICT(group_id) DO UPDATE SET
-               covered_from = COALESCE(scan_coverage.covered_from, excluded.covered_from),
-               covered_to = excluded.covered_to,
+               covered_from = COALESCE(MIN(scan_coverage.covered_from, excluded.covered_from), scan_coverage.covered_from, excluded.covered_from),
+               covered_to = MAX(COALESCE(scan_coverage.covered_to, excluded.covered_to), excluded.covered_to),
                last_ok_at = excluded.last_ok_at,
-               cursor_utc = excluded.cursor_utc,
+               cursor_utc = MAX(COALESCE(scan_coverage.cursor_utc, excluded.cursor_utc), excluded.cursor_utc),
                last_error_code = NULL,
                source = excluded.source",
             rusqlite::params![group_id, account_id, source, read_from_utc, read_to_utc, now],

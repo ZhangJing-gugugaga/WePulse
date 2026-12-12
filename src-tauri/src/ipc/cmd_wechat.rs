@@ -50,7 +50,14 @@ pub fn probe_of(state: &AppState) -> probe::WeChatProbe {
 pub fn detect_view(state: &AppState) -> AppResult<WxDetectView> {
     let probe = probe_of(state);
     let source = WeChatSource::with_probe(probe.clone(), state.work_dir.clone());
-    let status = source.detect();
+    let mut status = source.detect();
+    if status.available && crate::datasource::wechat::keysource::resolve_key(&state.work_dir).is_err() {
+        let mut reason = AppError::new(ErrCode::WxKeyUnavailable);
+        reason.user_message = "找到了微信记录，当前环境还不能读取".into();
+        reason.next_action = "可以先用本机清单。复制诊断信息给管理员，确认此设备是否支持读取。".into();
+        status.available = false;
+        status.reason = Some(reason);
+    }
 
     let has_local_record = account_repo::any(&state.db)?
         || coverage_repo::latest_ok_at(&state.db)?.is_some();
@@ -65,7 +72,7 @@ pub fn detect_view(state: &AppState) -> AppResult<WxDetectView> {
         last_ok_read_at,
         reason: status.reason,
         need_path_setup: probe.need_path_setup(),
-        hint: probe.hint(),
+        hint: probe.hint().or_else(|| (!status.available).then(|| "可继续使用本机清单，或复制诊断信息".to_string())),
     })
 }
 
@@ -245,7 +252,7 @@ mod tests {
     }
 
     #[test]
-    fn 指定数据根后探测视图可用且不再要求选路径() {
+    fn 指定数据根后不能把定位目录当作已具备读取能力() {
         let state = state();
         let temp = std::env::temp_dir().join(format!("wepulse-wx-root-{}", uuid::Uuid::new_v4()));
         let root = temp.join("xwechat_files");
@@ -253,9 +260,10 @@ mod tests {
 
         settings_repo::set(&state.db, keys::WX_STORAGE_ROOT, &root.display().to_string()).expect("写设置");
         let view = detect_view(&state).expect("探测");
-        assert!(view.available, "指定路径后应可用");
+        assert!(!view.available);
+        assert_eq!(view.reason.as_ref().unwrap().code, ErrCode::WxKeyUnavailable);
         assert!(!view.need_path_setup, "已定位路径就不该再要求选路径");
-        assert!(view.hint.is_none(), "可用时无提示");
+        assert!(view.hint.unwrap().contains("本机清单"));
         assert_eq!(view.storage_root.as_deref(), Some(root.display().to_string().as_str()));
         assert!(view.account_masked.is_some());
 

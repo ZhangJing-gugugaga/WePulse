@@ -8,7 +8,7 @@ use windows::Win32::Security::Cryptography::{
     CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, SetWindowLongPtrW, GWL_EXSTYLE,
+    GetForegroundWindow, GetDesktopWindow, GetShellWindow, IsZoomed, GetWindowLongPtrW, GetWindowRect, SetWindowLongPtrW, GWL_EXSTYLE,
     WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
 };
 
@@ -73,10 +73,14 @@ pub fn set_tool_window(window: &WebviewWindow) -> Result<(), Win32Error> {
 
 /// 置 `WS_EX_NOACTIVATE`：点击不抢焦点（浮层与便签必须）。
 pub fn set_no_activate(window: &WebviewWindow) -> Result<(), Win32Error> {
+    set_passive(window, true)
+}
+
+pub fn set_passive(window: &WebviewWindow, passive: bool) -> Result<(), Win32Error> {
     let hwnd: HWND = window.hwnd()?;
     let current = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) };
     let no_activate = WS_EX_NOACTIVATE.0 as isize;
-    let updated = current | no_activate;
+    let updated = if passive { current | no_activate } else { current & !no_activate };
     if updated != current {
         unsafe { SetWindowLongPtrW(hwnd, GWL_EXSTYLE, updated) };
     }
@@ -93,11 +97,31 @@ pub fn is_no_activate(bits: u32) -> bool {
     (bits & WS_EX_NOACTIVATE.0) != 0
 }
 
+/// 恢复浮层时保留当前应用的键盘焦点。
+pub fn show_passive(window: &WebviewWindow) -> tauri::Result<()> {
+    use windows::Win32::UI::WindowsAndMessaging::{ShowWindowAsync, SW_SHOWNOACTIVATE};
+    unsafe { ShowWindowAsync(window.hwnd()?, SW_SHOWNOACTIVATE).ok().map_err(|e| tauri::Error::Io(std::io::Error::other(e)))?; }
+    Ok(())
+}
+
+/// ShowWindowAsync 不更新 Tao 的可见性缓存。收起时同时同步框架和 HWND，
+/// 否则从未获得焦点的浮层会被框架误判为已经隐藏。
+pub fn hide_overlay(window: &WebviewWindow) -> tauri::Result<()> {
+    use windows::Win32::UI::WindowsAndMessaging::{ShowWindowAsync, SW_HIDE};
+    window.hide()?;
+    unsafe {
+        ShowWindowAsync(window.hwnd()?, SW_HIDE)
+            .ok()
+            .map_err(|error| tauri::Error::Io(std::io::Error::other(error)))?;
+    }
+    Ok(())
+}
+
 /// 前台窗口矩形（物理像素）。取不到返回 `None`。
 pub fn foreground_rect() -> Option<Rect> {
     unsafe {
         let hwnd = GetForegroundWindow();
-        if hwnd.0.is_null() {
+        if hwnd.0.is_null() || hwnd == GetShellWindow() || hwnd == GetDesktopWindow() || IsZoomed(hwnd).as_bool() {
             return None;
         }
         let mut rect = RECT::default();

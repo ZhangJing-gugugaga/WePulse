@@ -34,7 +34,7 @@ export function StepDone({ firstDays, onFinish, onBack }: StepDoneProps): React.
         invokeCmd('todo_list', { bucket: 'mine', limit: 100 }),
       ]);
       setCoverages(cov);
-      setTodos(list.items);
+      setTodos(list.items.filter(t => t.origin !== 'manual'));
     } catch (e) {
       setError(toAppError(e).userMessage);
     }
@@ -49,7 +49,6 @@ export function StepDone({ firstDays, onFinish, onBack }: StepDoneProps): React.
       .catch(() => {
         /* 状态拿不到时按未开始处理 */
       });
-    void loadResult();
   }, [loadResult]);
 
   useEffect(() => {
@@ -58,7 +57,9 @@ export function StepDone({ firstDays, onFinish, onBack }: StepDoneProps): React.
         /* 忽略 */
       });
     });
-    const off2 = listenEvent(EVT.readFinished, () => {
+    const off2 = listenEvent(EVT.readFinished, (report) => {
+      setStarted(true);
+      if (!report.ok) setError(report.error?.userMessage ?? '部分群未能读取，请查看各群进度后重试。');
       void invokeCmd('read_state', {}).then(setRead).catch(() => {
         /* 忽略 */
       });
@@ -73,11 +74,11 @@ export function StepDone({ firstDays, onFinish, onBack }: StepDoneProps): React.
   const start = async (): Promise<void> => {
     setError('');
     try {
+      setStarted(true);
       await invokeCmd('read_start', {
         trigger: 'manual',
         from: toIsoLocal(daysAgo(firstDays)),
       });
-      setStarted(true);
       const r = await invokeCmd('read_state', {});
       setRead(r);
     } catch (e) {
@@ -119,7 +120,7 @@ export function StepDone({ firstDays, onFinish, onBack }: StepDoneProps): React.
         </div>
       ) : null}
 
-      {!started && !read?.running ? (
+      {!error && !started && !read?.running ? (
         <div className="wp-step-inline">
           <button type="button" className="wp-btn wp-btn--primary" onClick={() => void start()}>
             开始读取
@@ -144,6 +145,7 @@ export function StepDone({ firstDays, onFinish, onBack }: StepDoneProps): React.
         </div>
       ) : null}
 
+      {started && !read?.running && !error && <>
       <div className="wp-card">
         <div className="wp-card-title">各群实际读到的时间</div>
         {coverages.length === 0 ? (
@@ -166,7 +168,7 @@ export function StepDone({ firstDays, onFinish, onBack }: StepDoneProps): React.
       </div>
 
       <div className="wp-card">
-        <div className="wp-card-title">找到的待办（{todos.length} 条）</div>
+        <div className="wp-card-title">当前群待办（{todos.length} 条）</div>
         {todos.length === 0 ? (
           <div className="wp-muted">这次没有找到需要你处理的事</div>
         ) : (
@@ -188,11 +190,12 @@ export function StepDone({ firstDays, onFinish, onBack }: StepDoneProps): React.
         ) : null}
       </div>
 
+      </>}
       <div className="wp-step-actions">
         <button type="button" className="wp-btn wp-btn--ghost" onClick={onBack}>
           上一步
         </button>
-        <button type="button" className="wp-btn wp-btn--primary" onClick={onFinish} disabled={read?.running === true}>
+        <button type="button" className="wp-btn wp-btn--primary" onClick={onFinish} disabled={!started || !!error || read?.running === true}>
           打开待办清单
         </button>
       </div>

@@ -4,20 +4,22 @@
 
 import React from 'react';
 import type { CoverageView } from '../ipc/contract';
-import { UI } from '../lib/labels';
+import { CircleCheckBig } from 'lucide-react';
 import { formatDateOnly, formatDateTime } from '../lib/format';
 
 export interface EmptyStateProps {
   coverages: CoverageView[];
+  bucket?: string;
   onReadNow: () => void;
   onOpenSettings?: () => void;
 }
 
-export function EmptyState({ coverages, onReadNow, onOpenSettings }: EmptyStateProps): React.ReactElement {
+export function EmptyState({ coverages, bucket }: EmptyStateProps): React.ReactElement {
   const withGaps = coverages.filter((c) => c.gaps.length > 0);
   return (
     <div className="wp-empty">
-      <div className="wp-empty-title">{UI.noTodo}</div>
+      <CircleCheckBig size={28} strokeWidth={1.7} />
+      <div className="wp-empty-title">{bucket === 'archived' ? '还没有已完成的事项' : bucket === 'mine' ? '暂无待办' : '这一组暂时没有事项'}</div>
       {coverages.length > 0 ? (
         <div className="wp-empty-sub">
           已读到：
@@ -26,7 +28,7 @@ export function EmptyState({ coverages, onReadNow, onOpenSettings }: EmptyStateP
             .join('；')}
         </div>
       ) : (
-        <div className="wp-empty-sub">还没有读取过任何群</div>
+        <div className="wp-empty-sub">在下方记一件事，按回车保存</div>
       )}
 
       {withGaps.map((c) => (
@@ -38,16 +40,6 @@ export function EmptyState({ coverages, onReadNow, onOpenSettings }: EmptyStateP
         </div>
       ))}
 
-      <div className="wp-empty-actions">
-        <button type="button" className="wp-btn wp-btn--ghost wp-btn--tiny" onClick={onReadNow}>
-          {UI.readNow}
-        </button>
-        {onOpenSettings ? (
-          <button type="button" className="wp-btn wp-btn--ghost wp-btn--tiny" onClick={onOpenSettings}>
-            {UI.settings}
-          </button>
-        ) : null}
-      </div>
     </div>
   );
 }

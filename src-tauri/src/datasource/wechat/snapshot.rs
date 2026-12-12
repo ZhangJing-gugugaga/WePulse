@@ -16,7 +16,7 @@ const SAMPLES: usize = 3;
 const SAMPLE_INTERVAL: Duration = Duration::from_millis(120);
 
 /// 快照结果。
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct Snapshot {
     pub dir: PathBuf,
     pub databases: Vec<PathBuf>,
@@ -61,20 +61,16 @@ pub fn take(probe: &WeChatProbe, work_dir: &Path) -> AppResult<Snapshot> {
             .detail("帐号目录下没有可读的 .db 文件"));
     }
 
-    let snapshot_dir = work_dir.join("snapshot");
-    // 清掉上次快照，避免读到旧副本
-    if snapshot_dir.is_dir() {
-        let _ = std::fs::remove_dir_all(&snapshot_dir);
-    }
+    let snapshot_dir = work_dir.join("snapshot").join(uuid::Uuid::new_v4().to_string());
     std::fs::create_dir_all(&snapshot_dir)?;
-
-    let mut copied = Vec::new();
+    let mut taken = Snapshot { dir: snapshot_dir.clone(), databases: Vec::new() };
     for source in databases {
         wait_stable(&source)?;
         let name = source
             .file_name()
             .map(|value| value.to_string_lossy().to_string())
             .unwrap_or_else(|| "unknown.db".to_string());
+        let name = format!("{}-{name}", taken.databases.len());
         let target = snapshot_dir.join(&name);
         std::fs::copy(&source, &target).map_err(|error| {
             AppError::new(ErrCode::WxBlockedBySecurity).detail(error.to_string())
@@ -85,18 +81,35 @@ pub fn take(probe: &WeChatProbe, work_dir: &Path) -> AppResult<Snapshot> {
             let side = PathBuf::from(format!("{}{suffix}", source.display()));
             if side.is_file() {
                 let target_side = snapshot_dir.join(format!("{name}{suffix}"));
-                let _ = std::fs::copy(side, target_side);
+                std::fs::copy(side, target_side)?;
             }
         }
 
         quick_check(&target)?;
-        copied.push(target);
+        taken.databases.push(target);
     }
 
-    Ok(Snapshot {
-        dir: snapshot_dir,
-        databases: copied,
-    })
+    Ok(taken)
+}
+
+impl Drop for Snapshot {
+    fn drop(&mut self) {
+        if let Err(error) = std::fs::remove_dir_all(&self.dir) {
+            tracing::warn!(kind = ?error.kind(), "临时快照未能清理");
+        }
+    }
+}
+
+/// 同一次读取共用这组只读副本，函数退出时由快照统一回收。
+pub fn readable_files(taken: &Snapshot, cipher: &super::page_cipher::PageCipher) -> AppResult<Vec<PathBuf>> {
+    taken.databases.iter().map(|database| {
+        if !looks_encrypted(database)? { return Ok(database.clone()); }
+        let target = database.with_extension("plain");
+        super::page_cipher::decrypt_database(cipher, database, &target)
+            .map_err(|_| AppError::new(ErrCode::WxSnapshotFailed))?;
+        quick_check(&target)?;
+        Ok(target)
+    }).collect()
 }
 
 /// 副本可读性校验（`PRAGMA quick_check`）。

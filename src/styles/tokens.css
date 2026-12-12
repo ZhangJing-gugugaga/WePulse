@@ -4,9 +4,9 @@
  */
 :root {
   /* 品牌色 */
-  --wp-accent: #6c8cff;
-  --wp-accent-strong: #4c6ef5;
-  --wp-accent-soft: rgba(108, 140, 255, 0.16);
+  --wp-accent: #287565;
+  --wp-accent-strong: #145c50;
+  --wp-accent-soft: rgba(37, 163, 127, 0.13);
 
   /* 语义色 */
   --wp-tone-neutral: #9aa4b2;
@@ -17,11 +17,11 @@
   /* 文本 */
   --wp-text-1: #f2f4f8;
   --wp-text-2: rgba(242, 244, 248, 0.72);
-  --wp-text-3: rgba(242, 244, 248, 0.48);
+  --wp-text-3: rgba(242, 244, 248, 0.68);
 
   /* 表面（毛玻璃兜底：window-vibrancy 不可用时用这层半透明） */
   --wp-surface-1: rgba(22, 24, 30, 0.86);
-  --wp-surface-2: rgba(30, 33, 40, 0.92);
+  --wp-surface-2: #1e2128;
   --wp-surface-3: rgba(44, 48, 58, 0.94);
   --wp-hairline: rgba(255, 255, 255, 0.1);
   --wp-hairline-strong: rgba(255, 255, 255, 0.18);
@@ -80,11 +80,14 @@
 /* 浅色系统：整体换成浅底深字，语义色不变 */
 @media (prefers-color-scheme: light) {
   :root {
-    --wp-text-1: #1b1f27;
+    --wp-tone-warn: #975505;
+    --wp-tone-danger: #bd3e39;
+    --wp-tone-ok: #147860;
+    --wp-text-1: #152d2b;
     --wp-text-2: rgba(27, 31, 39, 0.72);
-    --wp-text-3: rgba(27, 31, 39, 0.48);
+    --wp-text-3: rgba(27, 41, 43, 0.65);
     --wp-surface-1: rgba(250, 251, 253, 0.88);
-    --wp-surface-2: rgba(255, 255, 255, 0.94);
+    --wp-surface-2: #ffffff;
     --wp-surface-3: rgba(244, 246, 250, 0.96);
     --wp-hairline: rgba(0, 0, 0, 0.1);
     --wp-hairline-strong: rgba(0, 0, 0, 0.18);

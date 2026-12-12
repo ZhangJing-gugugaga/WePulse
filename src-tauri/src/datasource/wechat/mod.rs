@@ -98,28 +98,15 @@ impl MessageSource for WeChatSource {
 
         // 3) 逐库处理：加密库先解密成副本，明文库直接读
         let mut batch = SourceBatch::default();
-        for database in &taken.databases {
-            let name = database
-                .file_name()
-                .map(|value| value.to_string_lossy().to_string())
-                .unwrap_or_else(|| "unknown.db".to_string());
-            let plain_path = if snapshot::looks_encrypted(database)? {
-                let target = self.work_dir.join(format!("{name}.plain"));
-                page_cipher::decrypt_database(&cipher, database, &target)
-                    .map_err(|error| AppError::new(ErrCode::WxSnapshotFailed).detail(error.to_string()))?;
-                target
-            } else {
-                database.clone()
-            };
-            let extracted = extract::extract_database(&plain_path, &self.probe)?;
-            for message in extracted.messages {
-                if !request.group_ids.is_empty() && !request.group_ids.contains(&message.group_id) {
-                    continue;
-                }
-                batch.messages.push(message);
-            }
+        if request.group_ids.is_empty() { return Err(AppError::new(ErrCode::InvalidArg)); }
+        let files = snapshot::readable_files(&taken, &cipher)?;
+        let contacts = extract::contacts_of(&files)?;
+        for path in files {
+            let extracted = extract::extract_requested(&path, request, &contacts)?;
+            batch.messages.extend(extracted.messages);
             batch.per_group.extend(extracted.per_group);
         }
+        batch.messages.sort_by(|a,b| a.sent_at_utc.cmp(&b.sent_at_utc));
         Ok(batch)
     }
 }

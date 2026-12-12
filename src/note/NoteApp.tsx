@@ -51,6 +51,7 @@ export function NoteApp({ todoId }: NoteAppProps): React.ReactElement {
   const close = async (): Promise<void> => {
     try {
       await invokeCmd('note_close', { todoId });
+      return;
     } catch {
       /* 关闭失败时仍尝试关窗，由宿主兜底 */
     }
@@ -66,7 +67,10 @@ export function NoteApp({ todoId }: NoteAppProps): React.ReactElement {
   const complete = async (): Promise<void> => {
     if (!detail) return;
     try {
-      const res = await invokeCmd('todo_complete', { id: detail.id, mode: 'user' });
+      const res = detail.canUndo
+        ? await invokeCmd('todo_undo', {id:detail.id})
+        : detail.canReopen ? await invokeCmd('todo_reopen', {id:detail.id})
+        : await invokeCmd('todo_complete', { id: detail.id, mode: 'user' });
       setDetail(res);
     } catch (e) {
       setError(toAppError(e));
@@ -95,8 +99,8 @@ export function NoteApp({ todoId }: NoteAppProps): React.ReactElement {
 
   return (
     <div className="wp-note" data-tauri-drag-region>
-      <div className="wp-note-head">
-        <span className="wp-note-group">{detail.groupName ?? '手工待办'}</span>
+      <div className="wp-note-head" data-tauri-drag-region>
+        <span className="wp-note-group" data-tauri-drag-region>{detail.groupName ?? '手工待办'}</span>
         <button
           type="button"
           className="wp-icon-btn wp-icon-btn--close"
@@ -113,7 +117,7 @@ export function NoteApp({ todoId }: NoteAppProps): React.ReactElement {
       <div className="wp-note-meta">
         {overdueText ? <span className="wp-tag wp-tag--danger">{overdueText}</span> : null}
         {!overdueText && dueText ? <span className="wp-tag wp-tag--time">{dueText}</span> : null}
-        {!overdueText && !dueText ? <span className="wp-tag wp-tag--muted">{detail.dueRaw ?? UI.timeUnknown}</span> : null}
+        {!overdueText && !dueText && detail.origin !== 'manual' ? <span className="wp-tag wp-tag--muted">{detail.dueRaw ?? UI.timeUnknown}</span> : null}
       </div>
       <div className="wp-note-actions">
         {!isDone ? (
@@ -121,7 +125,8 @@ export function NoteApp({ todoId }: NoteAppProps): React.ReactElement {
             {UI.done}
           </button>
         ) : (
-          <span className="wp-tag wp-tag--muted">已完成</span>
+          <><span className="wp-tag wp-tag--muted">已完成</span>
+          <button type="button" className="wp-btn wp-btn--ghost" onClick={() => void complete()}>{detail.canUndo ? '撤销完成' : '重新打开'}</button></>
         )}
       </div>
     </div>

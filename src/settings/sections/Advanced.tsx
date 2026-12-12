@@ -43,7 +43,7 @@ export function Advanced({ cfg, onChanged }: AdvancedProps): React.ReactElement 
     setTip('');
     try {
       const res = await invokeCmd('import_fixture', { path: fixturePath.trim() });
-      setTip(`已开始导入（任务号 ${res.runId}）`);
+      setTip(`校验完成，去重后共 ${res.count} 条。未写入清单。`);
       await onChanged();
     } catch (e) {
       setError(toAppError(e).userMessage);
@@ -78,9 +78,9 @@ export function Advanced({ cfg, onChanged }: AdvancedProps): React.ReactElement 
       </div>
 
       <div className="wp-card">
-        <div className="wp-card-title">导入标准格式的聊天记录文件</div>
+        <div className="wp-card-title">本机校验聊天记录文件</div>
         <p className="wp-card-note">
-          用于开发排查和复现问题。日常使用不需要导入，成员请走「立即读取」。
+          只在临时内存中校验格式和去重，不选群、不写入历史，也不发送给识别服务。
         </p>
         <label className="wp-field">
           <span className="wp-field-label">文件路径</span>
@@ -98,7 +98,7 @@ export function Advanced({ cfg, onChanged }: AdvancedProps): React.ReactElement 
             onClick={() => void importFixture()}
             disabled={busy || fixturePath.trim().length === 0}
           >
-            导入
+            校验文件
           </button>
         </div>
       </div>

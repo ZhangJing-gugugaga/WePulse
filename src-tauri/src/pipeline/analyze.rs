@@ -121,8 +121,8 @@ pub fn analyze_group(
             | crate::store::rule_repo::kind::IGNORE_KIND => {
                 if scope_ok {
                     ignored_titles.push(pattern.to_string());
+                    reject_patterns.push(pattern.to_string());
                 }
-                reject_patterns.push(pattern.to_string());
             }
             _ => {
                 if scope_ok {
@@ -142,10 +142,13 @@ pub fn analyze_group(
             queue_repo::mark_filtered(db, msg_id, &message.group_id, Some("not_mine"))?;
             continue;
         }
-        match prefilter::judge(message, rules, &reject_patterns) {
+        let verdict = prefilter::judge(message, rules, &reject_patterns);
+        match verdict {
             prefilter::Verdict::Keep | prefilter::Verdict::KeepTruncated(_) => {
                 queue_repo::enqueue(db, msg_id, &message.group_id, None)?;
-                kept.push((msg_id, message.clone()));
+                let mut input = message.clone();
+                if let prefilter::Verdict::KeepTruncated(limit) = verdict { input.text = truncate_chars(&input.text, limit); }
+                kept.push((msg_id, input));
             }
             prefilter::Verdict::Drop(_reason) => {
                 queue_repo::mark_filtered(db, msg_id, &message.group_id, None)?;
@@ -173,12 +176,21 @@ pub fn analyze_group(
     // 3) 调模型（失败则本地降级，消息留在队列）
     let result = match client.analyze(&context) {
         Ok(result) => result,
+        Err(error) if error.code == crate::error::ErrCode::Cancelled => return Err(error),
         Err(error) => {
             for (msg_id, _) in &kept {
                 queue_repo::mark_failed(db, *msg_id, &error.code.as_text())?;
             }
             for (_, message) in &kept {
+                let mentioned = rule.my_aliases.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).any(|alias| {
+                    message.text.match_indices(&format!("@{alias}")).any(|(start, hit)| {
+                        message.text[..start].chars().next_back().map_or(true, |c| !c.is_alphanumeric()) &&
+                        message.text[start+hit.len()..].chars().next().map_or(true, |c| !c.is_alphanumeric() && c != '_')
+                    })
+                });
+                if !mentioned { continue; }
                 let item = local_item(message, rule);
+                if item.due_date.is_none() { continue; }
                 // 降级路径同样要尊重「忽略此类 / 不是我的任务」规则
                 if title_is_ignored(&item.action, &ignored_titles) {
                     continue;
@@ -309,6 +321,21 @@ fn commit_item(
 
     // 合并判定（纯函数 + 查库结果）
     let hash = merge::dedupe_hash(Some(&message.group_id), owner_kind, &title);
+    // 识别恢复时标题常被改写，按同一条原话找到本地降级记录，保留用户纠偏。
+    let previous = db.with(|conn| {
+        use rusqlite::OptionalExtension;
+        Ok(conn.query_row("SELECT t.id FROM todo t JOIN todo_source s ON s.todo_id=t.id
+            WHERE t.account_id=?1 AND t.group_id=?2 AND s.msg_dedupe_key=?3 AND t.model_confirmed=0
+            AND t.origin NOT IN ('manual','rebuilt') LIMIT 1",
+            [account_id, &message.group_id, &message.dedupe_key], |row| row.get::<_,String>(0)).optional()?)
+    })?;
+    if let Some(id) = previous {
+        if model_confirmed {
+            todo_repo::apply_patch(db, &id, todo_repo::Patch {model_confirmed:Some(true), ..Default::default()})?;
+            outcome.merged += 1;
+        }
+        return Ok(());
+    }
     let lookup = merge::MergeLookup {
         model_target_valid: model_target.map(|value| value.to_string()),
         same_hash: todo_repo::find_active_by_hash(db, account_id, &hash)?,
@@ -541,6 +568,7 @@ fn apply_due(db: &Db, todo_id: &str, due: &ParsedDue, settings: &AnalyzeSettings
         db,
         todo_id,
         todo_repo::Patch {
+            postpone_until_utc: Some(None),
             due_at_utc: Some(due_utc.as_deref()),
             due_at_local: Some(due_local.as_deref()),
             due_has_clock: Some(has_clock),
@@ -702,7 +730,7 @@ mod tests {
     #[test]
     fn 模型失败时本地降级且消息留在队列() {
         let db = Db::in_memory().expect("建库");
-        let msg = message("2", "小寇，十点前把口径确认一下");
+        let msg = message("2", "@小寇 明天上午十点前把口径确认一下");
         seed(&db, std::slice::from_ref(&msg));
 
         let mock = MockModel::with_failure(ErrCode::ModelTimeout);

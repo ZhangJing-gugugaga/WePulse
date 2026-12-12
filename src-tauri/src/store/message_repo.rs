@@ -272,6 +272,22 @@ pub fn require(db: &Db, id: i64) -> AppResult<MsgRow> {
     get(db, id)?.ok_or_else(|| AppError::new(ErrCode::NotFound).detail(format!("msg#{id}")))
 }
 
+/// 按消息时间恢复未完成的批次，已经过滤、完成或移除的消息不再发给模型。
+pub fn awaiting_analysis(db: &Db, account: &str, group: &str, name: &str, source: &str) -> AppResult<Vec<RawMessage>> {
+    db.with(|conn| {
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {COLUMNS} FROM msg WHERE account_id=?1 AND group_id=?2 AND source=?3
+             AND NOT EXISTS (SELECT 1 FROM candidate c WHERE c.msg_id=msg.id AND c.stage NOT IN ('queued','failed'))
+             ORDER BY sent_at_utc, id"))?;
+        let rows = stmt.query_map([account, group, source], map_row)?;
+        rows.map(|row| {
+            let mut msg = to_raw(&row?);
+            msg.group_name = name.to_string();
+            Ok(msg)
+        }).collect()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

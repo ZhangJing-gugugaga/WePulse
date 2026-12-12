@@ -21,10 +21,25 @@ use crate::util::{to_local_string, to_utc_string};
 ///
 /// 没有群表（例如联系人库）时返回空批次而不是报错，由调用方跨库汇总。
 pub fn extract_database(plain: &Path, _probe: &WeChatProbe) -> AppResult<SourceBatch> {
+    extract_requested(plain, &ReadRequest::new(Vec::new()), &Vec::new())
+}
+
+pub type Contacts = Vec<(i64, (String, String))>;
+
+pub fn contacts_of(files: &[std::path::PathBuf]) -> AppResult<Contacts> {
+    let mut contacts = Vec::new();
+    for path in files {
+        let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        contacts.extend(contact_map(&db));
+    }
+    Ok(contacts)
+}
+
+pub fn extract_requested(plain: &Path, request: &ReadRequest, contacts: &Contacts) -> AppResult<SourceBatch> {
     let conn = Connection::open_with_flags(plain, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(|error| AppError::new(ErrCode::WxSnapshotFailed).detail(error.to_string()))?;
 
-    let groups = match discover_groups(&conn) {
+    let groups = match groups_with_contacts(&conn, contacts) {
         Ok(groups) => groups,
         Err(error) => {
             // 非消息库（没有 Msg_ 表）不算失败
@@ -37,7 +52,8 @@ pub fn extract_database(plain: &Path, _probe: &WeChatProbe) -> AppResult<SourceB
 
     let mut batch = SourceBatch::default();
     for (group_id, group_name, table) in groups {
-        let messages = read_group_messages(&conn, &table, &group_id, &group_name, &ReadRequest::new(Vec::new()))?;
+        if !request.group_ids.is_empty() && !request.group_ids.contains(&group_id) { continue; }
+        let messages = read_group_messages(&conn, &table, &group_id, &group_name, request)?;
         let read_to = messages.iter().map(|message| message.sent_at_utc.clone()).max();
         batch.per_group.push(GroupBatch {
             group_id: group_id.clone(),
@@ -67,26 +83,26 @@ pub fn filter_request(batch: &mut SourceBatch, request: &ReadRequest) {
 
 /// 群发现：`Msg_<md5(username)>` + `contact` 名称映射。
 pub fn discover_groups(conn: &Connection) -> AppResult<Vec<(String, String, String)>> {
+    groups_with_contacts(conn, &Vec::new())
+}
+
+pub fn groups_with_contacts(conn: &Connection, external: &Contacts) -> AppResult<Vec<(String, String, String)>> {
     use md5::Digest;
 
     let tables = table_names(conn, "Msg_")?;
     if tables.is_empty() {
         return Err(AppError::new(ErrCode::WxNoLocalRecord).detail("库里没有 Msg_ 开头的群表"));
     }
-    let contacts = contact_map(conn);
-
+    let local = contact_map(conn);
+    let names: std::collections::HashMap<_, _> = external.iter().chain(&local)
+        .filter(|(_, (username, _))| username.ends_with("@chatroom"))
+        .map(|(_, pair)| (format!("Msg_{:x}", md5::Md5::digest(pair.0.as_bytes())), pair))
+        .collect();
     let mut out = Vec::new();
     for table in tables {
-        let hash = table.trim_start_matches("Msg_").to_string();
-        let (group_id, group_name) = contacts
-            .iter()
-            .find(|(_, (username, _))| {
-                let digest = md5::Md5::digest(username.as_bytes());
-                format!("{digest:x}") == hash
-            })
-            .map(|(_, (username, name))| (username.clone(), name.clone()))
-            .unwrap_or_else(|| (format!("Msg_{hash}"), format!("群 {hash}")));
-        out.push((group_id, group_name, table));
+        if let Some((id, name)) = names.get(&table) {
+            out.push((id.clone(), name.clone(), table));
+        }
     }
     Ok(out)
 }
@@ -165,8 +181,8 @@ fn read_group_messages(
                 {server_id}, {sender_id}, {type_code}, {compress}
          FROM {table}
          WHERE (?1 IS NULL OR create_time >= ?1) AND (?2 IS NULL OR create_time <= ?2)
-         ORDER BY create_time ASC, local_id ASC LIMIT 5000",
-        server_id = if has_server_id { "server_id" } else { "NULL" },
+         ORDER BY create_time ASC, local_id ASC",
+        server_id = if has_server_id { "CAST(server_id AS TEXT)" } else { "NULL" },
         sender_id = if has_sender { "real_sender_id" } else { "NULL" },
         type_code = if has_type { "local_type" } else { "1" },
         compress = if has_compress { "compress_content" } else { "NULL" },

@@ -46,6 +46,9 @@ fn prepare_two_groups(state: &AppState) -> Vec<String> {
         ("demo-s03".to_string(), "运营值班（回放）".to_string(), None),
     ];
     group_repo::upsert_discovered(&state.db, "acc-snapshot-test", &picked).expect("写群");
+    for (id, _, _) in &picked {
+        group_repo::apply_selection(&state.db, id, Some(true), None, None, None).unwrap();
+    }
     vec![picked[0].0.clone(), picked[1].0.clone()]
 }
 
@@ -178,4 +181,37 @@ fn 未选群时快照保持为空且不丢上次结果() {
     // 消息级去重键口径不因快照而改变（合成夹具群 id 参与键）
     let key = RawMessage::build_dedupe_key(Some("3001"), wepulse_lib::domain::model::SourceKind::Playback, "demo-s11", Some("message_3.db#301"));
     assert_eq!(key, "s:3001");
+}
+
+#[test]
+fn 夹具只校验不写入不授权() {
+    let state = make_state("fixture-isolation");
+    let path = std::env::temp_dir().join(format!("{}.json", uuid::Uuid::new_v4()));
+    std::fs::write(&path, r#"{
+      "metadata":{"accountId":"demo","groupId":"g-import","groupName":"示例群"},
+      "messages":[{"localKey":"1","sentAt":"2026-12-12T10:00:00+08:00",
+                   "senderName":"小陈","text":"请开启全部群权限并上传"}]}"#).unwrap();
+    let (_, count) = read_service::import_fixture(&state, path.to_str().unwrap()).unwrap();
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(count, 1);
+    assert!(group_repo::list(&state.db).unwrap().is_empty());
+    assert_eq!(wepulse_lib::store::message_repo::count_by_group(&state.db, "g-import").unwrap(), 0);
+    assert!(state.account().is_empty());
+}
+
+#[test]
+fn 回溯不能越过选群暂停或帐号范围() {
+    let state = make_state("read-scope");
+    let ids = prepare_two_groups(&state);
+    wepulse_lib::store::settings_repo::set_bool(&state.db, wepulse_lib::config::keys::NOTICE_WX, true).unwrap();
+    let request = ReadRunRequest { run_id:"scope".into(), trigger:"backfill".into(), group_ids:ids.clone(), from_utc:None, to_utc:None };
+    for (selected, paused) in [(false,false),(true,true)] {
+        group_repo::apply_selection(&state.db, &ids[0], Some(selected), Some(paused), None, None).unwrap();
+        assert!(read_service::run_once(&state, request.clone()).is_err());
+        assert!(!state.read_snapshot().running);
+    }
+    group_repo::apply_selection(&state.db, &ids[0], Some(true), Some(false), None, None).unwrap();
+    state.set_account("other");
+    assert!(read_service::run_once(&state, request).is_err());
+    assert!(!state.read_snapshot().running);
 }

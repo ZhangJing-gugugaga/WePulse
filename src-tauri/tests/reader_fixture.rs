@@ -131,6 +131,7 @@ fn 缺列时明确报出列名() {
     let conn = Connection::open(&path).expect("建库");
     conn.execute_batch(&format!(
         "CREATE TABLE contact (local_id INTEGER PRIMARY KEY, username TEXT);
+         INSERT INTO contact VALUES(1, '1@chatroom');
          CREATE TABLE {table} (local_id INTEGER PRIMARY KEY, create_time INTEGER);"
     ))
     .expect("建表");
@@ -274,6 +275,7 @@ fn 合成期望表与提取结果逐条一致() {
         let conn = Connection::open(&broken).expect("建库");
         conn.execute_batch(&format!(
             "CREATE TABLE contact (local_id INTEGER PRIMARY KEY, username TEXT);
+         INSERT INTO contact VALUES(1, '1@chatroom');
              CREATE TABLE {table} (local_id INTEGER PRIMARY KEY, create_time INTEGER);"
         ))
         .expect("建表");
@@ -301,3 +303,38 @@ fn 合成期望表与提取结果逐条一致() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+
+#[test]
+fn 分库读取按授权与时间筛选并覆盖五千条之后() {
+    use md5::Digest;
+    use wepulse_lib::domain::model::ReadRequest;
+    let dir = temp_dir("selection");
+    let (path, id) = build_fixture(&dir);
+    let table = format!("Msg_{:x}", md5::Md5::digest(id.as_bytes()));
+    let other = format!("Msg_{:x}", md5::Md5::digest(b"2@chatroom"));
+    let direct = format!("Msg_{:x}", md5::Md5::digest(b"friend"));
+    let conn = Connection::open(&path).unwrap();
+    conn.execute_batch(&format!("DROP TABLE contact;
+        CREATE TABLE {other}(irrelevant TEXT);
+        CREATE TABLE {direct}(irrelevant TEXT);
+        CREATE TABLE Msg_unresolved(irrelevant TEXT);
+        WITH RECURSIVE ids(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM ids WHERE n<5001)
+        INSERT INTO {table}(local_id,create_time,message_content,local_type)
+        SELECT 200+n,unixepoch('2026-12-12')+n,'样本',1 FROM ids;")).unwrap();
+    drop(conn);
+    let contact = dir.join("contact.db");
+    let conn = Connection::open(&contact).unwrap();
+    conn.execute_batch(&format!("CREATE TABLE contact(username TEXT);
+        INSERT INTO contact VALUES('{id}'),('2@chatroom'),('friend');")).unwrap();
+    drop(conn);
+    let contacts = extract::contacts_of(&[contact]).unwrap();
+    let discovered = extract::groups_with_contacts(&Connection::open(&path).unwrap(), &contacts).unwrap();
+    assert_eq!(discovered.len(), 2);
+    let mut request = ReadRequest::new(vec![id]);
+    request.from_utc = Some("2026-12-12T00:00:00Z".into());
+    let all = extract::extract_requested(&path, &request, &contacts).unwrap();
+    assert_eq!(all.messages.len(), 5001);
+    request.to_utc = Some("2026-12-12T00:00:01Z".into());
+    assert_eq!(extract::extract_requested(&path, &request, &contacts).unwrap().messages.len(), 1);
+    std::fs::remove_dir_all(dir).unwrap();
+}

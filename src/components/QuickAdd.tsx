@@ -3,6 +3,7 @@
  */
 
 import React, { useRef } from 'react';
+import { ArrowUp } from 'lucide-react';
 import { UI } from '../lib/labels';
 
 export interface QuickAddProps {
@@ -32,6 +33,7 @@ export function QuickAdd({
       }}
     >
       <input
+        autoFocus
         ref={inputRef}
         className="wp-input wp-quickadd-input"
         type="text"
@@ -42,15 +44,11 @@ export function QuickAdd({
         onChange={(e) => onDraftChange(e.target.value)}
         onPointerDown={() => onRequestFocus?.()}
         onKeyDown={(e) => {
-          // 输入框内的 Esc 只收起面板，不清空草稿
-          if (e.key === 'Escape') {
-            e.stopPropagation();
-            inputRef.current?.blur();
-          }
+          if (e.key === 'Enter' && e.nativeEvent.isComposing) { e.preventDefault(); e.stopPropagation(); }
         }}
       />
-      <button type="submit" className="wp-btn wp-btn--primary wp-btn--tiny" disabled={!draft.trim()}>
-        保存
+      <button type="submit" className="wp-btn wp-btn--primary wp-btn--tiny" aria-label="保存待办" title="保存待办" disabled={!draft.trim()}>
+        <ArrowUp size={16} />
       </button>
     </form>
   );

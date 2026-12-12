@@ -9,6 +9,7 @@ import React, { useEffect, useState } from 'react';
 import type { TodoItem, TopPriority } from '../ipc/contract';
 import { UI } from '../lib/labels';
 import { formatDue } from '../lib/format';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { StatusLamp } from '../components/StatusLamp';
 
 export interface CapsuleProps {
@@ -47,12 +48,12 @@ export function Capsule({
   const showPreview = previewing && current !== undefined;
 
   const text = showPreview
-    ? `${formatDue(current.dueAtLocal, current.dueHasClock)} · ${current.title}`
+    ? [formatDue(current.dueAtLocal, current.dueHasClock), current.title].filter(Boolean).join(' · ')
     : top.text;
 
   const step = (delta: number): void => {
     if (preview.length === 0) return;
-    setPreviewing(true);
+    if (!previewing) { setIndex(delta > 0 ? 0 : preview.length - 1); setPreviewing(true); return; }
     setIndex((prev) => {
       const next = prev + delta;
       if (next < 0) return preview.length - 1;
@@ -79,6 +80,7 @@ export function Capsule({
         step(e.deltaY > 0 ? 1 : -1);
       }}
       onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) return;
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
           onClick();
@@ -108,7 +110,7 @@ export function Capsule({
           {onboardEntry.text}
         </button>
       ) : null}
-      {preview.length > 1 ? (
+      {preview.length > 0 ? (
         <span className="wp-capsule-arrows" onClick={(e) => e.stopPropagation()}>
           <button
             type="button"
@@ -116,7 +118,7 @@ export function Capsule({
             aria-label="上一条"
             onClick={() => step(-1)}
           >
-            ‹
+            <ChevronLeft size={15}/>
           </button>
           <button
             type="button"
@@ -124,7 +126,7 @@ export function Capsule({
             aria-label="下一条"
             onClick={() => step(1)}
           >
-            ›
+            <ChevronRight size={15}/>
           </button>
         </span>
       ) : null}

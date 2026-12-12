@@ -1500,11 +1500,12 @@ const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K>
     return list;
   },
 
+  backup_transfer: () => { throw makeAppError('INVALID_ARG', '请在 Windows 应用中操作备份'); },
   import_fixture: (args) => {
     if (!args.path || !args.path.toLowerCase().endsWith('.json')) {
       throw makeAppError('INVALID_ARG', '字段 path：需要 .json 文件');
     }
-    return { runId: nextId('run') };
+    return { runId: nextId('run'), count: 0 };
   },
 
   todo_list: (args) => {
@@ -1885,7 +1886,7 @@ const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K>
   island_state: () => islandViewOf(),
 
   island_layout: (args) => {
-    // 拖动坐标：模拟后端的「最近边 + 96 DIP 死区」权威判定。
+    // 拖动坐标：模拟后端的「最近边 + 32 DIP 死区」权威判定。
     // 真机上后端用自己的屏幕几何换算；mock 里用窗口自身尺寸近似即可（仅供浏览器验证）。
     let nextAnchor = args.anchor ?? cfg.display.anchor;
     let nextOffset = args.offset ?? cfg.display.offset;
@@ -1903,9 +1904,9 @@ const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K>
         }
       });
       const current = cfg.display.anchor;
-      // 96 DIP 死区：候选边要比当前边近至少 96 才换边
+      // 32 DIP 死区：候选边要比当前边近至少 32 才换边
       const gain = dist[current] - dist[best];
-      nextAnchor = best === current || gain >= 96 ? best : current;
+      nextAnchor = best === current || gain >= 32 ? best : current;
       nextOffset =
         nextAnchor === 'top' || nextAnchor === 'bottom'
           ? Math.round(args.dragX - w / 2)

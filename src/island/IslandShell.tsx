@@ -8,6 +8,8 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Anchor, CoverageView, IslandState } from '../ipc/contract';
+import { EVT } from '../ipc/contract';
+import { listenEvent } from '../ipc/events';
 import { invokeCmd } from '../ipc/client';
 import { useStore, derivePriority } from '../state/store';
 import {
@@ -63,7 +65,12 @@ export function IslandShell(): React.ReactElement {
   const [offset, setOffset] = useState(0);
   const [reduceMotion, setReduceMotion] = useState(false);
   const [coverages, setCoverages] = useState<CoverageView[]>([]);
-  const [panelHeight, setPanelHeight] = useState(ISLAND_SIZES.panel.height);
+  const [ready, setReady] = useState(false);
+  const [localOnly, setLocalOnly] = useState(true);
+  const [screenH, setScreenH] = useState(window.screen.availHeight);
+  const panelHeight = clampPanelHeight(state.detail.kind === 'closed'
+    ? (state.todos.length === 0 ? 286 : Math.min(490, 165 + state.todos.length * 64 + (state.undo ? 36 : 0)))
+    : (state.detail.kind === 'ready' && state.detail.detail.origin === 'manual' ? 402 : 488), screenH);
   /** 拖动中：给根节点打标记，CSS 关闭过渡避免拖动时尺寸/位置跳变 */
   const [dragging, setDragging] = useState(false);
 
@@ -78,43 +85,41 @@ export function IslandShell(): React.ReactElement {
   /** 当前态的镜像，拖动上报时要用 */
   const islandStateRef = useRef<IslandState>('strip');
 
-  const { top, rest } = useMemo(() => derivePriority(state), [state]);
+  const { top, rest } = useMemo(() => derivePriority(localOnly && state.view?.conn === 'disconnected'
+    ? { ...state, view: { ...state.view, conn: 'ok' } } : state), [state, localOnly]);
 
   const deps = useMemo(() => ({ state, dispatch, reload }), [state, dispatch, reload]);
 
-  // ---- 初始配置：anchor / offset / reduceMotion / 覆盖 ----
-  // 注意：这里的 anchor / offset 只用于**界面渲染**（胶囊方向、样式类）。
-  // 拖动后的权威锚点由后端判定并落库，前端不自行回写。
-  useEffect(() => {
-    void (async () => {
-      try {
-        const cfg = await invokeCmd('cfg_get', {});
-        setAnchor(cfg.display.anchor);
-        setOffset(cfg.display.offset);
-        setReduceMotion(cfg.display.reduceMotion);
-      } catch {
-        /* 取不到配置时用默认值 */
-      }
-      try {
-        const list = await invokeCmd('coverage_list', {});
-        setCoverages(list);
-      } catch {
-        /* 覆盖拿不到时不影响清单 */
-      }
-    })();
-  }, []);
-
-  // 拖动提交后，后端会把权威 anchor / offset 落库；这里同步回来只用于渲染方向。
-  // （拖动本身不触发这里——拖动中不写 state，只有 commit 后的同步会走到。）
   const syncAnchorFromBackend = useCallback(async () => {
     try {
       const cfg = await invokeCmd('cfg_get', {});
       setAnchor(cfg.display.anchor);
       setOffset(cfg.display.offset);
-    } catch {
-      /* 拿不到就沿用当前渲染方向 */
+      setLocalOnly(!cfg.account);
+      setReduceMotion(cfg.display.reduceMotion);
+      dispatch({ type: 'setPinned', pinned: cfg.display.pinned });
+    } finally {
+      setReady(true);
     }
-  }, []);
+  }, [dispatch]);
+
+  useEffect(() => {
+    const sync = () => void syncAnchorFromBackend().catch(() => {});
+    const coverage = () => void invokeCmd('coverage_list', {}).then(setCoverages).catch(() => {});
+    const resize = () => setScreenH(window.screen.availHeight);
+    const off = listenEvent(EVT.settingsChanged, sync);
+    const offCoverage = listenEvent(EVT.coverageChanged, coverage);
+    window.addEventListener('resize', resize);
+    sync();
+    coverage();
+    return () => { off(); offCoverage(); window.removeEventListener('resize', resize); };
+  }, [syncAnchorFromBackend]);
+
+  useEffect(() => {
+    if (!state.banner || state.islandState !== 'panel') return;
+    const timer = setTimeout(() => dispatch({type: 'setBanner', banner: null}), state.banner.tone === 'neutral' ? 2200 : 6200);
+    return () => clearTimeout(timer);
+  }, [state.banner, state.islandState, dispatch]);
 
   // ---- 系统「减少动态效果」 ----
   const systemReduceMotion = useMemo(() => {
@@ -123,26 +128,22 @@ export function IslandShell(): React.ReactElement {
   }, []);
   const motionOff = reduceMotion || systemReduceMotion;
 
-  // ---- 布局上报：态 / anchor / offset 变化时报告尺寸 ----
-  // 拖动过程中不写 state，不会触发这里；拖动坐标走 reportDrag / commitDrag。
+  // 面板高度基于显示器工作区，不能拿上一个窗口（可能只有 6 DIP）当屏幕。
+  const size = state.islandState === 'panel'
+    ? { width: ISLAND_SIZES.panel.width, height: panelHeight }
+    : state.islandState === 'strip' && (anchor === 'left' || anchor === 'right')
+      ? { width: 6, height: 120 } : ISLAND_SIZES[state.islandState];
   useEffect(() => {
-    const size = state.islandState === 'panel'
-      ? { width: ISLAND_SIZES.panel.width, height: panelHeight }
-      : ISLAND_SIZES[state.islandState];
+    if (!ready) return;
+    const enteringPanel = islandStateRef.current !== 'panel' && state.islandState === 'panel';
     sizeRef.current = size;
     islandStateRef.current = state.islandState;
-    void reportLayout(state.islandState, anchor, size.width, size.height, offset);
-  }, [state.islandState, anchor, offset, panelHeight]);
-
-  // ---- 面板高度：跟随内容，钳制到屏高 55% ----
-  useEffect(() => {
-    if (state.islandState !== 'panel') return;
-    const el = contentRef.current;
-    if (!el) return;
-    const screenH = typeof window !== 'undefined' ? window.innerHeight : 900;
-    const measured = el.scrollHeight;
-    setPanelHeight(clampPanelHeight(measured, screenH));
-  }, [state.islandState, state.todos.length, state.detail, state.read, state.banner]);
+    void reportLayout(state.islandState, anchor, size.width, size.height, offset).then(() => {
+      if (enteringPanel && islandStateRef.current === 'panel') {
+        void import('@tauri-apps/api/window').then((api) => api.getCurrentWindow().setFocus()).catch(() => {});
+      }
+    });
+  }, [ready, state.islandState, anchor, offset, size.width, size.height]);
 
   // ---- 状态机 ----
   const goState = useCallback(
@@ -163,6 +164,7 @@ export function IslandShell(): React.ReactElement {
     }
   }, []);
 
+  useEffect(() => clearTimers, [clearTimers]);
   const handleStripEnter = useCallback(() => {
     clearTimers();
     hoverTimer.current = setTimeout(() => {
@@ -177,7 +179,7 @@ export function IslandShell(): React.ReactElement {
   const handleCapsuleLeave = useCallback(() => {
     clearTimers();
     // 0 条待办且无异常时，鼠标移开自动缩回细条
-    if (rest === 'strip') {
+    if (rest === 'strip' && !draggingRef.current) {
       leaveTimer.current = setTimeout(() => {
         goState('strip');
       }, LEAVE_DELAY_MS);
@@ -187,34 +189,30 @@ export function IslandShell(): React.ReactElement {
   const expand = useCallback(() => {
     clearTimers();
     goState('panel');
-    void invokeCmd('island_show_panel', {}).catch(() => {
-      /* 宿主侧失败不影响界面 */
-    });
   }, [clearTimers, goState]);
 
-  const collapse = useCallback(() => {
-    if (state.pinned) return;
+  const collapse = useCallback((force = false) => {
+    if (state.pinned && !force) return;
     clearTimers();
     // 编辑中保留草稿：草稿在 store 里，收起不清空
     if (state.detail.kind !== 'closed') {
       dispatch({ type: 'closeDetail' });
     }
     goState(rest);
-    void invokeCmd('island_hide', {}).catch(() => {
-      /* 宿主侧失败不影响界面 */
-    });
   }, [state.pinned, state.detail.kind, clearTimers, goState, rest, dispatch]);
+
+  useEffect(() => listenEvent(EVT.settingsOpened, () => collapse(true)), [collapse]);
 
   // ---- 失焦 / 点外部 / Esc 收起 ----
   useEffect(() => {
     if (state.islandState !== 'panel') return;
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !e.defaultPrevented && !e.isComposing) {
         if (state.detail.kind !== 'closed') {
           dispatch({ type: 'closeDetail' });
           return;
         }
-        collapse();
+        collapse(true);
       }
     };
     const onPointerDown = (e: PointerEvent): void => {
@@ -242,7 +240,7 @@ export function IslandShell(): React.ReactElement {
   useEffect(() => {
     if (state.islandState === 'panel') return;
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Enter') {
+      if (e.key === 'Enter' && !e.defaultPrevented && !e.isComposing && e.target === document.body) {
         e.preventDefault();
         expand();
       }
@@ -258,9 +256,18 @@ export function IslandShell(): React.ReactElement {
     }
   }, [state.islandState, rest, goState]);
 
+  // 便签完成最后一条时，鼠标可能一直在岛外，收不到离开事件。
+  useEffect(() => {
+    if (state.islandState !== 'capsule' || rest !== 'strip' || dragging) return;
+    const timer = setTimeout(() => {
+      if (!contentRef.current?.matches(':hover') && !draggingRef.current) goState('strip');
+    }, LEAVE_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [state.islandState, rest, dragging, goState]);
+
   // ---- 临时通知卡：到达时切到 toast，处理后回到静息态 ----
   useEffect(() => {
-    if (state.toast && state.islandState !== 'panel') {
+    if (state.toast && state.islandState !== 'panel' && state.islandState !== 'toast') {
       goState('toast');
     }
   }, [state.toast, state.islandState, goState]);
@@ -270,77 +277,67 @@ export function IslandShell(): React.ReactElement {
     goState(rest);
   }, [dispatch, goState, rest]);
 
-  // ---- 拖动贴边 ----
-  //
-  // 分工（与后端对齐）：**锚点与偏移的权威判定在后端**（最近边 + 96 DIP 死区
-  // + 350ms 最小切换间隔 + 6 帧缓出平滑）。前端只做三件事：
-  // 1. 超过阈值才算拖动（否则是点击）；
-  // 2. 拖动中把指针在**岛窗口内**的 CSS 坐标上报给 `island_layout`（dragX / dragY），
-  //    **不传 anchor / offset**，也**不写 React state**（DOM 不抖动）；
-  // 3. 松手时带 `commit: true` 再报一次，由后端把权威锚点 / 偏移落库。
-  //
-  // 明确不做：`cfg_patch({patch:{display:{anchor, offset}}})`——
-  // 那里用的是窗口相对坐标，会把后端算好的权威值覆盖成错的。
+  // 拖动过程中最多保留一个在途请求。传抓取点，屏幕光标由宿主读取。
+  const suppressClick = useRef(false);
   const onDragStart = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || !e.isPrimary || (e.target as Element).closest('button,input')) return;
+    clearTimers();
+    suppressClick.current = false;
+    e.currentTarget.setPointerCapture(e.pointerId);
     draggingRef.current = {
-      startX: e.clientX,
-      startY: e.clientY,
-      started: false,
-      lastX: e.clientX,
-      lastY: e.clientY,
+      startX: e.screenX, startY: e.screenY, started: false,
+      lastX: e.clientX, lastY: e.clientY,
     };
-  }, []);
+  }, [clearTimers]);
 
   useEffect(() => {
-    const onMove = (e: PointerEvent): void => {
-      const d = draggingRef.current;
-      if (!d) return;
-      if (!d.started) {
-        const dx = e.clientX - d.startX;
-        const dy = e.clientY - d.startY;
-        if (!isDragStarted(dx, dy, DRAG_THRESHOLD_PX)) return;
-        d.started = true;
-        // 只在真正开始拖动时打一次标记（关闭 DOM 过渡），避免点击时误伤动效
+    let pending: Promise<void> | null = null;
+    let frame = 0;
+    const onMove = (e: PointerEvent) => {
+      const drag = draggingRef.current;
+      if (!drag) return;
+      if (!drag.started) {
+        if (!isDragStarted(e.screenX - drag.startX, e.screenY - drag.startY, DRAG_THRESHOLD_PX)) return;
+        drag.started = true;
+        suppressClick.current = true;
         setDragging(true);
       }
-
-      d.lastX = e.clientX;
-      d.lastY = e.clientY;
-      const { width, height } = sizeRef.current;
-      const { dragX, dragY } = toDragPoint(e.clientX, e.clientY);
-      void reportDrag(islandStateRef.current, width, height, dragX, dragY);
+      if (pending || frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        if (!draggingRef.current) return;
+        const { width, height } = sizeRef.current;
+        const point = toDragPoint(drag.lastX, drag.lastY);
+        pending = reportDrag(islandStateRef.current, width, height, point.dragX, point.dragY)
+          .finally(() => { pending = null; });
+      });
     };
-
-    const onUp = (): void => {
-      const d = draggingRef.current;
+    const finish = async (e: PointerEvent) => {
+      const drag = draggingRef.current;
       draggingRef.current = null;
-      if (!d?.started) return;
+      cancelAnimationFrame(frame);
+      frame = 0;
+      if (!drag?.started) return;
+      await pending;
+      const { width, height } = sizeRef.current;
+      if (e.type === 'pointercancel') {
+        await reportLayout(islandStateRef.current, anchor, width, height, offset);
+      } else {
+        await commitDrag(islandStateRef.current, width, height, drag.lastX, drag.lastY);
+        await syncAnchorFromBackend().catch(() => {});
+      }
       setDragging(false);
-
-      const { width, height } = sizeRef.current;
-      const { dragX, dragY } = toDragPoint(d.lastX, d.lastY);
-      // commit:true —— 后端把权威锚点 / 偏移落库；随后同步回来只用于渲染方向
-      void commitDrag(islandStateRef.current, width, height, dragX, dragY).then(() =>
-        syncAnchorFromBackend(),
-      );
     };
-
-    const onCancel = (): void => {
-      // 指针被系统打断（失焦 / 右键菜单等）：丢弃本次拖动，不提交
-      const d = draggingRef.current;
-      draggingRef.current = null;
-      if (d?.started) setDragging(false);
-    };
-
     window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-    window.addEventListener('pointercancel', onCancel);
+    window.addEventListener('pointerup', finish);
+    window.addEventListener('pointercancel', finish);
     return () => {
+      cancelAnimationFrame(frame);
       window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      window.removeEventListener('pointercancel', onCancel);
+      window.removeEventListener('pointerup', finish);
+      window.removeEventListener('pointercancel', finish);
     };
-  }, [syncAnchorFromBackend]);
+  }, [syncAnchorFromBackend, anchor, offset]);
 
   // ---- 渲染 ----
   const rootClass = [
@@ -353,16 +350,19 @@ export function IslandShell(): React.ReactElement {
     .filter(Boolean)
     .join(' ');
 
-  const size = state.islandState === 'panel'
-    ? { width: ISLAND_SIZES.panel.width, height: panelHeight }
-    : ISLAND_SIZES[state.islandState];
-
   /** 引导未完成且成员没关掉入口时，给一个显眼但可跳过的入口 */
   const showOnboardEntry = onboarding.pending && !onboarding.dismissed;
 
   return (
     <div
       className={rootClass}
+      onClickCapture={(e) => {
+        if (suppressClick.current && e.detail > 0) {
+          suppressClick.current = false;
+          e.preventDefault();
+          e.stopPropagation();
+        }
+      }}
       style={{ width: `${size.width}px`, height: `${size.height}px` }}
       data-state={state.islandState}
       data-anchor={anchor}
@@ -383,7 +383,7 @@ export function IslandShell(): React.ReactElement {
         {state.islandState === 'capsule' ? (
           <Capsule
             top={top}
-            preview={state.todos.slice(0, 5)}
+            preview={state.bucket === 'archived' ? [] : state.todos.slice(0, 5)}
             anchor={anchor}
             onClick={expand}
             onPointerEnter={handleCapsuleEnter}
@@ -400,12 +400,15 @@ export function IslandShell(): React.ReactElement {
         {state.islandState === 'panel' ? (
           <Panel
             state={state}
+            localOnly={localOnly}
+            onCollapse={() => collapse(true)}
+            onDragStart={onDragStart}
             coverages={coverages}
             onPinToggle={() => void setPinned(deps, !state.pinned)}
             onBucketChange={(bucket) => dispatch({ type: 'setBucket', bucket })}
             onOpenDetail={(id) => void openDetail(id)}
             onCloseDetail={closeDetail}
-            onComplete={(id) => void completeTodo(deps, id)}
+            onComplete={(id) => state.bucket === 'archived' ? void undoTodo(deps, id, 'reopen') : void completeTodo(deps, id)}
             onUndo={(id, action) => void undoTodo(deps, id, action)}
             onReopen={(id) => void undoTodo(deps, id, 'reopen')}
             onClose={(id) => void closeTodo(deps, id)}

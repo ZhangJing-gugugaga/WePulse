@@ -3,6 +3,7 @@
 //! 契约事实源：`src/ipc/contract.ts`（前端）与本模块 `dto.rs`（后端）双向同名同义。
 //! 命令名一律 `snake_case`，事件名一律 `wp://kebab-case`。
 
+pub mod cmd_backup;
 pub mod cmd_config;
 pub mod cmd_diag;
 pub mod cmd_group;
@@ -81,6 +82,7 @@ pub const COMMAND_NAMES: &[&str] = &[
     "read_state",
     "coverage_list",
     "import_fixture",
+    "backup_transfer",
     // 待办
     "todo_list",
     "todo_get",
@@ -205,6 +207,10 @@ pub fn apply_layout_for(state: &AppState, target: crate::platform::windows::Isla
             slot.anchor = parsed;
         }
     }
+    // Windows 切换工具窗口属性时可能重新显示窗口，必须先设置属性再决定可见性。
+    if let Some(window) = app.get_webview_window(windows::ISLAND_LABEL) {
+        windows::enforce_overlay_flags(&window);
+    }
     let _ = windows::apply_layout_watched(
         &app,
         target.as_str(),
@@ -215,20 +221,21 @@ pub fn apply_layout_for(state: &AppState, target: crate::platform::windows::Isla
         Some(&state.island_seq),
         token,
     );
-    if let Some(window) = app.get_webview_window(windows::ISLAND_LABEL) {
-        windows::enforce_overlay_flags(&window);
-    }
 }
 
 /// 托盘 / 单实例唤起：展开面板并贴回用户设置的位置（带平滑移动）。
 pub fn show_panel_from_settings(app: &AppHandle) {
     let state = state_of(app);
     let inner = state.inner();
-    if let Err(error) = windows::show_island_window(app) {
-        // 窗口还没建好时只记日志：托盘点击不该因此失败
-        tracing::warn!(%error, "显示岛窗口失败");
+    // 由前端按当前列表长度提交一次布局，避免先展开成最大高度再跳回。
+    if inner.island.lock().is_ok_and(|cache| cache.state == windows::IslandState::Panel) {
+        if let Some(window) = app.get_webview_window(windows::ISLAND_LABEL) {
+            let _ = window.show();
+            let _ = window.set_focus();
+        }
     }
-    apply_layout_for(inner, crate::platform::windows::IslandState::Panel, true);
+    emit_or_log(app, events::TRAY_OPEN_TODOS, serde_json::json!({}));
+    emit_island_view(inner);
 }
 
 /// 序列化广播的统一入口（失败只记日志，不让命令莫名报错）。

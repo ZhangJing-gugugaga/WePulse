@@ -43,15 +43,21 @@ pub fn spawn_read(
     from: Option<&str>,
     to: Option<&str>,
 ) -> AppResult<String> {
+    let run_id = uuid::Uuid::new_v4().to_string();
     {
         let state = app.state::<AppState>();
-        let running = state.read.lock().map(|slot| slot.running).unwrap_or(false);
-        if running {
+        let mut slot = state.read.lock().map_err(|_| AppError::new(ErrCode::Unknown))?;
+        if slot.running {
             return Err(AppError::new(ErrCode::InvalidArg).detail("已有读取在进行，请稍候"));
         }
+        slot.running = true;
+        slot.run_id = Some(run_id.clone());
+        slot.cancel = Some(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)));
+        slot.per_group.clear();
+        slot.total_groups = 0;
+        slot.done_groups = 0;
     }
 
-    let run_id = uuid::Uuid::new_v4().to_string();
     let request = ReadRunRequest {
         run_id: run_id.clone(),
         trigger: trigger.to_string(),
@@ -74,15 +80,16 @@ pub fn spawn_read(
                 );
             }
             Err(error) => {
+                read_service::finish_run(inner, &spawned, false, 0, 0);
                 tracing::warn!(code = ?error.code, "读取失败");
                 if let Some(handle) = inner.app() {
                     emit_or_log(
                         &handle,
                         events::READ_FINISHED,
-                        serde_json::json!({"runId": spawned, "ok": false, "gaps": 0, "inserted": 0}),
+                        serde_json::json!({"runId": spawned, "ok": false, "error": error, "gaps": 0, "inserted": 0}),
                     );
                 }
-                crate::ipc::set_conn(inner, conn_for(&error));
+                if error.code != ErrCode::Cancelled { crate::ipc::set_conn(inner, conn_for(&error)); }
             }
         }
         emit_todos_changed(inner, "read");
@@ -158,16 +165,15 @@ pub fn coverage_list(state: State<'_, AppState>) -> Result<Vec<CoverageView>, Ap
     Ok(out)
 }
 
-/// 导入 JSON 夹具（高级设置；只写入本机库，不碰微信）。
-#[tauri::command]
+/// 隔离校验 JSON 夹具。
+#[tauri::command(async)]
 pub fn import_fixture(
     state: State<'_, AppState>,
     path: String,
 ) -> Result<ImportFixtureResult, AppError> {
     let inner = state.inner();
-    let run_id = read_service::import_fixture(inner, &path)?;
-    emit_todos_changed(inner, "importFixture");
-    Ok(ImportFixtureResult { run_id })
+    let (run_id, count) = read_service::import_fixture(inner, &path)?;
+    Ok(ImportFixtureResult { run_id, count })
 }
 
 #[cfg(test)]

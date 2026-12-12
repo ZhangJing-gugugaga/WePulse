@@ -125,12 +125,12 @@ impl Defaults {
     pub const INTERVAL_MINUTES: i64 = 15;
     pub const REMIND_ENABLED: bool = true;
     pub const REMIND_LEAD_MINUTES: i64 = 30;
-    pub const HIGH_URGENCY_CARD: bool = true;
+    pub const HIGH_URGENCY_CARD: bool = false;
     pub const WORK_START: &'static str = "09:00";
     pub const OFF_WORK: &'static str = "18:00";
     pub const DISPLAY_MODE: &'static str = "island";
     pub const ISLAND_ANCHOR: &'static str = "top";
-    pub const ISLAND_OFFSET: i64 = 8;
+    pub const ISLAND_OFFSET: i64 = 0;
     pub const ONBOARD_STEP: i64 = 0;
     /// 30 天保留、7 天沉底（设计文档 3.3）。
     pub const EARLIER_AFTER_DAYS: i64 = 7;
@@ -140,6 +140,7 @@ impl Defaults {
 /// 设置键（`setting` 表的 key 常量，避免散落字符串）。
 pub mod keys {
     pub const ONBOARD_STEP: &str = "onboard.step";
+    pub const LOCAL_LIST: &str = "onboard.localList";
     pub const ONBOARD_DONE: &str = "onboard.done";
     pub const READ_MODE: &str = "read.mode";
     pub const READ_INTERVAL: &str = "read.intervalMinutes";

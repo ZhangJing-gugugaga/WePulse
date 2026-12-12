@@ -7,6 +7,8 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import type { ConfigView } from '../ipc/contract';
+import { getCurrentWindow } from '@tauri-apps/api/window';
+import { Activity } from 'lucide-react';
 import { invokeCmd } from '../ipc/client';
 import { listenEvent } from '../ipc/events';
 import { EVT } from '../ipc/contract';
@@ -62,14 +64,17 @@ export function SettingsShell({ initialSection }: SettingsShellProps): React.Rea
     try {
       const res = await invokeCmd('cfg_get', {});
       setCfg(res);
-      setMode(res.onboardDone ? 'settings' : 'onboard');
+      setMode(current => current === 'settings' || res.localList || res.onboardDone || initialSection === 'history' ? 'settings' : 'onboard');
     } catch (e) {
       setError(toAppError(e).userMessage);
     }
-  }, []);
+  }, [initialSection]);
 
   useEffect(() => {
     void loadCfg();
+    const refresh = () => void invokeCmd('cfg_get', {}).then(setCfg).catch(e => setError(toAppError(e).userMessage));
+    window.addEventListener('focus', refresh);
+    return () => window.removeEventListener('focus', refresh);
   }, [loadCfg]);
 
   useEffect(() => {
@@ -95,7 +100,18 @@ export function SettingsShell({ initialSection }: SettingsShellProps): React.Rea
     }
   };
 
-  if (mode === 'loading' || !cfg) {
+  const showList = async (completed = false) => {
+    try {
+      if (!completed && !cfg?.onboardDone && !cfg?.localList) {
+        setCfg(await invokeCmd('cfg_patch', {patch: {localList: true}}));
+        setMode('settings');
+      }
+      await getCurrentWindow().hide();
+      await invokeCmd('island_show_panel', {});
+    } catch (e) { setError(toAppError(e).userMessage); }
+  };
+
+  if (mode === 'loading'  || !cfg) {
     return (
       <div className="wp-settings">
         <div className="wp-settings-loading">{error || '正在打开设置…'}</div>
@@ -108,7 +124,7 @@ export function SettingsShell({ initialSection }: SettingsShellProps): React.Rea
     return (
       <div className="wp-settings wp-settings--onboard">
         <header className="wp-onboard-head">
-          <div className="wp-onboard-title">首次设置</div>
+          <div className="wp-onboard-title"><Activity size={21}/> WePulse</div>
           <ol className="wp-onboard-steps">
             {ONBOARD_TITLES.map((title, i) => (
               <li
@@ -121,7 +137,7 @@ export function SettingsShell({ initialSection }: SettingsShellProps): React.Rea
                   .filter(Boolean)
                   .join(' ')}
               >
-                <button type="button" className="wp-onboard-step-btn" onClick={() => void setStep(i)}>
+                <button type="button" className="wp-onboard-step-btn" disabled={i > step} onClick={() => void setStep(i)}>
                   <span className="wp-onboard-step-num">{i + 1}</span>
                   <span>{title}</span>
                 </button>
@@ -130,7 +146,8 @@ export function SettingsShell({ initialSection }: SettingsShellProps): React.Rea
           </ol>
         </header>
 
-        <main className="wp-onboard-body">
+        <main className="wp-onboard-body" key={step}>
+          {error && <div className="wp-error">{error}</div>}
           {step === 0 ? <StepExample onNext={() => void setStep(1)} /> : null}
           {step === 1 ? (
             <StepWeChat
@@ -144,7 +161,10 @@ export function SettingsShell({ initialSection }: SettingsShellProps): React.Rea
               onBack={() => void setStep(0)}
             />
           ) : null}
-          {step === 2 ? <StepKey onNext={() => void setStep(3)} onBack={() => void setStep(1)} /> : null}
+          {step === 2 ? <StepKey endpoint={cfg.advanced.baseUrl} onNext={() => {
+            void invokeCmd('cfg_patch', {patch: {privacy: {modelNoticeAccepted: true}, onboardStep: 3}})
+              .then(setCfg).catch(e => setError(toAppError(e).userMessage));
+          }} onBack={() => void setStep(1)} /> : null}
           {step === 3 ? (
             <StepGroups
               groups={cfg.groups}
@@ -172,10 +192,11 @@ export function SettingsShell({ initialSection }: SettingsShellProps): React.Rea
                 void (async () => {
                   try {
                     const res = await invokeCmd('cfg_patch', {
-                      patch: { onboardStep: 5, onboardDone: true },
+                      patch: { onboardStep: 5, onboardDone: true, localList: false },
                     });
                     setCfg(res);
-                    await invokeCmd('island_show_panel', {});
+                    setMode('settings');
+                    await showList(true);
                     setMode('settings');
                   } catch (e) {
                     setError(toAppError(e).userMessage);
@@ -188,8 +209,9 @@ export function SettingsShell({ initialSection }: SettingsShellProps): React.Rea
 
         <footer className="wp-onboard-foot">
           <DiagnosticCopy />
-          <button type="button" className="wp-btn wp-btn--ghost wp-btn--tiny" onClick={() => setMode('settings')}>
-            先跳过，稍后再设置
+          <button type="button" className="wp-btn wp-btn--ghost" onClick={() => setMode('settings')}>所有设置</button>
+          <button type="button" className="wp-btn wp-btn--ghost" onClick={() => void showList()}>
+            先用本机清单
           </button>
         </footer>
       </div>
@@ -199,7 +221,8 @@ export function SettingsShell({ initialSection }: SettingsShellProps): React.Rea
   return (
     <div className="wp-settings">
       <nav className="wp-settings-nav">
-        <div className="wp-settings-brand">WePulse 设置</div>
+        <div className="wp-settings-brand"><Activity size={20}/> WePulse</div>
+        {!cfg.onboardDone && <button className="wp-nav-item wp-nav-resume" onClick={() => setMode('onboard')}>继续首次设置</button>}
         {SECTIONS.map((s) => (
           <button
             key={s.id}

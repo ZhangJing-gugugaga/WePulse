@@ -89,7 +89,7 @@ fn 四类可重试错误都降级并留在待分析队列() {
         ErrCode::ModelBalance,
         ErrCode::QuotaLocalCap,
     ] {
-        let (db, msg) = seed("小寇，明天上午十点前把周报发群里");
+        let (db, msg) = seed("@小寇 明天上午十点前把周报发群里");
         let mock = MockModel::with_failure(code);
         let outcome = analyze::analyze_group(
             &db,
@@ -121,7 +121,7 @@ fn 四类可重试错误都降级并留在待分析队列() {
 
 #[test]
 fn 恢复后按同哈希合并成一条并转为模型确认() {
-    let text = "小寇，明天上午十点前把周报发群里";
+    let text = "@小寇 明天上午十点前把周报发群里";
     let (db, msg) = seed(text);
 
     // 第一轮：模型超时 → 本地降级
@@ -148,7 +148,7 @@ fn 恢复后按同哈希合并成一条并转为模型确认() {
     );
 
     // 第二轮：服务恢复，重放同一条消息（模型标题与本地归一标题一致 → 同 dedupe_hash）
-    let ok = MockModel::new(vec![model_output(&degraded[0].title, "s:1")]);
+    let ok = MockModel::new(vec![model_output("提交周报", "s:1")]);
     let second = analyze::analyze_group(
         &db,
         "acc",
@@ -217,4 +217,15 @@ fn 引用不存在消息键时只丢弃该条不写脏待办() {
     assert!(!outcome.degraded, "这是「丢弃脏条目」，不是降级");
     let (items, total) = todo_repo::list(&db, None, false, 50, 0).expect("列待办");
     assert_eq!(total, 0, "引用未知消息的待办不许落库：{items:?}");
+}
+
+#[test]
+fn 降级只接受明确提到本人且含时间() {
+    for text in ["小寇，明天把周报发群里", "@小寇 请整理周报", "@小寇同学 明天请整理周报"] {
+        let (db, msg) = seed(text);
+        let mock = MockModel::with_failure(ErrCode::ModelTimeout);
+        let outcome = wepulse_lib::pipeline::analyze::analyze_group(&db, "acc", &mock, &[msg], &rule(), &[], &AnalyzeSettings::default()).unwrap();
+        assert_eq!(outcome.created, 0, "{text}");
+        assert_eq!(queue_repo::pending_count(&db).unwrap(), 1);
+    }
 }

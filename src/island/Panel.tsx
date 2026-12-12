@@ -3,6 +3,7 @@
  */
 
 import React from 'react';
+import { ChevronDown, Pin, Settings2, X, RefreshCw, ListChecks } from 'lucide-react';
 import type { Bucket, CoverageView, ReadStateView, TodoItem } from '../ipc/contract';
 import { UI } from '../lib/labels';
 import type { AppState, UndoEntry } from '../state/store';
@@ -18,6 +19,9 @@ import type { PostponePreset } from '../components/PostponeMenu';
 
 export interface PanelProps {
   state: AppState;
+  localOnly: boolean;
+  onCollapse: () => void;
+  onDragStart: (e: React.PointerEvent<HTMLDivElement>) => void;
   coverages: CoverageView[];
   onPinToggle: () => void;
   onBucketChange: (bucket: Bucket) => void;
@@ -68,7 +72,10 @@ export function Panel(props: PanelProps): React.ReactElement {
     <div className="wp-panel" role="dialog" aria-label={`${UI.appName} 待办清单`}>
       {/* 顶栏 */}
       <header className="wp-panel-head">
-        {state.view ? (
+        <div className="wp-title-grip" onPointerDown={props.onDragStart}>
+          <ListChecks size={18} strokeWidth={2.3} /> 待办
+        </div>
+        {props.localOnly ? <span className="wp-local">{state.view?.paused ? '提醒已暂停' : '本机清单'}</span> : state.view ? (
           <ConnLamp
             conn={state.view.conn}
             reading={state.view.reading}
@@ -85,7 +92,7 @@ export function Panel(props: PanelProps): React.ReactElement {
             title={state.pinned ? UI.unpin : UI.pin}
             onClick={props.onPinToggle}
           >
-            📌
+            <Pin size={16} fill={state.pinned ? "currentColor" : "none"} />
           </button>
           <button
             type="button"
@@ -94,19 +101,17 @@ export function Panel(props: PanelProps): React.ReactElement {
             title={UI.settings}
             onClick={props.onOpenSettings}
           >
-            ⚙
+            <Settings2 size={17} />
           </button>
+          <button type="button" className="wp-icon-btn" onClick={props.onCollapse} title="收起清单" aria-label="收起清单"><ChevronDown size={18}/></button>
         </div>
       </header>
 
       {/* 首次引导入口：显眼但可跳过 */}
-      {props.onboardEntry ? (
+      {props.onboardEntry && !detailOpen && state.bucket === "mine" && !state.todos.length ? (
         <div className="wp-onboard-entry" role="status">
           <div className="wp-onboard-entry-main">
-            <div className="wp-onboard-entry-title">{props.onboardEntry.title}</div>
-            {props.onboardEntry.opened ? (
-              <div className="wp-onboard-entry-sub">{props.onboardEntry.opened}</div>
-            ) : null}
+            <div className="wp-onboard-entry-title">从微信群发现待办</div>
             <button
               type="button"
               className="wp-btn wp-btn--primary wp-onboard-entry-btn"
@@ -122,7 +127,7 @@ export function Panel(props: PanelProps): React.ReactElement {
             aria-label={props.onboardEntry.dismiss}
             title={props.onboardEntry.dismiss}
           >
-            ✕
+            <X size={14} />
           </button>
         </div>
       ) : null}
@@ -176,6 +181,7 @@ export function Panel(props: PanelProps): React.ReactElement {
               <div className="wp-muted wp-loading">正在读取清单…</div>
             ) : state.todos.length === 0 ? (
               <EmptyState
+                bucket={state.bucket}
                 coverages={props.coverages}
                 onReadNow={props.onReadNow}
                 onOpenSettings={props.onOpenSettings}
@@ -205,7 +211,7 @@ export function Panel(props: PanelProps): React.ReactElement {
       <UndoBar undo={state.undo} onUndo={props.onUndo} onDismiss={props.onDismissUndo} />
 
       {/* 底部固定 */}
-      <footer className="wp-panel-foot">
+      {!detailOpen && <footer className="wp-panel-foot">
         <QuickAdd
           draft={state.draft}
           onDraftChange={props.onDraftChange}
@@ -215,12 +221,12 @@ export function Panel(props: PanelProps): React.ReactElement {
         <button
           type="button"
           className="wp-btn wp-btn--ghost wp-btn--tiny"
-          onClick={props.onReadNow}
+          onClick={props.localOnly ? props.onOpenSettings : props.onReadNow}
           disabled={read?.running === true}
         >
-          {read?.running === true ? UI.reading : UI.readNow}
+          <RefreshCw size={13} /> {props.localOnly ? "连接微信" : read?.running === true ? UI.reading : UI.readNow}
         </button>
-      </footer>
+      </footer>}
     </div>
   );
 }

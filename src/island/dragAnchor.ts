@@ -3,7 +3,7 @@
  *
  * 分工（与后端对齐）：
  * - 后端：`island_layout` 收到 `dragX` / `dragY` 后，用自己的屏幕几何换算成屏幕绝对坐标，
- *   做「最近边 + 96 DIP 死区」判定并算出偏移；另有锚点切换最小间隔 350ms、
+ *   做「最近边 + 32 DIP 死区」判定并算出偏移；松手时
  *   位置变化 6 帧 × 20ms 缓出平滑、`reduceMotion` 时直接落位。
  * - 前端：**只上报指针在岛窗口内的 CSS 坐标**，不自己算 anchor / offset，
  *   也不要用 `cfg_patch` 回写 `display.anchor/offset`

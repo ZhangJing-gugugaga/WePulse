@@ -18,7 +18,7 @@ export const UNDO_TTL_MS = 8000;
 export function UndoBar({ undo, onUndo, onDismiss }: UndoBarProps): React.ReactElement | null {
   useEffect(() => {
     if (!undo) return;
-    const timer = setTimeout(onDismiss, UNDO_TTL_MS);
+    const timer = setTimeout(onDismiss, Math.max(0, undo.at + UNDO_TTL_MS - Date.now()));
     return () => clearTimeout(timer);
   }, [undo, onDismiss]);
 

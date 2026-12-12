@@ -35,7 +35,6 @@ export function DesktopDisplay({ cfg, onChanged }: DesktopDisplayProps): React.R
 
   const setMode = async (mode: DisplayMode): Promise<void> => {
     try {
-      await invokeCmd('island_set_mode', { mode });
       await patch({ mode });
       setTip(mode === 'trayOnly' ? '已切换为仅托盘模式，清单仍可从托盘打开' : '已切换为灵动岛');
     } catch (e) {
@@ -89,7 +88,7 @@ export function DesktopDisplay({ cfg, onChanged }: DesktopDisplayProps): React.R
           </select>
         </label>
         <label className="wp-field">
-          <span className="wp-field-label">沿边偏移（像素）</span>
+          <span className="wp-field-label">沿边偏移（逻辑像素）</span>
           <input
             className="wp-input"
             type="number"
@@ -121,6 +120,11 @@ export function DesktopDisplay({ cfg, onChanged }: DesktopDisplayProps): React.R
           />
           <span>减少动态效果（展开与收起改为直接切换）</span>
         </label>
+        <label className="wp-switch">
+          <input type="checkbox" checked={d.protect ?? false} onChange={e => void patch({protect: e.target.checked})} />
+          <span>请求 Windows 隐藏截图和录屏中的清单、便签与设置</span>
+        </label>
+        <p className="wp-card-note">保护效果取决于系统和采集方式。共享敏感内容前，请先测试或切到仅托盘并关闭便签。</p>
         <p className="wp-card-note">
           全屏看视频或放映时会自动让位隐藏；普通窗口最大化时保持可见。
         </p>

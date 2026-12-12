@@ -15,8 +15,8 @@ use wepulse_lib::ipc::COMMAND_NAMES;
 
 #[test]
 fn 命令名清单与前端契约一致() {
-    // contract.ts 的 CommandMap 共 53 条命令（含 rules_list 与 wx_set_storage_root）
-    assert_eq!(COMMAND_NAMES.len(), 53, "命令数量必须与 contract.ts 一致");
+    // contract.ts 的 CommandMap 共 54 条命令（含 rules_list 与 wx_set_storage_root）
+    assert_eq!(COMMAND_NAMES.len(), 54, "命令数量必须与 contract.ts 一致");
 
     for required in [
         "rules_list",
@@ -50,6 +50,7 @@ fn sample_view(key_source: &str) -> ConfigView {
     ConfigView {
         onboard_step: 3,
         onboard_done: false,
+        local_list: false,
         account: None,
         groups: Vec::new(),
         read: ReadSettingsView {
@@ -70,6 +71,7 @@ fn sample_view(key_source: &str) -> ConfigView {
             off_work: "18:00".to_string(),
         },
         display: DisplaySettingsView {
+            protect: false,
             mode: "island".to_string(),
             pinned: false,
             reduce_motion: false,
@@ -104,6 +106,7 @@ fn 设置视图字段形状锁定() {
     for key in [
         "onboardStep",
         "onboardDone",
+        "localList",
         "groups",
         "read",
         "identity",

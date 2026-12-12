@@ -2,7 +2,7 @@
  * 设置 · 隐私与备份：外发告知、移除群与清理范围确认。
  *
  * S16：先显示影响范围（待办 / 原文 / 衍生数据 / 排队外发）→ 用户确认后才执行。
- * 备份与恢复属 S19[N]，首轮只留禁用入口。
+ * 备份走 Windows 文件对话框，恢复仅允许写入空库。
  */
 
 import React, { useState } from 'react';
@@ -28,6 +28,21 @@ export function PrivacyBackup({ cfg, onChanged }: PrivacyBackupProps): React.Rea
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [tip, setTip] = useState('');
+
+  const [transferTip, setTransferTip] = useState('');
+  const transfer = async (restoreFile: boolean) => {
+    setBusy(true);
+    setTransferTip('');
+    try {
+      const count = await invokeCmd('backup_transfer', {restoreFile});
+      if (count == null) return;
+      if (restoreFile) await onChanged();
+      setTransferTip((restoreFile ? '恢复完成，共 ' : '备份已保存，共 ') + count + ' 条待办。' +
+        (restoreFile ? '请重新连接微信、确认选群并开启所需提醒。' : ''));
+    } catch (e) {
+      setTransferTip(toAppError(e).userMessage);
+    } finally { setBusy(false); }
+  };
 
   const openPreview = async (g: GroupView): Promise<void> => {
     setBusy(true);
@@ -74,7 +89,7 @@ export function PrivacyBackup({ cfg, onChanged }: PrivacyBackupProps): React.Rea
         <div className="wp-card-title">内容外发</div>
         <p className="wp-card-note">
           选中群的消息会发给团队的识别服务，用来判断哪些是你的待办。群里其他成员的发言同样会被处理，
-          请自行判断是否适合所在的群。我们不对外公开或共享任何群内容。
+          请先确认群内消息适合外发。当前服务地址为 {cfg.advanced.baseUrl}。
         </p>
         <label className="wp-switch">
           <input
@@ -86,7 +101,7 @@ export function PrivacyBackup({ cfg, onChanged }: PrivacyBackupProps): React.Rea
               }).then(() => onChanged())
             }
           />
-          <span>我已了解上面的说明</span>
+          <span>允许向这个服务发送所选群的识别内容</span>
         </label>
       </div>
 
@@ -155,17 +170,19 @@ export function PrivacyBackup({ cfg, onChanged }: PrivacyBackupProps): React.Rea
         ) : null}
       </div>
 
-      <div className="wp-card wp-card--disabled">
+      <div className="wp-card">
         <div className="wp-card-title">备份与恢复</div>
-        <p className="wp-card-note">换电脑或重装系统时使用。这一版还没有提供，后续版本会加上。</p>
+        <p className="wp-card-note">备份包含待办、群设置、纠偏规则和部分偏好，不含聊天原文、密钥或服务地址。文件未加密，请妥善保存。</p>
         <div className="wp-card-actions">
-          <button type="button" className="wp-btn wp-btn--ghost" disabled>
+          <button type="button" className="wp-btn wp-btn--ghost" disabled={busy} onClick={() => void transfer(false)}>
             导出备份
           </button>
-          <button type="button" className="wp-btn wp-btn--ghost" disabled>
+          <button type="button" className="wp-btn wp-btn--ghost" disabled={busy} onClick={() => void transfer(true)}>
             导入备份
           </button>
         </div>
+        <p className="wp-card-note">只能恢复到空清单的新设备。导入后需重连微信、填写密钥、重新选群并开启提醒。</p>
+        {transferTip && <p role="status" className="wp-card-note">{transferTip}</p>}
       </div>
     </section>
   );

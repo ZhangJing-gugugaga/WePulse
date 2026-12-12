@@ -54,6 +54,9 @@ const EVENT_LABEL: Record<string, string> = {
   suspectTransferred: '疑似已转派',
   acceptTransfer: '确认移出',
   rejectTransfer: '否认转派',
+  updated: '修改',
+  done: '完成',
+  closed: '关闭',
   update: '修改',
   pinNote: '钉成便签',
   unpinNote: '关闭便签',
@@ -74,6 +77,7 @@ export function TodoDetail({
   onPinNote,
   onUpdate,
 }: TodoDetailProps): React.ReactElement {
+  const manual = detail.origin === "manual";
   const [menuOpen, setMenuOpen] = useState(false);
   const [copyTip, setCopyTip] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
@@ -103,7 +107,7 @@ export function TodoDetail({
       patch.title = titleDraft.trim();
     }
     const iso = fromLocalInput(dueDraft);
-    if (iso !== detail.dueAtLocal) {
+    if (dueDraft !== toLocalInput(detail.dueAtLocal) || hasClockDraft !== detail.dueHasClock) {
       patch.dueAtLocal = iso ?? '';
       patch.dueHasClock = hasClockDraft;
     }
@@ -133,7 +137,7 @@ export function TodoDetail({
       <div className="wp-detail-body">
         {editing ? (
           <div className="wp-detail-edit">
-            <input
+            <input autoFocus
               className="wp-input"
               value={titleDraft}
               maxLength={120}
@@ -145,7 +149,7 @@ export function TodoDetail({
                 type="datetime-local"
                 className="wp-input"
                 value={dueDraft}
-                onChange={(e) => setDueDraft(e.target.value)}
+                onChange={(e) => { setDueDraft(e.target.value); setHasClockDraft(!!e.target.value); }}
                 aria-label="截止时间"
               />
               <label className="wp-check-inline">
@@ -178,11 +182,12 @@ export function TodoDetail({
           {!dueText && detail.dueRaw ? (
             <span className="wp-tag wp-tag--muted">原话：{detail.dueRaw}</span>
           ) : null}
-          <span className="wp-tag wp-tag--origin">{ORIGIN_LABEL[detail.origin]}</span>
+          {!manual && <span className="wp-tag wp-tag--origin">{ORIGIN_LABEL[detail.origin]}</span>}
+          {detail.postponeUntil && Date.parse(detail.postponeUntil) > Date.now() && !isDone && <span className="wp-tag wp-tag--origin">提醒 {formatDateTime(detail.postponeUntil)}</span>}
           {STATUS_LABEL[detail.status] ? (
             <span className="wp-tag wp-tag--status">{STATUS_LABEL[detail.status]}</span>
           ) : null}
-          {!detail.modelConfirmed ? <span className="wp-tag wp-tag--muted">{UI.unconfirmed}</span> : null}
+          {!manual && detail.origin !== 'rebuilt' && !detail.modelConfirmed ? <span className="wp-tag wp-tag--muted">{UI.unconfirmed}</span> : null}
           {detail.groupName ? <span className="wp-tag wp-tag--muted">{detail.groupName}</span> : null}
           {detail.ownerName ? <span className="wp-tag wp-tag--muted">负责人：{detail.ownerName}</span> : null}
         </div>
@@ -233,12 +238,12 @@ export function TodoDetail({
 
         {/* 复制与纠偏 */}
         <div className="wp-detail-actions wp-detail-actions--second">
-          <button type="button" className="wp-btn wp-btn--ghost wp-btn--tiny" onClick={() => void copy('group')}>
+          {!manual && <><button type="button" className="wp-btn wp-btn--ghost wp-btn--tiny" onClick={() => void copy('group')}>
             {UI.copyGroupName}
           </button>
           <button type="button" className="wp-btn wp-btn--ghost wp-btn--tiny" onClick={() => void copy('urge')}>
             {UI.copyUrge}
-          </button>
+          </button></>}
           {!editing ? (
             <button
               type="button"
@@ -253,21 +258,21 @@ export function TodoDetail({
               修改
             </button>
           ) : null}
-          {detail.bucket === 'earlier' ? (
+          {!isDone && (manual || detail.bucket === 'earlier') ? (
             <button
               type="button"
               className="wp-btn wp-btn--ghost wp-btn--tiny"
               onClick={() => onUpdate(detail.id, { pinToTop: true })}
             >
-              放回首屏
+              {detail.bucket === 'earlier' ? '放回首屏' : '移到最前'}
             </button>
           ) : null}
-          {!isDone ? (
+          {!isDone && !manual ? (
             <button type="button" className="wp-btn wp-btn--ghost wp-btn--tiny" onClick={() => onNotMine(detail.id)}>
               {UI.notMine}
             </button>
           ) : null}
-          {!isDone ? (
+          {!isDone && !manual ? (
             <button
               type="button"
               className="wp-btn wp-btn--ghost wp-btn--tiny"
@@ -312,7 +317,7 @@ export function TodoDetail({
           </div>
         ) : null}
 
-        {/* 判定依据与原话 */}
+        {!manual && <>
         <section className="wp-detail-section">
           <h3 className="wp-detail-h3">依据</h3>
           {detail.sources.length === 0 ? (
@@ -359,6 +364,7 @@ export function TodoDetail({
           )}
         </section>
 
+        </>}
         <section className="wp-detail-section">
           <h3 className="wp-detail-h3">变化</h3>
           {detail.events.length === 0 ? (

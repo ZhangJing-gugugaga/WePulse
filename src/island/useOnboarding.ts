@@ -12,6 +12,8 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { EVT } from '../ipc/contract';
+import { listenEvent } from '../ipc/events';
 import { invokeCmd } from '../ipc/client';
 import { isOnboardDone, shouldAutoOpenSettings } from './onboardingLogic';
 
@@ -57,7 +59,7 @@ export function useOnboarding(): OnboardingState {
   useEffect(() => {
     void (async () => {
       let info: { firstRun?: boolean } | null = null;
-      let cfg: { onboardStep?: number; onboardDone?: boolean } | null = null;
+      let cfg: { localList?: boolean; onboardStep?: number; onboardDone?: boolean } | null = null;
       try {
         info = await invokeCmd('app_info', {});
       } catch {
@@ -71,7 +73,7 @@ export function useOnboarding(): OnboardingState {
       if (!mounted.current) return;
 
       const done = isOnboardDone(cfg);
-      setPending(!done);
+      setPending(!done && !cfg?.localList);
 
       if (!autoOpened && shouldAutoOpenSettings(info, cfg)) {
         autoOpened = true;
@@ -85,6 +87,10 @@ export function useOnboarding(): OnboardingState {
       }
     })();
   }, []);
+
+  useEffect(() => listenEvent(EVT.settingsChanged, () => {
+    void invokeCmd('cfg_get', {}).then(cfg => setPending(!cfg.onboardDone && !cfg.localList)).catch(() => {});
+  }), []);
 
   const openSettings = useCallback(() => {
     void invokeCmd('settings_open', {}).catch(() => {

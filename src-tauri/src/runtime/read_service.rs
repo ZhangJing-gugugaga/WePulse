@@ -10,6 +10,10 @@ use crate::domain::model::{ReadRequest, SourceBatch, SourceKind};
 use crate::error::{AppError, AppResult, ErrCode};
 use crate::pipeline::analyze;
 use crate::runtime::usage;
+use crate::store::settings_repo;
+use crate::config::keys;
+use crate::pipeline::{ModelClient, ModelResult};
+use crate::domain::model::Context;
 use crate::state::AppState;
 use crate::store::{account_repo, coverage_repo, group_repo, message_repo};
 use crate::util::{now_local, now_utc};
@@ -108,25 +112,17 @@ pub fn run_once(state: &AppState, request: ReadRunRequest) -> AppResult<ReadRunR
         return Err(AppError::new(ErrCode::WxNotLoggedIn));
     }
 
-    // 选群检查：显式指定则用它，否则取已选且未暂停的群
-    let selected = group_repo::selected(&state.db)?;
-    let targets: Vec<(String, String)> = if request.group_ids.is_empty() {
-        selected
-            .iter()
-            .map(|group| (group.id.clone(), group.name.clone()))
-            .collect()
-    } else {
-        let mut out = Vec::new();
-        for group_id in &request.group_ids {
-            match group_repo::get(&state.db, group_id)? {
-                Some(group) => out.push((group.id, group.name)),
-                None => {
-                    return Err(AppError::new(ErrCode::InvalidArg).detail(format!("未知群：{group_id}")))
-                }
-            }
-        }
-        out
-    };
+    let playback = std::env::var("WEPULSE_PLAYBACK").is_ok();
+    if !playback && !settings_repo::get_bool_or(&state.db, keys::NOTICE_WX, false)? {
+        return Err(AppError::new(ErrCode::InvalidArg).detail("请先确认本机读取范围"));
+    }
+    let targets: Vec<_> = group_repo::selected(&state.db)?.into_iter()
+        .filter(|group| request.group_ids.is_empty() || request.group_ids.contains(&group.id))
+        .map(|group| (group.id, group.name)).collect();
+    if request.group_ids.iter().any(|id| !targets.iter().any(|(selected,_)| selected == id)) {
+        return Err(AppError::new(ErrCode::InvalidArg).detail("只能读取已选且未暂停的群"));
+    }
+    for (id, _) in &targets { ensure_active(state, &account_id, id)?; }
     if targets.is_empty() {
         return Err(AppError::new(ErrCode::InvalidArg).detail("还没有选择要读取的群"));
     }
@@ -140,50 +136,35 @@ pub fn run_once(state: &AppState, request: ReadRunRequest) -> AppResult<ReadRunR
     mark_running(state, &run_id, &request.trigger, total);
     coverage_repo::start_run(&state.db, &run_id, Some(&account_id), &request.trigger, &request.group_ids)?;
 
-    let source_kind = if std::env::var("WEPULSE_PLAYBACK").is_ok() {
-        SourceKind::Playback
+    let report = if playback {
+        read_with(state, &account_id, &ReadPlaybackSource::new(), &targets, &run_id, &request)
     } else {
-        SourceKind::Builtin
-    };
-
-    let report = match source_kind {
-        SourceKind::Playback => read_with(
-            state,
-            &account_id,
-            &ReadPlaybackSource::new(),
-            &targets,
-            &run_id,
-            &request,
-        ),
-        _ => {
-            let wechat_source = wechat::WeChatSource::new(state.work_dir.clone());
-            let status = wechat_source.detect();
-            if !status.available {
-                let error = status.reason.unwrap_or_else(|| AppError::new(ErrCode::WxKeyUnavailable));
-                finish_run(state, &run_id, false, 0, 0);
-                coverage_repo::finish_run(&state.db, &run_id, "failed", &serde_json::json!({"code": error.code.as_text()}))?;
-                return Err(error);
-            }
-            read_with(state, &account_id, &wechat_source, &targets, &run_id, &request)
+        let probe = crate::ipc::cmd_wechat::probe_of(state);
+        if probe.account_dir.as_deref().and_then(|dir| dir.file_name()).and_then(|id| id.to_str()) != Some(account_id.as_str()) {
+            Err(AppError::new(ErrCode::WxNotLoggedIn).detail("请确认登录的是设置时的帐号"))
+        } else {
+            let source = wechat::WeChatSource::with_probe(probe, state.work_dir.clone());
+            read_with(state, &account_id, &source, &targets, &run_id, &request)
         }
     };
 
     match report {
         Ok((inserted, gaps, per_group)) => {
-            finish_run(state, &run_id, true, inserted, gaps);
+            let ok = per_group.iter().all(|group| group.phase == "done");
+            finish_run(state, &run_id, ok, inserted, gaps);
             coverage_repo::finish_run(
                 &state.db,
                 &run_id,
-                "ok",
+                if ok { "ok" } else { "partial" },
                 &serde_json::json!({"inserted": inserted, "gaps": gaps}),
             )?;
-            account_repo::mark_read_ok(&state.db, &account_id)?;
+            if ok && !playback { account_repo::mark_read_ok(&state.db, &account_id)?; }
             if let Some(app) = state.app() {
                 let _ = app.emit(
                     EVENT_READ_FINISHED,
                     ReadFinishedPayload {
                         run_id: run_id.clone(),
-                        ok: true,
+                        ok,
                         gaps,
                         inserted,
                     },
@@ -195,7 +176,7 @@ pub fn run_once(state: &AppState, request: ReadRunRequest) -> AppResult<ReadRunR
             }
             Ok(ReadRunReport {
                 run_id,
-                ok: true,
+                ok,
                 inserted,
                 gaps,
                 per_group,
@@ -209,17 +190,6 @@ pub fn run_once(state: &AppState, request: ReadRunRequest) -> AppResult<ReadRunR
                 "failed",
                 &serde_json::json!({"code": error.code.as_text()}),
             )?;
-            if let Some(app) = state.app() {
-                let _ = app.emit(
-                    EVENT_READ_FINISHED,
-                    ReadFinishedPayload {
-                        run_id: run_id.clone(),
-                        ok: false,
-                        gaps: 0,
-                        inserted: 0,
-                    },
-                );
-            }
             Err(error)
         }
     }
@@ -261,6 +231,18 @@ fn read_with(
     let mut read_request = ReadRequest::new(group_ids);
     read_request.from_utc = request.from_utc.clone();
     read_request.to_utc = request.to_utc.clone();
+    if source.kind() == SourceKind::Builtin && read_request.from_utc.is_none() {
+        let days = settings_repo::get_i64_or(&state.db, keys::READ_FIRST_DAYS, crate::config::Defaults::FIRST_DAYS)?.clamp(1, 365);
+        let start = chrono::Utc::now() - chrono::Duration::days(days);
+        let overlap = chrono::Duration::minutes(state.preset.read.overlap_minutes.clamp(0, 1440));
+        let mut earliest = None;
+        for (id, _) in targets {
+            let cursor = coverage_repo::get(&state.db, id)?.and_then(|row| row.cursor_utc)
+                .and_then(|stamp| crate::util::parse_iso_utc(&stamp)).map(|t| t - overlap).unwrap_or(start);
+            earliest = Some(earliest.map_or(cursor, |prev| std::cmp::min(prev,cursor)));
+        }
+        read_request.from_utc = earliest.map(|value| value.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+    }
     let total = targets.len() as i64;
 
     // 一进来就把全部已选群落到快照里（phase=queued），
@@ -271,6 +253,7 @@ fn read_with(
         .collect();
     record_progress(state, run_id, &per_group, total, true);
 
+    crate::ipc::emit_island_view(state);
     // 取整批（快照/解密/提取都发生在数据源内部）
     set_all_phase(&mut per_group, "snapshot");
     record_progress(state, run_id, &per_group, total, true);
@@ -291,12 +274,13 @@ fn read_with(
     record_progress(state, run_id, &per_group, total, true);
 
     let mut inserted_total = 0i64;
-    let rules = state.group_rules()?;
     let analyze_settings = state.analyze_settings();
     let reject_rules = crate::store::rule_repo::active(&state.db)?;
-    let client = state.model();
+    let client = GuardedModel { state, account_id, playback: source.kind() == SourceKind::Playback,
+        blocked: std::sync::Mutex::new(None) };
 
     for (index, (group_id, group_name)) in targets.iter().enumerate() {
+        ensure_active(state, account_id, group_id)?;
         let group_messages: Vec<_> = batch
             .messages
             .iter()
@@ -304,7 +288,7 @@ fn read_with(
             .cloned()
             .collect();
 
-        if group_messages.is_empty() {
+        if group_messages.is_empty() && !batch.per_group.iter().any(|g| g.group_id == *group_id && g.error.is_none()) {
             coverage_repo::mark_error(&state.db, group_id, ErrCode::WxNoLocalRecord)?;
             per_group[index] = GroupProgress {
                 group_id: group_id.clone(),
@@ -331,33 +315,23 @@ fn read_with(
         record_progress(state, run_id, &per_group, total, false);
 
         // 分析：失败不阻断落库，消息留在待分析队列
-        let rule = rules
-            .iter()
-            .find(|rule| &rule.group_id == group_id)
-            .cloned()
-            .unwrap_or_else(|| crate::domain::model::GroupRule {
-                group_id: group_id.clone(),
-                selected: true,
-                paused: false,
-                policy: "all".to_string(),
-                my_aliases: vec![],
-            });
-        let outcome = analyze::analyze_group(
-            &state.db,
-            account_id,
-            client.as_ref(),
-            &group_messages,
-            &rule,
-            &reject_rules,
-            &analyze_settings,
-        );
+        let rule = state.group_rules()?.into_iter().find(|rule| &rule.group_id == group_id && rule.selected && !rule.paused)
+            .ok_or_else(|| AppError::new(ErrCode::Cancelled))?;
+        let pending = message_repo::awaiting_analysis(&state.db, account_id, group_id, group_name, source.kind().as_str())?;
+        let outcome: AppResult<()> = (|| {
+            for chunk in pending.chunks(state.preset.batch_max_messages.clamp(1, 100)) {
+                ensure_active(state, account_id, group_id)?;
+                analyze::analyze_group(&state.db, account_id, &client, chunk, &rule, &reject_rules, &analyze_settings)?;
+            }
+            ensure_active(state, account_id, group_id)
+        })();
 
         let read_to = group_messages
             .iter()
             .map(|message| message.sent_at_utc.clone())
             .max();
         match outcome {
-            Ok(outcome) => {
+            Ok(()) => {
                 // 只有「消息全部落库 + 分析入队成功」才前移游标
                 if let Some(read_to) = read_to.as_deref() {
                     coverage_repo::advance(
@@ -381,7 +355,6 @@ fn read_with(
                 if let Some(app) = state.app() {
                     usage::emit_usage(&app, state)?;
                 }
-                let _ = outcome;
             }
             Err(error) => {
                 coverage_repo::mark_error(&state.db, group_id, error.code)?;
@@ -402,6 +375,9 @@ fn read_with(
     // 收尾强制刷一次，保证快照与事件都停在最终状态
     record_progress(state, run_id, &per_group, total, true);
 
+    if per_group.iter().all(|g| g.phase=="done") && crate::store::queue_repo::pending_count(&state.db)? == 0 {
+        crate::ipc::set_conn(state, "ok");
+    }
     // 统一走 `ipc::emit_todos_changed`（载荷含 changedIds / counts，与命令层同源）
     crate::ipc::emit_todos_changed(state, "read");
     let gaps = coverage_repo::gap_total(&state.db)?;
@@ -417,70 +393,69 @@ fn set_all_phase(per_group: &mut [GroupProgress], phase: &str) {
     }
 }
 
-/// 导入 JSON 夹具（高级设置）。
-pub fn import_fixture(state: &AppState, path: &str) -> AppResult<String> {
-    let account_id = state.account();
-    if account_id.is_empty() {
-        return Err(AppError::new(ErrCode::WxNotLoggedIn));
-    }
-    let source = json_import::JsonImportSource {
-        path: std::path::PathBuf::from(path),
-    };
-    let batch = source.read(&ReadRequest::new(Vec::new()))?;
-    let run_id = uuid::Uuid::new_v4().to_string();
+fn ensure_active(state: &AppState, account: &str, group: &str) -> AppResult<()> {
+    let cancelled = state.read.lock().map(|slot| slot.running && slot.cancel.as_ref()
+        .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::SeqCst))).unwrap_or(true);
+    let active: bool = state.db.with(|conn| Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM chat_group WHERE id=?1 AND account_id=?2 AND selected=1 AND paused=0 AND policy NOT IN ('paused','intelOnly'))",
+        [group, account], |row| row.get(0))?))?;
+    if state.cancel.load(std::sync::atomic::Ordering::SeqCst) || cancelled || !active || state.account() != account { return Err(AppError::new(ErrCode::Cancelled)); }
+    Ok(())
+}
 
-    for group in &batch.per_group {
-        group_repo::upsert_discovered(
-            &state.db,
-            &account_id,
-            &[(group.group_id.clone(), group.group_name.clone(), None)],
-        )?;
-        group_repo::apply_selection(&state.db, &group.group_id, Some(true), None, None, None)?;
-    }
+struct GuardedModel<'a> {
+    state: &'a AppState,
+    account_id: &'a str,
+    playback: bool,
+    blocked: std::sync::Mutex<Option<ErrCode>>,
+}
 
-    let (inserted, _) = message_repo::insert_batch(&state.db, &account_id, &batch.messages)?;
-    let rules = state.group_rules()?;
-    let analyze_settings = state.analyze_settings();
-    let client = state.model();
-    let reject_rules = crate::store::rule_repo::active(&state.db)?;
-    for group in &batch.per_group {
-        let messages: Vec<_> = batch
-            .messages
-            .iter()
-            .filter(|message| message.group_id == group.group_id)
-            .cloned()
-            .collect();
-        let rule = rules
-            .iter()
-            .find(|rule| rule.group_id == group.group_id)
-            .cloned()
-            .unwrap_or_else(|| crate::domain::model::GroupRule {
-                group_id: group.group_id.clone(),
-                selected: true,
-                paused: false,
-                policy: "all".to_string(),
-                my_aliases: vec![],
-            });
-        let _ = analyze::analyze_group(
-            &state.db,
-            &account_id,
-            client.as_ref(),
-            &messages,
-            &rule,
-            &reject_rules,
-            &analyze_settings,
-        );
-        if let Some(read_to) = group.read_to.as_deref() {
-            coverage_repo::advance(&state.db, &account_id, "import", &group.group_id, None, read_to)?;
+impl ModelClient for GuardedModel<'_> {
+    fn model_name(&self) -> String { self.state.model_name() }
+    fn analyze(&self, context: &Context) -> AppResult<ModelResult> {
+        let state = self.state;
+        ensure_active(state, self.account_id, &context.group_id)?;
+        if self.playback { return crate::pipeline::MockModel::default().analyze(context); }
+        if !settings_repo::get_bool_or(&state.db, keys::NOTICE_WX, false)? {
+            return Err(AppError::new(ErrCode::Cancelled));
         }
+        if !settings_repo::get_bool_or(&state.db, keys::NOTICE_MODEL, false)? {
+            return Err(AppError::new(ErrCode::ModelNoKey));
+        }
+        if let Some(code) = *self.blocked.lock().map_err(|_| AppError::new(ErrCode::Unknown))? {
+            return Err(AppError::new(code));
+        }
+        if !usage::has_quota(&state.db)? { return Err(AppError::new(ErrCode::QuotaLocalCap)); }
+        let result = state.model().analyze(context);
+        if !matches!(&result, Err(error) if error.code == ErrCode::ModelNoKey) {
+            let (input, output) = result.as_ref().map(analyze::tokens_of).unwrap_or_default();
+            let price = &state.preset.pricing;
+            usage::record_call(&state.db, input, output, price.input_per_k_micro, price.output_per_k_micro)?;
+        }
+        if let Err(error) = &result {
+            if let Ok(mut blocked) = self.blocked.lock() { *blocked = Some(error.code); }
+            crate::ipc::set_conn(state, match error.code {
+                ErrCode::ModelBalance => "balance", ErrCode::ModelNoKey | ErrCode::ModelAuth => "noKey",
+                _ => "disconnected",
+            });
+        }
+        ensure_active(state, self.account_id, &context.group_id)?;
+        result
     }
+}
 
-    tracing::info!(inserted, "导入夹具完成");
-    Ok(run_id)
+/// 调试文件只在独立内存库中校验、去重。文件字段无权选群、改覆盖或启动识别。
+pub fn import_fixture(_state: &AppState, path: &str) -> AppResult<(String, usize)> {
+    let source = json_import::JsonImportSource { path: std::path::PathBuf::from(path) };
+    let batch = source.read(&ReadRequest::new(Vec::new()))?;
+    let isolated = crate::store::Db::in_memory()?;
+    let (inserted, _) = message_repo::insert_batch(&isolated, "fixture", &batch.messages)?;
+    Ok((uuid::Uuid::new_v4().to_string(), inserted))
 }
 
 fn mark_running(state: &AppState, run_id: &str, trigger: &str, total: i64) {
     if let Ok(mut slot) = state.read.lock() {
+        let reserved = slot.running && slot.run_id.as_deref() == Some(run_id);
         slot.running = true;
         slot.run_id = Some(run_id.to_string());
         slot.trigger = Some(trigger.to_string());
@@ -489,7 +464,7 @@ fn mark_running(state: &AppState, run_id: &str, trigger: &str, total: i64) {
         slot.done_groups = 0;
         slot.per_group = Vec::new();
         slot.last_emit = None;
-        slot.cancel = Some(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)));
+        if !reserved { slot.cancel = Some(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false))); }
     }
     if let Ok(mut slot) = state.island.lock() {
         slot.reading = true;
@@ -497,8 +472,9 @@ fn mark_running(state: &AppState, run_id: &str, trigger: &str, total: i64) {
 }
 
 /// 收尾：`running` 置 false，但**保留** `per_group` 最后一次结果供 `read_state` 回查。
-fn finish_run(state: &AppState, run_id: &str, ok: bool, inserted: i64, gaps: i64) {
+pub(crate) fn finish_run(state: &AppState, run_id: &str, ok: bool, inserted: i64, gaps: i64) {
     if let Ok(mut slot) = state.read.lock() {
+        if slot.run_id.as_deref() != Some(run_id) { return; }
         slot.running = false;
         slot.done_groups = slot
             .per_group
@@ -570,18 +546,12 @@ pub fn record_progress(
 
 /// 取消当前读取（`read_cancel`）。
 pub fn cancel(state: &AppState, run_id: &str) -> AppResult<()> {
-    let current = state
-        .read
-        .lock()
-        .ok()
-        .and_then(|slot| slot.run_id.clone());
-    if current.as_deref() != Some(run_id) {
+    let slot = state.read.lock().map_err(|_| AppError::new(ErrCode::Unknown))?;
+    if !slot.running || slot.run_id.as_deref() != Some(run_id) {
         return Err(AppError::new(ErrCode::NotFound).detail("runId 不匹配"));
     }
-    if let Ok(slot) = state.read.lock() {
-        if let Some(flag) = slot.cancel.as_ref() {
-            flag.store(true, std::sync::atomic::Ordering::SeqCst);
-        }
+    if let Some(flag) = slot.cancel.as_ref() {
+        flag.store(true, std::sync::atomic::Ordering::SeqCst);
     }
     tracing::info!(run_id, "读取已请求取消");
     Ok(())

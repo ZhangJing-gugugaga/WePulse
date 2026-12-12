@@ -44,7 +44,6 @@ pub fn run() {
             |app: &AppHandle, _argv: Vec<String>, _cwd: String| {
                 tracing::info!("检测到第二个实例，唤起已有浮层");
                 crate::ipc::show_panel_from_settings(app);
-                let _ = app.emit(events::TRAY_OPEN_TODOS, serde_json::json!({}));
             },
         ))
         // 窗口状态只记忆尺寸/位置/最大化等，**不记忆可见性**：
@@ -61,6 +60,14 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
+        .on_window_event(|window, event| {
+            if window.label() == platform::windows::SETTINGS_LABEL {
+                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
         .setup(|app| {
             let handle = app.handle().clone();
             match bootstrap_state(&handle) {
@@ -87,7 +94,22 @@ pub fn run() {
             if let Err(error) = cmd_notify::restore_state(inner) {
                 tracing::warn!(%error, "恢复提醒暂停状态失败");
             }
+            if let Ok(mut cache) = inner.island.lock() {
+                cache.tray_only = settings_repo::get_or(&inner.db, keys::DISPLAY_MODE, "island").unwrap_or_default() == "trayOnly";
+                cache.pinned = settings_repo::get_bool_or(&inner.db, keys::ISLAND_PINNED, false).unwrap_or(false);
+            }
+            if settings_repo::get_bool_or(&inner.db, "display.protect", false).unwrap_or(false) {
+                for window in handle.webview_windows().values() {
+                    if window.set_content_protected(true).is_err() {
+                        let _ = settings_repo::set_bool(&inner.db, "display.protect", false);
+                    }
+                }
+            }
             ipc::apply_saved_layout_instant(inner);
+            for todo in todo_repo::list(&inner.db, None, false, -1, 0).unwrap_or_default().0 {
+                if todo.pinned_note { let _ = platform::windows::open_note(&handle, &todo.id, &todo.title); }
+            }
+            start_desktop_watch(&handle);
             start_scheduler(&handle);
             tracing::info!(version = env!("CARGO_PKG_VERSION"), "WePulse 启动完成");
             Ok(())
@@ -115,6 +137,7 @@ pub fn run() {
             ipc::cmd_read::read_state,
             ipc::cmd_read::coverage_list,
             ipc::cmd_read::import_fixture,
+            ipc::cmd_backup::backup_transfer,
             // 待办
             ipc::cmd_todo::todo_list,
             ipc::cmd_todo::todo_get,
@@ -211,7 +234,33 @@ fn fallback_work_dir(app: &AppHandle) -> std::path::PathBuf {
         .unwrap_or_else(|_| std::env::temp_dir().join("com.wepulse.desktop"))
 }
 
-/// 启动定时调度：每个周期先扫提醒，再按「定时读取」设置决定是否读取。
+/// 窗口跟随桌面状态，提醒独立于微信轮询。显式退出时停止。
+fn start_desktop_watch(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let state = app.state::<AppState>();
+        let mut count = 0u32;
+        let mut hidden = std::collections::HashSet::new();
+        let mut paused = false;
+        while !state.sched.is_stopped() {
+            platform::windows::watch_windows(&app, &mut hidden);
+            if count % 40 == 0 {
+                let now_paused = state.notify.lock().map(|v| v.until_iso().is_some()).unwrap_or(false);
+                if count % 240 == 0 || paused != now_paused {
+                    let before = chrono::Utc::now() - chrono::Duration::days(Defaults::EARLIER_AFTER_DAYS);
+                    let _ = todo_repo::sink_earlier(&state.db, &before.to_rfc3339());
+                    ipc::emit_todos_changed(&state, "clock");
+                }
+                paused = now_paused;
+                scan_notices(&app, &state);
+            }
+            count = count.wrapping_add(1);
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
+    });
+}
+
+/// 微信定时读取。
 fn start_scheduler(app: &AppHandle) {
     let state = app.state::<AppState>();
     let inner = state.inner();
@@ -224,7 +273,8 @@ fn start_scheduler(app: &AppHandle) {
     inner.sched.start(move || {
         let state = tick_handle.state::<AppState>();
         let inner = state.inner();
-        scan_notices(&tick_handle, inner);
+        if inner.account().is_empty() || !settings_repo::get_bool_or(&inner.db, keys::NOTICE_WX, false).unwrap_or(false)
+            || crate::store::group_repo::selected(&inner.db).unwrap_or_default().is_empty() { return; }
 
         let mode = settings_repo::get_or(&inner.db, keys::READ_MODE, Defaults::READ_MODE)
             .unwrap_or_else(|_| Defaults::READ_MODE.to_string());
@@ -289,7 +339,7 @@ fn scan_notices(app: &AppHandle, state: &AppState) {
             .unwrap_or_else(|_| Defaults::OFF_WORK.to_string()),
     };
 
-    let todos = match todo_repo::list(&state.db, None, false, 200, 0) {
+    let todos = match todo_repo::list(&state.db, None, false, -1, 0) {
         Ok((items, _)) => items,
         Err(error) => {
             tracing::warn!(code = ?error.code, "读取待办失败，跳过本轮提醒");
@@ -326,9 +376,10 @@ fn scan_notices(app: &AppHandle, state: &AppState) {
                 .unwrap_or_else(|| "该处理了".to_string());
             if let Err(error) = platform::notify::toast(app, &notice.title, &body) {
                 tracing::warn!(%error, "系统提醒发送失败");
+                continue;
             }
         } else {
-            ipc::emit_or_log(app, events::TOAST, &notice);
+            if app.emit_to("island", events::TOAST, &notice).is_err() { continue; }
         }
         if let Err(error) = notify_service::mark_fired(
             &state.db,

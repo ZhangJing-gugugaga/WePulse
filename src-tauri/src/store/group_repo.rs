@@ -74,7 +74,7 @@ pub fn list(db: &Db) -> AppResult<Vec<GroupRow>> {
 pub fn selected(db: &Db) -> AppResult<Vec<GroupRow>> {
     Ok(list(db)?
         .into_iter()
-        .filter(|group| group.selected && !group.paused)
+        .filter(|group| group.selected && !group.paused && !matches!(group.policy.as_str(), "paused" | "intelOnly"))
         .collect())
 }
 

@@ -20,9 +20,9 @@ export function isOnboardDone(cfg: { onboardDone?: boolean } | null | undefined)
  */
 export function shouldAutoOpenSettings(
   info: { firstRun?: boolean } | null | undefined,
-  cfg: { onboardStep?: number; onboardDone?: boolean } | null | undefined,
+  cfg: { localList?: boolean; onboardStep?: number; onboardDone?: boolean } | null | undefined,
 ): boolean {
-  if (isOnboardDone(cfg)) return false;
+  if (cfg?.localList || isOnboardDone(cfg)) return false;
   if (info?.firstRun === true) return true;
   return cfg?.onboardStep === 0;
 }

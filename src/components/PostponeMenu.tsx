@@ -4,7 +4,7 @@
  * 推迟只改下次提醒，不改截止时间（设计文档 6.2）。
  */
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { UI } from '../lib/labels';
 import { fromLocalInput } from '../lib/format';
 
@@ -20,7 +20,16 @@ export function PostponeMenu({ onPreset, onCustom, onClose }: PostponeMenuProps)
   const [customOpen, setCustomOpen] = useState(false);
   const [value, setValue] = useState('');
 
+  useEffect(() => {
+    const close = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') { event.preventDefault(); event.stopImmediatePropagation(); onClose(); }
+    };
+    window.addEventListener('keydown', close, true);
+    return () => window.removeEventListener('keydown', close, true);
+  }, [onClose]);
+
   return (
+    <div className="wp-scrim" onClick={e => {e.stopPropagation(); onClose();}}>
     <div className="wp-popover wp-postpone" onClick={(e) => e.stopPropagation()}>
       <div className="wp-popover-title">{UI.postpone}</div>
       <button type="button" className="wp-menu-item" onClick={() => onPreset('1h')}>
@@ -53,7 +62,7 @@ export function PostponeMenu({ onPreset, onCustom, onClose }: PostponeMenuProps)
                 const iso = fromLocalInput(value);
                 if (iso) onCustom(iso);
               }}
-              disabled={!value}
+              disabled={!value || Date.parse(value) <= Date.now()}
             >
               确定
             </button>
@@ -64,6 +73,7 @@ export function PostponeMenu({ onPreset, onCustom, onClose }: PostponeMenuProps)
           {UI.postponeCustom}
         </button>
       )}
+    </div>
     </div>
   );
 }

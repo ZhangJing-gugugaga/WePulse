@@ -24,17 +24,7 @@ pub fn island_state(
     Ok(state.inner().island_view())
 }
 
-/// 切换岛的四态尺寸与位置。
-///
-/// 注意：受管状态参数命名为 `app_state`，避免与前端入参 `state`（岛的四态名）重名。
-///
-/// 拖动相关（全部**可选**，老前端不传也照旧工作）：
-/// - `drag_x` / `drag_y`：指针在岛窗口内的 CSS 坐标。宿主换算成屏幕物理坐标后，
-///   用「最近边 + 死区」决定锚点与偏移 —— 前端拿不到屏幕尺寸，
-///   按窗口尺寸算最近边就是「稍微一动就从上面吸到下面」的根因；
-/// - `commit`：一次拖动结束时置 true，把权威锚点/偏移落库（不要再用 `cfg_patch` 写）。
-///
-/// 位置变化走分帧平滑（见 `windows::slide_window`），`display.reduceMotion` 时直接落位。
+/// 拖动期间传入最初的抓取点，松手时按系统光标位置计算最终锚点。
 #[tauri::command(async)]
 pub fn island_layout(
     app_state: State<'_, AppState>,
@@ -69,41 +59,18 @@ pub fn island_layout(
         (Some(x), Some(y)) if x.is_finite() && y.is_finite() => Some((x, y)),
         _ => None,
     };
-    if let (Some((client_x, client_y)), Some(app)) = (drag_point, inner.app()) {
-        if let Some((decided, decided_offset)) =
-            windows::resolve_drag_layout(&app, anchor_value, client_x, client_y)
-        {
-            anchor_value = decided;
-            offset_dip = decided_offset;
-        }
-    }
-
-    // 防抖：锚点切换太频繁（拖在边界上反复翻转）就继续用当前锚点
-    let cached_anchor = inner
-        .island
-        .lock()
-        .map(|slot| slot.anchor)
-        .unwrap_or(anchor_value);
-    if anchor_value != cached_anchor {
-        let since_last = inner
-            .island
-            .lock()
-            .ok()
-            .and_then(|slot| slot.last_anchor_switch)
-            .map(|at| at.elapsed());
-        let min_interval = std::time::Duration::from_millis(windows::ANCHOR_SWITCH_MIN_INTERVAL_MS);
-        if windows::should_switch_anchor(cached_anchor, anchor_value, since_last, min_interval) {
-            if let Ok(mut slot) = inner.island.lock() {
-                slot.anchor = anchor_value;
-                slot.last_anchor_switch = Some(std::time::Instant::now());
-            }
-        } else {
-            anchor_value = cached_anchor;
-        }
+    if let (Some(grab), Some(app)) = (drag_point, inner.app()) {
+        inner.bump_island_seq();
+        let Some((edge, distance)) = windows::drag(&app, anchor_value, grab, commit.unwrap_or(false))? else {
+            return Ok(());
+        };
+        anchor_value = edge;
+        offset_dip = distance;
     }
 
     if let Ok(mut slot) = inner.island.lock() {
         slot.state = island_state;
+        slot.anchor = anchor_value;
     }
 
     let app = inner
@@ -173,7 +140,6 @@ pub fn island_set_pinned(state: State<'_, AppState>, pinned: bool) -> Result<(),
             let _ = window.set_always_on_top(true);
         }
     }
-    crate::ipc::apply_saved_layout(inner);
     emit_island_view(inner);
     Ok(())
 }
@@ -205,15 +171,8 @@ pub fn island_set_mode(state: State<'_, AppState>, mode: String) -> Result<(), A
 #[tauri::command]
 pub fn island_show_panel(state: State<'_, AppState>) -> Result<(), AppError> {
     let inner = state.inner();
-    if let Ok(mut slot) = inner.island.lock() {
-        slot.state = IslandState::Panel;
-    }
-    if inner.app().is_none() {
-        return Err(AppError::new(ErrCode::Unknown).detail("应用尚未就绪"));
-    }
-    // 贴回用户设置的位置（旧实现写死 top，用户贴在下边时展开会瞬移到顶部）
-    crate::ipc::apply_layout_for(inner, IslandState::Panel, true);
-    emit_island_view(inner);
+    let app = inner.app().ok_or_else(|| AppError::new(ErrCode::Unknown).detail("应用尚未就绪"))?;
+    crate::ipc::show_panel_from_settings(&app);
     Ok(())
 }
 
@@ -232,8 +191,8 @@ pub fn island_hide(state: State<'_, AppState>) -> Result<(), AppError> {
     Ok(())
 }
 
-/// 打开 Pin 便签。
-#[tauri::command]
+/// 在后台创建 WebView，避免 Windows 主线程同步创建导致死锁。
+#[tauri::command(async)]
 pub fn note_open(state: State<'_, AppState>, todo_id: String) -> Result<(), AppError> {
     let inner = state.inner();
     let todo = todo_repo::require(&inner.db, &todo_id)?;
@@ -251,6 +210,8 @@ pub fn note_close(state: State<'_, AppState>, todo_id: String) -> Result<(), App
         .inner()
         .app()
         .ok_or_else(|| AppError::new(ErrCode::Unknown).detail("应用尚未就绪"))?;
+    todo_repo::apply_patch(&state.db, &todo_id, todo_repo::Patch { pinned_note: Some(false), ..Default::default() })?;
+    crate::ipc::emit_todos_changed(&state, "unpin");
     windows::close_note(&app, &todo_id)?;
     Ok(())
 }

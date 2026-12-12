@@ -20,7 +20,7 @@ pub fn enqueue(db: &Db, msg_id: i64, group_id: &str, run_id: Option<&str>) -> Ap
         conn.execute(
             "INSERT INTO candidate(msg_id, group_id, run_id, stage, created_at, updated_at)
              VALUES (?1, ?2, ?3, 'queued', ?4, ?4)
-             ON CONFLICT(msg_id) DO UPDATE SET stage = 'queued', updated_at = excluded.updated_at",
+             ON CONFLICT(msg_id) DO UPDATE SET stage = 'queued', updated_at = excluded.updated_at WHERE stage IN ('queued','failed')",
             rusqlite::params![msg_id, group_id, run_id, now],
         )?;
         Ok(())
@@ -34,7 +34,7 @@ pub fn mark_filtered(db: &Db, msg_id: i64, group_id: &str, run_id: Option<&str>)
         conn.execute(
             "INSERT INTO candidate(msg_id, group_id, run_id, stage, created_at, updated_at)
              VALUES (?1, ?2, ?3, 'filtered', ?4, ?4)
-             ON CONFLICT(msg_id) DO NOTHING",
+             ON CONFLICT(msg_id) DO UPDATE SET stage='filtered', updated_at=excluded.updated_at WHERE stage IN ('queued','failed')",
             rusqlite::params![msg_id, group_id, run_id, now],
         )?;
         Ok(())
@@ -159,6 +159,7 @@ mod tests {
         assert_eq!(pending_count(&db).expect("计数"), 1);
         assert_eq!(pending_ids(&db, 10).expect("取列表"), vec![1]);
         mark_analyzed(&db, 1).expect("完成");
+        enqueue(&db, 1, "g1", None).expect("重复扫描");
         assert_eq!(pending_count(&db).expect("计数"), 0);
     }
 }

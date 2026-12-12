@@ -399,6 +399,7 @@ pub struct ReminderSettingsView {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DisplaySettingsView {
+    pub protect: bool,
     pub mode: String,
     pub pinned: bool,
     pub reduce_motion: bool,
@@ -444,6 +445,8 @@ pub struct AdvancedSettingsView {
 pub struct ConfigView {
     pub onboard_step: i64,
     pub onboard_done: bool,
+    #[serde(default)]
+    pub local_list: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub account: Option<AccountView>,
     pub groups: Vec<GroupView>,
@@ -489,6 +492,7 @@ pub struct ReminderSettingsPatch {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DisplaySettingsPatch {
+    pub protect: Option<bool>,
     pub mode: Option<String>,
     pub pinned: Option<bool>,
     pub reduce_motion: Option<bool>,
@@ -526,6 +530,7 @@ pub struct UsageSettingsPatch {
 pub struct ConfigPatch {
     pub onboard_step: Option<i64>,
     pub onboard_done: Option<bool>,
+    pub local_list: Option<bool>,
     pub read: Option<ReadSettingsPatch>,
     pub identity: Option<IdentitySettingsPatch>,
     pub reminders: Option<ReminderSettingsPatch>,
@@ -784,6 +789,7 @@ pub struct CannedTextResult {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportFixtureResult {
+    pub count: usize,
     pub run_id: String,
 }
 

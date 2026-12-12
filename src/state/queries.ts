@@ -54,7 +54,7 @@ export async function completeTodo(deps: ActionDeps, id: string): Promise<void> 
     const detail = await invokeCmd('todo_complete', { id, mode });
     dispatch({ type: 'patchTodo', item: toItem(detail) });
     pushUndo(dispatch, id, detail.title, 'undo');
-    flash(dispatch, FEEDBACK.completed);
+    dispatch({ type: 'closeDetail' });
     await deps.reload();
   } catch (e) {
     showError(dispatch, e);
@@ -86,7 +86,7 @@ export async function closeTodo(deps: ActionDeps, id: string): Promise<void> {
     const detail = await invokeCmd('todo_close', { id });
     dispatch({ type: 'patchTodo', item: toItem(detail) });
     pushUndo(dispatch, id, detail.title, 'reopen');
-    flash(dispatch, FEEDBACK.closed);
+    dispatch({ type: 'closeDetail' });
     await deps.reload();
   } catch (e) {
     showError(dispatch, e);
@@ -120,6 +120,7 @@ export async function setNotMine(deps: ActionDeps, id: string): Promise<void> {
   try {
     await invokeCmd('todo_set_not_mine', { id });
     dispatch({ type: 'setUndo', undo: null });
+    dispatch({ type: 'closeDetail' });
     flash(dispatch, FEEDBACK.ruleCreated);
     await deps.reload();
   } catch (e) {
@@ -136,6 +137,7 @@ export async function ignoreKind(
   const { dispatch } = deps;
   try {
     await invokeCmd('todo_ignore_kind', { id, scope });
+    dispatch({ type: 'closeDetail' });
     flash(dispatch, FEEDBACK.ruleCreated);
     await deps.reload();
   } catch (e) {
@@ -193,7 +195,8 @@ export async function quickAdd(deps: ActionDeps, title: string): Promise<boolean
     const detail = await invokeCmd('todo_create_manual', { title: trimmed });
     dispatch({ type: 'patchTodo', item: toItem(detail) });
     dispatch({ type: 'setDraft', draft: '' });
-    flash(dispatch, FEEDBACK.saved);
+    dispatch({ type: 'setBucket', bucket: 'mine' });
+    dispatch({ type: 'closeDetail' });
     await deps.reload();
     return true;
   } catch (e) {
@@ -235,6 +238,7 @@ export async function setPinnedNote(deps: ActionDeps, id: string, pinned: boolea
   try {
     const detail = await invokeCmd('todo_set_pinned_note', { id, pinned });
     dispatch({ type: 'patchTodo', item: toItem(detail) });
+    if (deps.state.detail.kind === 'ready') dispatch({ type: 'detailReady', detail });
     if (pinned) {
       await invokeCmd('note_open', { todoId: id });
       flash(dispatch, FEEDBACK.noteOpened);
@@ -254,7 +258,7 @@ export async function startRead(deps: ActionDeps, trigger: ReadTrigger = 'manual
     await invokeCmd('read_start', { trigger });
     const r = await invokeCmd('read_state', {});
     dispatch({ type: 'setRead', read: r });
-    flash(dispatch, FEEDBACK.readStarted);
+
   } catch (e) {
     showError(dispatch, e);
   }
@@ -318,7 +322,7 @@ export async function reportLayout(
 /**
  * 上报拖动坐标（拖动过程中调用）。
  *
- * 锚点与偏移由后端权威判定（最近边 + 死区 + 最小切换间隔 + 平滑移动），
+ * 锚点与偏移由后端权威判定（最近边 + 迟滞 + 松手吸附），
  * 前端**不传 anchor / offset**，只报指针在岛窗口内的坐标。
  * 失败只记录，不打断交互。
  */

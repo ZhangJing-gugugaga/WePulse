@@ -300,10 +300,10 @@ export const ONBOARD_TITLES: readonly string[] = [
  */
 export const ONBOARD_ENTRY = {
   /** 胶囊上的短入口 */
-  capsule: '还没设置好？点这里跟着做',
+  capsule: '继续设置',
   /** 面板上的完整入口 */
   panelTitle: '还差几步就能开始用了',
-  panelAction: '还没设置好？点这里跟着做',
+  panelAction: '继续设置',
   panelDismiss: '先不提示',
   /** 自动打开设置窗口后的一次性提示 */
   opened: '已经帮你打开设置，跟着做完这几步就能用了',

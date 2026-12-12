@@ -71,9 +71,13 @@ test('拿不到信息时不自动弹窗（不打扰成员）', () => {
   assert.equal(shouldAutoOpenSettings(undefined, undefined), false);
 });
 
+test('选择本机清单后即使引导未完成也不用自动打开', () => {
+  assert.equal(shouldAutoOpenSettings({firstRun:true}, {localList:true, onboardStep:0}), false);
+});
+
 test('引导入口文案是日常用语且可跳过', () => {
-  assert.match(labels.ONBOARD_ENTRY.capsule, /还没设置好/);
-  assert.match(labels.ONBOARD_ENTRY.panelAction, /点这里跟着做/);
+  assert.match(labels.ONBOARD_ENTRY.capsule, /继续设置/);
+  assert.match(labels.ONBOARD_ENTRY.panelAction, /继续设置/);
   assert.ok(labels.ONBOARD_ENTRY.panelDismiss.length > 0, '入口必须可跳过');
 });
 

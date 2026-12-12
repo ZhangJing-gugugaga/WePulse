@@ -1,114 +1,29 @@
-/**
- * 引导第 1 步：看示例。
- *
- * 用一条标明「示例」的待办，让成员先试一遍展开原话、完成和撤销。
- */
+import React, { useState } from 'react';
+import { ArrowRight, Check, ChevronDown, Undo2, MousePointerClick, ListChecks } from 'lucide-react';
 
-import React, { useCallback, useEffect, useState } from 'react';
-import type { TodoDetail } from '../../ipc/contract';
-import { invokeCmd } from '../../ipc/client';
-import { toAppError, UI } from '../../lib/labels';
-import { formatDue } from '../../lib/format';
-
-const SAMPLE_TITLE = '【示例】把报价单发给小陈';
-
-export interface StepExampleProps {
-  onNext: () => void;
-}
-
-export function StepExample({ onNext }: StepExampleProps): React.ReactElement {
-  const [sample, setSample] = useState<TodoDetail | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>('');
-  const [tip, setTip] = useState<string>('');
-
-  const ensureSample = useCallback(async () => {
-    setBusy(true);
-    setError('');
-    try {
-      const created = await invokeCmd('todo_create_manual', { title: SAMPLE_TITLE });
-      setSample(created);
-    } catch (e) {
-      setError(toAppError(e).userMessage);
-    } finally {
-      setBusy(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void ensureSample();
-  }, [ensureSample]);
-
-  const complete = async (): Promise<void> => {
-    if (!sample) return;
-    try {
-      const d = await invokeCmd('todo_complete', { id: sample.id, mode: 'user' });
-      setSample(d);
-      setTip('已标记完成，可以点「撤销」试一下');
-    } catch (e) {
-      setError(toAppError(e).userMessage);
-    }
-  };
-
-  const undo = async (): Promise<void> => {
-    if (!sample) return;
-    try {
-      const d = await invokeCmd('todo_undo', { id: sample.id });
-      setSample(d);
-      setTip('已撤销，这条又回到清单里');
-    } catch (e) {
-      setError(toAppError(e).userMessage);
-    }
-  };
-
+export function StepExample({ onNext }: { onNext: () => void }): React.ReactElement {
+  // 引导示例只存在于本组件，不能写入用户清单或触发提醒。
+  const [open, setOpen] = useState(false);
+  const [done, setDone] = useState(false);
   return (
-    <div className="wp-step">
-      <h2 className="wp-step-title">先看一条示例</h2>
-      <p className="wp-step-desc">
-        这是一条标着「示例」的待办，用的是假数据，不会进入你的正式清单。先试一下完成和撤销。
-      </p>
-
-      {error ? <div className="wp-error">{error}</div> : null}
-
-      {sample ? (
-        <div className="wp-sample-card">
-          <div className="wp-sample-badge">{UI.sampleBadge}</div>
-          <div className="wp-sample-title">{sample.title}</div>
-          <div className="wp-sample-meta">
-            <span className="wp-tag wp-tag--time">
-              {formatDue(sample.dueAtLocal, sample.dueHasClock) || '时间未知'}
-            </span>
-            <span className="wp-tag wp-tag--origin">手工</span>
-          </div>
-          <div className="wp-sample-actions">
-            <button
-              type="button"
-              className="wp-btn wp-btn--primary"
-              onClick={() => void complete()}
-              disabled={busy || sample.status === 'done'}
-            >
-              {UI.done}
-            </button>
-            <button
-              type="button"
-              className="wp-btn wp-btn--ghost"
-              onClick={() => void undo()}
-              disabled={busy || sample.status !== 'done'}
-            >
-              {UI.undo}
-            </button>
-          </div>
-          {tip ? <div className="wp-sample-tip">{tip}</div> : null}
+    <div className="wp-step wp-welcome">
+      <h2 className="wp-step-title">群里交代的事，留在桌面上</h2>
+      <p className="wp-step-desc">把鼠标停在屏幕顶边的细条上，点一下就能打开清单。也可以从系统托盘找回。</p>
+      <div className="wp-demo">
+        <div className="wp-demo-label"><ListChecks size={17}/> 示例待办 <span>仅供体验，不会保存</span></div>
+        <div className="wp-demo-item">
+          <button className="wp-demo-check" aria-label={done ? '撤销完成' : '完成示例'} aria-pressed={done} onClick={() => setDone(!done)}>{done && <Check size={16}/>}</button>
+          <button className="wp-demo-title" onClick={() => setOpen(!open)} aria-expanded={open}>
+            <strong style={{textDecoration: done ? 'line-through' : 'none'}}>把新版报价单发给小陈</strong>
+            <small>明天 10:00 前　 ·　 项目沟通群</small>
+          </button>
+          {done ? <button className="wp-demo-link" onClick={() => setDone(false)}><Undo2 size={15}/> 撤销</button> :
+            <button className="wp-demo-link" onClick={() => setOpen(!open)}>{open ? '收起' : '看原话'} <ChevronDown size={14}/></button>}
         </div>
-      ) : (
-        <div className="wp-muted">正在准备示例…</div>
-      )}
-
-      <div className="wp-step-actions">
-        <button type="button" className="wp-btn wp-btn--primary" onClick={onNext}>
-          看明白了，下一步
-        </button>
+        {open && <blockquote><b>小陈 · 今天 16:20</b>明天上午十点前，麻烦把新版报价单发我一份。</blockquote>}
       </div>
+      <p className="wp-demo-tip"><MousePointerClick size={16}/>{done ? '点撤销，就能把它放回清单。' : '点标题查看原话，勾选左边的圆圈标记完成。'}</p>
+      <div className="wp-step-actions"><button className="wp-btn wp-btn--primary" onClick={onNext}>连接微信 <ArrowRight size={16}/></button></div>
     </div>
   );
 }

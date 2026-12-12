@@ -166,6 +166,12 @@ pub fn todo_postpone(
         }
     };
     let target_utc = crate::util::to_utc_string(&target_local);
+    if crate::util::parse_iso_utc(&target_utc) <= crate::util::parse_iso_utc(&now_utc()) {
+        let mut error = AppError::new(ErrCode::InvalidArg);
+        error.user_message = "这个时间已经过了".into();
+        error.next_action = "请选择稍后的提醒时间".into();
+        return Err(error);
+    }
     todo_repo::apply_patch(
         &state.db,
         &todo.id,
@@ -381,10 +387,8 @@ pub fn todo_create_manual(
     if title.is_empty() {
         return Err(AppError::new(ErrCode::InvalidArg).detail("标题不能为空"));
     }
-    let account = state.account();
-    if account.is_empty() {
-        return Err(AppError::new(ErrCode::WxNotLoggedIn));
-    }
+    // 手工清单独立于微信会话，不伪造已登录帐号。
+    let account = "local:manual".to_string();
 
     let now = now_utc();
     let (due_utc, due_local, has_clock) = due_fields(due_at_local.as_deref(), due_has_clock)?;
@@ -414,7 +418,7 @@ pub fn todo_create_manual(
         model_confirmed: false,
         confidence: None,
         merge_key: None,
-        dedupe_hash: merge::dedupe_hash(None, OwnerKind::Me, &title),
+        dedupe_hash: format!("manual:{}", uuid::Uuid::new_v4()),
         pinned_note: false,
         sort_key,
         created_at: now.clone(),
@@ -446,8 +450,8 @@ pub fn todo_update(
 
     let mut due_utc: Option<String> = None;
     let mut due_local: Option<String> = None;
-    let mut has_clock = todo.due_has_clock;
-    if let Some(local) = patch.due_at_local.as_deref() {
+    let mut has_clock = false;
+    if let Some(local) = patch.due_at_local.as_deref().filter(|v| !v.is_empty()) {
         let normalized = normalize_local(local)?;
         let (utc, local_text, clock_flag) =
             due_fields(Some(&normalized), patch.due_has_clock.or(Some(todo.due_has_clock)))?;
@@ -463,7 +467,7 @@ pub fn todo_update(
     } else {
         todo.sort_key
     };
-    let remind_at = if due_utc.is_some() {
+    let remind_at = if patch.due_at_local.is_some() {
         todo_rules::remind_at(due_utc.as_deref(), has_clock, settings.remind_lead_minutes)
     } else {
         todo.remind_at_utc.clone()
@@ -480,6 +484,7 @@ pub fn todo_update(
         &todo.id,
         todo_repo::Patch {
             title: title.as_deref(),
+            postpone_until_utc: patch.due_at_local.as_ref().map(|_| None),
             due_at_utc: if patch.due_at_local.is_some() { Some(due_utc.as_deref()) } else { None },
             due_at_local: if patch.due_at_local.is_some() {
                 Some(due_local.as_deref())
@@ -492,14 +497,19 @@ pub fn todo_update(
             } else {
                 None
             },
-            sort_key: Some(sort_key),
+            sort_key: Some(if patch.pin_to_top == Some(true) { -1.0 } else { sort_key }),
             owner_kind: patch.owner_kind.as_deref().map(parse_owner_kind),
             action_text: patch.note.as_deref().map(Some),
-            pinned_note: patch.pin_to_top,
+            bucket: if patch.pin_to_top == Some(true) || patch.owner_kind.as_deref() == Some("me") {
+                Some(Bucket::Mine)
+            } else { None },
             touch_action: true,
             ..Default::default()
         },
     )?;
+    if patch.owner_kind.as_deref() == Some("me") && todo.status == TodoStatus::ConfirmPending {
+        todo_repo::set_status(&state.db, &todo.id, TodoStatus::Open, None)?;
+    }
     todo_repo::add_event(&state.db, &todo.id, "updated", &serde_json::json!({"by": "user"}))?;
     emit_todos_changed(state, "update");
     detail_of(&state.db, &id)
@@ -647,10 +657,10 @@ pub fn todo_canned_text(
     let todo = todo_repo::require(&state.db, &id)?;
     let due = crate::util::due_text(todo.due_at_local.as_deref(), todo.due_has_clock, &now_utc());
     let text = match kind.as_str() {
-        "group" => match due.as_deref() {
-            Some(due) => format!("「{}」这条我这边约 {} 给结论，有阻塞我会同步。", todo.title, due),
-            None => format!("「{}」这条我接着跟，有进展我在群里同步。", todo.title),
-        },
+        "group" => {
+            let group = todo.group_id.as_deref().ok_or_else(|| AppError::new(ErrCode::InvalidArg))?;
+            crate::store::group_repo::name_of(&state.db, group)?
+        }
         "urge" => match due.as_deref() {
             Some(due) => format!("「{}」原计划 {}，方便同步一下最新进度吗？", todo.title, due),
             None => format!("「{}」这条想确认下最新进度，方便时回一下，谢谢。", todo.title),

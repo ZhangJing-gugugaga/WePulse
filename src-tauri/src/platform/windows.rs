@@ -3,7 +3,7 @@
 //! 四态尺寸（DIP）：
 //! | 态 | 尺寸 |
 //! | --- | --- |
-//! | strip | 120 × 6（贴边方向 6 × 80~120，首轮只做横向） |
+//! | strip | 120 × 6（贴边方向 6 × 120） |
 //! | capsule | 320 × 40 |
 //! | panel | 380 × min(内容高, 屏高 55%) |
 //! | toast | 340 × 112 |
@@ -134,8 +134,8 @@ pub fn size_for(state: &str, screen_height_dip: f64, custom: Option<Size>) -> Si
     };
     match custom {
         Some(custom) => Size {
-            width: custom.width.clamp(80.0, 900.0),
-            height: custom.height.clamp(6.0, 1200.0),
+            width: custom.width.clamp(6.0, 900.0),
+            height: custom.height.clamp(6.0, if state == "panel" { base.height } else { 1200.0 }),
         },
         None => base,
     }
@@ -171,7 +171,7 @@ pub fn compute_position(
 // ---------------------------------------------------------------------------
 
 /// 默认沿边位置（DIP，0 = 屏幕居中）。
-pub const DEFAULT_OFFSET_DIP: f64 = 8.0;
+pub const DEFAULT_OFFSET_DIP: f64 = 0.0;
 /// 岛与屏幕边缘的固定留白（DIP）：`offset` 只负责沿边滑动，不再兼任「离边距离」。
 pub const EDGE_GAP_DIP: f64 = 8.0;
 /// 吸附迟滞（DIP）：候选边必须比当前边**近**这么多才允许换边。
@@ -184,25 +184,6 @@ pub const ANCHOR_SWITCH_MARGIN_DIP: f64 = 32.0;
 pub const SLIDE_FRAMES: usize = 6;
 /// 每帧间隔（毫秒）。
 pub const SLIDE_FRAME_MS: u64 = 20;
-/// 两次锚点切换的最小间隔（毫秒）：更快的翻转一律忽略 —— 防「抽搐」的最后一道闸。
-pub const ANCHOR_SWITCH_MIN_INTERVAL_MS: u64 = 350;
-
-/// 是否允许改锚点（纯函数）：同锚点不动；两次切换间隔太短则压住。
-pub fn should_switch_anchor(
-    current: Anchor,
-    next: Anchor,
-    since_last_switch: Option<Duration>,
-    min_interval: Duration,
-) -> bool {
-    if next == current {
-        return false;
-    }
-    match since_last_switch {
-        Some(elapsed) => elapsed >= min_interval,
-        None => true,
-    }
-}
-
 /// 缓动曲线（纯函数）：`t∈[0,1] → 0..1`，前段快、后段慢。
 pub fn ease_out_cubic(t: f64) -> f64 {
     let t = t.clamp(0.0, 1.0);
@@ -298,39 +279,28 @@ pub fn drag_offset_dip(anchor: Anchor, point: (i32, i32), monitor: Rect, scale: 
 /// 沿边偏移上限（DIP）。给足任何屏幕宽度，实际位置再由 `clamp_position` 拉回屏内。
 pub const MAX_OFFSET_DIP: f64 = 2000.0;
 
-/// 把「窗口内 CSS 坐标」换算成屏幕物理坐标，并解析出锚点与偏移。
-///
-/// 前端只报指针在岛窗口里的位置（`dragX` / `dragY`），
-/// 屏幕几何由这里算 —— 前端拿不到真实屏幕尺寸，按窗口尺寸算就是旧 bug。
-pub fn resolve_drag_layout(
-    app: &AppHandle,
-    current: Anchor,
-    client_x: f64,
-    client_y: f64,
-) -> Option<(Anchor, f64)> {
-    let window = app.get_webview_window(ISLAND_LABEL)?;
-    let monitor = window
-        .current_monitor()
-        .ok()
-        .flatten()
-        .or_else(|| window.primary_monitor().ok().flatten())?;
-    let scale = window.scale_factor().ok()?;
-    let origin = window.outer_position().ok()?;
-    let monitor_rect = Rect::new(
-        monitor.position().x,
-        monitor.position().y,
-        monitor.size().width as i32,
-        monitor.size().height as i32,
-    );
-    let point = (
-        origin.x + (client_x * scale).round() as i32,
-        origin.y + (client_y * scale).round() as i32,
-    );
-    let dead_zone_px = ((ANCHOR_SWITCH_MARGIN_DIP * scale).round() as i32)
-        .min(monitor_rect.width.min(monitor_rect.height) / 4);
-    let anchor = decide_anchor(current, point, monitor_rect, dead_zone_px);
-    let offset = drag_offset_dip(anchor, point, monitor_rect, scale);
-    Some((anchor, offset))
+fn work_rect(monitor: &tauri::Monitor) -> Rect {
+    let area = monitor.work_area();
+    Rect::new(area.position.x, area.position.y, area.size.width as i32, area.size.height as i32)
+}
+
+/// 拖动中保持按下位置与光标的相对距离，松手才向最近边吸附。
+pub fn drag(app: &AppHandle, current: Anchor, grab: (f64, f64), commit: bool) -> AppResult<Option<(Anchor, f64)>> {
+    let Some(window) = app.get_webview_window(ISLAND_LABEL) else { return Ok(None) };
+    let cursor = window.cursor_position()?;
+    let Some(monitor) = window.monitor_from_point(cursor.x, cursor.y)? else { return Ok(None) };
+    let area = work_rect(&monitor);
+    let scale = monitor.scale_factor();
+    let size = window.outer_size()?;
+    let x = cursor.x as i32 - (grab.0 * scale).round() as i32;
+    let y = cursor.y as i32 - (grab.1 * scale).round() as i32;
+    if !commit {
+        window.set_position(PhysicalPosition::new(x, y))?;
+        return Ok(None);
+    }
+    let anchor = decide_anchor(current, (cursor.x as i32, cursor.y as i32), area, (ANCHOR_SWITCH_MARGIN_DIP * scale) as i32);
+    let center = (x + size.width as i32 / 2, y + size.height as i32 / 2);
+    Ok(Some((anchor, drag_offset_dip(anchor, center, area, scale))))
 }
 
 /// 平滑移动到目标点（分帧 `set_position`，中途可被更新的请求打断）。
@@ -426,16 +396,13 @@ pub fn apply_layout_watched(
     let Some(monitor) = monitor else {
         return Ok(());
     };
-    let scale = window.scale_factor()?;
-    let monitor_rect = Rect::new(
-        monitor.position().x,
-        monitor.position().y,
-        monitor.size().width as i32,
-        monitor.size().height as i32,
-    );
+    let scale = monitor.scale_factor();
+    let monitor_rect = work_rect(&monitor);
     let screen_height_dip = monitor_rect.height as f64 / scale;
 
-    let size = size_for(state, screen_height_dip, custom);
+    let size = if state == "strip" && matches!(anchor, "left" | "right") {
+        Size { width: STRIP.height, height: STRIP.width }
+    } else { size_for(state, screen_height_dip, custom) };
     let width_px = (size.width * scale).round() as i32;
     let height_px = (size.height * scale).round() as i32;
 
@@ -445,59 +412,69 @@ pub fn apply_layout_watched(
         .ok()
         .map(|position| (position.x, position.y));
 
-    window.set_size(PhysicalSize::new(width_px as u32, height_px as u32))?;
+    let next_size = PhysicalSize::new(width_px as u32, height_px as u32);
+    let resized = window.outer_size()? != next_size;
+    if watch.is_some_and(|counter| counter.load(Ordering::SeqCst) != token) { return Ok(()); }
+    if resized { window.set_size(next_size)?; }
+    // 细条和胶囊被主动点击时应能正常激活，悬停与自动恢复走非激活显示。
+    let _ = win32::set_passive(&window, state == "toast");
     let offset_px = (offset_dip.unwrap_or(DEFAULT_OFFSET_DIP) * scale).round() as i32;
     let gap_px = (EDGE_GAP_DIP * scale).round() as i32;
     let (x, y) = compute_position(anchor, monitor_rect, width_px, height_px, offset_px, gap_px);
 
     match from {
         Some(from) if from != (x, y) => {
-            slide_window(&window, from, (x, y), reduce_motion, watch, token)?;
+            slide_window(&window, from, (x, y), reduce_motion || resized, watch, token)?;
         }
         _ => {
             window.set_position(PhysicalPosition::new(x, y))?;
         }
     }
 
-    if !window.is_visible().unwrap_or(false) {
-        window.show()?;
+    let managed = app.state::<crate::state::AppState>();
+    let tray_only = managed.island.lock().map(|cache| cache.tray_only).unwrap_or(false);
+    if tray_only && state != "panel" {
+        win32::hide_overlay(&window)?;
+    } else if !window.is_visible()? && !fullscreen(&monitor) {
+        if state == "panel" { window.show()?; } else { win32::show_passive(&window)?; }
     }
     Ok(())
 }
 
-/// 全屏让位：前台全屏则隐藏，退出全屏且非「仅托盘」则显示。
-///
-/// 返回隐藏后的可见状态（`false` 表示已让位）。
-pub fn yield_to_fullscreen(app: &AppHandle, tray_only: bool) -> AppResult<bool> {
-    let Some(window) = app.get_webview_window(ISLAND_LABEL) else {
-        return Ok(false);
-    };
-    let fullscreen = match (win32::foreground_rect(), window.current_monitor().ok().flatten()) {
-        (Some(foreground), Some(monitor)) => {
-            let monitor_rect = Rect::new(
-                monitor.position().x,
-                monitor.position().y,
-                monitor.size().width as i32,
-                monitor.size().height as i32,
-            );
-            win32::is_fullscreen_rect(foreground, monitor_rect)
-        }
-        _ => false,
-    };
-
-    if fullscreen {
-        if window.is_visible().unwrap_or(false) {
-            window.hide()?;
-        }
-        return Ok(false);
-    }
-    if !tray_only && !window.is_visible().unwrap_or(false) {
-        window.show()?;
-    }
-    Ok(true)
+fn fullscreen(monitor: &tauri::Monitor) -> bool {
+    let rect = Rect::new(monitor.position().x, monitor.position().y, monitor.size().width as i32, monitor.size().height as i32);
+    win32::foreground_rect().is_some_and(|front| win32::is_fullscreen_rect(front, rect))
 }
 
-/// 打开（或聚焦）设置窗口。
+/// 只恢复由全屏主动隐藏的窗口。用户关闭的便签和仅托盘状态不可复活。
+pub fn watch_windows(app: &AppHandle, hidden: &mut std::collections::HashSet<String>) {
+    let state = app.state::<crate::state::AppState>();
+    let tray = state.island.lock().map(|cache| cache.tray_only && cache.state != IslandState::Panel).unwrap_or(true);
+    for (label, window) in app.webview_windows() {
+        if label != ISLAND_LABEL && !label.starts_with("note-") { continue; }
+        if label == ISLAND_LABEL && tray {
+            hidden.remove(&label);
+            if window.is_visible().unwrap_or(false) { let _ = win32::hide_overlay(&window); }
+            continue;
+        }
+        let Ok(Some(primary)) = window.primary_monitor() else { continue };
+        let monitor = match window.current_monitor() {
+            Ok(Some(m)) => m,
+            _ => {
+                if label == ISLAND_LABEL { crate::ipc::apply_saved_layout_instant(&state); }
+                else { let _ = window.center(); }
+                primary
+            }
+        };
+        if fullscreen(&monitor) {
+            if window.is_visible().unwrap_or(false) { let _ = win32::hide_overlay(&window); }
+            hidden.insert(label);
+        } else if hidden.remove(&label) {
+            let _ = win32::show_passive(&window);
+        }
+    }
+}
+
 /// 打开设置窗口。
 ///
 /// 设置窗口在 `tauri.conf.json` 里**声明式预建**（与灵动岛同一条创建路径），
@@ -508,6 +485,8 @@ pub fn yield_to_fullscreen(app: &AppHandle, tray_only: bool) -> AppResult<bool> 
 /// 出现过 IPC 桥未注入（`invoke` 抛 `transformCallback`）导致白屏，
 /// 命中该分支会打 `warn`，日志里能一眼看出走的是哪条路。
 pub fn open_settings(app: &AppHandle, section: Option<&str>) -> AppResult<()> {
+    use tauri::Emitter;
+    let _ = app.emit_to(ISLAND_LABEL, "wp://settings-opened", ());
     if let Some(window) = app.get_webview_window(SETTINGS_LABEL) {
         navigate_to_section(&window, section);
         window.show()?;
@@ -570,8 +549,14 @@ pub fn open_note(app: &AppHandle, todo_id: &str, title: &str) -> AppResult<()> {
         .always_on_top(true)
         .skip_taskbar(true)
         .focused(false)
+        .visible(false)
         .build()?;
     enforce_overlay_flags(&window);
+    let state = app.state::<crate::state::AppState>();
+    if crate::store::settings_repo::get_bool_or(&state.db, "display.protect", false).unwrap_or(false) {
+        window.set_content_protected(true)?;
+    }
+    win32::show_passive(&window)?;
     let _ = title;
     Ok(())
 }
@@ -603,7 +588,7 @@ pub fn hide_island(app: &AppHandle) -> AppResult<()> {
     let window = app
         .get_webview_window(ISLAND_LABEL)
         .ok_or_else(|| AppError::new(ErrCode::NotFound).detail("island 窗口不存在"))?;
-    window.hide()?;
+    win32::hide_overlay(&window)?;
     Ok(())
 }
 
@@ -767,20 +752,11 @@ mod tests {
     }
 
     #[test]
-    fn 锚点防抖按最小间隔压住翻转() {
-        let min = Duration::from_millis(ANCHOR_SWITCH_MIN_INTERVAL_MS);
-        assert!(!should_switch_anchor(Anchor::Top, Anchor::Top, None, min), "同锚点不应切换");
-        assert!(should_switch_anchor(Anchor::Top, Anchor::Bottom, None, min), "首次切换放行");
-        assert!(
-            !should_switch_anchor(Anchor::Top, Anchor::Bottom, Some(Duration::from_millis(100)), min),
-            "间隔太短必须压住（抽搐根因）"
-        );
-        assert!(should_switch_anchor(
-            Anchor::Top,
-            Anchor::Bottom,
-            Some(Duration::from_millis(ANCHOR_SWITCH_MIN_INTERVAL_MS)),
-            min
-        ));
+    fn 混合缩放副屏左侧带负坐标时仍可贴边() {
+        let monitor = Rect::new(-1920, 0, 1920, 1040);
+        assert_eq!(decide_anchor(Anchor::Top, (-1915, 520), monitor, 40), Anchor::Left);
+        let (x,y) = compute_position("left", monitor, 8, 150, 0, 10);
+        assert_eq!((x,y), (-1910,445));
     }
 
     #[test]

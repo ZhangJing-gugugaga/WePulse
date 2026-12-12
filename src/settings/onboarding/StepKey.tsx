@@ -17,11 +17,12 @@ import { KEY_SOURCE_TEXT, KEY_TEST_TEXT, toAppError } from '../../lib/labels';
 import { DiagnosticCopy } from '../../components/DiagnosticCopy';
 
 export interface StepKeyProps {
+  endpoint: string;
   onNext: () => void;
   onBack: () => void;
 }
 
-export function StepKey({ onNext, onBack }: StepKeyProps): React.ReactElement {
+export function StepKey({ onNext, onBack, endpoint }: StepKeyProps): React.ReactElement {
   const [secret, setSecret] = useState('');
   const [keySource, setKeySource] = useState<KeySource>('none');
   const [result, setResult] = useState<TestResult | null>(null);
@@ -71,7 +72,7 @@ export function StepKey({ onNext, onBack }: StepKeyProps): React.ReactElement {
     <div className="wp-step">
       <h2 className="wp-step-title">填写你的密钥</h2>
       <p className="wp-step-desc">
-        把团队发给你的密钥粘贴到下面，点「测试」。选中群的消息会发给团队的识别服务，用来判断哪些是你的待办。
+        粘贴你的密钥并测试。继续后，所选群的群名、消息片段、发言人、时间、你的昵称及相关待办标题将发往 {endpoint}，用于识别待办。请确认这些群适合使用此服务。
       </p>
 
       {error ? <div className="wp-error">{error}</div> : null}

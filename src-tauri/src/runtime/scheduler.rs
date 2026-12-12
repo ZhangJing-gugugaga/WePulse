@@ -100,7 +100,7 @@ impl Scheduler {
                         let Ok(state) = inner.lock.lock() else { break };
                         state.interval_minutes.max(1)
                     };
-                    wait_with_stop(&inner, Duration::from_secs((interval as u64) * 60));
+
                     if inner.stop.load(Ordering::SeqCst) {
                         break;
                     }
@@ -112,9 +112,8 @@ impl Scheduler {
                             Some(last) => last.elapsed() >= Duration::from_secs((interval as u64) * 60),
                         }
                     };
-                    if due {
-                        tick();
-                    }
+                    if due { tick(); }
+                    wait_with_stop(&inner, Duration::from_secs(30));
                 }
                 if let Ok(mut state) = inner.lock.lock() {
                     state.stopped = true;

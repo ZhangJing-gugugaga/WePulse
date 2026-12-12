@@ -27,8 +27,7 @@ pub struct IslandCache {
     pub tray_only: bool,
     pub reading: bool,
     pub conn: String,
-    /// 上次锚点切换时刻（防抖用：太快的翻转直接压住）。
-    pub last_anchor_switch: Option<std::time::Instant>,
+
 }
 
 impl Default for IslandCache {
@@ -40,7 +39,6 @@ impl Default for IslandCache {
             tray_only: false,
             reading: false,
             conn: "disconnected".to_string(),
-            last_anchor_switch: None,
         }
     }
 }

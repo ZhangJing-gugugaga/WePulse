@@ -5,7 +5,7 @@
 
 use tauri::State;
 
-use crate::datasource::wechat::{extract, keysource, page_cipher, probe, snapshot};
+use crate::datasource::wechat::{extract, keysource, page_cipher, snapshot};
 use crate::error::{AppError, AppResult, ErrCode};
 use crate::ipc::dto::*;
 use crate::ipc::emit_todos_changed;
@@ -79,7 +79,10 @@ pub fn groups_discover(state: State<'_, AppState>) -> Result<Vec<GroupView>, App
 
 /// 发现并写库（供命令与读取流程复用）。
 pub fn discover_into_store(state: &AppState) -> AppResult<usize> {
-    let probe = probe::detect();
+    if !crate::store::settings_repo::get_bool_or(&state.db, crate::config::keys::NOTICE_WX, false)? {
+        return Err(AppError::new(ErrCode::InvalidArg).detail("请先在首次设置中确认本机读取范围"));
+    }
+    let probe = super::cmd_wechat::probe_of(state);
     if !probe.has_storage() {
         return Err(AppError::new(ErrCode::WxNotLoggedIn));
     }
@@ -90,6 +93,9 @@ pub fn discover_into_store(state: &AppState) -> AppResult<usize> {
         .map(|name| name.to_string_lossy().to_string())
         .ok_or_else(|| AppError::new(ErrCode::WxNotLoggedIn))?;
 
+    if !state.account().is_empty() && state.account() != account_id {
+        return Err(AppError::new(ErrCode::WxNotLoggedIn).detail("本机帐号已改变，请切回原帐号"));
+    }
     let key_bytes = keysource::resolve_key(&state.work_dir)?;
     let mut key = [0u8; 32];
     if key_bytes.len() != 32 {
@@ -100,31 +106,21 @@ pub fn discover_into_store(state: &AppState) -> AppResult<usize> {
 
     let taken = snapshot::take(&probe, &state.work_dir)?;
     let mut discovered: Vec<(String, String, Option<i64>)> = Vec::new();
-    for database in &taken.databases {
-        let file_name = database
-            .file_name()
-            .map(|name| name.to_string_lossy().to_string())
-            .unwrap_or_else(|| "db".to_string());
-        let plain = if snapshot::looks_encrypted(database)? {
-            let target = state.work_dir.join(format!("{file_name}.plain"));
-            page_cipher::decrypt_database(&cipher, database, &target)
-                .map_err(|error| AppError::new(ErrCode::WxSnapshotFailed).detail(error.to_string()))?;
-            target
-        } else {
-            database.clone()
-        };
+    let files = snapshot::readable_files(&taken, &cipher)?;
+    let contacts = extract::contacts_of(&files)?;
+    for plain in files {
         let conn = rusqlite::Connection::open_with_flags(
             &plain,
             rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
         )
         .map_err(|error| AppError::new(ErrCode::WxSchemaUnsupported).detail(error.to_string()))?;
-        match extract::discover_groups(&conn) {
+        match extract::groups_with_contacts(&conn, &contacts) {
             Ok(groups) => {
                 for (group_id, group_name, _table) in groups {
                     discovered.push((group_id, group_name, None));
                 }
             }
-            Err(error) if error.code == ErrCode::WxSchemaUnsupported => {
+            Err(error) if matches!(error.code, ErrCode::WxSchemaUnsupported | ErrCode::WxNoLocalRecord) => {
                 tracing::debug!("该库没有可识别的群表，跳过");
             }
             Err(error) => return Err(error),
@@ -239,12 +235,12 @@ pub fn purge_group(state: &AppState, group_id: &str, purge: &str) -> AppResult<P
             coverage_repo::delete_by_group(&state.db, group_id)?;
             queue_repo::drop_by_group(&state.db, group_id)?;
         }
-        _ => {}
+        _ => { queue_repo::drop_by_group(&state.db, group_id)?; }
     }
     group_repo::delete(&state.db, group_id)?;
 
     emit_todos_changed(state, "groupRemoved");
-    tracing::info!(group_id, purge, todos = purged.todos, messages = purged.messages, "群已移除");
+    tracing::info!(purge, todos = purged.todos, messages = purged.messages, "群已移除");
     Ok(PurgeResultView {
         removed: true,
         purged,

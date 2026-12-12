@@ -146,6 +146,7 @@ function reducer(state: AppState, action: Action): AppState {
     case 'detailLoading':
       return { ...state, detail: { kind: 'loading', id: action.id } };
     case 'detailReady':
+      if (state.detail.kind === 'closed' || (state.detail.kind === 'loading' && state.detail.id !== action.detail.id)) return state;
       return { ...state, detail: { kind: 'ready', detail: action.detail } };
     case 'detailError':
       return { ...state, detail: { kind: 'error', id: action.id, error: action.error } };
@@ -204,8 +205,10 @@ export function StoreProvider({ children, subscribe = true }: StoreProviderProps
   const stateRef = useRef(state);
   stateRef.current = state;
 
+  const request = useRef(0);
   const reload = useCallback(async () => {
     const current = stateRef.current;
+    const ticket = ++request.current;
     dispatch({ type: 'setLoading', loading: true });
     try {
       const res = await invokeCmd('todo_list', {
@@ -213,6 +216,12 @@ export function StoreProvider({ children, subscribe = true }: StoreProviderProps
         includeDone: current.bucket === 'archived',
         limit: 200,
       });
+      while (res.items.length && res.items.length < res.total && ticket === request.current) {
+        const more = await invokeCmd('todo_list', {bucket: current.bucket, includeDone: current.bucket === 'archived', limit: 200, offset: res.items.length});
+        if (!more.items.length) break;
+        res.items.push(...more.items);
+      }
+      if (ticket !== request.current) return;
       dispatch({
         type: 'setTodos',
         items: res.items,
@@ -220,6 +229,7 @@ export function StoreProvider({ children, subscribe = true }: StoreProviderProps
         overdueCount: res.overdueCount,
       });
     } catch (e) {
+      if (ticket !== request.current) return;
       dispatch({ type: 'setLoading', loading: false });
       dispatch({ type: 'setLastError', error: e as AppError });
       dispatch({
@@ -252,20 +262,29 @@ export function StoreProvider({ children, subscribe = true }: StoreProviderProps
     const un: Unlisten = listenAll({
       [EVT.todosChanged]: () => {
         void reload();
+        const current = stateRef.current.detail;
+        if (current.kind === 'ready') {
+          void invokeCmd('todo_get', { id: current.detail.id }).then((detail) => {
+            const live = stateRef.current.detail;
+            if (live.kind === 'ready' && live.detail.id === detail.id) dispatch({ type: 'detailReady', detail });
+          }).catch(() => dispatch({type: 'closeDetail'}));
+        }
       },
       [EVT.islandView]: (view) => {
         dispatch({ type: 'setView', view });
-        // 宿主（托盘菜单 / 全局快捷键）主动要求展开清单时，前端跟随展开
-        if (view.state === 'panel') {
-          dispatch({ type: 'setIslandState', state: 'panel' });
-        }
+      },
+      [EVT.openTodos]: () => {
+        dispatch({ type: 'closeDetail' });
+        dispatch({ type: 'setIslandState', state: 'panel' });
       },
       [EVT.readProgress]: () => {
         void invokeCmd('read_state', {}).then((r) => dispatch({ type: 'setRead', read: r })).catch(() => {
           /* 读取状态拿不到时不影响清单 */
         });
       },
-      [EVT.readFinished]: () => {
+      [EVT.readFinished]: (report) => {
+        if (!report.ok) dispatch({type: 'setBanner', banner: {text:report.error?.userMessage ?? '部分群未读取，请检查覆盖时间', tone:'warn'}});
+
         void invokeCmd('read_state', {}).then((r) => dispatch({ type: 'setRead', read: r })).catch(() => {
           /* 同上 */
         });
@@ -327,7 +346,7 @@ export function derivePriority(state: AppState): {
       overdueCount: state.view.overdueCount,
       reading: state.view.reading,
       pendingCount: state.view.pendingCount,
-      topTitle: state.todos[0]?.title,
+      topTitle: undefined,
       paused: state.view.paused,
       modelPending: state.view.modelPending,
     };

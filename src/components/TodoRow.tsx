@@ -5,7 +5,8 @@
 import React, { useState } from 'react';
 import type { TodoItem } from '../ipc/contract';
 import { ORIGIN_LABEL, STATUS_LABEL, UI } from '../lib/labels';
-import { formatDue, formatOverdue, isLongTitle } from '../lib/format';
+import { Clock3 } from 'lucide-react';
+import { formatDateTime, formatDue, formatOverdue, isLongTitle } from '../lib/format';
 import { ConfirmPair } from './ConfirmPair';
 import { PostponeMenu, type PostponePreset } from './PostponeMenu';
 
@@ -62,6 +63,7 @@ export function TodoRow({
       role="button"
       tabIndex={0}
       onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) return;
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
           onOpen(item.id);
@@ -96,14 +98,15 @@ export function TodoRow({
         <div className="wp-row-meta">
           {overdueText ? <span className="wp-tag wp-tag--danger">{overdueText}</span> : null}
           {!overdueText && dueText ? <span className="wp-tag wp-tag--time">{dueText}</span> : null}
-          {!overdueText && !dueText ? (
+          {!overdueText && !dueText && item.origin !== 'manual' ? (
             <span className="wp-tag wp-tag--muted">{item.dueRaw ?? UI.timeUnknown}</span>
           ) : null}
-          {originLabel ? <span className="wp-tag wp-tag--origin">{originLabel}</span> : null}
+          {originLabel && item.origin !== 'manual' ? <span className="wp-tag wp-tag--origin">{originLabel}</span> : null}
           {statusLabel && item.status !== 'open' ? (
             <span className="wp-tag wp-tag--status">{statusLabel}</span>
           ) : null}
-          {!item.modelConfirmed ? (
+          {item.postponeUntil && Date.parse(item.postponeUntil) > Date.now() && !isDone ? <span className="wp-tag wp-tag--time">提醒 {formatDateTime(item.postponeUntil)}</span> : null}
+          {!item.modelConfirmed && item.origin !== 'manual' && item.origin !== 'rebuilt' ? (
             <span className="wp-tag wp-tag--muted" title="由本地规则生成，未经识别服务确认">
               {UI.unconfirmed}
             </span>
@@ -161,7 +164,7 @@ export function TodoRow({
             title={UI.postpone}
             onClick={() => setMenuOpen((v) => !v)}
           >
-            ⏱
+            <Clock3 size={16} />
           </button>
           {menuOpen ? (
             <PostponeMenu

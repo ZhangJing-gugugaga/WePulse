@@ -41,21 +41,21 @@ pub fn plan_notices(
         if !todo.status.is_active() {
             continue;
         }
-        let minutes_to_due = todo
-            .due_at_utc
-            .as_deref()
-            .and_then(parse_iso_utc)
-            .and_then(|due| parse_iso_utc(&now).map(|now| (due - now).num_minutes()));
-
-        let Some(plan) = notify_rules::plan(
-            &todo.id,
-            minutes_to_due,
-            todo.urgency.as_str(),
-            config,
-            paused,
-            island_visible,
-        ) else {
-            continue;
+        let mut config = config.clone();
+        let snooze = todo.postpone_until_utc.as_deref();
+        if snooze.is_none() && todo.owner_kind == crate::domain::model::OwnerKind::Other {
+            config.lead_minutes = 0;
+        }
+        let due = todo.due_at_utc.as_deref().filter(|_| todo.due_has_clock);
+        let minutes = due.and_then(parse_iso_utc).and_then(|date| parse_iso_utc(&now).map(|now| ((date - now).num_milliseconds() as f64 / 60000.0).ceil() as i64));
+        let plan = if let Some(until) = snooze {
+            if paused || !config.enabled || parse_iso_utc(until) > parse_iso_utc(&now) { continue; }
+            notify_rules::NotifyPlan { channel: Channel::System, dedupe_key: format!("todo:{}:later:{until}", todo.id) }
+        } else {
+            let Some(mut plan) = notify_rules::plan(&todo.id, minutes, todo.urgency.as_str(), &config, paused, island_visible)
+                else { continue };
+            if let Some(date) = due { plan.dedupe_key.push_str(date); }
+            plan
         };
         if already_fired(db, &plan.dedupe_key)? {
             continue;
@@ -192,5 +192,25 @@ mod tests {
         assert!(is_paused(Some(&until)));
         assert!(!is_paused(None));
         assert!(!is_paused(Some("2000-01-01T00:00:00Z")));
+    }
+
+    #[test]
+    fn 跟进不提前且推迟覆盖原提醒() {
+        let db = Db::in_memory().unwrap();
+        let stamp = |seconds| (chrono::Utc::now()+chrono::Duration::seconds(seconds))
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs,true);
+        let mut t = todo("follow",&stamp(35),Urgency::Normal);
+        t.owner_kind = OwnerKind::Other;
+        let scan = |t:&Todo| plan_notices(&db,std::slice::from_ref(t),&ReminderConfig::default(),"12:00",false,true).unwrap();
+        assert!(scan(&t).is_empty());
+        t.due_at_utc = Some(stamp(-5));
+        assert_eq!(scan(&t).len(),1);
+        t.postpone_until_utc = Some(stamp(60));
+        assert!(scan(&t).is_empty());
+        t.postpone_until_utc = Some(stamp(-5));
+        let first = scan(&t);
+        assert_eq!(first.len(),1);
+        mark_fired(&db, &t.id, "later", &first[0].dedupe_key).unwrap();
+        assert!(scan(&t).is_empty());
     }
 }

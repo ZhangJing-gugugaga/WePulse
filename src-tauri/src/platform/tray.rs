@@ -2,12 +2,10 @@
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
 
 use crate::error::AppResult;
-use crate::ipc::events;
 use crate::platform::{notify, windows};
-use crate::runtime::notify_service;
 use crate::state::AppState;
 
 /// 托盘图标 id。
@@ -31,8 +29,7 @@ pub fn setup(app: &AppHandle) -> AppResult<()> {
     let settings = MenuItem::with_id(app, ids::SETTINGS, "连接与设置", true, None::<&str>)?;
     let toggle_pause = MenuItem::with_id(app, ids::TOGGLE_PAUSE, "暂停或恢复提醒", true, None::<&str>)?;
     let copy_diag = MenuItem::with_id(app, ids::COPY_DIAG, "复制诊断信息", true, None::<&str>)?;
-    // 「打开历史」首轮不做（S19[N]），保留禁用入口让用户知道未来会有
-    let open_history = MenuItem::with_id(app, ids::OPEN_HISTORY, "打开历史（暂不可用）", false, None::<&str>)?;
+    let open_history = MenuItem::with_id(app, ids::OPEN_HISTORY, "查看原话与补建", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, ids::QUIT, "退出", true, None::<&str>)?;
 
     let separator_one = PredefinedMenuItem::separator(app)?;
@@ -67,7 +64,6 @@ pub fn setup(app: &AppHandle) -> AppResult<()> {
             {
                 let app = tray.app_handle();
                 crate::ipc::show_panel_from_settings(app);
-                let _ = app.emit(events::TRAY_OPEN_TODOS, serde_json::json!({}));
             }
         });
 
@@ -75,7 +71,7 @@ pub fn setup(app: &AppHandle) -> AppResult<()> {
         builder = builder.icon(icon.clone());
     }
     builder.build(app)?;
-    tracing::info!("托盘已创建（6 项可用 + 1 项禁用占位）");
+    tracing::info!("托盘已创建");
     Ok(())
 }
 
@@ -84,7 +80,6 @@ fn handle_menu(app: &AppHandle, id: &str) {
     match id {
         ids::OPEN_TODOS => {
             crate::ipc::show_panel_from_settings(app);
-            let _ = app.emit(events::TRAY_OPEN_TODOS, serde_json::json!({}));
         }
         ids::READ_NOW => trigger_read(app),
         ids::SETTINGS => {
@@ -93,7 +88,7 @@ fn handle_menu(app: &AppHandle, id: &str) {
         ids::TOGGLE_PAUSE => toggle_pause(app),
         ids::COPY_DIAG => copy_diagnostics(app),
         ids::OPEN_HISTORY => {
-            tracing::info!("「打开历史」首轮未开放");
+            let _ = windows::open_settings(app, Some("history"));
         }
         ids::QUIT => quit(app),
         other => {
@@ -113,16 +108,11 @@ fn trigger_read(app: &AppHandle) {
 /// 暂停 / 恢复提醒。
 fn toggle_pause(app: &AppHandle) {
     let state = app.state::<AppState>();
-    let current = crate::store::settings_repo::get(&state.db, crate::config::keys::NOTIFY_PAUSED_UNTIL)
-        .ok()
-        .flatten();
-    if notify_service::is_paused(current.as_deref()) {
-        let _ = crate::store::settings_repo::set(&state.db, crate::config::keys::NOTIFY_PAUSED_UNTIL, "");
-        tracing::info!("提醒已恢复");
+    let paused = state.notify.lock().map(|s| s.until_iso().is_some()).unwrap_or(false);
+    if paused {
+        let _ = crate::ipc::cmd_notify::notify_resume(state);
     } else {
-        let until = notify_service::pause_until(Some(60));
-        let _ = crate::store::settings_repo::set(&state.db, crate::config::keys::NOTIFY_PAUSED_UNTIL, &until);
-        tracing::info!("提醒已暂停 60 分钟");
+        let _ = crate::ipc::cmd_notify::notify_pause(state, Some(60));
     }
 }
 

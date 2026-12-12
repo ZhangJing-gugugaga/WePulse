@@ -217,9 +217,9 @@ pub fn list(
     let rows = db.with(|conn| {
         let sql = format!(
             "SELECT {COLUMNS} FROM todo
-             WHERE (?1 IS NULL OR bucket = ?1)
+             WHERE (?1 IS NULL OR bucket = ?1) AND (?1 IS NULL OR status != 'rejected')
                AND (?2 = 1 OR status NOT IN ('done','closed','rejected','archived'))
-             ORDER BY pinned_note DESC, sort_key ASC, COALESCE(due_at_utc, '9999') ASC, created_at ASC
+             ORDER BY CASE WHEN due_at_utc < strftime('%Y-%m-%dT%H:%M:%SZ','now') AND status NOT IN ('done','closed','archived') THEN 0 ELSE 1 END, sort_key ASC, COALESCE(due_at_utc, '9999') ASC, created_at ASC
              LIMIT ?3 OFFSET ?4"
         );
         let mut stmt = conn.prepare(&sql)?;
@@ -233,7 +233,7 @@ pub fn list(
         }
         let total: i64 = conn.query_row(
             "SELECT COUNT(*) FROM todo
-             WHERE (?1 IS NULL OR bucket = ?1)
+             WHERE (?1 IS NULL OR bucket = ?1) AND (?1 IS NULL OR status != 'rejected')
                AND (?2 = 1 OR status NOT IN ('done','closed','rejected','archived'))",
             rusqlite::params![bucket_text, i64::from(include_done)],
             |row| row.get(0),
@@ -254,8 +254,8 @@ pub fn counts(db: &Db) -> AppResult<(std::collections::BTreeMap<String, i64>, i6
         let mut map = std::collections::BTreeMap::new();
         for bucket in Bucket::ALL {
             let count: i64 = conn.query_row(
-                "SELECT COUNT(*) FROM todo WHERE bucket = ?1
-                 AND status NOT IN ('done','closed','rejected','archived')",
+                "SELECT COUNT(*) FROM todo WHERE bucket = ?1 AND status != 'rejected'
+                 AND (?1 = 'archived' OR status NOT IN ('done','closed','archived'))",
                 [bucket.as_str()],
                 |row| row.get(0),
             )?;
@@ -278,7 +278,8 @@ pub fn set_status(db: &Db, id: &str, status: TodoStatus, done_by: Option<&str>) 
     let now = now_utc();
     db.with(|conn| {
         conn.execute(
-            "UPDATE todo SET status = ?2, bucket = ?3, updated_at = ?4, last_action_at = ?4,
+            "UPDATE todo SET status = ?2, bucket = CASE WHEN ?2 = 'open' AND owner_kind = 'other'
+                             THEN 'followUp' ELSE ?3 END, updated_at = ?4, last_action_at = ?4,
                              done_at = CASE WHEN ?2 IN ('done','closed','rejected','archived')
                                             THEN COALESCE(done_at, ?4) ELSE NULL END,
                              done_by = ?5

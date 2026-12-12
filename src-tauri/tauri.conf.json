@@ -17,8 +17,8 @@
         "title": "WePulse",
         "width": 380,
         "height": 48,
-        "minWidth": 120,
-        "minHeight": 8,
+        "minWidth": 6,
+        "minHeight": 6,
         "resizable": false,
         "maximizable": false,
         "minimizable": false,
@@ -30,7 +30,7 @@
         "shadow": false,
         "center": false,
         "focus": false,
-        "visible": true,
+        "visible": false,
         "contentProtected": false
       },
       {
@@ -74,6 +74,7 @@
     "shortDescription": "桌面待办浮层",
     "longDescription": "WePulse 在 Windows 屏幕上以浮层形式呈现群里的待办，只读读取群消息，不改动微信数据。",
     "windows": {
+      "webviewInstallMode": { "type": "offlineInstaller", "silent": true },
       "nsis": {
         "installMode": "currentUser",
         "languages": ["SimpChinese"],

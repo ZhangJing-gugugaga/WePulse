@@ -1,7 +1,5 @@
 //! 配置与信息命令：`cfg_get` / `cfg_patch` / `app_info`。
 
-use std::sync::Arc;
-
 use tauri::State;
 
 use crate::config::{keys, Defaults};
@@ -85,6 +83,7 @@ pub fn build_config_view(state: &AppState) -> AppResult<ConfigView> {
     };
 
     let display = DisplaySettingsView {
+        protect: settings_repo::get_bool_or(db, "display.protect", false)?,
         mode: settings_repo::get_or(db, keys::DISPLAY_MODE, Defaults::DISPLAY_MODE)?,
         pinned: settings_repo::get_bool_or(db, keys::ISLAND_PINNED, false)?,
         reduce_motion: settings_repo::get_bool_or(db, keys::REDUCE_MOTION, false)?,
@@ -117,6 +116,7 @@ pub fn build_config_view(state: &AppState) -> AppResult<ConfigView> {
     Ok(ConfigView {
         onboard_step,
         onboard_done,
+        local_list: settings_repo::get_bool_or(db, keys::LOCAL_LIST, false)?,
         account,
         groups,
         read,
@@ -131,20 +131,34 @@ pub fn build_config_view(state: &AppState) -> AppResult<ConfigView> {
 
 /// 读取设置。
 #[tauri::command]
-pub fn cfg_get(state: State<'_, Arc<AppState>>) -> Result<ConfigView, AppError> {
-    build_config_view(state.as_ref())
+pub fn cfg_get(state: State<'_, AppState>) -> Result<ConfigView, AppError> {
+    build_config_view(state.inner())
 }
 
 /// 写入设置并回读（`patch` 中未出现的字段一律保持原值）。
 #[tauri::command]
-pub fn cfg_patch(state: State<'_, Arc<AppState>>, patch: ConfigPatch) -> Result<ConfigView, AppError> {
-    let state = state.as_ref();
+pub fn cfg_patch(state: State<'_, AppState>, patch: ConfigPatch) -> Result<ConfigView, AppError> {
+    let state = state.inner();
     apply_patch(state, &patch)?;
-    // 布局相关字段变了就立即重摆一次，避免设置里改了锚点却要等重启。
-    if let Some(display) = patch.display.as_ref() {
-        if display.anchor.is_some() || display.offset.is_some() {
-            crate::ipc::apply_saved_layout(state);
+    if let Some(display) = &patch.display {
+        if let Ok(mut slot) = state.island.lock() {
+            if let Some(value) = display.pinned { slot.pinned = value; }
+            if let Some(mode) = &display.mode {
+                slot.tray_only = mode == "trayOnly";
+                if slot.tray_only && slot.state == crate::platform::windows::IslandState::Panel {
+                    slot.state = crate::platform::windows::IslandState::Strip;
+                }
+            }
         }
+        if display.anchor.is_some() || display.offset.is_some() || display.mode.is_some() {
+            crate::ipc::apply_saved_layout_instant(state);
+        }
+    }
+    if let Some(minutes) = patch.read.as_ref().and_then(|read| read.interval_minutes) {
+        state.sched.set_interval_minutes(minutes);
+    }
+    if let Some(app) = state.app() {
+        crate::ipc::emit_or_log(&app, "wp://settings-changed", ());
     }
     crate::ipc::emit_island_view(state);
     build_config_view(state)
@@ -157,6 +171,9 @@ pub fn apply_patch(state: &AppState, patch: &ConfigPatch) -> AppResult<()> {
 
     if let Some(step) = patch.onboard_step {
         pairs.push((keys::ONBOARD_STEP, step.clamp(0, 5).to_string()));
+    }
+    if let Some(local) = patch.local_list {
+        pairs.push((keys::LOCAL_LIST, bool_text(local)));
     }
     if let Some(done) = patch.onboard_done {
         pairs.push((keys::ONBOARD_DONE, bool_text(done)));
@@ -223,6 +240,13 @@ pub fn apply_patch(state: &AppState, patch: &ConfigPatch) -> AppResult<()> {
     }
 
     if let Some(display) = patch.display.as_ref() {
+        if let Some(protect) = display.protect {
+            if let Some(app) = state.app() {
+                use tauri::Manager;
+                for window in app.webview_windows().values() { window.set_content_protected(protect)?; }
+            }
+            pairs.push(("display.protect", bool_text(protect)));
+        }
         if let Some(mode) = display.mode.as_deref() {
             require_one_of(mode, &["island", "trayOnly"], "显示模式")?;
             pairs.push((keys::DISPLAY_MODE, mode.to_string()));
@@ -269,6 +293,9 @@ pub fn apply_patch(state: &AppState, patch: &ConfigPatch) -> AppResult<()> {
             let base_url = base_url.trim().trim_end_matches('/');
             if !(base_url.starts_with("https://") || base_url.starts_with("http://")) {
                 return Err(AppError::new(ErrCode::InvalidArg).detail("接口地址需以 http(s):// 开头"));
+            }
+            if base_url != state.base_url().trim_end_matches('/') {
+                pairs.push((keys::NOTICE_MODEL, bool_text(false)));
             }
             pairs.push((keys::BASE_URL, base_url.to_string()));
         }
@@ -321,11 +348,9 @@ fn check_hhmm_or_empty(value: &str, label: &str) -> AppResult<String> {
 
 /// 应用信息。
 #[tauri::command]
-pub fn app_info(state: State<'_, Arc<AppState>>) -> Result<AppInfoView, AppError> {
-    let state = state.as_ref();
-    let wx_version = account_repo::current(&state.db)?
-        .and_then(|row| row.wx_version)
-        .or_else(|| crate::datasource::wechat::probe::detect().wx_version);
+pub fn app_info(state: State<'_, AppState>) -> Result<AppInfoView, AppError> {
+    let state = state.inner();
+    let wx_version = account_repo::current(&state.db)?.and_then(|row| row.wx_version);
     Ok(AppInfoView {
         version: env!("CARGO_PKG_VERSION").to_string(),
         wx_version,

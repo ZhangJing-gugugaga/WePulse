@@ -219,6 +219,7 @@ export interface ReminderSettings {
 }
 
 export interface DisplaySettings {
+  protect?: boolean;
   mode: DisplayMode;
   pinned: boolean;
   reduceMotion: boolean;
@@ -259,6 +260,7 @@ export interface ConfigView {
   /** 0..5，0 表示还没开始；已完成则为 5 */
   onboardStep: number;
   onboardDone: boolean;
+  localList?: boolean;
   account?: AccountView;
   groups: GroupView[];
   read: ReadSettings;
@@ -273,6 +275,7 @@ export interface ConfigView {
 export interface ConfigPatch {
   onboardStep?: number;
   onboardDone?: boolean;
+  localList?: boolean;
   read?: Partial<ReadSettings>;
   identity?: Partial<IdentitySettings>;
   reminders?: Partial<ReminderSettings>;
@@ -373,6 +376,7 @@ export interface ReadStateView {
 }
 
 export interface ReadFinishedPayload {
+  error?: AppError;
   runId: string;
   ok: boolean;
   gaps: number;
@@ -446,7 +450,7 @@ export interface IslandView {
 /**
  * `island_layout` 入参。
  *
- * 贴边锚点与偏移的**权威判定在后端**（最近边 + 96 DIP 死区 + 350ms 最小切换间隔 + 平滑移动）。
+ * 贴边锚点与偏移的**权威判定在后端**（最近边 + 32 DIP 死区 + 平滑移动）。
  * 前端拖动时只上报指针在岛窗口内的坐标，不自己算 anchor / offset，
  * 也不要用 `cfg_patch` 回写 `display.anchor/offset`（会用窗口相对坐标覆盖后端的权威值）。
  */
@@ -561,6 +565,9 @@ export interface EventMap {
   'wp://toast': ToastPayload;
   'wp://usage-changed': UsageChangedPayload;
   'wp://conn-changed': ConnChangedPayload;
+  'wp://settings-opened': null;
+  'wp://settings-changed': null;
+  'wp://tray-open-todos': object;
   'wp://onboard-step': OnboardStepPayload;
 }
 
@@ -576,6 +583,9 @@ export const EVT = {
   toast: 'wp://toast',
   usageChanged: 'wp://usage-changed',
   connChanged: 'wp://conn-changed',
+  settingsOpened: 'wp://settings-opened',
+  settingsChanged: 'wp://settings-changed',
+  openTodos: 'wp://tray-open-todos',
   onboardStep: 'wp://onboard-step',
 } as const satisfies Record<string, EventName>;
 
@@ -622,7 +632,8 @@ export interface CommandMap {
   read_cancel: { args: { runId: string }; result: void };
   read_state: { args: Record<string, never>; result: ReadStateView };
   coverage_list: { args: Record<string, never>; result: CoverageView[] };
-  import_fixture: { args: { path: string }; result: { runId: string } };
+  backup_transfer: { args: { restoreFile: boolean }; result: number | null };
+  import_fixture: { args: { path: string }; result: { runId: string; count: number } };
 
   // 待办
   todo_list: {
@@ -737,6 +748,7 @@ export const CMD = {
   readCancel: 'read_cancel',
   readState: 'read_state',
   coverageList: 'coverage_list',
+  backupTransfer: 'backup_transfer',
   importFixture: 'import_fixture',
   todoList: 'todo_list',
   todoGet: 'todo_get',
