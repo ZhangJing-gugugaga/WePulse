@@ -1,9 +1,11 @@
 # WePulse 系统实现设计与任务分解（首轮 [M] 闭环）
 
+> **历史设计**　下文中的四态、锁定和失焦收起仅描述早期方案。新开发请执行 [当前 Goal Prompt](DEVELOPMENT.md#开发-agent-goal-prompt) 和 [桌面交互规范](../DESIGN.md)。
+>
 > 基线：2026-12-11 产品文档基线（`docs/PROJECT-SPEC.md`、`DESIGN.md`、`docs/PAGE-STRUCTURE.md`、`docs/ARCHITECTURE.md`、`docs/REGISTRY.md`、`TODO.md`、`CHANGELOG.md`、`docs/DEVELOPMENT.md`）
 > 架构负责人：高见远（Gao）· 角色：架构师
 > 本文件只做设计与任务分解，不含业务实现代码。Rust 实现由软件工程师负责，Web 实现由前端工程师负责。
-> 优先级（与 Goal Prompt 一致）：**功能完整与规则正确 > Windows 窗口行为真实可用 > 视觉手感**。不做过度工程。
+> 早期优先级：**功能完整与规则正确 > Windows 窗口行为真实可用 > 视觉手感**。不做过度工程。
 
 ---
 
