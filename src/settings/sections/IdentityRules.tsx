@@ -6,6 +6,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import type { ConfigView, RejectRuleKind, RejectRuleView } from '../../ipc/contract';
 import { invokeCmd } from '../../ipc/client';
 import { toAppError, UI } from '../../lib/labels';
+import { splitAliases } from '../onboarding/groupRules';
 import { formatDateOnly } from '../../lib/format';
 
 export interface IdentityRulesProps {
@@ -46,13 +47,13 @@ export function IdentityRules({ cfg, onChanged }: IdentityRulesProps): React.Rea
   }, [loadRules]);
 
   const saveAliases = async (): Promise<void> => {
-    const aliases = aliasDraft
-      .split(/[、,，\s]+/)
-      .map((s) => s.trim())
-      .filter(Boolean);
+    const aliases = splitAliases(aliasDraft);
+    setError('');
+    setTip('');
     try {
       await invokeCmd('cfg_patch', { patch: { identity: { myAliases: aliases } } });
-      setTip('已保存');
+      setAliasDraft(aliases.join('、'));
+      setTip('称呼已保存');
       await onChanged();
     } catch (e) {
       setError(toAppError(e).userMessage);
@@ -62,7 +63,8 @@ export function IdentityRules({ cfg, onChanged }: IdentityRulesProps): React.Rea
   const revoke = async (ruleId: string): Promise<void> => {
     try {
       await invokeCmd('todo_revoke_rule', { ruleId });
-      setTip('规则已撤销，之后这类事项会重新进入清单');
+      setError('');
+      setTip('已撤销规则，之后将重新判断这类事项。');
       await loadRules();
       await onChanged();
     } catch (e) {
@@ -81,7 +83,7 @@ export function IdentityRules({ cfg, onChanged }: IdentityRulesProps): React.Rea
         <p className="wp-card-note">多个称呼用顿号分开。群里的昵称也可以在「微信与读取」里按群单独设置。</p>
         <label className="wp-field">
           <span className="wp-field-label">称呼</span>
-          <input className="wp-input" value={aliasDraft} onChange={(e) => setAliasDraft(e.target.value)} />
+          <input className="wp-input" value={aliasDraft} onChange={(e) => { setTip(''); setAliasDraft(e.target.value); }} />
         </label>
         <div className="wp-card-actions">
           <button type="button" className="wp-btn wp-btn--primary" onClick={() => void saveAliases()}>

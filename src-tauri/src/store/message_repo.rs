@@ -121,9 +121,17 @@ pub fn list_by_group(
     })
 }
 
-/// 搜索消息（关键词命中原文；空关键词表示全部）。
+// 帐号来自宿主，不能由前端指定。搜索、计数、详情和补建共用同一范围。
+const HISTORY_SCOPE: &str = "msg.account_id = ?1 AND ?1 <> ''
+    AND EXISTS (SELECT 1 FROM chat_group g
+                WHERE g.id = msg.group_id AND g.account_id = msg.account_id
+                  AND g.selected = 1 AND g.paused = 0
+                  AND g.policy NOT IN ('paused', 'intelOnly'))";
+
+/// 搜索本帐号启用群的原话。分页前先限定范围，避免总数或页边界透露其他群的信息。
 pub fn search(
     db: &Db,
+    account: &str,
     group_id: Option<&str>,
     from_utc: Option<&str>,
     to_utc: Option<&str>,
@@ -131,51 +139,40 @@ pub fn search(
     limit: i64,
     offset: i64,
 ) -> AppResult<(Vec<MsgRow>, i64)> {
-    let keyword_like = keyword
-        .map(|value| format!("%{}%", value.trim()))
-        .filter(|value| value.len() > 2);
+    let keyword = keyword.map(str::trim).filter(|v| !v.is_empty());
+    let filter = format!(
+        "{HISTORY_SCOPE}
+         AND (?2 IS NULL OR group_id = ?2)
+         AND (?3 IS NULL OR sent_at_utc >= ?3)
+         AND (?4 IS NULL OR sent_at_utc <= ?4)
+         AND (?5 IS NULL OR (withdraw_at IS NULL AND instr(lower(text), lower(?5)) > 0))"
+    );
     db.with(|conn| {
         let sql = format!(
-            "SELECT {COLUMNS} FROM msg
-             WHERE (?1 IS NULL OR group_id = ?1)
-               AND (?2 IS NULL OR sent_at_utc >= ?2)
-               AND (?3 IS NULL OR sent_at_utc <= ?3)
-               AND (?4 IS NULL OR text LIKE ?4)
-             ORDER BY sent_at_utc DESC LIMIT ?5 OFFSET ?6"
+            "SELECT {COLUMNS} FROM msg WHERE {filter}
+             ORDER BY sent_at_utc DESC, id DESC LIMIT ?6 OFFSET ?7"
         );
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map(
-            rusqlite::params![group_id, from_utc, to_utc, keyword_like, limit, offset],
+            rusqlite::params![account, group_id, from_utc, to_utc, keyword, limit, offset],
             map_row,
         )?;
-        let mut out = Vec::new();
-        for row in rows {
-            out.push(row?);
-        }
-
-        let total: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM msg
-             WHERE (?1 IS NULL OR group_id = ?1)
-               AND (?2 IS NULL OR sent_at_utc >= ?2)
-               AND (?3 IS NULL OR sent_at_utc <= ?3)
-               AND (?4 IS NULL OR text LIKE ?4)",
-            rusqlite::params![group_id, from_utc, to_utc, keyword_like],
+        let out = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        let total = conn.query_row(
+            &format!("SELECT COUNT(*) FROM msg WHERE {filter}"),
+            rusqlite::params![account, group_id, from_utc, to_utc, keyword],
             |row| row.get(0),
         )?;
         Ok((out, total))
     })
 }
 
-/// 单条消息。
-pub fn get(db: &Db, id: i64) -> AppResult<Option<MsgRow>> {
+/// 不允许通过已知消息 ID 绕过历史范围。
+pub fn get(db: &Db, account: &str, id: i64) -> AppResult<Option<MsgRow>> {
+    use rusqlite::OptionalExtension;
     db.with(|conn| {
-        let sql = format!("SELECT {COLUMNS} FROM msg WHERE id = ?1");
-        let mut stmt = conn.prepare(&sql)?;
-        let mut rows = stmt.query([id])?;
-        match rows.next()? {
-            Some(row) => Ok(Some(map_row(row)?)),
-            None => Ok(None),
-        }
+        let sql = format!("SELECT {COLUMNS} FROM msg WHERE {HISTORY_SCOPE} AND id = ?2");
+        Ok(conn.query_row(&sql, rusqlite::params![account, id], map_row).optional()?)
     })
 }
 
@@ -221,7 +218,7 @@ pub fn delete_by_group(db: &Db, group_id: &str) -> AppResult<i64> {
 }
 
 /// 待分析消息（`candidate` 已入队且未分析）的原文，供分析批使用。
-pub fn by_ids(db: &Db, ids: &[i64]) -> AppResult<Vec<MsgRow>> {
+pub fn by_ids(db: &Db, account: &str, ids: &[i64]) -> AppResult<Vec<MsgRow>> {
     if ids.is_empty() {
         return Ok(Vec::new());
     }
@@ -231,9 +228,10 @@ pub fn by_ids(db: &Db, ids: &[i64]) -> AppResult<Vec<MsgRow>> {
             .map(|_| "?")
             .collect::<Vec<_>>()
             .join(",");
-        let sql = format!("SELECT {COLUMNS} FROM msg WHERE id IN ({placeholders}) ORDER BY sent_at_utc ASC");
+        let sql = format!("SELECT {COLUMNS} FROM msg WHERE {HISTORY_SCOPE} AND id IN ({placeholders}) ORDER BY sent_at_utc ASC, id ASC");
         let mut stmt = conn.prepare(&sql)?;
-        let params: Vec<&dyn rusqlite::ToSql> = ids.iter().map(|id| id as &dyn rusqlite::ToSql).collect();
+        let mut params: Vec<&dyn rusqlite::ToSql> = vec![&account];
+        params.extend(ids.iter().map(|id| id as &dyn rusqlite::ToSql));
         let rows = stmt.query_map(params.as_slice(), map_row)?;
         let mut out = Vec::new();
         for row in rows {
@@ -268,8 +266,8 @@ pub fn to_raw(row: &MsgRow) -> RawMessage {
 }
 
 /// 取消息不存在时的统一错误。
-pub fn require(db: &Db, id: i64) -> AppResult<MsgRow> {
-    get(db, id)?.ok_or_else(|| AppError::new(ErrCode::NotFound).detail(format!("msg#{id}")))
+pub fn require(db: &Db, account: &str, id: i64) -> AppResult<MsgRow> {
+    get(db, account, id)?.ok_or_else(|| AppError::new(ErrCode::NotFound).detail(format!("msg#{id}")))
 }
 
 /// 按消息时间恢复未完成的批次，已经过滤、完成或移除的消息不再发给模型。
@@ -331,7 +329,11 @@ mod tests {
     fn 关键词搜索命中原文() {
         let db = Db::in_memory().expect("建库");
         insert_batch(&db, "acc", &[sample("101", "明天上午十点交周报")]).expect("写入");
-        let (items, total) = search(&db, Some("g1"), None, None, Some("周报"), 10, 0).expect("搜索");
+        crate::store::group_repo::upsert_discovered(
+            &db, "acc", &[("g1".into(), "项目群".into(), None)],
+        ).unwrap();
+        crate::store::group_repo::apply_selection(&db, "g1", Some(true), None, None, None).unwrap();
+        let (items, total) = search(&db, "acc", Some("g1"), None, None, Some("周报"), 10, 0).expect("搜索");
         assert_eq!(total, 1);
         assert_eq!(items.len(), 1);
     }

@@ -139,13 +139,18 @@ pub fn read_state(state: State<'_, AppState>) -> Result<ReadStateView, AppError>
 pub fn coverage_list(state: State<'_, AppState>) -> Result<Vec<CoverageView>, AppError> {
     let inner = state.inner();
     let mut out = Vec::new();
+    let account = inner.account();
+    if account.is_empty() { return Ok(out); }
     for row in coverage_repo::list(&inner.db)? {
+        if row.account_id != account || row.source != crate::domain::model::SourceKind::Builtin.as_str() {
+            continue;
+        }
         let group_name = group_repo::name_of(&inner.db, &row.group_id)?;
         let gaps = coverage_repo::gaps_of(&inner.db, &row.group_id)?
             .into_iter()
             .map(|(from, to, reason)| CoverageGapView {
-                from: crate::util::to_local_string(&from),
-                to: crate::util::to_local_string(&to),
+                from,
+                to,
                 reason,
             })
             .collect();

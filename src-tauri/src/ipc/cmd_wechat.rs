@@ -131,6 +131,17 @@ pub fn key_status(state: State<'_, AppState>) -> Result<KeyStatusView, AppError>
     })
 }
 
+fn check_result_generation(state: &AppState, started: u64) -> AppResult<std::sync::MutexGuard<'_, u64>> {
+    let current = state.key_test_generation.lock().map_err(|_| AppError::new(ErrCode::Unknown))?;
+    if *current != started {
+        let mut error = AppError::new(ErrCode::Cancelled);
+        error.user_message = "服务或密钥设置已变化，本次测试已作废".into();
+        error.next_action = "请核对当前服务后重新测试".into();
+        return Err(error);
+    }
+    Ok(current)
+}
+
 /// 测试并保存密钥：**先测试、通过才落盘**；环境变量命中时只测试不写盘。
 ///
 /// 注意：`secret` 只在本次调用的栈上存在，函数结束即释放，绝不写日志。
@@ -145,10 +156,15 @@ pub fn key_test_and_save(state: State<'_, AppState>, secret: String) -> Result<T
     let credential = Credential::new(trimmed.clone(), KeySource::Dpapi)
         .ok_or_else(|| AppError::new(ErrCode::ModelNoKey).detail("密钥太短（至少 8 位）"))?;
 
+    let (generation, endpoint, model) = {
+        let mut current = state.key_test_generation.lock().map_err(|_| AppError::new(ErrCode::Unknown))?;
+        *current += 1;
+        (*current, state.base_url(), state.model_name())
+    };
     // 用「待保存的密钥」构造一次性客户端做连通性测试（max_tokens:1、stream:false）
     let client = OpenAiCompatClient::new(
-        state.base_url(),
-        state.model_name(),
+        endpoint,
+        model,
         state.preset.timeout_ms,
         Some(credential),
     );
@@ -166,13 +182,14 @@ pub fn key_test_and_save(state: State<'_, AppState>, secret: String) -> Result<T
         "连通性测试结束"
     );
 
-    // 记下最后一次测试结论（只有结论，没有密钥）
+    // 服务切换、清除密钥或另一次测试会使旧响应作废。未保存的密钥不得记录为通过。
+    let _guard = check_result_generation(state, generation)?;
+    let saved = if result.ok { Some(save_credential(&trimmed)?) } else { None };
     if let Ok(value) = serde_json::to_value(&result) {
         settings_repo::set_json(&state.db, keys::KEY_LAST_TEST, &value)?;
     }
 
-    if result.ok {
-        let source = save_credential(&trimmed)?;
+    if let Some(source) = saved {
         state.refresh_credential();
         tracing::info!(source = source.as_str(), model = %state.model_name(), "密钥已通过测试并生效");
         set_conn(state, "ok");
@@ -191,8 +208,11 @@ pub fn key_test_and_save(state: State<'_, AppState>, secret: String) -> Result<T
 #[tauri::command]
 pub fn key_clear(state: State<'_, AppState>) -> Result<(), AppError> {
     let state = state.inner();
+    let mut current = state.key_test_generation.lock().map_err(|_| AppError::new(ErrCode::Unknown))?;
     clear_credential()?;
+    *current += 1;
     state.refresh_credential();
+    settings_repo::set_json(&state.db, keys::KEY_LAST_TEST, &serde_json::Value::Null)?;
     // 环境变量仍在时来源仍是 env，界面应显示「开发环境已注入」
     let source = state.key_source();
     if let Some(app) = state.app() {
@@ -231,6 +251,21 @@ mod tests {
         // 本机若存在真实 credential.bin 时不强行断言 none，只断言「不报 env」
         assert_ne!(state.key_source(), KeySource::Env);
         assert_eq!(key_source_text(&state).expect("来源"), state.key_source().as_str());
+    }
+
+    #[test]
+    fn 服务改动使晚到的测试回包作废() {
+        let state = state();
+        let generation = *state.key_test_generation.lock().unwrap();
+        crate::ipc::cmd_config::apply_patch(&state, &ConfigPatch {
+            advanced: Some(AdvancedSettingsPatch {
+                base_url: Some("https://another-test.invalid/v2".into()),
+                model: None,
+            }),
+            ..Default::default()
+        }).unwrap();
+        assert_eq!(check_result_generation(&state, generation).unwrap_err().code, ErrCode::Cancelled);
+        assert!(check_result_generation(&state, generation + 1).is_ok());
     }
 
     #[test]

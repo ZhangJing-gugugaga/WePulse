@@ -98,7 +98,7 @@ export function PrivacyBackup({ cfg, onChanged }: PrivacyBackupProps): React.Rea
             onChange={(e) =>
               void invokeCmd('cfg_patch', {
                 patch: { privacy: { modelNoticeAccepted: e.target.checked } },
-              }).then(() => onChanged())
+              }).then(() => onChanged()).catch(e => setError(toAppError(e).userMessage))
             }
           />
           <span>允许向这个服务发送所选群的识别内容</span>
@@ -108,8 +108,9 @@ export function PrivacyBackup({ cfg, onChanged }: PrivacyBackupProps): React.Rea
       <div className="wp-card">
         <div className="wp-card-title">停止看某个群</div>
         <p className="wp-card-note">
-          想暂时停用可以先设为「暂停」；确认不再需要时再移除。移除前会先告诉你影响范围。
+          可在「微信与读取」暂停指定群。移除前可核对影响范围，已导出的备份不受影响。
         </p>
+        {!cfg.groups.length && <div className="wp-muted">当前没有可移除的群。</div>}
         <ul className="wp-group-list">
           {cfg.groups.map((g) => (
             <li key={g.id} className="wp-group-item">
@@ -172,7 +173,7 @@ export function PrivacyBackup({ cfg, onChanged }: PrivacyBackupProps): React.Rea
 
       <div className="wp-card">
         <div className="wp-card-title">备份与恢复</div>
-        <p className="wp-card-note">备份包含待办、群设置、纠偏规则和部分偏好，不含聊天原文、密钥或服务地址。文件未加密，请妥善保存。</p>
+        <p className="wp-card-note">备份未加密，可能包含任务标题、手记、群名、昵称和纠偏规则。旧版备份还可能包含群消息原文。请将新旧文件都作为敏感资料妥善保管。</p>
         <div className="wp-card-actions">
           <button type="button" className="wp-btn wp-btn--ghost" disabled={busy} onClick={() => void transfer(false)}>
             导出备份

@@ -853,6 +853,7 @@ pub fn detail_of(db: &Db, todo_id: &str) -> AppResult<TodoDetailView> {
     let todo = todo_repo::get(db, todo_id)?
         .ok_or_else(|| AppError::new(ErrCode::NotFound).detail("待办不存在或已删除"))?;
     let status = todo.status;
+    let account = todo.account_id.clone();
     let item = TodoItemView::from_todo(db, todo)?;
 
     let events = todo_repo::events_of(db, todo_id)?
@@ -861,20 +862,18 @@ pub fn detail_of(db: &Db, todo_id: &str) -> AppResult<TodoDetailView> {
         .collect();
 
     let mut message_chain = Vec::new();
-    for msg_id in todo_repo::source_msg_ids(db, todo_id)? {
-        if let Some(row) = crate::store::message_repo::get(db, msg_id)? {
-            message_chain.push(MessageChainItem {
-                id: row.id,
-                sender_name: row.sender_name,
-                sent_at_local: crate::util::to_local_string(&row.sent_at),
-                text: row.text,
-                text_decoded: row.text_decoded,
-                is_system: row.is_system,
-                withdrawn: row.withdraw_at.is_some(),
-            });
-        }
+    let ids = todo_repo::source_msg_ids(db, todo_id)?;
+    for row in crate::store::message_repo::by_ids(db, &account, &ids)? {
+        message_chain.push(MessageChainItem {
+            id: row.id,
+            sender_name: row.sender_name,
+            sent_at_local: crate::util::to_local_string(&row.sent_at),
+            text: if row.withdraw_at.is_some() { String::new() } else { row.text },
+            text_decoded: row.text_decoded,
+            is_system: row.is_system,
+            withdrawn: row.withdraw_at.is_some(),
+        });
     }
-    message_chain.sort_by(|left, right| left.id.cmp(&right.id));
 
     Ok(TodoDetailView {
         item,

@@ -70,8 +70,8 @@
   /* 浮层四态逻辑尺寸（与 platform/windows.rs 单一事实源对齐） */
   --wp-strip-w: 120px;
   --wp-strip-h: 6px;
-  --wp-capsule-w: 320px;
-  --wp-capsule-h: 40px;
+  --wp-capsule-w: 218px;
+  --wp-capsule-h: 36px;
   --wp-panel-w: 380px;
   --wp-toast-w: 340px;
   --wp-toast-h: 112px;

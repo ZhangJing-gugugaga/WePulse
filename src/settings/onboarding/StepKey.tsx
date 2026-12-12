@@ -39,7 +39,7 @@ export function StepKey({ onNext, onBack, endpoint }: StepKeyProps): React.React
       }
       try {
         const s = await invokeCmd('key_status', {});
-        if (s.lastResult) setResult(s.lastResult);
+        if (s.present && s.lastResult?.ok) setResult(s.lastResult);
       } catch {
         /* 状态拿不到时忽略 */
       }
@@ -50,11 +50,12 @@ export function StepKey({ onNext, onBack, endpoint }: StepKeyProps): React.React
     setBusy(true);
     setError('');
     try {
-      const res = await invokeCmd('key_test_and_save', { secret });
+      const res = await invokeCmd('key_test_and_save', { secret: secret.trim() }, 25_000);
       setResult(res);
-      // 保存成功后来源变为「自己保存的密钥」；输入框清空，不留密钥字符
-      setSecret('');
-      setKeySource(res.ok ? 'dpapi' : keySource === 'env' ? 'env' : 'none');
+      if (res.ok) {
+        setSecret('');
+        setKeySource(keySource === 'env' ? 'env' : 'dpapi');
+      }
     } catch (e) {
       setError(toAppError(e).userMessage);
     } finally {
@@ -66,7 +67,7 @@ export function StepKey({ onNext, onBack, endpoint }: StepKeyProps): React.React
   const ok = result?.ok === true;
   const sourceText = KEY_SOURCE_TEXT[keySource];
   const fromEnv = keySource === 'env';
-  const canNext = ok || fromEnv;
+  const canNext = !busy && !secret.trim() && ((ok && keySource === 'dpapi') || fromEnv);
 
   return (
     <div className="wp-step">
@@ -80,17 +81,18 @@ export function StepKey({ onNext, onBack, endpoint }: StepKeyProps): React.React
       {/* 密钥来源三态 */}
       <div className={fromEnv ? 'wp-card wp-card--ok' : 'wp-card'}>
         <div className="wp-card-title">{sourceText.status}</div>
-        <div className="wp-card-note">{sourceText.hint}</div>
+        <div className="wp-card-note">{fromEnv ? '本机已提供密钥，无需再次填写。如需更换，请联系管理员。' : sourceText.hint}</div>
       </div>
 
-      <label className="wp-field">
+      {!fromEnv && <><label className="wp-field">
         <span className="wp-field-label">密钥</span>
         <input
           className="wp-input"
           type="password"
           value={secret}
           placeholder={fromEnv ? '想换成自己的密钥时粘贴在这里' : keySource === 'dpapi' ? '已保存，重新粘贴可覆盖' : '粘贴密钥'}
-          onChange={(e) => setSecret(e.target.value)}
+          disabled={busy}
+          onChange={(e) => { setSecret(e.target.value); setResult(null); setError(''); }}
           autoComplete="off"
           spellCheck={false}
         />
@@ -103,23 +105,16 @@ export function StepKey({ onNext, onBack, endpoint }: StepKeyProps): React.React
           onClick={() => void test()}
           disabled={busy || secret.trim().length === 0}
         >
-          {busy ? '正在测试…' : '测试'}
+          {busy ? '正在测试…' : result && !ok ? '重试' : '测试并保存'}
         </button>
-      </div>
+      </div></>}
 
-      {result && text ? (
+      {!fromEnv && result && text ? (
         <div className={ok ? 'wp-card wp-card--ok' : 'wp-card wp-card--warn'}>
           <div className="wp-card-title">{text.message}</div>
           <div className="wp-card-note">下一步：{text.nextAction}</div>
           {result.latencyMs ? <div className="wp-card-row">响应时间：{result.latencyMs} 毫秒</div> : null}
-          {!ok ? (
-            <div className="wp-card-actions">
-              <button type="button" className="wp-btn wp-btn--ghost" onClick={() => void test()} disabled={busy}>
-                重试
-              </button>
-              {result.kind === 'badModel' || result.kind === 'unknown' ? <DiagnosticCopy /> : null}
-            </div>
-          ) : null}
+          {!ok && (result.kind === 'badModel' || result.kind === 'unknown') && <DiagnosticCopy />}
         </div>
       ) : null}
 
@@ -128,7 +123,7 @@ export function StepKey({ onNext, onBack, endpoint }: StepKeyProps): React.React
           上一步
         </button>
         <button type="button" className="wp-btn wp-btn--primary" onClick={onNext} disabled={!canNext}>
-          下一步
+          确认外发范围，下一步
         </button>
       </div>
     </div>

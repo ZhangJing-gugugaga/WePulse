@@ -11,6 +11,7 @@
  */
 
 import React, { useEffect, useState } from 'react';
+import { ChatDraftDialog } from './ChatDraftDialog';
 import { StoreProvider } from './state/store';
 import { IslandShell } from './island/IslandShell';
 import { SettingsShell } from './settings/SettingsShell';
@@ -62,6 +63,7 @@ export function AppRouter(): React.ReactElement | null {
   if (win === 'settings' || win === 'history') {
     return (
       <StoreProvider subscribe={false}>
+        {win === 'settings' && <ChatDraftDialog />}
         <SettingsShell initialSection={win === 'history' ? 'history' : readQuery('section')} />
       </StoreProvider>
     );
@@ -76,6 +78,7 @@ export function AppRouter(): React.ReactElement | null {
   return (
     <StoreProvider>
       <IslandShell />
+      <ChatDraftDialog />
     </StoreProvider>
   );
 }

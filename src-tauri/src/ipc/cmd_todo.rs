@@ -568,10 +568,20 @@ pub fn todo_rebuild_from_message(
     if account.is_empty() {
         return Err(AppError::new(ErrCode::WxNotLoggedIn));
     }
-    let message = message_repo::require(&state.db, message_id)?;
+    let message = message_repo::require(&state.db, &account, message_id)?;
+    if message.withdraw_at.is_some() || message.is_system || !message.text_decoded {
+        return Err(AppError::new(ErrCode::InvalidArg).detail("原话不可用，不能从该消息补建"));
+    }
     let title = truncate_chars(title.trim(), 120);
     if title.is_empty() {
         return Err(AppError::new(ErrCode::InvalidArg).detail("标题不能为空"));
+    }
+
+    // 同一原话允许拆成多件事。仅重复提交相同标题时复用已有事项。
+    if let Some((id, _)) = todo_repo::todos_of_message(&state.db, &account, &message.dedupe_key)?
+        .into_iter().find(|(_, current)| crate::util::normalize_title(current) == crate::util::normalize_title(&title))
+    {
+        return detail_of(&state.db, &id);
     }
 
     let now = now_utc();

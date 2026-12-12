@@ -21,12 +21,12 @@ export function Reminders({ cfg, onChanged }: RemindersProps): React.ReactElemen
   useEffect(() => {
     void invokeCmd('notify_status', {})
       .then(setStatus)
-      .catch(() => {
-        /* 拿不到状态时按未暂停处理 */
-      });
+      .catch((e) => setError(toAppError(e).userMessage));
   }, []);
 
   const patch = async (p: Partial<ConfigView['reminders']>): Promise<void> => {
+    setError('');
+    setTip('');
     try {
       await invokeCmd('cfg_patch', { patch: { reminders: p } });
       await onChanged();
@@ -36,6 +36,8 @@ export function Reminders({ cfg, onChanged }: RemindersProps): React.ReactElemen
   };
 
   const pause = async (minutes: number): Promise<void> => {
+    setError('');
+    setTip('');
     try {
       await invokeCmd('notify_pause', { minutes });
       const s = await invokeCmd('notify_status', {});
@@ -47,6 +49,8 @@ export function Reminders({ cfg, onChanged }: RemindersProps): React.ReactElemen
   };
 
   const resume = async (): Promise<void> => {
+    setError('');
+    setTip('');
     try {
       await invokeCmd('notify_resume', {});
       const s = await invokeCmd('notify_status', {});
@@ -77,9 +81,18 @@ export function Reminders({ cfg, onChanged }: RemindersProps): React.ReactElemen
             className="wp-input"
             type="number"
             min={0}
-            max={240}
-            value={r.leadMinutes}
-            onChange={(e) => void patch({ leadMinutes: Math.max(0, Number(e.target.value) || 0) })}
+            max={1440}
+            key={r.leadMinutes}
+            defaultValue={r.leadMinutes}
+            onBlur={e => {
+              const leadMinutes = Number(e.target.value);
+              if (e.target.value && Number.isInteger(leadMinutes) && leadMinutes >= 0 && leadMinutes <= 1440) {
+                if (leadMinutes !== r.leadMinutes) void patch({ leadMinutes });
+              } else {
+                setError('请填写 0 到 1440 之间的整数，已保留原值。');
+                e.target.value = String(r.leadMinutes);
+              }
+            }}
           />
           <span className="wp-field-hint">只对有明确钟点的「待我处理」生效；过期后只在清单置顶，不重复弹窗。</span>
         </label>
@@ -115,7 +128,7 @@ export function Reminders({ cfg, onChanged }: RemindersProps): React.ReactElemen
             />
           </label>
         </div>
-        <p className="wp-card-note">免打扰期间消息照常进清单，只是不弹提醒。</p>
+        <p className="wp-card-note">免打扰时任务照常进入清单。结束时间早于开始时间时，自动跨到次日。</p>
       </div>
 
       <div className="wp-card">
@@ -145,7 +158,8 @@ export function Reminders({ cfg, onChanged }: RemindersProps): React.ReactElemen
 
       <div className="wp-card">
         <div className="wp-card-title">临时暂停</div>
-        {status?.paused ? (
+        {!status ? <button type="button" className="wp-btn" onClick={() => void invokeCmd('notify_status', {})
+          .then(s => { setError(''); setStatus(s); }).catch(e => setError(toAppError(e).userMessage))}>重新获取提醒状态</button> : status.paused ? (
           <>
             <div className="wp-card-row">已暂停，到 {formatDateTime(status.until)} 恢复</div>
             <div className="wp-card-actions">

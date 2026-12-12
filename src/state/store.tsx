@@ -39,6 +39,13 @@ export interface UndoEntry {
   at: number;
 }
 
+export interface EditDraft {
+  title: string;
+  due: string;
+  hasClock: boolean;
+  initial: Pick<TodoDetail, 'title' | 'dueAtLocal' | 'dueHasClock'>;
+}
+
 export interface AppState {
   /** 界面当前所处的态（前端权威，驱动 island_layout） */
   islandState: IslandState;
@@ -57,8 +64,9 @@ export interface AppState {
   undo: UndoEntry | null;
   /** 全局错误（一次性提示） */
   banner: { text: string; nextAction?: string; tone: 'neutral' | 'warn' | 'danger' } | null;
-  /** 快速新增草稿（失焦收起时保留） */
+  /** 保存在本次运行的内存中，收起或切换详情时保留。 */
   draft: string;
+  editDrafts: Record<string, EditDraft>;
   /** 图钉锁定展开 */
   pinned: boolean;
   /** 临时通知卡 */
@@ -84,6 +92,7 @@ const INITIAL: AppState = {
   undo: null,
   banner: null,
   draft: '',
+  editDrafts: {},
   pinned: false,
   toast: null,
   /** 首次读取后展示「归档今天之前的」提示；用户关闭或归档后置 false */
@@ -112,6 +121,8 @@ export type Action =
   | { type: 'setUndo'; undo: UndoEntry | null }
   | { type: 'setBanner'; banner: AppState['banner'] }
   | { type: 'setDraft'; draft: string }
+  | { type: 'setEditDraft'; id: string; draft: EditDraft | null }
+  | { type: 'quickSaved'; submitted: string; bucket: Bucket }
   | { type: 'setPinned'; pinned: boolean }
   | { type: 'setToast'; toast: AppState['toast'] }
   | { type: 'dismissArchiveHint' }
@@ -146,9 +157,11 @@ function reducer(state: AppState, action: Action): AppState {
     case 'detailLoading':
       return { ...state, detail: { kind: 'loading', id: action.id } };
     case 'detailReady':
-      if (state.detail.kind === 'closed' || (state.detail.kind === 'loading' && state.detail.id !== action.detail.id)) return state;
+      if (state.detail.kind === 'closed') return state;
+      if ((state.detail.kind === 'ready' ? state.detail.detail.id : state.detail.id) !== action.detail.id) return state;
       return { ...state, detail: { kind: 'ready', detail: action.detail } };
     case 'detailError':
+      if (state.detail.kind !== 'loading' || state.detail.id !== action.id) return state;
       return { ...state, detail: { kind: 'error', id: action.id, error: action.error } };
     case 'closeDetail':
       return { ...state, detail: { kind: 'closed' } };
@@ -162,6 +175,20 @@ function reducer(state: AppState, action: Action): AppState {
       return { ...state, banner: action.banner };
     case 'setDraft':
       return { ...state, draft: action.draft };
+    case 'setEditDraft': {
+      const editDrafts = { ...state.editDrafts };
+      if (action.draft) editDrafts[action.id] = action.draft;
+      else delete editDrafts[action.id];
+      return { ...state, editDrafts };
+    }
+    case 'quickSaved': {
+      const returnToMine = state.bucket === action.bucket && state.detail.kind === 'closed';
+      return {
+        ...state,
+        draft: action.submitted === state.draft ? '' : state.draft,
+        ...(returnToMine ? { bucket: 'mine' as const, showDone: false } : {}),
+      };
+    }
     case 'setPinned':
       return { ...state, pinned: action.pinned };
     case 'setToast':
@@ -267,14 +294,19 @@ export function StoreProvider({ children, subscribe = true }: StoreProviderProps
           void invokeCmd('todo_get', { id: current.detail.id }).then((detail) => {
             const live = stateRef.current.detail;
             if (live.kind === 'ready' && live.detail.id === detail.id) dispatch({ type: 'detailReady', detail });
-          }).catch(() => dispatch({type: 'closeDetail'}));
+          }).catch(() => {
+            const live = stateRef.current.detail;
+            if (live.kind === 'ready' && live.detail.id === current.detail.id) {
+              dispatch({ type: 'closeDetail' });
+              dispatch({ type: 'setBanner', banner: { text: '待办暂时不可用，请重新打开查看', tone: 'warn' } });
+            }
+          });
         }
       },
       [EVT.islandView]: (view) => {
         dispatch({ type: 'setView', view });
       },
       [EVT.openTodos]: () => {
-        dispatch({ type: 'closeDetail' });
         dispatch({ type: 'setIslandState', state: 'panel' });
       },
       [EVT.readProgress]: () => {
@@ -357,7 +389,7 @@ export function derivePriority(state: AppState): {
     overdueCount: state.overdueCount,
     reading: state.read?.running ?? false,
     pendingCount: state.todos.length,
-    topTitle: state.todos[0]?.title,
+    topTitle: undefined,
     paused: false,
   };
   return { top: pickTopPriority(input), rest: deriveRestState(input) };

@@ -5,8 +5,6 @@
 
 use tauri::State;
 
-use crate::datasource::wechat::WeChatSource;
-use crate::datasource::MessageSource;
 use crate::error::{AppError, AppResult};
 use crate::ipc::dto::DiagTextView;
 use crate::runtime::diagnostics::{self, DiagInput};
@@ -16,9 +14,7 @@ use crate::store::{account_repo, coverage_repo, queue_repo, usage_repo};
 /// 生成诊断文本（托盘「复制诊断信息」也走这里）。
 pub fn build_diag_text(state: &AppState) -> AppResult<String> {
     // 与 `wx_detect` 同一口径：用户手动指定的数据根优先（诊断文本只报来源，不报路径）
-    let probe = crate::ipc::cmd_wechat::probe_of(state);
-    let source = WeChatSource::with_probe(probe.clone(), state.work_dir.clone());
-    let status = source.detect();
+    let status = crate::ipc::cmd_wechat::detect_view(state)?;
     let account = account_repo::current(&state.db)?;
     let account_masked = account
         .as_ref()
@@ -28,9 +24,11 @@ pub fn build_diag_text(state: &AppState) -> AppResult<String> {
     let summary = usage_repo::summary(&state.db)?;
     let pending = queue_repo::pending_count(&state.db)?;
     let gaps = coverage_repo::gap_total(&state.db)?;
-    let last_error_code = coverage_repo::list(&state.db)?
-        .into_iter()
-        .find_map(|row| row.last_error_code);
+    let last_error_code = status.reason.as_ref().map(|err| err.code.as_text())
+        .or(coverage_repo::list(&state.db)?.into_iter()
+            .filter(|row| row.last_error_code.is_some())
+            .max_by_key(|row| row.last_error_at.clone())
+            .and_then(|row| row.last_error_code));
 
     let input = DiagInput {
         app_version: env!("CARGO_PKG_VERSION"),
@@ -48,10 +46,10 @@ pub fn build_diag_text(state: &AppState) -> AppResult<String> {
 }
 
 /// 诊断文本命令。
-#[tauri::command]
+#[tauri::command(async)]
 pub fn diag_text(state: State<'_, AppState>) -> Result<DiagTextView, AppError> {
     Ok(DiagTextView {
-        text: build_diag_text(state.inner())?,
+        text: crate::util::run_blocking(|| build_diag_text(state.inner()))?,
     })
 }
 

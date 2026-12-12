@@ -11,10 +11,6 @@ import { TodoRow, type TodoRowProps } from './TodoRow';
 export interface TodoListProps extends Omit<TodoRowProps, 'item' | 'selected'> {
   items: TodoItem[];
   bucket: Bucket;
-  /** 首次读取后是否显示「归档今天之前的」 */
-  showArchiveHint: boolean;
-  onArchiveBeforeToday: () => void;
-  onDismissArchiveHint: () => void;
 }
 
 /** 是否属于「今天之前」的旧事项（按创建时间） */
@@ -29,9 +25,6 @@ function isBeforeToday(item: TodoItem): boolean {
 export function TodoList({
   items,
   bucket,
-  showArchiveHint,
-  onArchiveBeforeToday,
-  onDismissArchiveHint,
   ...rowProps
 }: TodoListProps): React.ReactElement {
   const [expandedDays, setExpandedDays] = useState<Record<string, boolean>>({});
@@ -48,7 +41,8 @@ export function TodoList({
     const map = new Map<string, TodoItem[]>();
     rest.forEach((t) => {
       const key = dayKey(t.createdAt);
-      if (key === todayKey || !isBeforeToday(t)) {
+      const stillDue = t.dueAtLocal && dayKey(t.dueAtLocal) >= todayKey;
+      if (t.origin === 'manual' || stillDue || key === todayKey || !isBeforeToday(t)) {
         today.push(t);
         return;
       }
@@ -62,27 +56,9 @@ export function TodoList({
     return { overdue: overdueList, todayItems: today, dayGroups: groups };
   }, [items, bucket]);
 
-  const hasOld = dayGroups.length > 0;
 
   return (
     <div className="wp-list">
-      {showArchiveHint && hasOld ? (
-        <div className="wp-archive-hint">
-          <span>首次读取带来了一些旧事项。</span>
-          <button type="button" className="wp-btn wp-btn--primary wp-btn--tiny" onClick={onArchiveBeforeToday}>
-            {UI.archiveBeforeToday}
-          </button>
-          <button
-            type="button"
-            className="wp-icon-btn wp-icon-btn--close"
-            aria-label="关闭提示"
-            onClick={onDismissArchiveHint}
-          >
-            ×
-          </button>
-        </div>
-      ) : null}
-
       {overdue.length > 0 ? (
         <section className="wp-list-section">
           <h3 className="wp-list-heading wp-list-heading--danger">{UI.overdue}</h3>

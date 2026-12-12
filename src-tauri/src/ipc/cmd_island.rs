@@ -36,6 +36,8 @@ pub fn island_layout(
     drag_x: Option<f64>,
     drag_y: Option<f64>,
     commit: Option<bool>,
+    resize_edge: Option<String>,
+    motion_off: Option<bool>,
 ) -> Result<(), AppError> {
     let inner = app_state.inner();
     let target = state.unwrap_or_else(|| {
@@ -48,6 +50,21 @@ pub fn island_layout(
     let island_state = IslandState::parse(&target)
         .ok_or_else(|| AppError::new(ErrCode::InvalidArg).detail(format!("未知岛状态：{target}")))?;
 
+    let requested_size = width.zip(height).map(|(width, height)| Size { width, height });
+    // 清单拖动不参与贴边判定，也不在每帧读写偏好或触发业务刷新。
+    if island_state == IslandState::Panel {
+        if let (Some(x), Some(y), Some(app)) = (drag_x, drag_y, inner.app()) {
+            if !x.is_finite() || !y.is_finite() || x.abs() > 32768. || y.abs() > 32768. {
+                return Err(AppError::new(ErrCode::InvalidArg).detail("无效的抓取位置"));
+            }
+            if inner.island.lock().is_ok_and(|slot| slot.state == IslandState::Panel) {
+                inner.bump_island_seq();
+                windows::edit_list_bounds(&app, (x, y), resize_edge.as_deref(), requested_size, commit.unwrap_or(false))?;
+            }
+            return Ok(());
+        }
+    }
+    let token = inner.bump_island_seq();
     let (saved_anchor, saved_offset, reduce_motion) = settings_repo::island_layout(&inner.db)?;
     let anchor_text = anchor.unwrap_or(saved_anchor);
     let mut anchor_value = Anchor::parse(&anchor_text)
@@ -60,7 +77,6 @@ pub fn island_layout(
         _ => None,
     };
     if let (Some(grab), Some(app)) = (drag_point, inner.app()) {
-        inner.bump_island_seq();
         let Some((edge, distance)) = windows::drag(&app, anchor_value, grab, commit.unwrap_or(false))? else {
             return Ok(());
         };
@@ -69,6 +85,7 @@ pub fn island_layout(
     }
 
     if let Ok(mut slot) = inner.island.lock() {
+        if inner.island_seq.load(std::sync::atomic::Ordering::SeqCst) != token { return Ok(()); }
         slot.state = island_state;
         slot.anchor = anchor_value;
     }
@@ -76,12 +93,11 @@ pub fn island_layout(
     let app = inner
         .app()
         .ok_or_else(|| AppError::new(ErrCode::Unknown).detail("应用尚未就绪"))?;
-    let custom = match (width, height) {
-        (Some(w), Some(h)) => Some(Size { width: w, height: h }),
-        _ => None,
-    };
-    let token = inner.bump_island_seq();
-    // 平滑移动会 sleep 到 120ms：放独立线程，绝不占 async worker / 主线程
+    // 只在松手时保存落点，下一次操作打断吸附动画时仍能取到新位置。
+    if drag_point.is_some() && commit.unwrap_or(false) {
+        persist_island_placement(inner, anchor_value, offset_dip)?;
+    }
+    // 桌面合成同步在工作线程上执行，避免阻塞窗口主线程。
     {
         let app = app.clone();
         let seq = &inner.island_seq;
@@ -90,9 +106,9 @@ pub fn island_layout(
                 &app,
                 island_state.as_str(),
                 anchor_value.as_str(),
-                custom,
+                requested_size,
                 Some(offset_dip),
-                reduce_motion,
+                reduce_motion || motion_off.unwrap_or(false),
                 Some(seq),
                 token,
             )
@@ -100,10 +116,6 @@ pub fn island_layout(
     }
     emit_island_view(inner);
 
-    // 拖动结束：把宿主判定的锚点/偏移落库（下次启动直接落在这里）
-    if drag_point.is_some() && commit.unwrap_or(false) {
-        persist_island_placement(inner, anchor_value, offset_dip)?;
-    }
     Ok(())
 }
 
@@ -161,7 +173,7 @@ pub fn island_set_mode(state: State<'_, AppState>, mode: String) -> Result<(), A
     if mode == "trayOnly" {
         windows::hide_island(&app)?;
     } else {
-        crate::ipc::apply_saved_layout(inner);
+        crate::ipc::apply_saved_layout_instant(inner);
     }
     emit_island_view(inner);
     Ok(())

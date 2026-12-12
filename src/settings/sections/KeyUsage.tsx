@@ -39,7 +39,7 @@ export function KeyUsage({ cfg, onChanged }: KeyUsageProps): React.ReactElement 
   useEffect(() => {
     void invokeCmd('key_status', {})
       .then((s) => {
-        if (s.lastResult) setResult(s.lastResult);
+        if (s.present && s.lastResult?.ok) setResult(s.lastResult);
       })
       .catch(() => {
         /* 取不到状态时忽略 */
@@ -50,9 +50,9 @@ export function KeyUsage({ cfg, onChanged }: KeyUsageProps): React.ReactElement 
     setBusy(true);
     setError('');
     try {
-      const res = await invokeCmd('key_test_and_save', { secret });
+      const res = await invokeCmd('key_test_and_save', { secret: secret.trim() }, 25_000);
       setResult(res);
-      setSecret('');
+      if (res.ok) setSecret('');
       await onChanged();
     } catch (e) {
       setError(toAppError(e).userMessage);
@@ -82,9 +82,9 @@ export function KeyUsage({ cfg, onChanged }: KeyUsageProps): React.ReactElement 
         <div className="wp-card-title">我的密钥</div>
         <div className={fromEnv ? 'wp-card wp-card--ok' : 'wp-card'}>
           <div className="wp-card-title">{sourceText.status}</div>
-          <div className="wp-card-note">{sourceText.hint}</div>
+          <div className="wp-card-note">{fromEnv ? '本机已提供密钥，无需再次填写。如需更换，请联系管理员。' : sourceText.hint}</div>
         </div>
-        <label className="wp-field">
+        {!fromEnv && <><label className="wp-field">
           <span className="wp-field-label">密钥</span>
           <input
             className="wp-input"
@@ -93,7 +93,8 @@ export function KeyUsage({ cfg, onChanged }: KeyUsageProps): React.ReactElement 
             placeholder={
               fromEnv ? '想换成自己的密钥时粘贴在这里' : keySource === 'dpapi' ? '已保存，重新粘贴可覆盖' : '粘贴密钥'
             }
-            onChange={(e) => setSecret(e.target.value)}
+            disabled={busy}
+            onChange={(e) => { setSecret(e.target.value); setResult(null); setError(''); }}
             autoComplete="off"
             spellCheck={false}
           />
@@ -105,19 +106,19 @@ export function KeyUsage({ cfg, onChanged }: KeyUsageProps): React.ReactElement 
             onClick={() => void test()}
             disabled={busy || secret.trim().length === 0}
           >
-            {busy ? '正在测试…' : '测试'}
+            {busy ? '正在测试…' : result && !result.ok ? '重试' : '测试并保存'}
           </button>
           {keySource === 'dpapi' ? (
-            <button type="button" className="wp-btn wp-btn--ghost" onClick={() => void clear()}>
+            <button type="button" className="wp-btn wp-btn--ghost" disabled={busy} onClick={() => void clear()}>
               清除密钥
             </button>
           ) : null}
-        </div>
+        </div></>}
 
-        {result && text ? (
+        {!fromEnv && result && text ? (
           <div className={result.ok ? 'wp-card wp-card--ok' : 'wp-card wp-card--warn'}>
             <div className="wp-card-title">{text.message}</div>
-            <div className="wp-card-note">下一步：{text.nextAction}</div>
+            <div className="wp-card-note">{result.ok ? '密钥已保存在本机。' : text.nextAction}</div>
             {!result.ok && (result.kind === 'badModel' || result.kind === 'unknown') ? (
               <div className="wp-card-actions">
                 <DiagnosticCopy />
@@ -130,18 +131,18 @@ export function KeyUsage({ cfg, onChanged }: KeyUsageProps): React.ReactElement 
       <div className="wp-card">
         <div className="wp-card-title">本机估算消耗</div>
         <p className="wp-card-note">
-          这是这台电脑上的估算，不是服务商的真实余额。真实余额以服务商的返回为准。
+          一次调用可能处理多条消息。这里显示本机估算，实际费用和余额请向服务商核对。
         </p>
         <div className="wp-usage-grid">
           <div className="wp-usage-cell">
-            <span className="wp-usage-label">今日条数</span>
+            <span className="wp-usage-label">今日调用次数</span>
             <span className="wp-usage-value">{cfg.usage.todayCalls}</span>
             {cfg.usage.capDailyCalls ? (
               <span className="wp-usage-cap">上限 {cfg.usage.capDailyCalls}</span>
             ) : null}
           </div>
           <div className="wp-usage-cell">
-            <span className="wp-usage-label">本月条数</span>
+            <span className="wp-usage-label">本月调用次数</span>
             <span className="wp-usage-value">{cfg.usage.monthCalls}</span>
             {cfg.usage.capMonthlyCalls ? (
               <span className="wp-usage-cap">上限 {cfg.usage.capMonthlyCalls}</span>
@@ -158,7 +159,7 @@ export function KeyUsage({ cfg, onChanged }: KeyUsageProps): React.ReactElement 
         </div>
         <div className="wp-form-row">
           <label className="wp-field">
-            <span className="wp-field-label">今日条数上限</span>
+            <span className="wp-field-label">今日调用次数上限</span>
             <input
               className="wp-input"
               type="number"
@@ -167,12 +168,12 @@ export function KeyUsage({ cfg, onChanged }: KeyUsageProps): React.ReactElement 
               onChange={(e) =>
                 void invokeCmd('cfg_patch', {
                   patch: { usage: { capDailyCalls: Math.max(0, Number(e.target.value) || 0) } },
-                }).then(() => onChanged())
+                }).then(() => onChanged()).catch(e => setError(toAppError(e).userMessage))
               }
             />
           </label>
           <label className="wp-field">
-            <span className="wp-field-label">本月条数上限</span>
+            <span className="wp-field-label">本月调用次数上限</span>
             <input
               className="wp-input"
               type="number"
@@ -181,7 +182,7 @@ export function KeyUsage({ cfg, onChanged }: KeyUsageProps): React.ReactElement 
               onChange={(e) =>
                 void invokeCmd('cfg_patch', {
                   patch: { usage: { capMonthlyCalls: Math.max(0, Number(e.target.value) || 0) } },
-                }).then(() => onChanged())
+                }).then(() => onChanged()).catch(e => setError(toAppError(e).userMessage))
               }
             />
           </label>

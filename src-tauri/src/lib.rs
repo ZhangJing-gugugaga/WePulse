@@ -51,6 +51,8 @@ pub fn run() {
         // 若连可见性一起恢复，插件会在每次启动时把它显出来。
         .plugin(
             tauri_plugin_window_state::Builder::default()
+                // 清单和岛共用一个 HWND，分别记忆布局，不能恢复动画中间矩形。
+                .with_denylist(&[platform::windows::ISLAND_LABEL])
                 .with_state_flags(
                     tauri_plugin_window_state::StateFlags::all()
                         & !tauri_plugin_window_state::StateFlags::VISIBLE,
@@ -240,10 +242,10 @@ fn start_desktop_watch(app: &AppHandle) {
     std::thread::spawn(move || {
         let state = app.state::<AppState>();
         let mut count = 0u32;
-        let mut hidden = std::collections::HashSet::new();
+        let mut desktop_watch = platform::windows::DesktopWatch::default();
         let mut paused = false;
         while !state.sched.is_stopped() {
-            platform::windows::watch_windows(&app, &mut hidden);
+            platform::windows::watch_windows(&app, &mut desktop_watch);
             if count % 40 == 0 {
                 let now_paused = state.notify.lock().map(|v| v.until_iso().is_some()).unwrap_or(false);
                 if count % 240 == 0 || paused != now_paused {

@@ -28,6 +28,12 @@ pub fn build(db: &Db, input: &DiagInput<'_>) -> AppResult<String> {
     let coverage = crate::store::coverage_repo::list(db)?;
     let settings = crate::store::settings_repo::all(db)?;
 
+    let groups: Vec<_> = coverage.iter().enumerate().map(|(index, row)| json!({
+        "index": index + 1,
+        "lastChecked": row.last_ok_at,
+        "gapCount": row.gap_count,
+        "error": row.last_error_code,
+    })).collect();
     let payload = json!({
         "app": {
             "version": input.app_version,
@@ -49,6 +55,7 @@ pub fn build(db: &Db, input: &DiagInput<'_>) -> AppResult<String> {
         },
         "data": {
             "groupCount": coverage.len(),
+            "checks": groups,
             "gapTotal": input.gap_total,
             "todoCounts": counts,
             "overdue": overdue,
@@ -61,13 +68,16 @@ pub fn build(db: &Db, input: &DiagInput<'_>) -> AppResult<String> {
     Ok(text)
 }
 
-/// Windows 版本（只报主次版本号，不报机器名/用户名）。
+/// 只报告 Windows 版本与构建号，不带设备名。
+#[cfg(windows)]
 pub fn windows_version() -> String {
-    format!(
-        "{}.{}",
-        std::env::consts::ARCH,
-        std::env::consts::FAMILY
-    )
+    let version = windows_version::OsVersion::current();
+    format!("{}.{}.{}", version.major, version.minor, version.build)
+}
+
+#[cfg(not(windows))]
+pub fn windows_version() -> String {
+    std::env::consts::OS.to_owned()
 }
 
 #[cfg(test)]
@@ -106,5 +116,11 @@ mod tests {
         assert!(!text.contains("wxid_secret_account"), "不得含完整帐号");
         assert!(!text.contains("交周报"), "不得含聊天原文");
         assert!(text.contains("groupCount"));
+        #[cfg(windows)]
+        assert!(windows_version().split('.').all(|part| part.parse::<u32>().is_ok()));
+        crate::store::coverage_repo::advance(&db,"a","wechat","private-group",None,"2026-12-13T00:00:00Z").unwrap();
+        let checked = build(&db, &input).unwrap();
+        assert!(checked.contains("lastChecked"));
+        assert!(!checked.contains("private-group"));
     }
 }

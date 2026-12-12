@@ -194,9 +194,7 @@ export async function quickAdd(deps: ActionDeps, title: string): Promise<boolean
   try {
     const detail = await invokeCmd('todo_create_manual', { title: trimmed });
     dispatch({ type: 'patchTodo', item: toItem(detail) });
-    dispatch({ type: 'setDraft', draft: '' });
-    dispatch({ type: 'setBucket', bucket: 'mine' });
-    dispatch({ type: 'closeDetail' });
+    dispatch({ type: 'quickSaved', submitted: title, bucket: deps.state.bucket });
     await deps.reload();
     return true;
   } catch (e) {

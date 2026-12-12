@@ -75,6 +75,8 @@ pub struct AppState {
     pub work_dir: PathBuf,
     /// 凭据（启动时与 `key_test_and_save` 后各判定一次，不做热加载）
     pub credential: Mutex<Option<Credential>>,
+    /// 短时保护服务设置和测试结果写入。等待网络时释放锁，返回时核对序号。
+    pub(crate) key_test_generation: Mutex<u64>,
     /// 识别客户端（真实或测试夹具）
     pub model: Mutex<Arc<dyn ModelClient>>,
     pub island: Mutex<IslandCache>,
@@ -103,6 +105,7 @@ impl AppState {
             preset,
             work_dir,
             credential: Mutex::new(credential),
+            key_test_generation: Mutex::new(0),
             model: Mutex::new(model),
             island: Mutex::new(IslandCache::default()),
             read: Mutex::new(ReadRuntime::default()),

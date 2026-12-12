@@ -33,7 +33,20 @@ fn snapshot(db: &Db) -> AppResult<Backup> {
     db.transaction(|tx| {
         let mut tables = std::collections::BTreeMap::new();
         for &(table, fields) in TABLES {
-            let mut stmt = tx.prepare(&format!("SELECT json_array({fields}) FROM {table}"))?;
+            // 旧版本会把原文存入 action_text，降级时还会把前 40 字作为标题。
+            // 保持 v1 的列顺序，导出前就剔除这些副本。手记和群任务分开处理。
+            let projection = fields.split(',').map(|field| match (table, field) {
+                ("todo", "action_text") => "CASE WHEN origin='manual' AND group_id IS NULL THEN action_text END",
+                ("todo", "title") => "CASE WHEN origin='manual' AND group_id IS NULL THEN title
+                    WHEN (model_confirmed=0 AND origin!='rebuilt')
+                      OR (length(action_text)>0 AND instr(title,action_text)>0)
+                      OR EXISTS (SELECT 1 FROM todo_source s WHERE s.todo_id=todo.id
+                         AND length(s.quote_text)>0 AND (instr(title,s.quote_text)>0 OR title=substr(s.quote_text,1,40)))
+                    THEN '群待办（请核对标题）' ELSE title END",
+                ("todo", "due_raw") => "CASE WHEN origin='manual' AND group_id IS NULL THEN due_raw END",
+                _ => field,
+            }).collect::<Vec<_>>().join(",");
+            let mut stmt = tx.prepare(&format!("SELECT json_array({projection}) FROM {table}"))?;
             let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
             let mut values = Vec::new();
             for row in rows { values.push(serde_json::from_str(&row?)?); }
@@ -113,6 +126,32 @@ pub fn backup_transfer(window: tauri::WebviewWindow, state: tauri::State<'_, App
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn 群原文与降级标题不进入备份且保留手记() {
+        let db = Db::in_memory().unwrap();
+        db.with(|conn| {
+            for (id,origin,group,title,note,confirmed) in [
+                ("a","assigned",Some("g"),"核对报价","private-automatic",1),
+                ("b","myPromise",Some("g"),"private-fallback","private-fallback extra",0),
+                ("c","rebuilt",Some("g"),"private-rebuilt","private-rebuilt",0),
+                ("d","manual",None,"个人清单","保留笔记",0),
+            ] {
+                conn.execute("INSERT INTO todo(id,account_id,group_id,title,action_text,origin,owner_kind,status,bucket,dedupe_hash,model_confirmed,created_at,updated_at,last_action_at)
+                VALUES(?1,'a',?2,?3,?4,?5,'me','open','mine',?1,?6,'now','now','now')",
+                    rusqlite::params![id,group,title,note,origin,confirmed])?;
+            }
+            Ok(())
+        }).unwrap();
+        let data = snapshot(&db).unwrap();
+        let text = serde_json::to_string(&data).unwrap();
+        assert!(!text.contains("private-"));
+        assert!(text.contains("核对报价") && text.contains("保留笔记"));
+        let dest = Db::in_memory().unwrap();
+        assert_eq!(restore(&dest, data).unwrap(), 4);
+        assert!(crate::store::todo_repo::require(&dest,"a").unwrap().action_text.is_none());
+        assert_eq!(crate::store::todo_repo::require(&dest,"d").unwrap().action_text.as_deref(),Some("保留笔记"));
+    }
+
     #[test]
     fn 迁移仅保留白名单且坏文件整批回滚() {
         let src = Db::in_memory().unwrap();

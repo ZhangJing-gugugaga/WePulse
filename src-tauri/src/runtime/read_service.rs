@@ -231,13 +231,21 @@ fn read_with(
     let mut read_request = ReadRequest::new(group_ids);
     read_request.from_utc = request.from_utc.clone();
     read_request.to_utc = request.to_utc.clone();
-    if source.kind() == SourceKind::Builtin && read_request.from_utc.is_none() {
+    let local = source.kind() == SourceKind::Builtin;
+    if local {
+        let now = chrono::Utc::now();
+        let end = read_request.to_utc.as_deref().and_then(crate::util::parse_iso_utc).unwrap_or(now).min(now);
+        read_request.to_utc = Some(end.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+    }
+    if local && read_request.from_utc.is_none() {
         let days = settings_repo::get_i64_or(&state.db, keys::READ_FIRST_DAYS, crate::config::Defaults::FIRST_DAYS)?.clamp(1, 365);
         let start = chrono::Utc::now() - chrono::Duration::days(days);
         let overlap = chrono::Duration::minutes(state.preset.read.overlap_minutes.clamp(0, 1440));
         let mut earliest = None;
         for (id, _) in targets {
-            let cursor = coverage_repo::get(&state.db, id)?.and_then(|row| row.cursor_utc)
+            let cursor = coverage_repo::get(&state.db, id)?
+                .filter(|row| row.account_id == account_id && row.source == source.kind().as_str())
+                .and_then(|row| row.cursor_utc)
                 .and_then(|stamp| crate::util::parse_iso_utc(&stamp)).map(|t| t - overlap).unwrap_or(start);
             earliest = Some(earliest.map_or(cursor, |prev| std::cmp::min(prev,cursor)));
         }
@@ -262,6 +270,9 @@ fn read_with(
         Err(error) => {
             for entry in per_group.iter_mut() {
                 if !is_finished(&entry.phase) {
+                    if local && ensure_active(state, account_id, &entry.group_id).is_ok() {
+                        coverage_repo::mark_read_error(&state.db, account_id, &entry.group_id, error.code)?;
+                    }
                     entry.phase = "failed".to_string();
                     entry.error = Some(error.clone());
                 }
@@ -288,8 +299,14 @@ fn read_with(
             .cloned()
             .collect();
 
-        if group_messages.is_empty() && !batch.per_group.iter().any(|g| g.group_id == *group_id && g.error.is_none()) {
-            coverage_repo::mark_error(&state.db, group_id, ErrCode::WxNoLocalRecord)?;
+        let mut records = batch.per_group.iter().filter(|g| g.group_id == *group_id).peekable();
+        let group_error = if records.peek().is_none() {
+            Some(AppError::new(ErrCode::WxNoLocalRecord))
+        } else {
+            records.find_map(|record| record.error.clone())
+        };
+        if let Some(error) = group_error {
+            if local { coverage_repo::mark_read_error(&state.db, account_id, group_id, error.code)?; }
             per_group[index] = GroupProgress {
                 group_id: group_id.clone(),
                 group_name: group_name.clone(),
@@ -297,7 +314,7 @@ fn read_with(
                 read_to: None,
                 inserted: 0,
                 skipped: 0,
-                error: Some(AppError::new(ErrCode::WxNoLocalRecord)),
+                error: Some(error),
             };
             record_progress(state, run_id, &per_group, total, false);
             continue;
@@ -333,15 +350,15 @@ fn read_with(
         match outcome {
             Ok(()) => {
                 // 只有「消息全部落库 + 分析入队成功」才前移游标
-                if let Some(read_to) = read_to.as_deref() {
-                    coverage_repo::advance(
-                        &state.db,
-                        account_id,
-                        source.kind().as_str(),
-                        group_id,
-                        read_request.from_utc.as_deref(),
-                        read_to,
+                if local {
+                    let end = read_request.to_utc.as_deref().ok_or_else(|| AppError::new(ErrCode::InvalidArg))?;
+                    coverage_repo::record_check(
+                        &state.db, account_id, source.kind().as_str(), group_id,
+                        read_request.from_utc.as_deref(), end, read_to.as_deref(),
                     )?;
+                    for gap in batch.gaps.iter().filter(|gap| gap.group_id == *group_id) {
+                        coverage_repo::add_gap(&state.db, group_id, &gap.from_utc, &gap.to_utc, &gap.reason)?;
+                    }
                 }
                 per_group[index] = GroupProgress {
                     group_id: group_id.clone(),
@@ -357,7 +374,7 @@ fn read_with(
                 }
             }
             Err(error) => {
-                coverage_repo::mark_error(&state.db, group_id, error.code)?;
+                if local { coverage_repo::mark_read_error(&state.db, account_id, group_id, error.code)?; }
                 per_group[index] = GroupProgress {
                     group_id: group_id.clone(),
                     group_name: group_name.clone(),
@@ -380,7 +397,12 @@ fn read_with(
     }
     // 统一走 `ipc::emit_todos_changed`（载荷含 changedIds / counts，与命令层同源）
     crate::ipc::emit_todos_changed(state, "read");
-    let gaps = coverage_repo::gap_total(&state.db)?;
+    let mut gaps = 0;
+    if local {
+        for (group_id, _) in targets {
+            gaps += coverage_repo::gap_total_of_group(&state.db, group_id)?;
+        }
+    }
     Ok((inserted_total, gaps, per_group))
 }
 

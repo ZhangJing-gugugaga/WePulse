@@ -1,7 +1,7 @@
 /**
- * 设置 · 高级设置（折叠，供管理员）：更换识别服务设置、导入标准 JSON 夹具。
+ * 设置 · 高级设置（供管理员使用）：更换识别服务、隔离校验标准 JSON。
  *
- * 成员界面默认收起，避免误触。
+ * 更改地址后需在隐私与备份重新确认外发。
  */
 
 import React, { useState } from 'react';
@@ -23,12 +23,35 @@ export function Advanced({ cfg, onChanged }: AdvancedProps): React.ReactElement 
   const [error, setError] = useState('');
   const [tip, setTip] = useState('');
 
+  const changedAddress = baseUrl.trim().replace(/\/+$/, '') !== cfg.advanced.baseUrl.replace(/\/+$/, '');
+  const pickFixture = async () => {
+    setTip('');
+    setError('');
+    try {
+      const { open } = await import('@tauri-apps/plugin-dialog');
+      const picked = await open({ multiple: false, filters: [{name: 'JSON', extensions: ['json']}] });
+      if (typeof picked === 'string') setFixturePath(picked);
+    } catch {
+      setError('文件选择器暂时不可用，请直接粘贴完整文件路径。');
+    }
+  };
+
   const save = async (): Promise<void> => {
     setBusy(true);
     setError('');
+    setTip('');
     try {
+      const url = URL.canParse(baseUrl.trim()) ? new URL(baseUrl.trim()) : null;
+      if (!url || !['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
+        setError('请填写完整的服务地址，不要在地址中附加账号、密钥或其他参数。');
+        return;
+      }
+      if (!model.trim()) {
+        setError('请填写团队提供的识别服务名称。');
+        return;
+      }
       await invokeCmd('cfg_patch', { patch: { advanced: { model: model.trim(), baseUrl: baseUrl.trim() } } });
-      setTip('已保存');
+      setTip(changedAddress ? '地址已保存。请到「隐私与备份」确认新的外发范围。' : '已保存');
       await onChanged();
     } catch (e) {
       setError(toAppError(e).userMessage);
@@ -66,9 +89,10 @@ export function Advanced({ cfg, onChanged }: AdvancedProps): React.ReactElement 
           <input className="wp-input" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} />
         </label>
         <label className="wp-field">
-          <span className="wp-field-label">默认用的那一项</span>
+          <span className="wp-field-label">识别服务名称</span>
           <input className="wp-input" value={model} onChange={(e) => setModel(e.target.value)} />
         </label>
+        {changedAddress && <p className="wp-card-note">切换地址会暂停已确认的群内容外发。请核对收件服务后再保存。</p>}
         <div className="wp-card-actions">
           <button type="button" className="wp-btn wp-btn--primary" onClick={() => void save()} disabled={busy}>
             保存
@@ -87,11 +111,12 @@ export function Advanced({ cfg, onChanged }: AdvancedProps): React.ReactElement 
           <input
             className="wp-input"
             value={fixturePath}
-            placeholder="例如 D:\\data\\sample.json"
+            placeholder="例如 D:\data\sample.json"
             onChange={(e) => setFixturePath(e.target.value)}
           />
         </label>
         <div className="wp-card-actions">
+          <button type="button" className="wp-btn" disabled={busy} onClick={() => void pickFixture()}>选择文件</button>
           <button
             type="button"
             className="wp-btn wp-btn--ghost"

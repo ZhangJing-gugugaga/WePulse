@@ -157,6 +157,8 @@ pub mod keys {
     pub const ISLAND_PINNED: &str = "display.pinned";
     pub const REDUCE_MOTION: &str = "display.reduceMotion";
     pub const ISLAND_ANCHOR: &str = "ui.island.anchor";
+    pub const ISLAND_SCREEN: &str = "ui.island.screen";
+    pub const LIST_BOUNDS: &str = "ui.list.bounds";
     pub const ISLAND_OFFSET: &str = "ui.island.offset";
     pub const NOTICE_MODEL: &str = "privacy.modelNoticeAccepted";
     pub const NOTICE_WX: &str = "privacy.wxRiskAccepted";

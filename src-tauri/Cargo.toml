@@ -1,6 +1,6 @@
 [package]
 name = "wepulse"
-version = "0.1.0"
+version = "0.1.1"
 description = "WePulse - Windows 桌面待办浮层"
 authors = ["WePulse Team"]
 edition = "2021"
@@ -50,7 +50,10 @@ md-5 = "=0.10.6"
 # 设计文档第 7 节写的 0.61.3 与 tauri 内部的 0.62.x 冲突，按 R11 允许的降级口径改为对齐次版本。
 # 用途：`WS_EX_TOOLWINDOW`（不进任务栏 / 不进 Alt+Tab）；T03 会在此基础上补 `WS_EX_NOACTIVATE`、
 # 全屏判定、多屏与 DPAPI。
+windows-version = "=0.1.7"
 windows = { version = "=0.62.2", features = [
+  "Win32_Graphics_Gdi",
+  "Win32_Graphics_Dwm",
   "Win32_Foundation",
   "Win32_UI_WindowsAndMessaging",
   # DPAPI：CryptProtectData / CryptUnprotectData（密钥落盘加密，设计文档 11A）

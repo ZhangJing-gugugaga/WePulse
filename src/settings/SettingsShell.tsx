@@ -1,5 +1,5 @@
 /**
- * 设置外壳：首次引导（五步）与日常设置（六个分组 + 折叠的高级设置 + 本地历史）。
+ * 设置外壳：首次引导（五步）与日常设置（六个分组 + 单独的高级设置 + 本地历史）。
  *
  * - 引导步骤持久化在 `cfg.onboardStep`，中途关闭后从未完成的那一步继续。
  * - 关闭设置窗口不退出进程（由宿主拦截关闭事件，这里不做退出动作）。
@@ -8,8 +8,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import type { ConfigView } from '../ipc/contract';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { Activity } from 'lucide-react';
-import { invokeCmd } from '../ipc/client';
+import { Activity, Bell, Check, History, KeyRound, ListChecks, MessageCircle, Monitor, ShieldCheck, SlidersHorizontal, UserRound } from 'lucide-react';
+import { invokeCmd, USE_MOCK } from '../ipc/client';
+import { useStore } from '../state/store';
 import { listenEvent } from '../ipc/events';
 import { EVT } from '../ipc/contract';
 import { toAppError, ONBOARD_TITLES } from '../lib/labels';
@@ -38,14 +39,14 @@ type SectionId =
   | 'history'
   | 'advanced';
 
-const SECTIONS: { id: SectionId; label: string }[] = [
-  { id: 'wechat', label: '微信与读取' },
-  { id: 'key', label: '密钥与用量' },
-  { id: 'identity', label: '身份与规则' },
-  { id: 'reminders', label: '提醒' },
-  { id: 'display', label: '桌面显示' },
-  { id: 'privacy', label: '隐私与备份' },
-  { id: 'history', label: '本地历史' },
+const SECTIONS: { id: SectionId; label: string; icon: typeof Activity }[] = [
+  { id: 'wechat', label: '微信与读取', icon: MessageCircle },
+  { id: 'key', label: '密钥与用量', icon: KeyRound },
+  { id: 'identity', label: '身份与规则', icon: UserRound },
+  { id: 'reminders', label: '提醒', icon: Bell },
+  { id: 'display', label: '桌面显示', icon: Monitor },
+  { id: 'privacy', label: '隐私与备份', icon: ShieldCheck },
+  { id: 'history', label: '本地历史', icon: History },
 ];
 
 export interface SettingsShellProps {
@@ -53,18 +54,39 @@ export interface SettingsShellProps {
   initialSection?: string | null;
 }
 
+function SettingsFeedback({ onOpen }: { onOpen: () => void }) {
+  const { state: { banner }, dispatch } = useStore();
+  useEffect(() => {
+    if (!banner) return;
+    const timer = window.setTimeout(() => dispatch({ type: 'setBanner', banner: null }), 4500);
+    return () => window.clearTimeout(timer);
+  }, [banner, dispatch]);
+
+  if (!banner) return null;
+  return (
+    <div className="wp-settings-feedback" role="status">
+      {banner.tone === 'neutral' && <Check size={16} />}
+      <span>{banner.text} {banner.nextAction}</span>
+      {banner.tone === 'neutral' && <button type="button" className="wp-btn wp-btn--ghost" onClick={() => {
+        dispatch({ type: 'setBanner', banner: null });
+        onOpen();
+      }}>打开清单</button>}
+    </div>
+  );
+}
+
 export function SettingsShell({ initialSection }: SettingsShellProps): React.ReactElement {
   const [cfg, setCfg] = useState<ConfigView | null>(null);
   const [section, setSection] = useState<SectionId>('wechat');
-  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [error, setError] = useState('');
   const [mode, setMode] = useState<'loading' | 'onboard' | 'settings'>('loading');
 
   const loadCfg = useCallback(async () => {
+    setError('');
     try {
       const res = await invokeCmd('cfg_get', {});
       setCfg(res);
-      setMode(current => current === 'settings' || res.localList || res.onboardDone || initialSection === 'history' ? 'settings' : 'onboard');
+      setMode(current => res.onboardDone || current === 'settings' || (current === 'loading' && (res.localList || !!initialSection)) ? 'settings' : 'onboard');
     } catch (e) {
       setError(toAppError(e).userMessage);
     }
@@ -81,7 +103,7 @@ export function SettingsShell({ initialSection }: SettingsShellProps): React.Rea
     if (initialSection) {
       const found = SECTIONS.find((s) => s.id === initialSection);
       if (found) setSection(found.id);
-      if (initialSection === 'advanced') setAdvancedOpen(true);
+      if (initialSection === 'advanced') setSection('advanced');
     }
   }, [initialSection]);
 
@@ -92,6 +114,7 @@ export function SettingsShell({ initialSection }: SettingsShellProps): React.Rea
   }, [loadCfg]);
 
   const setStep = async (step: number): Promise<void> => {
+    setError('');
     try {
       const res = await invokeCmd('cfg_patch', { patch: { onboardStep: step } });
       setCfg(res);
@@ -104,17 +127,22 @@ export function SettingsShell({ initialSection }: SettingsShellProps): React.Rea
     try {
       if (!completed && !cfg?.onboardDone && !cfg?.localList) {
         setCfg(await invokeCmd('cfg_patch', {patch: {localList: true}}));
-        setMode('settings');
       }
-      await getCurrentWindow().hide();
       await invokeCmd('island_show_panel', {});
+      setMode('settings');
+      if (!USE_MOCK) await getCurrentWindow().hide();
     } catch (e) { setError(toAppError(e).userMessage); }
   };
 
   if (mode === 'loading'  || !cfg) {
     return (
       <div className="wp-settings">
-        <div className="wp-settings-loading">{error || '正在打开设置…'}</div>
+        <div className="wp-settings-loading">{error || '正在打开设置…'}
+          {error && <div className="wp-card-actions">
+            <button className="wp-btn wp-btn--primary" onClick={() => void loadCfg()}>重新加载</button>
+            <DiagnosticCopy />
+          </div>}
+        </div>
       </div>
     );
   }
@@ -123,6 +151,7 @@ export function SettingsShell({ initialSection }: SettingsShellProps): React.Rea
     const step = Math.min(Math.max(cfg.onboardStep, 0), 4);
     return (
       <div className="wp-settings wp-settings--onboard">
+        <SettingsFeedback onOpen={() => void showList()} />
         <header className="wp-onboard-head">
           <div className="wp-onboard-title"><Activity size={21}/> WePulse</div>
           <ol className="wp-onboard-steps">
@@ -137,8 +166,8 @@ export function SettingsShell({ initialSection }: SettingsShellProps): React.Rea
                   .filter(Boolean)
                   .join(' ')}
               >
-                <button type="button" className="wp-onboard-step-btn" disabled={i > step} onClick={() => void setStep(i)}>
-                  <span className="wp-onboard-step-num">{i + 1}</span>
+                <button type="button" className="wp-onboard-step-btn" aria-current={i === step ? 'step' : undefined} disabled={i >= step} onClick={() => void setStep(i)}>
+                  <span className="wp-onboard-step-num">{i < step ? <Check size={14}/> : i + 1}</span>
                   <span>{title}</span>
                 </button>
               </li>
@@ -175,18 +204,18 @@ export function SettingsShell({ initialSection }: SettingsShellProps): React.Rea
                   .then(setCfg)
                   .catch((e: unknown) => setError(toAppError(e).userMessage));
               }}
-              onMyAliasesChange={(aliases) => {
-                void invokeCmd('cfg_patch', { patch: { identity: { myAliases: aliases } } })
+              onNext={(myAliases) => {
+                void invokeCmd('cfg_patch', { patch: { identity: { myAliases }, onboardStep: 4 } })
                   .then(setCfg)
                   .catch((e: unknown) => setError(toAppError(e).userMessage));
               }}
-              onNext={() => void setStep(4)}
               onBack={() => void setStep(2)}
             />
           ) : null}
           {step === 4 ? (
             <StepDone
               firstDays={cfg.read.firstDays}
+              groups={cfg.groups}
               onBack={() => void setStep(3)}
               onFinish={() => {
                 void (async () => {
@@ -197,7 +226,6 @@ export function SettingsShell({ initialSection }: SettingsShellProps): React.Rea
                     setCfg(res);
                     setMode('settings');
                     await showList(true);
-                    setMode('settings');
                   } catch (e) {
                     setError(toAppError(e).userMessage);
                   }
@@ -220,33 +248,37 @@ export function SettingsShell({ initialSection }: SettingsShellProps): React.Rea
 
   return (
     <div className="wp-settings">
-      <nav className="wp-settings-nav">
+      <SettingsFeedback onOpen={() => void showList()} />
+      <nav className="wp-settings-nav" aria-label="设置导航">
         <div className="wp-settings-brand"><Activity size={20}/> WePulse</div>
         {!cfg.onboardDone && <button className="wp-nav-item wp-nav-resume" onClick={() => setMode('onboard')}>继续首次设置</button>}
+        <button className="wp-nav-item wp-open-list" onClick={() => void showList(!!cfg.onboardDone)}><ListChecks size={16}/>打开待办清单</button>
         {SECTIONS.map((s) => (
           <button
             key={s.id}
             type="button"
             className={`wp-nav-item ${section === s.id ? 'wp-nav-item--active' : ''}`}
+            aria-current={section === s.id ? 'page' : undefined}
             onClick={() => setSection(s.id)}
           >
-            {s.label}
+            <s.icon size={16}/>{s.label}
           </button>
         ))}
         <button
           type="button"
-          className={`wp-nav-item wp-nav-item--advanced ${advancedOpen ? 'wp-nav-item--active' : ''}`}
-          aria-expanded={advancedOpen}
-          onClick={() => setAdvancedOpen((v) => !v)}
+          className={`wp-nav-item wp-nav-item--advanced ${section === 'advanced' ? 'wp-nav-item--active' : ''}`}
+          aria-current={section === 'advanced' ? 'page' : undefined}
+          onClick={() => setSection('advanced')}
         >
-          {advancedOpen ? '▾' : '▸'} 高级设置
+          <SlidersHorizontal size={16}/>高级设置
         </button>
         <div className="wp-settings-nav-foot">
           <DiagnosticCopy />
         </div>
       </nav>
 
-      <main className="wp-settings-main">
+      <main className="wp-settings-main" key={section}>
+        {error && <div className="wp-error" role="alert">{error}</div>}
         {section === 'wechat' ? <WeChatRead cfg={cfg} onChanged={loadCfg} /> : null}
         {section === 'key' ? <KeyUsage cfg={cfg} onChanged={loadCfg} /> : null}
         {section === 'identity' ? <IdentityRules cfg={cfg} onChanged={loadCfg} /> : null}
@@ -260,7 +292,7 @@ export function SettingsShell({ initialSection }: SettingsShellProps): React.Rea
             <MessageBrowser groups={cfg.groups} />
           </section>
         ) : null}
-        {advancedOpen ? <Advanced cfg={cfg} onChanged={loadCfg} /> : null}
+        {section === 'advanced' ? <Advanced cfg={cfg} onChanged={loadCfg} /> : null}
       </main>
     </div>
   );

@@ -1,15 +1,15 @@
 /**
- * 底部快速新增：输入 + 回车保存。草稿由 store 持有，失焦收起后仍保留。
+ * 底部快速新增：输入 + 回车保存。草稿由 store 持有，主动收起后仍保留。
  */
 
-import React, { useRef } from 'react';
+import React, { useRef, useState } from 'react';
 import { ArrowUp } from 'lucide-react';
 import { UI } from '../lib/labels';
 
 export interface QuickAddProps {
   draft: string;
   onDraftChange: (value: string) => void;
-  onSubmit: (title: string) => void;
+  onSubmit: (title: string) => Promise<boolean>;
   /** 点击输入框时请求窗口取得焦点（No-Activate 窗口只有这里允许取焦点） */
   onRequestFocus?: () => void;
 }
@@ -22,13 +22,20 @@ export function QuickAdd({
 }: QuickAddProps): React.ReactElement {
   const inputRef = useRef<HTMLInputElement | null>(null);
 
+  const [saving, setSaving] = useState(false);
+
   return (
     <form
       className="wp-quickadd"
-      onSubmit={(e) => {
+      onSubmit={async (e) => {
         e.preventDefault();
-        if (draft.trim()) {
-          onSubmit(draft);
+        if (!draft.trim() || saving) return;
+        inputRef.current?.focus();
+        setSaving(true);
+        try {
+          await onSubmit(draft);
+        } finally {
+          setSaving(false);
         }
       }}
     >
@@ -44,10 +51,11 @@ export function QuickAdd({
         onChange={(e) => onDraftChange(e.target.value)}
         onPointerDown={() => onRequestFocus?.()}
         onKeyDown={(e) => {
-          if (e.key === 'Enter' && e.nativeEvent.isComposing) { e.preventDefault(); e.stopPropagation(); }
+          if (e.nativeEvent.isComposing || e.keyCode === 229) e.stopPropagation();
+          if (e.key === 'Enter' && e.repeat) e.preventDefault();
         }}
       />
-      <button type="submit" className="wp-btn wp-btn--primary wp-btn--tiny" aria-label="保存待办" title="保存待办" disabled={!draft.trim()}>
+      <button type="submit" className="wp-btn wp-btn--primary wp-btn--tiny" aria-label="保存待办" title="保存待办" disabled={saving || !draft.trim()}>
         <ArrowUp size={16} />
       </button>
     </form>

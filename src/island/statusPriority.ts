@@ -125,25 +125,10 @@ export function stripTone(input: PriorityInput): Tone {
   return 'neutral';
 }
 
-/**
- * 四态逻辑尺寸（DIP），与 Rust `platform/windows.rs` 保持一致。
- * `panel` 的高度由内容决定，上限为屏高的 55%。
- */
+/** 窗口初始逻辑尺寸。清单自首次调整后由宿主按独立记录恢复。 */
 export const ISLAND_SIZES: Record<IslandState, { width: number; height: number }> = {
   strip: { width: 120, height: 6 },
-  capsule: { width: 320, height: 40 },
-  panel: { width: 380, height: 420 },
+  capsule: { width: 218, height: 36 },
+  panel: { width: 380, height: 440 },
   toast: { width: 340, height: 112 },
 };
-
-/** 面板高度上限比例（相对屏幕工作区高度） */
-export const PANEL_MAX_RATIO = 0.55;
-
-/** 面板最小高度（内容很少时也不至于塌成一条） */
-export const PANEL_MIN_HEIGHT = 220;
-
-/** 把内容高度钳制到 [PANEL_MIN_HEIGHT, 屏高 * 55%] */
-export function clampPanelHeight(contentHeight: number, screenHeight: number): number {
-  const max = Math.max(PANEL_MIN_HEIGHT, Math.floor(screenHeight * PANEL_MAX_RATIO));
-  return Math.min(Math.max(Math.round(contentHeight), PANEL_MIN_HEIGHT), max);
-}

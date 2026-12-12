@@ -1,10 +1,10 @@
 /**
- * 展开面板态：顶部分组 + 图钉、中部列表或详情、底部固定「快速新增 + 立即读取」。
+ * 常驻清单。标题栏自由拖动，切换应用或点击外部时保留输入与浏览上下文。
  */
 
 import React from 'react';
-import { ChevronDown, Pin, Settings2, X, RefreshCw, ListChecks } from 'lucide-react';
-import type { Bucket, CoverageView, ReadStateView, TodoItem } from '../ipc/contract';
+import { Minimize2, MessageSquareText, Settings2, X, RefreshCw, Link2, Check, AlertCircle } from 'lucide-react';
+import type { Bucket, CoverageView, ReadStateView, TodoDetail as TodoDetailDto, TodoItem } from '../ipc/contract';
 import { UI } from '../lib/labels';
 import type { AppState, UndoEntry } from '../state/store';
 import { GroupTabs } from '../components/GroupTabs';
@@ -23,7 +23,6 @@ export interface PanelProps {
   onCollapse: () => void;
   onDragStart: (e: React.PointerEvent<HTMLDivElement>) => void;
   coverages: CoverageView[];
-  onPinToggle: () => void;
   onBucketChange: (bucket: Bucket) => void;
   onOpenDetail: (id: string) => void;
   onCloseDetail: () => void;
@@ -41,13 +40,11 @@ export interface PanelProps {
   onUpdate: (
     id: string,
     patch: { title?: string; dueAtLocal?: string; dueHasClock?: boolean; pinToTop?: boolean },
-  ) => void;
-  onQuickAdd: (title: string) => void;
+  ) => Promise<TodoDetailDto | null>;
+  onQuickAdd: (title: string) => Promise<boolean>;
   onDraftChange: (value: string) => void;
   onReadNow: () => void;
   onCancelRead: (runId: string) => void;
-  onArchiveBeforeToday: () => void;
-  onDismissArchiveHint: () => void;
   onDismissUndo: () => void;
   onOpenSettings: () => void;
   onRequestFocus: () => void;
@@ -67,80 +64,77 @@ export function Panel(props: PanelProps): React.ReactElement {
   const { state } = props;
   const detailOpen = state.detail.kind === 'ready' || state.detail.kind === 'loading' || state.detail.kind === 'error';
   const read: ReadStateView | null = state.read;
+  const coverageIssues = props.localOnly ? [] : props.coverages.filter(c => c.lastError || c.gaps.length || !c.coveredTo);
+  const needsSetup = props.localOnly || (state.view && state.view.conn !== 'ok');
 
   return (
     <div className="wp-panel" role="dialog" aria-label={`${UI.appName} 待办清单`}>
-      {/* 顶栏 */}
       <header className="wp-panel-head">
-        <div className="wp-title-grip" onPointerDown={props.onDragStart}>
-          <ListChecks size={18} strokeWidth={2.3} /> 待办
+        <div className="wp-title-grip" onPointerDown={props.onDragStart} title="拖动清单">
+          <span className="wp-ribbon" aria-hidden="true"><Check size={15} strokeWidth={3} /></span>
+          <span className="wp-title-label">待办</span>
+          {props.localOnly ? <span className="wp-local">{state.view?.paused ? '提醒已暂停' : '本机清单'}</span> : state.view ? (
+            <ConnLamp conn={state.view.conn} reading={state.view.reading}
+              paused={state.view.paused} modelPending={state.view.modelPending} />
+          ) : null}
         </div>
-        {props.localOnly ? <span className="wp-local">{state.view?.paused ? '提醒已暂停' : '本机清单'}</span> : state.view ? (
-          <ConnLamp
-            conn={state.view.conn}
-            reading={state.view.reading}
-            paused={state.view.paused}
-            modelPending={state.view.modelPending}
-          />
-        ) : null}
         <div className="wp-panel-head-right">
-          <button
-            type="button"
-            className={`wp-icon-btn wp-pin ${state.pinned ? 'wp-pin--on' : ''}`}
-            aria-pressed={state.pinned}
-            aria-label={state.pinned ? UI.unpin : UI.pin}
-            title={state.pinned ? UI.unpin : UI.pin}
-            onClick={props.onPinToggle}
-          >
-            <Pin size={16} fill={state.pinned ? "currentColor" : "none"} />
-          </button>
-          <button
-            type="button"
-            className="wp-icon-btn"
-            aria-label={UI.settings}
-            title={UI.settings}
-            onClick={props.onOpenSettings}
-          >
+          {!detailOpen && <button type="button" className="wp-icon-btn wp-organize"
+            title="从群消息整理" aria-label="从群消息整理"
+            onClick={() => window.dispatchEvent(new Event('wepulse:paste-chat'))}>
+            <MessageSquareText size={17} />{props.localOnly && <span>整理群消息</span>}
+          </button>}
+          <button type="button" className="wp-icon-btn" aria-label={UI.settings}
+            title={UI.settings} onClick={props.onOpenSettings}>
             <Settings2 size={17} />
           </button>
-          <button type="button" className="wp-icon-btn" onClick={props.onCollapse} title="收起清单" aria-label="收起清单"><ChevronDown size={18}/></button>
+          <button type="button" className="wp-icon-btn" onClick={props.onCollapse} title="收起清单" aria-label="收起清单">
+            <Minimize2 size={16} />
+          </button>
         </div>
       </header>
 
-      {/* 首次引导入口：显眼但可跳过 */}
-      {props.onboardEntry && !detailOpen && state.bucket === "mine" && !state.todos.length ? (
-        <div className="wp-onboard-entry" role="status">
-          <div className="wp-onboard-entry-main">
-            <div className="wp-onboard-entry-title">从微信群发现待办</div>
+      <div className="wp-notices">
+        {/* 首次引导入口：显眼但可跳过 */}
+        {props.onboardEntry && !detailOpen && state.bucket === "mine" && !state.todos.length ? (
+          <div className="wp-onboard-entry" role="status">
+            <div className="wp-onboard-entry-main">
+              <div className="wp-onboard-entry-title">从微信群发现待办</div>
+              <button
+                type="button"
+                className="wp-btn wp-btn--primary wp-onboard-entry-btn"
+                onClick={props.onboardEntry.onOpen}
+              >
+                {props.onboardEntry.action}
+              </button>
+            </div>
             <button
               type="button"
-              className="wp-btn wp-btn--primary wp-onboard-entry-btn"
-              onClick={props.onboardEntry.onOpen}
+              className="wp-icon-btn wp-icon-btn--tiny"
+              onClick={props.onboardEntry.onDismiss}
+              aria-label={props.onboardEntry.dismiss}
+              title={props.onboardEntry.dismiss}
             >
-              {props.onboardEntry.action}
+              <X size={14} />
             </button>
           </div>
-          <button
-            type="button"
-            className="wp-icon-btn wp-icon-btn--tiny"
-            onClick={props.onboardEntry.onDismiss}
-            aria-label={props.onboardEntry.dismiss}
-            title={props.onboardEntry.dismiss}
-          >
-            <X size={14} />
-          </button>
-        </div>
-      ) : null}
+        ) : null}
 
-      {/* 一次性提示 */}
-      {state.banner ? (
-        <div className={`wp-banner wp-banner--${state.banner.tone}`} role="status">
-          <span>{state.banner.text}</span>
-          {state.banner.nextAction ? <span className="wp-banner-next">{state.banner.nextAction}</span> : null}
-        </div>
-      ) : null}
+        {/* 一次性提示 */}
+        {state.banner ? (
+          <div className={`wp-banner wp-banner--${state.banner.tone}`} role="status">
+            <span>{state.banner.text}</span>
+            {state.banner.nextAction ? <span className="wp-banner-next">{state.banner.nextAction}</span> : null}
+          </div>
+        ) : null}
 
-      <ReadProgress read={read} onCancel={props.onCancelRead} />
+        <ReadProgress read={read} onCancel={props.onCancelRead} />
+
+        {coverageIssues.length > 0 && state.todos.length > 0 && !detailOpen && !read?.running &&
+          <button type="button" className="wp-coverage-alert" onClick={props.onOpenSettings}>
+            <AlertCircle size={14} />{coverageIssues.length} 个群尚未查完，查看设置
+          </button>}
+      </div>
 
       {/* 主体：详情或清单 */}
       {detailOpen ? (
@@ -159,6 +153,7 @@ export function Panel(props: PanelProps): React.ReactElement {
           ) : null}
           {state.detail.kind === 'ready' ? (
             <TodoDetail
+              key={state.detail.detail.id}
               detail={state.detail.detail}
               onBack={props.onCloseDetail}
               onComplete={props.onComplete}
@@ -182,17 +177,17 @@ export function Panel(props: PanelProps): React.ReactElement {
             ) : state.todos.length === 0 ? (
               <EmptyState
                 bucket={state.bucket}
+                localOnly={props.localOnly}
+                view={state.view}
                 coverages={props.coverages}
                 onReadNow={props.onReadNow}
                 onOpenSettings={props.onOpenSettings}
               />
             ) : (
               <TodoList
+                key={state.bucket}
                 items={state.todos}
                 bucket={state.bucket}
-                showArchiveHint={state.archiveHintVisible}
-                onArchiveBeforeToday={props.onArchiveBeforeToday}
-                onDismissArchiveHint={props.onDismissArchiveHint}
                 onOpen={props.onOpenDetail}
                 onComplete={props.onComplete}
                 onPostpone={props.onPostpone}
@@ -221,10 +216,11 @@ export function Panel(props: PanelProps): React.ReactElement {
         <button
           type="button"
           className="wp-btn wp-btn--ghost wp-btn--tiny"
-          onClick={props.localOnly ? props.onOpenSettings : props.onReadNow}
+          onClick={needsSetup ? props.onOpenSettings : props.onReadNow}
           disabled={read?.running === true}
         >
-          <RefreshCw size={13} /> {props.localOnly ? "连接微信" : read?.running === true ? UI.reading : UI.readNow}
+          {needsSetup ? <Link2 size={15} /> : <RefreshCw size={14} />}
+          {props.localOnly ? '连接微信' : needsSetup ? '检查设置' : read?.running ? UI.reading : UI.readNow}
         </button>
       </footer>}
     </div>

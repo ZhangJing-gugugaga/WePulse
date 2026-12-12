@@ -38,18 +38,24 @@ export function Capsule({
   const [index, setIndex] = useState(0);
   const [previewing, setPreviewing] = useState(false);
 
-  // 预览列表变化时回到第一条
+  const [inside, setInside] = useState(false);
+  useEffect(() => {
+    if (!inside) return;
+    const timer = window.setTimeout(() => setPreviewing(true), 200);
+    return () => window.clearTimeout(timer);
+  }, [inside]);
+
+  // 列表更新时保持鼠标的当前预览意图。
   useEffect(() => {
     setIndex(0);
-    setPreviewing(false);
   }, [preview.length, top.text]);
 
   const current = preview[index];
   const showPreview = previewing && current !== undefined;
 
-  const text = showPreview
-    ? [formatDue(current.dueAtLocal, current.dueHasClock), current.title].filter(Boolean).join(' · ')
-    : top.text;
+  const due = showPreview ? formatDue(current.dueAtLocal, current.dueHasClock) : '';
+  const text = showPreview ? [current.title, due].filter(Boolean).join(' · ') : top.text;
+  const tone = showPreview ? (current.overdueMinutes ? 'danger' : current.urgency === 'high' ? 'warn' : 'neutral') : top.tone;
 
   const step = (delta: number): void => {
     if (preview.length === 0) return;
@@ -64,20 +70,22 @@ export function Capsule({
 
   return (
     <div
-      className={`wp-capsule wp-capsule--${anchor} wp-capsule--${top.tone}`}
+      className={`wp-capsule wp-capsule--${anchor} wp-capsule--${tone}`}
       role="button"
       tabIndex={0}
       aria-label={`${UI.appName}：${text}。点击展开清单`}
       onClick={onClick}
-      onPointerEnter={onPointerEnter}
+      onPointerEnter={() => { setInside(true); onPointerEnter(); }}
       onPointerLeave={() => {
+        setInside(false);
+        setIndex(0);
         setPreviewing(false);
         onPointerLeave();
       }}
       onPointerDown={onDragStart}
+      onPointerCancel={() => { setInside(false); setPreviewing(false); }}
       onWheel={(e) => {
-        e.preventDefault();
-        step(e.deltaY > 0 ? 1 : -1);
+        if (e.deltaY) step(e.deltaY > 0 ? 1 : -1);
       }}
       onKeyDown={(e) => {
         if (e.target !== e.currentTarget) return;
@@ -93,11 +101,12 @@ export function Capsule({
         }
       }}
     >
-      <StatusLamp tone={top.tone} pulsing={top.kind === 'reading'} />
-      <span className="wp-capsule-text" title={text}>
-        {text}
+      <StatusLamp tone={tone} pulsing={top.kind === 'reading'} />
+      <span key={text} className="wp-capsule-text">
+        <span>{showPreview ? current.title : text}</span>
+        {showPreview && <small>{due && `${due} · `}{index + 1} / {preview.length}</small>}
       </span>
-      {onboardEntry ? (
+      {onboardEntry && !preview.length ? (
         <button
           type="button"
           className="wp-capsule-entry"
@@ -110,7 +119,7 @@ export function Capsule({
           {onboardEntry.text}
         </button>
       ) : null}
-      {preview.length > 0 ? (
+      {preview.length > 1 && showPreview ? (
         <span className="wp-capsule-arrows" onClick={(e) => e.stopPropagation()}>
           <button
             type="button"

@@ -281,12 +281,18 @@ pub fn apply_patch(state: &AppState, patch: &ConfigPatch) -> AppResult<()> {
         }
     }
 
+    let mut test_generation = None;
+    let mut service_changed = false;
     if let Some(advanced) = patch.advanced.as_ref() {
+        test_generation = Some(
+            state.key_test_generation.lock().map_err(|_| AppError::new(ErrCode::Unknown))?
+        );
         if let Some(model) = advanced.model.as_deref() {
             let model = model.trim();
             if model.is_empty() {
                 return Err(AppError::new(ErrCode::InvalidArg).detail("模型名不能为空"));
             }
+            service_changed = model != state.model_name();
             pairs.push((keys::MODEL, model.to_string()));
         }
         if let Some(base_url) = advanced.base_url.as_deref() {
@@ -295,6 +301,7 @@ pub fn apply_patch(state: &AppState, patch: &ConfigPatch) -> AppResult<()> {
                 return Err(AppError::new(ErrCode::InvalidArg).detail("接口地址需以 http(s):// 开头"));
             }
             if base_url != state.base_url().trim_end_matches('/') {
+                service_changed = true;
                 pairs.push((keys::NOTICE_MODEL, bool_text(false)));
             }
             pairs.push((keys::BASE_URL, base_url.to_string()));
@@ -310,7 +317,14 @@ pub fn apply_patch(state: &AppState, patch: &ConfigPatch) -> AppResult<()> {
         }
     }
 
+    if service_changed {
+        // 同一事务使旧服务的测试结论失效，空值沿用 key_status 的 None 语义。
+        pairs.push((keys::KEY_LAST_TEST, "null".into()));
+    }
     settings_repo::set_many(db, &pairs)?;
+    if let Some(generation) = test_generation.as_mut().filter(|_| service_changed) {
+        **generation += 1;
+    }
 
     // 高级设置改了 baseUrl/模型名 → 重建客户端（密钥从内存凭据复用，不重新读盘）。
     if patch.advanced.is_some() {
@@ -419,6 +433,34 @@ mod tests {
         assert_eq!(view.identity.my_aliases, vec!["小寇".to_string()]);
         assert_eq!(view.usage.cap_daily_calls, Some(200));
         assert_eq!(view.usage.cap_monthly_calls, Some(3000));
+    }
+
+    #[test]
+    fn 更换识别服务清除旧验证且只在地址变化后重新授权() {
+        let state = state();
+        let patch = |endpoint: String, model: String| ConfigPatch {
+            advanced: Some(AdvancedSettingsPatch { model: Some(model), base_url: Some(endpoint) }),
+            ..Default::default()
+        };
+        let cached = serde_json::json!({"ok": true});
+        settings_repo::set_json(&state.db, keys::KEY_LAST_TEST, &cached).unwrap();
+        settings_repo::set_bool(&state.db, keys::NOTICE_MODEL, true).unwrap();
+        let url = state.base_url();
+        let generation = || *state.key_test_generation.lock().unwrap();
+        apply_patch(&state, &patch(format!("{url}/"), state.model_name())).unwrap();
+        assert_eq!(settings_repo::get_json(&state.db, keys::KEY_LAST_TEST).unwrap(), Some(cached.clone()));
+        assert_eq!(generation(), 0);
+
+        apply_patch(&state, &patch(url, "test-model-2".into())).unwrap();
+        assert_eq!(settings_repo::get_json(&state.db, keys::KEY_LAST_TEST).unwrap(), Some(serde_json::Value::Null));
+        assert!(build_config_view(&state).unwrap().privacy.model_notice_accepted);
+        assert_eq!(generation(), 1);
+
+        settings_repo::set_json(&state.db, keys::KEY_LAST_TEST, &cached).unwrap();
+        apply_patch(&state, &patch("https://unit-test.invalid/v2".into(), state.model_name())).unwrap();
+        assert_eq!(settings_repo::get_json(&state.db, keys::KEY_LAST_TEST).unwrap(), Some(serde_json::Value::Null));
+        assert!(!build_config_view(&state).unwrap().privacy.model_notice_accepted);
+        assert_eq!(generation(), 2);
     }
 
     #[test]

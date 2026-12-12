@@ -8,7 +8,7 @@ export function StepExample({ onNext }: { onNext: () => void }): React.ReactElem
   return (
     <div className="wp-step wp-welcome">
       <h2 className="wp-step-title">群里交代的事，留在桌面上</h2>
-      <p className="wp-step-desc">把鼠标停在屏幕顶边的细条上，点一下就能打开清单。也可以从系统托盘找回。</p>
+      <p className="wp-step-desc">鼠标停在灵动岛上，扫一眼最近的任务。点一下，清单就会出现在左上角。拖到顺手的位置，下次还能接着用。</p>
       <div className="wp-demo">
         <div className="wp-demo-label"><ListChecks size={17}/> 示例待办 <span>仅供体验，不会保存</span></div>
         <div className="wp-demo-item">

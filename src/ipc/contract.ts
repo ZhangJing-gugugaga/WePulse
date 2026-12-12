@@ -455,6 +455,10 @@ export interface IslandView {
  * 也不要用 `cfg_patch` 回写 `display.anchor/offset`（会用窗口相对坐标覆盖后端的权威值）。
  */
 export interface IslandLayoutArgs {
+  /** 缩放时距被拖边的横纵间隙由 dragX / dragY 传入。 */
+  resizeEdge?: 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w' | 'nw';
+  /** Windows 减少动画优先于应用动画设置。 */
+  motionOff?: boolean;
   state: IslandState;
   anchor?: Anchor;
   width?: number;

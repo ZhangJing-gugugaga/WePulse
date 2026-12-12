@@ -10,7 +10,7 @@
  * 前端不得把所有 `available=false` 一律渲染成「连接失败」。
  */
 
-import type { WxDetect } from '../../ipc/contract';
+import type { ErrCode, WxDetect } from '../../ipc/contract';
 
 /** 是否展示「告诉我们聊天记录放在哪」的路径配置指引页 */
 export function needsPathSetup(detect: WxDetect | null | undefined): boolean {
@@ -30,4 +30,79 @@ export function isNotLoggedInYet(detect: WxDetect | null | undefined): boolean {
   if (detect.available) return false;
   if (needsPathSetup(detect)) return false;
   return detect.reason?.code === 'WX_NOT_LOGGED_IN';
+}
+
+export function localPath(value: string): string {
+  return value.trim().replace(/^"([^"]+)"$/, '$1').trim();
+}
+
+export function storagePathError(value: string): string | null {
+  const path = localPath(value);
+  if (!path) return '请选择文件夹，或从文件资源管理器的地址栏复制完整位置。';
+  if (path.includes('…') || path.includes('...')) return '位置被省略了。请点微信里的蓝色路径打开文件夹，再从地址栏复制完整位置。';
+  if (!/^[a-z]:[\\/]/i.test(path) || /[<>"|?*\r\n]/.test(path) || path.slice(2).includes(':'))
+    return '请选择本机文件夹，或粘贴以盘符开头的完整位置。';
+  return null;
+}
+
+export function storageFailure(code: ErrCode): string {
+  switch (code) {
+    case 'NOT_FOUND': return '这台电脑上找不到这个文件夹。请检查盘符，或重新选择文件夹。';
+    case 'INVALID_ARG':
+    case 'WX_NO_LOCAL_RECORD': return '这个位置没有微信记录。请选 xwechat_files 文件夹或它的上一级。';
+    default: return '位置没有保存成功。请重新选择，仍有问题可复制诊断信息。';
+  }
+}
+
+interface ConnectionStatus {
+  title: string;
+  detail: string;
+  action: 'guide' | 'retry' | 'diagnose' | 'continue';
+}
+
+export function connectionStatus(result: WxDetect): ConnectionStatus {
+  if (result.available) return {
+    title: '已找到微信账号',
+    detail: '请核对账号。只读取你选中的群，不会修改微信记录或发送消息。',
+    action: 'continue',
+  };
+  if (needsPathSetup(result)) return {
+    title: '还没找到聊天记录的位置',
+    detail: '打开并登录电脑版微信，按下方示意找到存储位置。',
+    action: 'guide',
+  };
+  switch (result.reason?.code) {
+    case 'WX_NOT_LOGGED_IN': return {
+      title: result.storageRoot ? '已找到存储位置，尚未识别到账号' : '请先登录电脑版微信',
+      detail: '登录后等聊天列表出现，再点「重新检测」。已经登录？请核对存储位置。',
+      action: 'retry',
+    };
+    case 'WX_KEY_UNAVAILABLE': return {
+      title: result.storageRoot ? '位置已找到，暂时无法读取' : '当前设备暂时无法读取微信记录',
+      detail: '请复制诊断信息给管理员确认设备支持情况。无需移动聊天记录或更换识别密钥。本机清单可照常使用。',
+      action: 'diagnose',
+    };
+    case 'WX_SCHEMA_UNSUPPORTED':
+    case 'WX_VERSION_UNSUPPORTED': return {
+      title: '暂不支持当前微信版本',
+      detail: '请复制诊断信息给管理员确认兼容版本。无需重装微信，本机清单可照常使用。',
+      action: 'diagnose',
+    };
+    case 'WX_BLOCKED_BY_SECURITY': return {
+      title: '系统安全保护阻止了读取',
+      detail: '请保留安全保护，复制诊断信息给管理员核查。本机清单可照常使用。',
+      action: 'diagnose',
+    };
+    case 'WX_DB_LOCKED':
+    case 'WX_SNAPSHOT_FAILED': return {
+      title: '微信记录暂时不可用',
+      detail: '请等待微信同步完成，再点「重新检测」。若仍无法读取，可复制诊断信息。',
+      action: 'retry',
+    };
+    default: return {
+      title: '暂时无法确认微信状态',
+      detail: '请重新检测。若仍无结果，可复制诊断信息，本机清单不受影响。',
+      action: 'retry',
+    };
+  }
 }

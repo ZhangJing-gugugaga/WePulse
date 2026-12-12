@@ -5,7 +5,7 @@
 import React, { useState } from 'react';
 import type { TodoItem } from '../ipc/contract';
 import { ORIGIN_LABEL, STATUS_LABEL, UI } from '../lib/labels';
-import { Clock3 } from 'lucide-react';
+import { AlarmClock, Check } from 'lucide-react';
 import { formatDateTime, formatDue, formatOverdue, isLongTitle } from '../lib/format';
 import { ConfirmPair } from './ConfirmPair';
 import { PostponeMenu, type PostponePreset } from './PostponeMenu';
@@ -60,6 +60,7 @@ export function TodoRow({
   return (
     <div
       className={rowClass}
+      data-todo-id={item.id}
       onClick={() => onOpen(item.id)}
       role="button"
       tabIndex={0}
@@ -83,14 +84,14 @@ export function TodoRow({
         }}
       >
         <span className="wp-check-box" aria-hidden="true">
-          {isDone ? '✓' : ''}
+          <Check size={13} strokeWidth={3} />
         </span>
       </button>
 
       <div className="wp-row-main">
         <div
           className="wp-row-title"
-          title={long ? item.title : undefined}
+          title={item.title}
           data-long={long ? 'true' : 'false'}
         >
           {item.title}
@@ -112,7 +113,7 @@ export function TodoRow({
               {UI.unconfirmed}
             </span>
           ) : null}
-          {item.groupName ? <span className="wp-row-group">{item.groupName}</span> : null}
+          {item.groupName ? <span className="wp-row-group" title={item.groupName}>{item.groupName}</span> : null}
           {item.ownerName && item.ownerKind === 'other' ? (
             <span className="wp-row-group">{item.ownerName}</span>
           ) : null}
@@ -162,10 +163,10 @@ export function TodoRow({
             type="button"
             className="wp-icon-btn"
             aria-label={UI.postpone}
-            title={UI.postpone}
+            title="推迟提醒" aria-expanded={menuOpen}
             onClick={() => setMenuOpen((v) => !v)}
           >
-            <Clock3 size={16} />
+            <AlarmClock size={16} />
           </button>
           {menuOpen ? (
             <PostponeMenu

@@ -1,7 +1,7 @@
 {
   "name": "wepulse",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "WePulse - Windows 桌面待办浮层（Tauri + React）",
   "type": "module",
   "engines": {
@@ -18,21 +18,22 @@
     "test:fe": "node --test"
   },
   "dependencies": {
-    "react": "19.3.1",
-    "react-dom": "19.3.1",
     "@tauri-apps/api": "2.13.0",
+    "@tauri-apps/plugin-clipboard-manager": "2.5.0",
+    "@tauri-apps/plugin-dialog": "2.9.0",
     "@tauri-apps/plugin-notification": "2.8.1",
     "@tauri-apps/plugin-window-state": "2.5.1",
-    "@tauri-apps/plugin-dialog": "2.9.0",
-    "@tauri-apps/plugin-clipboard-manager": "2.5.0",
-    "lucide-react": "1.90.0"
+    "chrono-node": "2.10.3",
+    "lucide-react": "1.90.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   },
   "devDependencies": {
-    "vite": "8.4.2",
-    "@vitejs/plugin-react": "6.3.1",
-    "typescript": "5.9.3",
+    "@tauri-apps/cli": "2.13.0",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
-    "@tauri-apps/cli": "2.13.0"
+    "@vitejs/plugin-react": "6.3.1",
+    "typescript": "5.9.3",
+    "vite": "8.4.2"
   }
 }

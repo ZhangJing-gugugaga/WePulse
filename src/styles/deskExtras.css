@@ -1,0 +1,30 @@
+/* 便签与本地历史共用设置窗口基础样式，页面内细节仅限各自容器。 */
+.wp-note .wp-note-group, .wp-note .wp-btn, .wp-note .wp-icon-btn, .wp-msgbrowser .wp-btn, .wp-msg .wp-history-linked {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.wp-note .wp-note-head { flex: none; }
+.wp-note .wp-note-group { color: var(--wp-tone-ok); font-size: 12px; }
+.wp-note-group svg { flex: none; pointer-events: none; }
+.wp-note .wp-note-title { font-size: 17px; line-height: 1.55; margin-block: 2px; }
+.wp-note .wp-note-actions { align-items: center; justify-content: flex-end; }
+.wp-note .wp-note-actions button { padding: 6px 13px; border-radius: 9px; }
+.wp-note .wp-note-actions .wp-tag { margin-right: auto; }
+.wp-note .wp-note-meta:empty { display: none; }
+.wp-note .wp-note-meta .wp-tag { overflow-wrap: anywhere; white-space: normal; }
+.wp-note .wp-note-meta { max-height: 25%; overflow-y: auto; }
+.wp-note .wp-note-sub { max-height: 32%; overflow-y: auto; }
+.wp-history-empty { text-align: center; }
+.wp-history-empty svg { color: var(--wp-tone-ok); margin-block: 12px; }
+.wp-msgbrowser .wp-msgbrowser-filters { min-width: 0; margin: 0; border: 1px solid var(--wp-hairline); border-radius: 13px; }
+.wp-msgbrowser .wp-msg { border: 1px solid var(--wp-hairline); border-radius: 12px; background: var(--wp-surface-2); padding: 13px 16px; }
+.wp-msg .wp-msg-time { margin-left: auto; }
+.wp-msg .wp-msg-group { color: var(--wp-text-3); }
+.wp-msg .wp-msg-meta { overflow-wrap: anywhere; }
+.wp-msg .wp-msg-sender { font-size: 13px; font-weight: 600; }
+.wp-msg .wp-msg-text { white-space: pre-wrap; font-size: 14px; }
+.wp-msg .wp-msg-actions { text-align: right; }
+.wp-msg .wp-msg-rebuild { padding: 12px; border-radius: 9px; }
+.wp-msg .wp-msg-rebuild label { display: grid; gap: 5px; font-size: 12px; }
+.wp-msg .wp-history-linked { color: var(--wp-tone-ok); font-size: 12px; gap: 2px; }

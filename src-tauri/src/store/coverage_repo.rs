@@ -1,8 +1,8 @@
 //! 覆盖与缺口仓储（`scan_coverage` / `coverage_gap` / `scan_run`）。
 
-use crate::error::{AppResult, ErrCode};
+use crate::error::{AppError, AppResult, ErrCode};
 use crate::store::db::Db;
-use crate::util::{now_utc, to_local_string, to_utc_string};
+use crate::util::{now_utc, to_local_string};
 
 /// 覆盖行。
 #[derive(Debug, Clone)]
@@ -67,32 +67,126 @@ pub fn get(db: &Db, group_id: &str) -> AppResult<Option<CoverageRow>> {
     })
 }
 
-/// 一次成功读取后前移游标。
-///
-/// **纪律**：只有「该批消息全部落库 + 分析入队成功」后调用本函数；
-/// 失败时不得前移（设计文档 3.1）。
+/// 所有输入与微信秒级时间戳统一为 UTC，禁止用不同偏移量的字符串排序。
+fn utc(input: &str) -> AppResult<String> {
+    crate::util::parse_iso_utc(input)
+        .map(|d| d.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+        .ok_or_else(|| AppError::new(ErrCode::InvalidArg).detail("读取区间时间无效"))
+}
+
+// 现行 schema 每群一行。遇到同 ID 不同帐号或来源时拒绝混写，保留原始证据。
+// 老版首次失败记录没有帐号且无游标，允许后续本机读取认领。
+fn check_scope(tx: &rusqlite::Transaction<'_>, account: &str, source: &str, group: &str) -> AppResult<()> {
+    let conflict: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM scan_coverage WHERE group_id = ?1
+         AND (source != ?2 OR (account_id != ?3 AND (account_id != '' OR covered_to IS NOT NULL))))",
+        rusqlite::params![group, source, account], |row| row.get(0),
+    )?;
+    if conflict {
+        return Err(AppError::new(ErrCode::InvalidArg).detail("该群已有其他帐号或来源的检查记录"));
+    }
+    Ok(())
+}
+
+fn insert_gap(tx: &rusqlite::Transaction<'_>, group: &str, from: &str, to: &str, reason: &str) -> AppResult<()> {
+    tx.execute(
+        "INSERT INTO coverage_gap(group_id, from_utc, to_utc, reason, detected_at)
+         SELECT ?1, ?2, ?3, ?4, ?5 WHERE NOT EXISTS (
+             SELECT 1 FROM coverage_gap WHERE group_id=?1 AND from_utc=?2 AND to_utc=?3
+             AND resolved_at IS NULL AND reason=?4)",
+        rusqlite::params![group, from, to, reason, now_utc()],
+    )?;
+    Ok(())
+}
+
+fn recount(tx: &rusqlite::Transaction<'_>, group: &str) -> AppResult<()> {
+    tx.execute(
+        "UPDATE scan_coverage SET gap_count = (SELECT COUNT(*) FROM coverage_gap
+         WHERE group_id=?1 AND resolved_at IS NULL) WHERE group_id=?1", [group],
+    )?;
+    Ok(())
+}
+
+/// 从每个现有缺口减去新验证的区间。中间补扫会留下两段，整段重读不会重复产生缺口。
+fn subtract_checked(tx: &rusqlite::Transaction<'_>, group: &str, from: &str, to: &str) -> AppResult<()> {
+    if from >= to { return Ok(()); }
+    let mut stmt = tx.prepare(
+        "SELECT id, from_utc, to_utc, reason FROM coverage_gap
+         WHERE group_id=?1 AND resolved_at IS NULL AND from_utc < ?3 AND to_utc > ?2",
+    )?;
+    let rows = stmt.query_map(rusqlite::params![group, from, to], |row| {
+        Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?, row.get::<_, String>(3)?))
+    })?.collect::<rusqlite::Result<Vec<_>>>()?;
+    for (id, left, right, reason) in rows {
+        tx.execute("UPDATE coverage_gap SET resolved_at=?2 WHERE id=?1", rusqlite::params![id, now_utc()])?;
+        if left.as_str() < from { insert_gap(tx, group, &left, from, &reason)?; }
+        if right.as_str() > to { insert_gap(tx, group, to, &right, &reason)?; }
+    }
+    Ok(())
+}
+
 pub fn advance(
-    db: &Db,
-    account_id: &str,
-    source: &str,
-    group_id: &str,
-    read_from_utc: Option<&str>,
-    read_to_utc: &str,
+    db: &Db, account_id: &str, source: &str, group_id: &str,
+    read_from_utc: Option<&str>, read_to_utc: &str,
 ) -> AppResult<()> {
-    let now = now_utc();
-    db.with(|conn| {
-        conn.execute(
-            "INSERT INTO scan_coverage(group_id, account_id, source, covered_from, covered_to,
-                                        last_ok_at, cursor_utc, gap_count)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?5, 0)
-             ON CONFLICT(group_id) DO UPDATE SET
-               covered_from = COALESCE(MIN(scan_coverage.covered_from, excluded.covered_from), scan_coverage.covered_from, excluded.covered_from),
-               covered_to = MAX(COALESCE(scan_coverage.covered_to, excluded.covered_to), excluded.covered_to),
-               last_ok_at = excluded.last_ok_at,
-               cursor_utc = MAX(COALESCE(scan_coverage.cursor_utc, excluded.cursor_utc), excluded.cursor_utc),
-               last_error_code = NULL,
-               source = excluded.source",
-            rusqlite::params![group_id, account_id, source, read_from_utc, read_to_utc, now],
+    record_check(db, account_id, source, group_id, read_from_utc, read_to_utc, Some(read_to_utc))
+}
+
+/// 仅记录本机读取证据。游标是最后消息时间，检查上界是发起查询时锁定的结束时间。
+/// 空批只更新检查时间，既不证明同步完整，也不自动消除历史缺口。
+pub fn record_check(
+    db: &Db, account_id: &str, source: &str, group_id: &str,
+    read_from_utc: Option<&str>, read_to_utc: &str, last_message: Option<&str>,
+) -> AppResult<()> {
+    let to = utc(read_to_utc)?;
+    let from = utc(read_from_utc.unwrap_or(read_to_utc))?;
+    let last = last_message.map(utc).transpose()?;
+    if from > to || last.as_ref().is_some_and(|stamp| stamp < &from || stamp > &to) {
+        return Err(AppError::new(ErrCode::InvalidArg).detail("消息与读取区间不一致"));
+    }
+    db.transaction(|tx| {
+        check_scope(tx, account_id, source, group_id)?;
+        tx.execute(
+            "INSERT INTO scan_coverage(group_id, account_id, source, last_ok_at)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(group_id) DO UPDATE SET account_id=excluded.account_id,
+               last_ok_at=excluded.last_ok_at, last_error_code=NULL, last_error_at=NULL",
+            rusqlite::params![group_id, account_id, source, now_utc()],
+        )?;
+        let Some(last) = last else { return Ok(()) };
+        let (old_from, old_to): (Option<String>, Option<String>) = tx.query_row(
+            "SELECT covered_from, covered_to FROM scan_coverage WHERE group_id=?1",
+            [group_id], |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        if let Some(end) = old_to {
+            let start = old_from.unwrap_or_else(|| end.clone());
+            if end < from {
+                insert_gap(tx, group_id, &end, &from, "未核实这段时间")?;
+            } else if to < start {
+                insert_gap(tx, group_id, &to, &start, "未核实这段时间")?;
+            }
+        }
+        subtract_checked(tx, group_id, &from, &to)?;
+        tx.execute(
+            "UPDATE scan_coverage SET covered_from=MIN(COALESCE(covered_from, covered_to, ?2), ?2),
+             covered_to=MAX(COALESCE(covered_to, ?3), ?3),
+             cursor_utc=MAX(COALESCE(cursor_utc, ?4), ?4) WHERE group_id=?1",
+            rusqlite::params![group_id, from, to, last],
+        )?;
+        recount(tx, group_id)
+    })
+}
+
+pub fn mark_read_error(db: &Db, account: &str, group: &str, code: ErrCode) -> AppResult<()> {
+    db.transaction(|tx| {
+        check_scope(tx, account, "builtin", group)?;
+        tx.execute(
+            "INSERT INTO scan_coverage(group_id, account_id, source, last_error_code, last_error_at)
+             VALUES (?1, ?2, 'builtin', ?3, ?4)
+             ON CONFLICT(group_id) DO UPDATE SET account_id=excluded.account_id,
+             last_error_code=excluded.last_error_code, last_error_at=excluded.last_error_at",
+            rusqlite::params![group, account, code.as_text(), now_utc()],
         )?;
         Ok(())
     })
@@ -100,32 +194,18 @@ pub fn advance(
 
 /// 记录一次失败（游标不前移）。
 pub fn mark_error(db: &Db, group_id: &str, code: ErrCode) -> AppResult<()> {
-    let code_text = code.as_text();
-    db.with(|conn| {
-        conn.execute(
-            "INSERT INTO scan_coverage(group_id, account_id, source, last_error_code, last_error_at, gap_count)
-             VALUES (?1, '', 'builtin', ?2, ?3, 0)
-             ON CONFLICT(group_id) DO UPDATE SET last_error_code = excluded.last_error_code,
-               last_error_at = excluded.last_error_at",
-            rusqlite::params![group_id, code_text, now_utc()],
-        )?;
-        Ok(())
-    })
+    let account = get(db, group_id)?.map(|row| row.account_id).unwrap_or_default();
+    mark_read_error(db, &account, group_id, code)
 }
 
 /// 记录一个缺口。
 pub fn add_gap(db: &Db, group_id: &str, from_utc: &str, to_utc: &str, reason: &str) -> AppResult<()> {
+    let from = utc(from_utc)?;
+    let to = utc(to_utc)?;
+    if from >= to { return Err(AppError::new(ErrCode::InvalidArg)); }
     db.transaction(|tx| {
-        tx.execute(
-            "INSERT INTO coverage_gap(group_id, from_utc, to_utc, reason, detected_at)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
-            rusqlite::params![group_id, from_utc, to_utc, reason, now_utc()],
-        )?;
-        tx.execute(
-            "UPDATE scan_coverage SET gap_count = gap_count + 1 WHERE group_id = ?1",
-            [group_id],
-        )?;
-        Ok(())
+        insert_gap(tx, group_id, &from, &to, reason)?;
+        recount(tx, group_id)
     })
 }
 
@@ -236,15 +316,16 @@ pub fn latest_ok_at(db: &Db) -> AppResult<Option<String>> {
     })
 }
 
-/// 判断游标是否已覆盖给定时间（避免重复外发）。
+/// 缺口两端对应两次查询已覆盖的边界，只有内部尚未核实。
 pub fn covers(db: &Db, group_id: &str, instant_utc: &str) -> AppResult<bool> {
-    let Some(row) = get(db, group_id)? else {
-        return Ok(false);
-    };
-    let Some(cursor) = row.cursor_utc else {
-        return Ok(false);
-    };
-    Ok(to_utc_string(&cursor) >= to_utc_string(instant_utc))
+    let instant = utc(instant_utc)?;
+    db.with(|conn| Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM scan_coverage WHERE group_id=?1
+         AND ?2 BETWEEN covered_from AND covered_to
+         AND NOT EXISTS (SELECT 1 FROM coverage_gap WHERE group_id=?1
+             AND resolved_at IS NULL AND from_utc < ?2 AND to_utc > ?2))",
+        rusqlite::params![group_id, instant], |row| row.get(0),
+    )?))
 }
 
 #[cfg(test)]
@@ -263,6 +344,80 @@ mod tests {
         let row = get(&db, "g1").expect("查询").expect("存在");
         assert_eq!(row.cursor_utc.as_deref(), Some("2026-12-12T00:00:00Z"));
         assert_eq!(row.last_error_code.as_deref(), Some("WX_DB_LOCKED"));
+    }
+
+    const START: &str = "2026-12-10T00:00:00Z";
+    const END: &str = "2026-12-10T01:00:00Z";
+    const NEXT: &str = "2026-12-12T00:00:00Z";
+    const LAST: &str = "2026-12-12T01:00:00Z";
+    const MID: &str = "2026-12-11T00:00:00Z";
+
+    #[test]
+    fn 间隔四十七小时不能拼接为连续覆盖且可部分补齐() {
+        for reverse in [false, true] {
+            let db = Db::in_memory().unwrap();
+            let mut segments = [(START, END), (NEXT, LAST)];
+            if reverse { segments.reverse(); }
+            for (start, end) in segments {
+                advance(&db, "a", "builtin", "g", Some(start), end).unwrap();
+            }
+            let gaps = gaps_of(&db, "g").unwrap();
+            assert_eq!(gaps.len(), 1);
+            assert_eq!(gaps[0].0, to_local_string(END));
+            assert_eq!(gaps[0].1, to_local_string(NEXT));
+            assert!(!covers(&db, "g", MID).unwrap());
+            assert!(!covers(&db, "g", "2026-12-09T20:00:00Z").unwrap());
+            assert!(covers(&db, "g", END).unwrap());
+            assert!(covers(&db, "g", NEXT).unwrap());
+            for _ in 0..2 {
+                advance(&db, "a", "builtin", "g", Some(END), MID).unwrap();
+                let gaps = gaps_of(&db, "g").unwrap();
+                assert_eq!(gaps.len(), 1);
+                assert_eq!(gaps[0].0, to_local_string(MID));
+                assert_eq!(get(&db, "g").unwrap().unwrap().gap_count, 1);
+            }
+            advance(&db, "a", "builtin", "g", Some(MID), NEXT).unwrap();
+            assert_eq!(gap_total(&db).unwrap(), 0);
+            let row = get(&db, "g").unwrap().unwrap();
+            assert_eq!(row.gap_count, 0);
+            assert_eq!(row.cursor_utc.as_deref(), Some(LAST));
+        }
+    }
+
+    #[test]
+    fn 空批不消缺口且只补中间时保留两端() {
+        let db = Db::in_memory().unwrap();
+        record_check(&db, "a", "builtin", "g", Some(START), END, None).unwrap();
+        let empty = get(&db, "g").unwrap().unwrap();
+        assert!(empty.cursor_utc.is_none() && empty.covered_to.is_none());
+        assert!(empty.last_ok_at.is_some());
+        advance(&db, "a", "builtin", "g", Some(START), END).unwrap();
+        record_check(&db, "a", "builtin", "g", Some(NEXT), LAST, Some(NEXT)).unwrap();
+        record_check(&db, "a", "builtin", "g", Some(START), LAST, None).unwrap();
+        assert_eq!(gap_total(&db).unwrap(), 1);
+        let row = get(&db, "g").unwrap().unwrap();
+        assert_eq!(row.cursor_utc.as_deref(), Some(NEXT));
+        assert_eq!(row.covered_to.as_deref(), Some(LAST));
+        advance(&db, "a", "builtin", "g", Some("2026-12-11T07:00:00+08:00"), MID).unwrap();
+        assert_eq!(gap_total(&db).unwrap(), 2);
+        assert!(covers(&db, "g", "2026-12-10T23:30:00Z").unwrap());
+        advance(&db, "a", "builtin", "g", Some(START), LAST).unwrap();
+        assert_eq!(gap_total(&db).unwrap(), 0);
+    }
+
+    #[test]
+    fn 来源帐号和非法时间不能改写已有证据() {
+        let db = Db::in_memory().unwrap();
+        advance(&db, "a", "builtin", "g", Some(START), END).unwrap();
+        advance(&db, "a", "builtin", "g", Some(NEXT), LAST).unwrap();
+        for (account, source) in [("b", "builtin"), ("a", "playback")] {
+            assert!(advance(&db, account, source, "g", Some(START), LAST).is_err());
+        }
+        assert!(mark_read_error(&db, "b", "g", ErrCode::WxDbLocked).is_err());
+        assert!(advance(&db, "a", "builtin", "g", Some(LAST), END).is_err());
+        assert!(advance(&db, "a", "builtin", "g", Some("bad"), LAST).is_err());
+        assert!(get(&db, "g").unwrap().unwrap().last_error_code.is_none());
+        assert_eq!(gap_total(&db).unwrap(), 1);
     }
 
     #[test]

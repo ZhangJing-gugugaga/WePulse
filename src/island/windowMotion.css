@@ -1,0 +1,36 @@
+/* Keep a solid shell behind the fading content. Native Win32 bounds handle motion. */
+.wp-island[data-morph] {
+  --wp-shell: var(--wp-bg-solid);
+  border-radius: min(19px, 50vh, 50vw);
+  background-color: var(--wp-shell);
+}
+.wp-island--capsule[data-morph] { --wp-shell: #102725; }
+.wp-island--strip[data-morph] { --wp-shell: #526e69; }
+.wp-island[data-morph='true'] {
+  transition: background-color 195ms cubic-bezier(.22,.8,.26,1);
+}
+@keyframes wp-content-arrive {
+  from { opacity: 0; transform: translateY(2px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.wp-island[data-morph='true'] > .wp-island-inner {
+  animation: wp-content-arrive 102ms ease-out 85ms both;
+}
+.wp-island--panel[data-morph='true'] > .wp-island-inner {
+  animation-delay: 142ms;
+  pointer-events: none;
+}
+
+.wp-resize { position: absolute; z-index: 8; touch-action: none; }
+.wp-resize[data-edge='n'], .wp-resize[data-edge='s'] { left: 14px; right: 14px; height: 5px; cursor: ns-resize; }
+.wp-resize[data-edge='w'], .wp-resize[data-edge='e'] { top: 14px; bottom: 14px; width: 5px; cursor: ew-resize; }
+.wp-resize[data-edge^='n'] { top: 0; }
+.wp-resize[data-edge^='s'] { bottom: 0; }
+.wp-resize[data-edge$='e'] { right: 0; }
+.wp-resize[data-edge$='w'] { left: 0; }
+.wp-resize[data-edge='se'], .wp-resize[data-edge='nw'] { width: 15px; height: 15px; cursor: nwse-resize; }
+.wp-resize[data-edge='ne'], .wp-resize[data-edge='sw'] { width: 15px; height: 15px; cursor: nesw-resize; }
+.wp-resize[data-edge='se']::after {
+  content: ''; position: absolute; right: 4px; bottom: 4px; height: 9px; width: 9px;
+  border-radius: 0 0 9px 0; border: solid currentColor; border-width: 0 1.5px 1.5px 0; opacity: .32;
+}

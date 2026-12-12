@@ -1,45 +1,50 @@
-/**
- * 空状态：「暂无待办」+ 覆盖到的时间点 + 缺口说明。
- */
-
 import React from 'react';
-import type { CoverageView } from '../ipc/contract';
-import { CircleCheckBig } from 'lucide-react';
-import { formatDateOnly, formatDateTime } from '../lib/format';
+import type { Bucket, CoverageView, IslandView } from '../ipc/contract';
+import { Archive, CalendarCheck2, CircleHelp, CloudOff, ListPlus, MessagesSquare, Timer } from 'lucide-react';
+import { formatDateTime } from '../lib/format';
+import { CONN_TEXT } from '../lib/labels';
 
 export interface EmptyStateProps {
   coverages: CoverageView[];
-  bucket?: string;
+  bucket: Bucket;
+  view: IslandView | null;
+  localOnly: boolean;
   onReadNow: () => void;
-  onOpenSettings?: () => void;
+  onOpenSettings: () => void;
 }
 
-export function EmptyState({ coverages, bucket }: EmptyStateProps): React.ReactElement {
-  const withGaps = coverages.filter((c) => c.gaps.length > 0);
+const empty = {
+  mine: [ListPlus, '记下第一件事', '在下方输入，按回车保存'],
+  followUp: [MessagesSquare, '暂无需要跟进的事', '等同事答复或交付的事项会列在这里'],
+  confirm: [CircleHelp, '暂无待确认的事', '归属不确定的任务会留给你判断'],
+  earlier: [Timer, '还没有较早的事项', '七天未处理且没有期限的事项会移到这里'],
+  archived: [Archive, '还没有已完成的事项', '勾选完成后，可以在这里重新打开'],
+} as const;
+
+export function EmptyState({ coverages, bucket, view, localOnly, onOpenSettings, onReadNow }: EmptyStateProps): React.ReactElement {
+  const [Icon, title, hint] = empty[bucket];
+  const issues = coverages.filter(c => c.gaps.length || c.lastError || !c.coveredTo);
+  const error = view && view.conn !== 'ok' ? CONN_TEXT[view.conn] : '';
+  const pending = view?.modelPending ?? 0;
+  const remote = !localOnly && bucket === 'mine';
+  const problem = error || (issues.length ? `${issues.length} 个群还没查完` : pending ? `${pending} 条消息待分析` : '');
+  const Mark = !remote ? Icon : problem ? CloudOff : coverages.length ? CalendarCheck2 : Timer;
   return (
     <div className="wp-empty">
-      <CircleCheckBig size={28} strokeWidth={1.7} />
-      <div className="wp-empty-title">{bucket === 'archived' ? '还没有已完成的事项' : bucket === 'mine' ? '暂无待办' : '这一组暂时没有事项'}</div>
-      {coverages.length > 0 ? (
-        <div className="wp-empty-sub">
-          已读到：
-          {coverages
-            .map((c) => `${c.groupName} 到 ${formatDateTime(c.coveredTo)}`)
-            .join('；')}
-        </div>
-      ) : (
-        <div className="wp-empty-sub">在下方记一件事，按回车保存</div>
-      )}
-
-      {withGaps.map((c) => (
-        <div className="wp-empty-gap" key={c.groupId}>
-          <strong>{c.groupName}</strong> 缺一段：
-          {c.gaps
-            .map((g) => `${formatDateOnly(g.from)} 至 ${formatDateOnly(g.to)}（${g.reason}）`)
-            .join('；')}
+      <span className={remote && problem ? 'wp-empty-mark wp-empty-mark--warning' : 'wp-empty-mark'}><Mark size={23} strokeWidth={1.8} /></span>
+      <div className="wp-empty-title">
+        {remote ? problem || (coverages.length ? '当前清单暂无待办' : '还没有读取记录') : title}
+      </div>
+      {!remote && <div className="wp-empty-sub">{hint}</div>}
+      {remote && error && <button type="button" className="wp-btn wp-btn--tiny" onClick={onOpenSettings}>打开设置查看处理步骤</button>}
+      {remote && !error && !coverages.length && !pending &&
+        <button type="button" className="wp-btn wp-btn--tiny" onClick={onReadNow} disabled={view?.reading}>读取已选群</button>}
+      {remote && coverages.map(c => (
+        <div key={c.groupId} className="wp-empty-sub">
+          {c.groupName} · {c.lastError?.userMessage || (c.coveredTo ? '记录到 ' + formatDateTime(c.coveredTo) : '尚未检查')}
+          {c.gaps.map((g, i) => <div key={i} className="wp-empty-gap">待核对 {formatDateTime(g.from)} 至 {formatDateTime(g.to)}</div>)}
         </div>
       ))}
-
     </div>
   );
 }

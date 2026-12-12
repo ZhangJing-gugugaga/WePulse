@@ -11,6 +11,7 @@
  * - `wxversion`：微信版本不支持
  * - `security`：被安全软件拦截
  * - `needpath`：找不到聊天记录存放位置（展示路径配置指引）
+ * - `unreadable`：已定位本机记录，尚无可交付读取条件
  * - `notlogged`：数据根已找到、但微信还没登录（引导登录，不显示路径指引）
  * - `nokey`：没有密钥（识别降级 + 待分析）
  * - `balance`：余额不足（识别降级 + 待分析）
@@ -138,6 +139,11 @@ function readScenario(): string {
 /** 场景 → 连接态 */
 function scenarioConn(scenario: string): ConnState {
   switch (scenario) {
+    case 'needpath':
+      return customStorageRoot ? 'ok' : 'disconnected';
+    case 'notlogged':
+    case 'unreadable':
+    case 'security':
     case 'nowx':
       return 'disconnected';
     case 'wxversion':
@@ -154,6 +160,11 @@ function scenarioConn(scenario: string): ConnState {
 /** 场景 → 微信检测结果里的错误码 */
 function scenarioWxError(scenario: string): AppError | undefined {
   switch (scenario) {
+    case 'unreadable':
+      return makeAppError('WX_KEY_UNAVAILABLE');
+    case 'needpath':
+      return customStorageRoot ? undefined : makeAppError('WX_NO_LOCAL_RECORD');
+    case 'notlogged':
     case 'nowx':
       return makeAppError('WX_NOT_LOGGED_IN', 'mock: 未登录');
     case 'wxversion':
@@ -202,6 +213,7 @@ function defaultCfg(currentGroups: GroupView[]): ConfigView {
   return {
     onboardStep: 0,
     onboardDone: false,
+    localList: false,
     account: { maskedId: 'wx***01', wxVersion: '4.2.0.53', lastOkReadAt: utcIso(shiftMinutes(new Date(), -42)) },
     groups: currentGroups,
     read: { mode: 'scheduled', intervalMinutes: 15, firstDays: 3 },
@@ -284,7 +296,7 @@ function emit<K extends EventName>(name: K, payload: unknown): void {
 
 /** 跨窗口状态快照：让设置 / 便签 / 灵动岛各自的 mock 实例保持一致（不含任何密钥值） */
 function snapshot(): unknown {
-  return { todos, groups, cfg, rules, keyPresent, keyFromEnv };
+  return { todos, groups, cfg, rules, keyPresent, keyFromEnv, lastTestResult };
 }
 
 function applySnapshot(raw: unknown): void {
@@ -296,6 +308,7 @@ function applySnapshot(raw: unknown): void {
     rules?: MockRule[];
     keyPresent?: boolean;
     keyFromEnv?: boolean;
+    lastTestResult?: TestResult;
   };
   if (Array.isArray(s.todos)) todos = s.todos;
   if (Array.isArray(s.groups)) groups = s.groups;
@@ -303,6 +316,7 @@ function applySnapshot(raw: unknown): void {
   if (Array.isArray(s.rules)) rules = s.rules;
   if (typeof s.keyPresent === 'boolean') keyPresent = s.keyPresent;
   if (typeof s.keyFromEnv === 'boolean') keyFromEnv = s.keyFromEnv;
+  if ('lastTestResult' in s) lastTestResult = s.lastTestResult;
   refreshAll();
 }
 
@@ -1257,12 +1271,20 @@ const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K>
       cfg.onboardStep = patch.onboardStep;
     }
     if (patch.onboardDone !== undefined) cfg.onboardDone = patch.onboardDone;
+    if (patch.localList !== undefined) cfg.localList = patch.localList;
     if (patch.read) cfg.read = { ...cfg.read, ...patch.read };
     if (patch.identity) cfg.identity = { ...cfg.identity, ...patch.identity };
     if (patch.reminders) cfg.reminders = { ...cfg.reminders, ...patch.reminders };
     if (patch.display) cfg.display = { ...cfg.display, ...patch.display };
     if (patch.privacy) cfg.privacy = { ...cfg.privacy, ...patch.privacy };
-    if (patch.advanced) cfg.advanced = { ...cfg.advanced, ...patch.advanced };
+    if (patch.advanced) {
+      const baseUrl = (patch.advanced.baseUrl ?? cfg.advanced.baseUrl).trim().replace(/\/+$/, '');
+      const model = (patch.advanced.model ?? cfg.advanced.model).trim();
+      const changed = baseUrl !== cfg.advanced.baseUrl.replace(/\/+$/, '');
+      if (changed || model !== cfg.advanced.model) lastTestResult = undefined;
+      if (changed) cfg.privacy = { ...cfg.privacy, modelNoticeAccepted: false };
+      cfg.advanced = { ...cfg.advanced, baseUrl, model };
+    }
     if (patch.usage) {
       const usage = { ...cfg.usage };
       if (patch.usage.capDailyCalls !== undefined) usage.capDailyCalls = patch.usage.capDailyCalls;
@@ -1298,6 +1320,13 @@ const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K>
         reason: makeAppError('WX_NO_LOCAL_RECORD', 'mock: 需要指定存储位置'),
         needPathSetup: true,
         hint: '找到了电脑上的微信，但还没找到聊天记录存放在哪里。去微信的「设置」→「账号与存储」→「存储位置」看路径，再点「选择文件夹」。',
+      };
+    }
+    if (scenario === 'unreadable') {
+      return {
+        available: false, wxVersion: cfg.account?.wxVersion, accountMasked: cfg.account?.maskedId,
+        storageRoot: customStorageRoot ?? 'D:\\Documents\\xwechat_files',
+        hasLocalRecord: false, reason: makeAppError('WX_KEY_UNAVAILABLE'), needPathSetup: false,
       };
     }
     // notlogged 场景：数据根已找到，但里面还没有帐号目录（成员没登录微信）
@@ -1380,17 +1409,14 @@ const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K>
       };
     }
     lastTestResult = result;
-    keyPresent = result.ok;
-    // 成员粘贴并保存成功后，来源变为「自己保存的密钥」
-    if (result.ok) keyFromEnv = false;
-    emit('wp://conn-changed', { conn: result.ok ? 'ok' : scenarioConn(scenario) });
+    if (result.ok) keyPresent = true;
+    emit('wp://conn-changed', { conn: result.ok && !scenarioWxError(scenario) ? 'ok' : scenarioConn(scenario) });
     emitIslandView();
     return result;
   },
 
   key_clear: () => {
-    keyPresent = false;
-    keyFromEnv = false;
+    keyPresent = keyFromEnv;
     lastTestResult = undefined;
     emitIslandView();
     return undefined;
@@ -1890,7 +1916,7 @@ const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K>
     // 真机上后端用自己的屏幕几何换算；mock 里用窗口自身尺寸近似即可（仅供浏览器验证）。
     let nextAnchor = args.anchor ?? cfg.display.anchor;
     let nextOffset = args.offset ?? cfg.display.offset;
-    if (typeof args.dragX === 'number' && typeof args.dragY === 'number') {
+    if (args.state !== 'panel' && typeof args.dragX === 'number' && typeof args.dragY === 'number') {
       const w = Math.max(1, window.innerWidth);
       const h = Math.max(1, window.innerHeight);
       const dist = { top: args.dragY, bottom: h - args.dragY, left: args.dragX, right: w - args.dragX };

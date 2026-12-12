@@ -7,14 +7,14 @@ import type { GroupSelection, GroupView } from '../../ipc/contract';
 import { invokeCmd } from '../../ipc/client';
 import { toAppError, UI } from '../../lib/labels';
 import { formatDateOnly } from '../../lib/format';
+import { enabledForTasks, splitAliases } from './groupRules';
 
 export interface StepGroupsProps {
   groups: GroupView[];
   firstDays: number;
   myAliases: string[];
   onFirstDaysChange: (days: number) => void;
-  onMyAliasesChange: (aliases: string[]) => void;
-  onNext: () => void;
+  onNext: (aliases: string[]) => void;
   onBack: () => void;
 }
 
@@ -23,7 +23,6 @@ export function StepGroups({
   firstDays,
   myAliases,
   onFirstDaysChange,
-  onMyAliasesChange,
   onNext,
   onBack,
 }: StepGroupsProps): React.ReactElement {
@@ -32,10 +31,7 @@ export function StepGroups({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [aliasDraft, setAliasDraft] = useState(myAliases.join('、'));
-
-  useEffect(() => {
-    setList(groups);
-  }, [groups]);
+  const [aliasByGroup, setAliasByGroup] = useState<Record<string, string>>({});
 
   const refresh = useCallback(async () => {
     setBusy(true);
@@ -61,15 +57,33 @@ export function StepGroups({
   }, [list, keyword]);
 
   const apply = async (selections: GroupSelection[]): Promise<void> => {
+    setError('');
+    setBusy(true);
     try {
       const res = await invokeCmd('groups_apply', { selections });
       setList(res);
     } catch (e) {
       setError(toAppError(e).userMessage);
+    } finally {
+      setBusy(false);
     }
   };
 
-  const selectedCount = list.filter((g) => g.selected).length;
+  const selectedCount = list.filter(enabledForTasks).length;
+  const submit = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const changes = list.filter(g => enabledForTasks(g) && aliasByGroup[g.id] !== undefined)
+        .map(g => ({groupId: g.id, myAliases: splitAliases(aliasByGroup[g.id] ?? '')}));
+      if (changes.length) await invokeCmd('groups_apply', { selections: changes });
+      onNext(splitAliases(aliasDraft));
+    } catch (e) {
+      setError(toAppError(e).userMessage);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   return (
     <div className="wp-step">
@@ -99,7 +113,7 @@ export function StepGroups({
             <label className="wp-group-main">
               <input
                 type="checkbox"
-                checked={g.selected}
+                checked={g.selected} disabled={busy}
                 onChange={(e) => void apply([{ groupId: g.id, selected: e.target.checked }])}
               />
               <span className="wp-group-name">{g.name}</span>
@@ -108,11 +122,17 @@ export function StepGroups({
             <label className="wp-group-pause">
               <input
                 type="checkbox"
-                checked={g.paused}
-                onChange={(e) => void apply([{ groupId: g.id, paused: e.target.checked }])}
+                checked={g.paused || g.policy === 'paused'} disabled={busy || !g.selected}
+                onChange={(e) => void apply([{ groupId: g.id, paused: e.target.checked, policy: !e.target.checked && g.policy === 'paused' ? 'all' : g.policy }])}
               />
-              <span>{UI.paused}</span>
+              <span>暂停</span>
             </label>
+            {enabledForTasks(g) && (
+              <input className="wp-input wp-input--tiny wp-group-alias" placeholder="群昵称（可选）"
+                aria-label={g.name + ' 中我的昵称'}
+                value={aliasByGroup[g.id] ?? g.myAliases.join('、')}
+                onChange={e => setAliasByGroup({...aliasByGroup, [g.id]: e.target.value})}/>
+            )}
             {g.coverage ? (
               <span className="wp-group-cov">
                 已读到 {formatDateOnly(g.coverage.coveredTo)}
@@ -123,21 +143,16 @@ export function StepGroups({
         ))}
       </ul>
 
-      {filtered.length === 0 ? <div className="wp-muted">没有匹配的群</div> : null}
+      {busy ? <p className="wp-muted" role="status">正在更新群列表…</p> : !filtered.length && (
+        <p className="wp-muted">{keyword ? '没有匹配的群，请换个关键词。' : '暂未找到可选群。请在电脑版微信打开项目群，等待同步后重新读取群列表。'}</p>
+      )}
 
       <label className="wp-field">
         <span className="wp-field-label">{UI.myNickname}（多个称呼用顿号分开）</span>
         <input
           className="wp-input"
           value={aliasDraft}
-          onChange={(e) => {
-            setAliasDraft(e.target.value);
-            const aliases = e.target.value
-              .split(/[、,，\s]+/)
-              .map((s) => s.trim())
-              .filter(Boolean);
-            onMyAliasesChange(aliases);
-          }}
+          onChange={e => setAliasDraft(e.target.value)}
         />
       </label>
 
@@ -158,8 +173,8 @@ export function StepGroups({
         <button type="button" className="wp-btn wp-btn--ghost" onClick={onBack}>
           上一步
         </button>
-        <button type="button" className="wp-btn wp-btn--primary" onClick={onNext} disabled={selectedCount === 0}>
-          开始读取（已选 {selectedCount} 个群）
+        <button type="button" className="wp-btn wp-btn--primary" onClick={() => void submit()} disabled={busy || selectedCount === 0}>
+          确认范围（{selectedCount} 个群）
         </button>
       </div>
     </div>

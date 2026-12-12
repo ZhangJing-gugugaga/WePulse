@@ -1,9 +1,9 @@
 /**
- * 设置 · 桌面显示：灵动岛 / 仅托盘、位置、锁定、减少动效。
+ * 设置 · 桌面显示：灵动岛 / 仅托盘、位置、减少动效。
  */
 
 import React, { useState } from 'react';
-import type { Anchor, ConfigView, DisplayMode } from '../../ipc/contract';
+import type { Anchor, ConfigView } from '../../ipc/contract';
 import { invokeCmd } from '../../ipc/client';
 import { toAppError } from '../../lib/labels';
 
@@ -25,18 +25,12 @@ export function DesktopDisplay({ cfg, onChanged }: DesktopDisplayProps): React.R
   const d = cfg.display;
 
   const patch = async (p: Partial<ConfigView['display']>): Promise<void> => {
+    setError('');
+    setTip('');
     try {
       await invokeCmd('cfg_patch', { patch: { display: p } });
       await onChanged();
-    } catch (e) {
-      setError(toAppError(e).userMessage);
-    }
-  };
-
-  const setMode = async (mode: DisplayMode): Promise<void> => {
-    try {
-      await patch({ mode });
-      setTip(mode === 'trayOnly' ? '已切换为仅托盘模式，清单仍可从托盘打开' : '已切换为灵动岛');
+      if (p.mode) setTip(p.mode === 'trayOnly' ? '已切换为仅托盘，右键托盘图标即可找回清单。' : '已切换为灵动岛。');
     } catch (e) {
       setError(toAppError(e).userMessage);
     }
@@ -55,18 +49,18 @@ export function DesktopDisplay({ cfg, onChanged }: DesktopDisplayProps): React.R
             type="radio"
             name="wp-display-mode"
             checked={d.mode === 'island'}
-            onChange={() => void setMode('island')}
+            onChange={() => void patch({mode: 'island'})}
           />
-          <span>灵动岛（贴在屏幕边缘，随手展开）</span>
+          <span>灵动岛 · 悬停临时预览，点击打开清单</span>
         </label>
         <label className="wp-radio">
           <input
             type="radio"
             name="wp-display-mode"
             checked={d.mode === 'trayOnly'}
-            onChange={() => void setMode('trayOnly')}
+            onChange={() => void patch({mode: 'trayOnly'})}
           />
-          <span>仅托盘（桌面上不显示浮层，清单从托盘打开）</span>
+          <span>仅托盘 · 隐藏灵动岛，清单从托盘打开</span>
         </label>
       </div>
 
@@ -88,30 +82,20 @@ export function DesktopDisplay({ cfg, onChanged }: DesktopDisplayProps): React.R
           </select>
         </label>
         <label className="wp-field">
-          <span className="wp-field-label">沿边偏移（逻辑像素）</span>
+          <span className="wp-field-label">沿边偏移（像素）</span>
           <input
             className="wp-input"
             type="number"
-            value={d.offset}
-            onChange={(e) => void patch({ offset: Number(e.target.value) || 0 })}
+            key={d.offset}
+            defaultValue={d.offset}
+            onBlur={(e) => void patch({ offset: Number(e.target.value) || 0 })}
           />
         </label>
       </div>
 
       <div className="wp-card">
-        <div className="wp-card-title">展开与动效</div>
-        <label className="wp-switch">
-          <input
-            type="checkbox"
-            checked={d.pinned}
-            onChange={(e) =>
-              void invokeCmd('island_set_pinned', { pinned: e.target.checked })
-                .then(() => patch({ pinned: e.target.checked }))
-                .catch((err: unknown) => setError(toAppError(err).userMessage))
-            }
-          />
-          <span>默认锁定展开（切去微信对照原话时不收起）</span>
-        </label>
+        <div className="wp-card-title">独立清单</div>
+        <p className="wp-card-note">首次在左上角打开。拖动清单或调整大小后，下次会恢复上次的布局。切换应用时保持展开，点收起回到灵动岛或托盘。</p>
         <label className="wp-switch">
           <input
             type="checkbox"

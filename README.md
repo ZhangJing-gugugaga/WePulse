@@ -2,13 +2,11 @@
 
 WePulse 是一张常驻 Windows 桌面的个人待办清单。首次打开可以先用示例练习，再选「先用本机清单」。从屏幕边缘或系统托盘打开，输入一件事并回车，点标题可改期、推迟提醒或钉为便签。本机待办不依赖微信、网络或模型密钥。
 
-**当前为灵动岛候选版。** Windows 桌面与本机清单已做实机检查。选群读取、识别与纠偏有合成数据测试，真实微信读取仍缺少可交付的本地访问方案。检测到目录不能保证能读取。详细边界与复测步骤见 [本轮验收记录](docs/ISLAND-ACCEPTANCE.md)。未发布。
+**0.1.1 为 Windows 本机试用候选版。** 灵动岛负责状态与预览，点击后切换到可自由移动和调整大小的常驻清单。位置分别记忆，切换应用时清单保持展开。主动收起才能回到岛。桌宠暂不排期。
 
-当前 [开发 Goal Prompt](docs/DEVELOPMENT.md#开发-agent-goal-prompt) 优先重做桌面交互。灵动岛负责临时查看，清单将独立记忆位置和尺寸，切换应用保持展开。此项尚未实现。
+**真实微信群静默读取尚未通过。** 找到目录、微信已登录都不能证明可读取。需要可授权的本机读取条件和已选群。遇到阻塞可从连接页查看存储位置图解、重新检测，继续使用本机清单。可主动粘贴同一天的群消息核对候选，这不会启动自动读取。备份为未加密文件，仍按敏感资料保管。
 
-下一阶段见 [灵动岛任务清单](TODO.md) 和 [26 个用户故事的差距分析](docs/ISLAND-GAPS.md)。桌宠暂不排期。
-
-**当前候选版注意事项**　含群来源的备份可能包含消息正文，按敏感文件保管。「归档今天之前的」可能影响旧手记和需跟进事项。覆盖起止时间不能证明中间没有缺段。三项均已列入首批修复，尚未修复。
+[0.1.1 复核结果与限制](docs/DESKTOP-ACCEPTANCE.md) · [开发 Goal Prompt](docs/DEVELOPMENT.md#开发-agent-goal-prompt) · [当前任务](TODO.md) · [改动前差距分析](docs/ISLAND-GAPS.md)
 
 ## 快速开始
 
@@ -22,6 +20,8 @@ WePulse 是一张常驻 Windows 桌面的个人待办清单。首次打开可以
 
 ## 本机实测命令
 
+2026-12-13 复测 0.1.1，命令表沿用上一轮环境，更新测试数量。离线运行库与打包方式见 [候选记录](docs/DESKTOP-ACCEPTANCE.md)。
+
 以下命令在 2026-12-12 于本机（Windows 10 `10.0.19045` / Node v22.23.4 / npm 10.9.9 / rustc 1.100.1 / MSVC 14.44.35207 / Windows SDK 10.0.22621.0）实际执行通过。**构建后端必须在 MSVC 环境里、且显式指定 `--target x86_64-pc-windows-msvc`**，否则 Git Bash 自带的 `/usr/bin/link.exe` 会抢在 MSVC 前面。
 
 ### 前端
@@ -31,7 +31,7 @@ WePulse 是一张常驻 Windows 桌面的个人待办清单。首次打开可以
 | 浏览器内演示（内存 mock，不连真实后端） | `npm run mock` | Vite 以 `--mode mock` 启动，`import.meta.env.VITE_USE_MOCK=1`；5173 端口被占用时改用 `npx vite --port 5174 --mode mock` |
 | 真实后端联调 | `npm run dev` | 走 Tauri `invoke`，组件层不变 |
 | 类型检查 + 打包 | `npm run build` | `tsc -b && vite build` 通过，产物在 `dist/`（`dist/index.html` 存在） |
-| 前端单测 | `npm run test:fe` | `node --test` 运行 `tests/fe/*.test.ts`，**38 项全部通过** |
+| 前端单测 | `npm run test:fe` | `node --test` 运行 `tests/fe/*.test.ts`，**47 项全部通过** |
 
 ### 后端
 
@@ -50,6 +50,7 @@ WePulse 是一张常驻 Windows 桌面的个人待办清单。首次打开可以
 
 | 文档 | 内容 |
 | --- | --- |
+| [DESKTOP-ACCEPTANCE.md](docs/DESKTOP-ACCEPTANCE.md) | 0.1.1 多轮验证与访问限制 |
 | [ISLAND-ACCEPTANCE.md](docs/ISLAND-ACCEPTANCE.md) | 灵动岛 Windows 实测、包校验与未验项 |
 | [AGENTS.md](AGENTS.md) | 协作、开发和验收规则 |
 | [DESIGN.md](DESIGN.md) | 桌面视觉、布局与公开站点设计原则 |

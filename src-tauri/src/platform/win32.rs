@@ -51,6 +51,36 @@ impl Rect {
     }
 }
 
+/// 单次提交窗口位置和大小。避免先放大后移动时遮住其他应用。
+pub fn layout_frame(window: &WebviewWindow, r: Rect, diameter: i32, resized: bool) -> tauri::Result<()> {
+    use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, DeleteObject, SetWindowRgn};
+    use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER};
+    let hwnd = window.hwnd()?;
+    unsafe {
+        SetWindowPos(hwnd, None, r.left, r.top, r.width, r.height, SWP_NOZORDER | SWP_NOACTIVATE)
+            .map_err(|e| tauri::Error::Io(std::io::Error::other(e)))?;
+        if resized {
+            // Win32 只在 SetWindowRgn 成功后接管 HRGN。裁去透明圆角，避免拦截背景点击。
+            let d = diameter.min(r.width).min(r.height);
+            let region = CreateRoundRectRgn(0, 0, r.width + 1, r.height + 1, d, d);
+            if !region.is_invalid() && SetWindowRgn(hwnd, Some(region), true) == 0 {
+                let _ = DeleteObject(region.into());
+                let _ = SetWindowRgn(hwnd, None, true);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// 让下一帧跟着桌面合成器刷新，不占用 UI 线程。
+pub fn next_frame() {
+    let start = std::time::Instant::now();
+    let _ = unsafe { windows::Win32::Graphics::Dwm::DwmFlush() };
+    if start.elapsed().as_millis() < 2 {
+        std::thread::sleep(std::time::Duration::from_millis(7));
+    }
+}
+
 /// 读取窗口当前扩展样式。
 pub fn ex_style(window: &WebviewWindow) -> Result<u32, Win32Error> {
     let hwnd: HWND = window.hwnd()?;

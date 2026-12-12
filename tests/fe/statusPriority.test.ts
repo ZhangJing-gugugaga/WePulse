@@ -10,13 +10,11 @@ import assert from 'node:assert/strict';
 
 import {
   PRIORITY_ORDER,
-  clampPanelHeight,
   deriveRestState,
   pickTopPriority,
   stripNeedsTint,
   stripTone,
   ISLAND_SIZES,
-  PANEL_MAX_RATIO,
   type PriorityInput,
 } from '../../src/island/statusPriority.ts';
 
@@ -121,19 +119,9 @@ test('细条只在有异常或过期时透出状态色', () => {
   assert.equal(stripTone(input({ conn: 'noKey' })), 'warn');
 });
 
-test('四态逻辑尺寸与设计文档 3.5 一致', () => {
+test('清单与岛各自拥有默认尺寸', () => {
   assert.deepEqual(ISLAND_SIZES.strip, { width: 120, height: 6 });
-  assert.deepEqual(ISLAND_SIZES.capsule, { width: 320, height: 40 });
-  assert.equal(ISLAND_SIZES.panel.width, 380);
+  assert.deepEqual(ISLAND_SIZES.capsule, { width: 218, height: 36 });
+  assert.deepEqual(ISLAND_SIZES.panel, { width: 380, height: 440 });
   assert.deepEqual(ISLAND_SIZES.toast, { width: 340, height: 112 });
-});
-
-test('面板高度钳制在 [最小高度, 屏高 55%]', () => {
-  assert.equal(PANEL_MAX_RATIO, 0.55);
-  // 内容很矮时不低于最小高度
-  assert.equal(clampPanelHeight(80, 1000), 220);
-  // 内容很高时不超过屏高 55%
-  assert.equal(clampPanelHeight(5000, 1000), 550);
-  // 中间值原样取整
-  assert.equal(clampPanelHeight(333.4, 1000), 333);
 });

@@ -1,17 +1,11 @@
-//! 窗口布局：`island` / `settings` / `note-<id>` 的创建与四态尺寸（设计文档 3.5 单一事实源）。
-//!
-//! 四态尺寸（DIP）：
-//! | 态 | 尺寸 |
-//! | --- | --- |
-//! | strip | 120 × 6（贴边方向 6 × 120） |
-//! | capsule | 320 × 40 |
-//! | panel | 380 × min(内容高, 屏高 55%) |
-//! | toast | 340 × 112 |
+//! 同一预建窗口承载岛与清单，布局独立保存，过渡中间矩形不写入设置。
+mod geometry;
+use self::geometry::{ListBounds, Transition};
+use crate::{config::keys, store::settings_repo};
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
 
-use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, PhysicalPosition, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 use crate::error::{AppError, AppResult, ErrCode};
 use crate::platform::win32::{self, Rect};
@@ -101,11 +95,11 @@ pub const STRIP: Size = Size {
     height: 6.0,
 };
 pub const CAPSULE: Size = Size {
-    width: 320.0,
-    height: 40.0,
+    width: 218.0,
+    height: 36.0,
 };
 pub const PANEL_WIDTH: f64 = 380.0;
-pub const PANEL_MAX_RATIO: f64 = 0.55;
+pub const PANEL_HEIGHT: f64 = 440.0;
 pub const TOAST: Size = Size {
     width: 340.0,
     height: 112.0,
@@ -121,21 +115,26 @@ pub fn is_state(value: &str) -> bool {
     matches!(value, "strip" | "capsule" | "panel" | "toast")
 }
 
-/// 计算某态的尺寸（`panel` 受屏高 55% 与自定义高度约束）。
+/// 未保存偏好前的首次尺寸。
 pub fn size_for(state: &str, screen_height_dip: f64, custom: Option<Size>) -> Size {
     let base = match state {
         "strip" => STRIP,
         "toast" => TOAST,
         "panel" => Size {
             width: PANEL_WIDTH,
-            height: (screen_height_dip * PANEL_MAX_RATIO).max(160.0),
+            height: PANEL_HEIGHT.min(screen_height_dip),
         },
         _ => CAPSULE,
     };
     match custom {
+        _ if state == "strip" => STRIP,
+        Some(custom) if state == "panel" => Size {
+            width: custom.width.clamp(320., 900.),
+            height: custom.height.max(300.).min(screen_height_dip),
+        },
         Some(custom) => Size {
             width: custom.width.clamp(6.0, 900.0),
-            height: custom.height.clamp(6.0, if state == "panel" { base.height } else { 1200.0 }),
+            height: custom.height.clamp(6.0, 1200.0),
         },
         None => base,
     }
@@ -180,30 +179,10 @@ pub const EDGE_GAP_DIP: f64 = 8.0;
 /// 两边判定必须一致，否则「窗口贴下边、DOM 却按上边排版」。
 /// 等价于旧实现缺失的那条规则：要换边必须**越过屏幕中线**足够距离。
 pub const ANCHOR_SWITCH_MARGIN_DIP: f64 = 32.0;
-/// 平滑移动分帧数（6 帧 × 20ms ≈ 120ms）。
-pub const SLIDE_FRAMES: usize = 6;
-/// 每帧间隔（毫秒）。
-pub const SLIDE_FRAME_MS: u64 = 20;
 /// 缓动曲线（纯函数）：`t∈[0,1] → 0..1`，前段快、后段慢。
 pub fn ease_out_cubic(t: f64) -> f64 {
     let t = t.clamp(0.0, 1.0);
     1.0 - (1.0 - t).powi(3)
-}
-
-/// 计算分帧路径（纯函数）：最后一帧必然是目标点，第一帧之后单调靠近。
-pub fn slide_path(from: (i32, i32), to: (i32, i32), frames: usize) -> Vec<(i32, i32)> {
-    let frames = frames.max(1);
-    (1..=frames)
-        .map(|step| {
-            if step == frames {
-                return to;
-            }
-            let t = ease_out_cubic(step as f64 / frames as f64);
-            let x = from.0 as f64 + (to.0 - from.0) as f64 * t;
-            let y = from.1 as f64 + (to.1 - from.1) as f64 * t;
-            (x.round() as i32, y.round() as i32)
-        })
-        .collect()
 }
 
 /// 指针（屏幕物理坐标）到四边最近的锚点（纯函数，平局按 上→下→左→右 固定顺序）。
@@ -298,45 +277,92 @@ pub fn drag(app: &AppHandle, current: Anchor, grab: (f64, f64), commit: bool) ->
         window.set_position(PhysicalPosition::new(x, y))?;
         return Ok(None);
     }
+    settings_repo::set(&app.state::<crate::state::AppState>().db, keys::ISLAND_SCREEN,
+        monitor.name().map(String::as_str).unwrap_or(""))?;
     let anchor = decide_anchor(current, (cursor.x as i32, cursor.y as i32), area, (ANCHOR_SWITCH_MARGIN_DIP * scale) as i32);
     let center = (x + size.width as i32 / 2, y + size.height as i32 / 2);
     Ok(Some((anchor, drag_offset_dip(anchor, center, area, scale))))
 }
 
-/// 平滑移动到目标点（分帧 `set_position`，中途可被更新的请求打断）。
-///
-/// `watch` + `token`：新请求推进序号后，本动画在下一帧立即让位（不排队、不抽搐）。
-fn slide_window(
-    window: &WebviewWindow,
-    from: (i32, i32),
-    to: (i32, i32),
-    reduce_motion: bool,
-    watch: Option<&AtomicU64>,
-    token: u64,
+fn current_bounds(window: &WebviewWindow) -> AppResult<Rect> {
+    let pos = window.outer_position()?;
+    let size = window.outer_size()?;
+    Ok(Rect::new(pos.x, pos.y, size.width as i32, size.height as i32))
+}
+
+/// 清单拖动/缩放只使用独立的矩形，不读取或更改灵动岛的锚点。
+pub fn edit_list_bounds(
+    app: &AppHandle, grab: (f64, f64), edge: Option<&str>, initial: Option<Size>, commit: bool,
 ) -> AppResult<()> {
-    if from == to {
-        return Ok(());
-    }
-    if reduce_motion {
-        // 尊重系统/设置的「减少动态效果」：直接落位
-        window.set_position(PhysicalPosition::new(to.0, to.1))?;
-        return Ok(());
-    }
-    let path = slide_path(from, to, SLIDE_FRAMES);
-    let total = path.len();
-    for (index, point) in path.into_iter().enumerate() {
-        if let Some(counter) = watch {
-            if counter.load(Ordering::SeqCst) != token {
-                tracing::debug!("平滑移动被更新的布局请求打断");
-                return Ok(());
-            }
+    let Some(window) = app.get_webview_window(ISLAND_LABEL) else { return Ok(()) };
+    let cursor = window.cursor_position()?;
+    let monitor = if edge.is_some() { window.current_monitor()? }
+        else { window.monitor_from_point(cursor.x, cursor.y)? };
+    let Some(monitor) = monitor.or(window.primary_monitor()?) else { return Ok(()) };
+    let area = work_rect(&monitor);
+    let scale = monitor.scale_factor();
+    let current = current_bounds(&window)?;
+    let grab = ((grab.0 * scale).round() as i32, (grab.1 * scale).round() as i32);
+    let point = (cursor.x as i32, cursor.y as i32);
+    let rect = if let Some(edge) = edge {
+        if !matches!(edge, "n" | "nw" | "w" | "sw" | "s" | "se" | "e" | "ne") {
+            return Err(AppError::new(ErrCode::InvalidArg).detail("未知的清单边缘"));
         }
-        window.set_position(PhysicalPosition::new(point.0, point.1))?;
-        if index + 1 < total {
-            std::thread::sleep(Duration::from_millis(SLIDE_FRAME_MS));
-        }
+        geometry::resize(current, edge, point, grab, area, scale)
+    } else {
+        // 鼠标先跨屏、窗口后跨屏时不要把当前物理尺寸重复乘以新屏缩放。
+        let source_scale = window.scale_factor()?;
+        let initial = initial.unwrap_or(Size {
+            width: current.width as f64 / source_scale, height: current.height as f64 / source_scale,
+        });
+        let w = ((initial.width.max(320.) * scale).round() as i32).min(area.width);
+        let h = ((initial.height.max(300.) * scale).round() as i32).min(area.height);
+        let (x, y) = (point.0 - grab.0, point.1 - grab.1);
+        let (x, y) = if commit { win32::clamp_position(x, y, w, h, area) } else { (x, y) };
+        Rect::new(x, y, w, h)
+    };
+    let resized = (rect.width, rect.height) != (current.width, current.height);
+    win32::layout_frame(&window, rect, (36. * scale).round() as i32, resized || commit)?;
+    if commit {
+        let saved = ListBounds::save(monitor.name().cloned().unwrap_or_default(), rect, area, scale);
+        settings_repo::set(&app.state::<crate::state::AppState>().db, keys::LIST_BOUNDS,
+            &serde_json::to_string(&saved)?)?;
     }
     Ok(())
+}
+
+/// 仅在后台布局命令使用动效。系统恢复、配置更新和首次落位始终同步完成。
+fn animate_layout(
+    window: &WebviewWindow, target: Rect, scale: f64, transition: Transition,
+    diameter: i32, watch: Option<&AtomicU64>, token: u64,
+) -> AppResult<()> {
+    let current = current_bounds(window)?;
+    let start = std::time::Instant::now();
+    let changed = current.width != target.width || current.height != target.height;
+    let duration_ms = if !changed {
+        130.
+    } else if current.height.max(target.height) < 150 {
+        145.
+    } else {
+        235.
+    };
+    let mut last = current;
+    loop {
+        let t = if transition == Transition::Direct { 1. }
+            else { (start.elapsed().as_secs_f64() * 1000. / duration_ms).min(1.) };
+        let rect = transition.frame(current, target, t);
+        if watch.is_some_and(|counter| counter.load(Ordering::SeqCst) != token) {
+            return Ok(());
+        }
+        if rect != last || t == 1. {
+            let d = if t == 1. { diameter } else { (40. * scale).round() as i32 };
+            let resized = (rect.width, rect.height) != (last.width, last.height);
+            win32::layout_frame(window, rect, d, resized || t == 1.)?;
+            last = rect;
+        }
+        if t == 1. { return Ok(()); }
+        win32::next_frame();
+    }
 }
 
 /// 浮层窗口的行为兜底：不进任务栏/Alt+Tab、点击不抢焦点。
@@ -355,22 +381,7 @@ pub fn enforce_overlay_flags(window: &WebviewWindow) {
     }
 }
 
-/// 应用布局（`island_layout` 命令的落地点）。
-///
-/// 与旧实现的唯一差别：位置不再一次 `set_position` 瞬移，而是分帧滑过去
-/// （`reduce_motion=true` 时尊重「减少动态效果」，直接落位）。
-pub fn apply_layout(
-    app: &AppHandle,
-    state: &str,
-    anchor: &str,
-    custom: Option<Size>,
-    offset_dip: Option<f64>,
-    reduce_motion: bool,
-) -> AppResult<()> {
-    apply_layout_watched(app, state, anchor, custom, offset_dip, reduce_motion, None, 0)
-}
-
-/// 同上，但带「被打断」令牌：新请求推进序号后旧动画立即让位。
+/// 启动、断屏和主动切换共用同一位置解析。新请求推进序号后旧动画立即让位。
 pub fn apply_layout_watched(
     app: &AppHandle,
     state: &str,
@@ -388,55 +399,51 @@ pub fn apply_layout_watched(
         .get_webview_window(ISLAND_LABEL)
         .ok_or_else(|| AppError::new(ErrCode::NotFound).detail("island 窗口不存在"))?;
 
-    let monitor = window
-        .current_monitor()
-        .ok()
-        .flatten()
-        .or_else(|| window.primary_monitor().ok().flatten());
-    let Some(monitor) = monitor else {
-        return Ok(());
-    };
-    let scale = monitor.scale_factor();
-    let monitor_rect = work_rect(&monitor);
-    let screen_height_dip = monitor_rect.height as f64 / scale;
-
-    let size = if state == "strip" && matches!(anchor, "left" | "right") {
-        Size { width: STRIP.height, height: STRIP.width }
-    } else { size_for(state, screen_height_dip, custom) };
-    let width_px = (size.width * scale).round() as i32;
-    let height_px = (size.height * scale).round() as i32;
-
-    // 先记下原位再改尺寸：改尺寸后 `outer_position()` 仍是左上角，不受尺寸影响
-    let from = window
-        .outer_position()
-        .ok()
-        .map(|position| (position.x, position.y));
-
-    let next_size = PhysicalSize::new(width_px as u32, height_px as u32);
-    let resized = window.outer_size()? != next_size;
-    if watch.is_some_and(|counter| counter.load(Ordering::SeqCst) != token) { return Ok(()); }
-    if resized { window.set_size(next_size)?; }
-    // 细条和胶囊被主动点击时应能正常激活，悬停与自动恢复走非激活显示。
-    let _ = win32::set_passive(&window, state == "toast");
-    let offset_px = (offset_dip.unwrap_or(DEFAULT_OFFSET_DIP) * scale).round() as i32;
-    let gap_px = (EDGE_GAP_DIP * scale).round() as i32;
-    let (x, y) = compute_position(anchor, monitor_rect, width_px, height_px, offset_px, gap_px);
-
-    match from {
-        Some(from) if from != (x, y) => {
-            slide_window(&window, from, (x, y), reduce_motion || resized, watch, token)?;
-        }
-        _ => {
-            window.set_position(PhysicalPosition::new(x, y))?;
-        }
-    }
-
     let managed = app.state::<crate::state::AppState>();
     let tray_only = managed.island.lock().map(|cache| cache.tray_only).unwrap_or(false);
     if tray_only && state != "panel" {
         win32::hide_overlay(&window)?;
-    } else if !window.is_visible()? && !fullscreen(&monitor) {
-        if state == "panel" { window.show()?; } else { win32::show_passive(&window)?; }
+        return Ok(());
+    }
+    let list = state == "panel";
+    let bounds = if list {
+        settings_repo::get(&managed.db, keys::LIST_BOUNDS)?
+            .and_then(|text| serde_json::from_str::<ListBounds>(&text).ok())
+            .unwrap_or_default()
+    } else { ListBounds::default() };
+    let screen = if list { bounds.screen.clone() }
+        else { settings_repo::get_or(&managed.db, keys::ISLAND_SCREEN, "")? };
+    let monitor = window.available_monitors()?.into_iter()
+        .find(|m| m.name().is_some_and(|name| name == &screen))
+        .or(window.primary_monitor()?);
+    let Some(monitor) = monitor else { return Ok(()) };
+    let scale = monitor.scale_factor();
+    let area = work_rect(&monitor);
+    let target = if list {
+        bounds.restore(area, scale)
+    } else {
+        let size = if state == "strip" && matches!(anchor, "left" | "right") {
+            Size { width: STRIP.height, height: STRIP.width }
+        } else { size_for(state, area.height as f64 / scale, custom) };
+        let w = ((size.width * scale).round() as i32).min(area.width);
+        let h = ((size.height * scale).round() as i32).min(area.height);
+        let offset = (offset_dip.unwrap_or(DEFAULT_OFFSET_DIP) * scale).round() as i32;
+        let gap = (EDGE_GAP_DIP * scale).round() as i32;
+        let (x, y) = compute_position(anchor, area, w, h, offset, gap);
+        Rect::new(x, y, w, h)
+    };
+
+    let visible = window.is_visible()?;
+    let same_screen = window.current_monitor()?.is_some_and(|m| m.position() == monitor.position());
+    let direct = reduce_motion || !visible || watch.is_none();
+    let transition = Transition::between(current_bounds(&window)?, target, scale, same_screen, direct);
+    let diameter = if state == "panel" || state == "toast" { 36. } else { 50. };
+    if watch.is_some_and(|counter| counter.load(Ordering::SeqCst) != token) { return Ok(()); }
+    let _ = win32::set_passive(&window, state == "toast");
+    animate_layout(&window, target, scale, transition, (diameter * scale).round() as i32, watch, token)?;
+    if watch.is_some_and(|counter| counter.load(Ordering::SeqCst) != token) { return Ok(()); }
+    if !visible && !fullscreen(&monitor) {
+        if list { window.show()?; } else { win32::show_passive(&window)?; }
     }
     Ok(())
 }
@@ -446,9 +453,37 @@ fn fullscreen(monitor: &tauri::Monitor) -> bool {
     win32::foreground_rect().is_some_and(|front| win32::is_fullscreen_rect(front, rect))
 }
 
+#[derive(Default)]
+pub struct DesktopWatch {
+    hidden: std::collections::HashSet<String>,
+    screens: Vec<(String, Rect, f64)>,
+    next_check: Option<std::time::Instant>,
+}
+
+impl DesktopWatch {
+    // Windows 拔屏后 current_monitor 可能直接返回主屏，窗口仍持有旧 DPI 下的尺寸。
+    fn topology_changed(&mut self, app: &AppHandle) -> bool {
+        let now = std::time::Instant::now();
+        if self.next_check.is_some_and(|t| t > now) { return false; }
+        self.next_check = Some(now + std::time::Duration::from_secs(1));
+        let Ok(monitors) = app.available_monitors() else { return false };
+        let mut screens: Vec<_> = monitors.iter().map(|m| {
+            (m.name().cloned().unwrap_or_default(), work_rect(m), m.scale_factor())
+        }).collect();
+        if screens.is_empty() { return false; }
+        screens.sort_by(|a,b| a.0.cmp(&b.0));
+        let changed = !self.screens.is_empty() && self.screens != screens;
+        self.screens = screens;
+        changed
+    }
+}
+
 /// 只恢复由全屏主动隐藏的窗口。用户关闭的便签和仅托盘状态不可复活。
-pub fn watch_windows(app: &AppHandle, hidden: &mut std::collections::HashSet<String>) {
+pub fn watch_windows(app: &AppHandle, watch: &mut DesktopWatch) {
     let state = app.state::<crate::state::AppState>();
+    let topology_changed = watch.topology_changed(app);
+    if topology_changed { crate::ipc::apply_saved_layout_instant(&state); }
+    let hidden = &mut watch.hidden;
     let tray = state.island.lock().map(|cache| cache.tray_only && cache.state != IslandState::Panel).unwrap_or(true);
     for (label, window) in app.webview_windows() {
         if label != ISLAND_LABEL && !label.starts_with("note-") { continue; }
@@ -466,6 +501,14 @@ pub fn watch_windows(app: &AppHandle, hidden: &mut std::collections::HashSet<Str
                 primary
             }
         };
+        if topology_changed && label.starts_with("note-") {
+            if let Ok(rect) = current_bounds(&window) {
+                let (x, y) = win32::clamp_position(rect.left, rect.top, rect.width, rect.height, work_rect(&monitor));
+                if (x, y) != (rect.left, rect.top) {
+                    let _ = window.set_position(PhysicalPosition::new(x, y));
+                }
+            }
+        }
         if fullscreen(&monitor) {
             if window.is_visible().unwrap_or(false) { let _ = win32::hide_overlay(&window); }
             hidden.insert(label);
@@ -571,7 +614,7 @@ pub fn close_note(app: &AppHandle, todo_id: &str) -> AppResult<()> {
     Ok(())
 }
 
-/// 显示岛窗口（摆位交给 `ipc::apply_layout_for`，避免这里硬编码锚点）。
+/// 显示岛窗口，布局由宿主恢复。
 ///
 /// 旧实现在托盘唤起时写死 `"top"` + 偏移 `None`，
 /// 用户把岛贴在下边，打开面板却瞬移到屏幕顶部 —— 与「抽搐瞬移」同源。
@@ -602,10 +645,10 @@ mod tests {
         assert_eq!(size_for("capsule", 1080.0, None), CAPSULE);
         assert_eq!(size_for("toast", 1080.0, None), TOAST);
         let panel = size_for("panel", 1080.0, None);
-        assert!((panel.height - 594.0).abs() < 0.001, "面板高度应为屏高 55%");
+        assert_eq!(panel.height, PANEL_HEIGHT);
         let clamped = size_for("panel", 1080.0, Some(Size { width: 5000.0, height: 0.1 }));
         assert_eq!(clamped.width, 900.0);
-        assert_eq!(clamped.height, 6.0);
+        assert_eq!(clamped.height, 300.0);
     }
 
     #[test]
@@ -660,20 +703,17 @@ mod tests {
 
     #[test]
     fn 分帧路径末帧命中目标且不越界() {
-        let from = (100, 8);
-        let to = (100, 520);
-        let path = slide_path(from, to, SLIDE_FRAMES);
-        assert_eq!(path.len(), SLIDE_FRAMES, "应分 6 帧");
-        assert_eq!(path.last().copied(), Some(to), "最后一帧必须是目标");
-        let mut previous = from;
-        for point in &path {
-            assert!(point.1 >= previous.1, "纵向应单向推进：{point:?}");
-            assert!(point.1 <= to.1, "不得越过目标：{point:?}");
-            previous = *point;
+        let from = Rect::new(100, 8, 218, 36);
+        let to = Rect::new(100, 420, 218, 36);
+        for frames in [1, 6, 16, 32] {
+            let mut previous = from;
+            for frame in 1..=frames {
+                let next = Transition::Glide.frame(from, to, frame as f64 / frames as f64);
+                assert!((previous.top..=to.top).contains(&next.top));
+                previous = next;
+            }
+            assert_eq!(previous, to);
         }
-        // 极点情况：1 帧 = 直接到目标
-        assert_eq!(slide_path(from, to, 1), vec![to]);
-        assert_eq!(slide_path(from, from, SLIDE_FRAMES).last().copied(), Some(from));
     }
 
     #[test]
@@ -755,7 +795,7 @@ mod tests {
     fn 混合缩放副屏左侧带负坐标时仍可贴边() {
         let monitor = Rect::new(-1920, 0, 1920, 1040);
         assert_eq!(decide_anchor(Anchor::Top, (-1915, 520), monitor, 40), Anchor::Left);
-        let (x,y) = compute_position("left", monitor, 8, 150, 0, 10);
+        let (x, y) = compute_position("left", monitor, 8, 150, 0, 10);
         assert_eq!((x,y), (-1910,445));
     }
 

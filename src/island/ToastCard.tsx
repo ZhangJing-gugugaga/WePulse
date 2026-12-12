@@ -52,7 +52,7 @@ export function ToastCard({
           {UI.done}
         </button>
         <button type="button" className="wp-btn wp-btn--ghost wp-btn--tiny" onClick={() => onLater(todoId)}>
-          稍后
+          1 小时后提醒
         </button>
         <button type="button" className="wp-btn wp-btn--ghost wp-btn--tiny" onClick={() => onIgnore(todoId)}>
           忽略

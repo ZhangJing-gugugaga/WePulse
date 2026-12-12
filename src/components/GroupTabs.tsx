@@ -26,11 +26,22 @@ export function GroupTabs({ active, counts, onChange }: GroupTabsProps): React.R
             type="button"
             role="tab"
             aria-selected={isActive}
+            aria-label={`${BUCKET_LABEL[b]}${count ? ' ' + count : ''}`}
+            tabIndex={isActive ? 0 : -1}
+            onKeyDown={e => {
+              if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+              e.preventDefault();
+              const delta = e.key === 'ArrowLeft' ? -1 : 1;
+              const index = e.key === 'Home' ? 0 : e.key === 'End' ? ORDER.length - 1 :
+                (ORDER.indexOf(b) + delta + ORDER.length) % ORDER.length;
+              e.currentTarget.parentElement?.querySelectorAll('button')[index]?.focus();
+              onChange(ORDER[index]!);
+            }}
             className={`wp-tab ${isActive ? 'wp-tab--active' : ''}`}
             onClick={() => onChange(b)}
           >
             <span>{BUCKET_LABEL[b]}</span>
-            {count > 0 ? <span className="wp-tab-count">{count}</span> : null}
+            {count > 0 ? <span className="wp-tab-count" data-wide={count > 9}>{count > 99 ? '99+' : count}</span> : null}
           </button>
         );
       })}

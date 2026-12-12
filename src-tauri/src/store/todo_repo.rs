@@ -500,15 +500,14 @@ pub fn reorder(db: &Db, ids: &[String]) -> AppResult<()> {
     })
 }
 
-/// 归档早于某时间的待办。
+/// 仅归档指定时间之前已完成的事项。
 pub fn archive_before(db: &Db, before_utc: &str) -> AppResult<i64> {
     let now = now_utc();
     db.with(|conn| {
         Ok(conn.execute(
             "UPDATE todo SET status = 'archived', bucket = 'archived', archive_before = ?2,
                              updated_at = ?3, last_action_at = ?3
-             WHERE status NOT IN ('archived') AND bucket != 'archived'
-               AND COALESCE(due_at_utc, created_at) < ?1",
+             WHERE status = 'done' AND done_at IS NOT NULL AND done_at < ?1",
             rusqlite::params![before_utc, before_utc, now],
         )? as i64)
     })
@@ -578,14 +577,14 @@ fn delete_by_group_filtered(db: &Db, group_id: &str, include_manual: bool) -> Ap
 }
 
 /// 该消息关联的待办（消息详情用）。
-pub fn todos_of_message(db: &Db, msg_dedupe_key: &str) -> AppResult<Vec<(String, String)>> {
+pub fn todos_of_message(db: &Db, account: &str, msg_dedupe_key: &str) -> AppResult<Vec<(String, String)>> {
     db.with(|conn| {
         let mut stmt = conn.prepare(
             "SELECT t.id, t.title FROM todo t
              JOIN todo_source s ON s.todo_id = t.id
-             WHERE s.msg_dedupe_key = ?1 ORDER BY t.created_at DESC",
+             WHERE t.account_id = ?1 AND s.msg_dedupe_key = ?2 ORDER BY t.created_at DESC",
         )?;
-        let rows = stmt.query_map([msg_dedupe_key], |row| {
+        let rows = stmt.query_map([account, msg_dedupe_key], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })?;
         let mut out = Vec::new();
@@ -662,6 +661,21 @@ mod tests {
             closed_reason: None,
             sources: Vec::new(),
         }
+    }
+
+    #[test]
+    fn 时间归档不能误处理未完成事项() {
+        let db = Db::in_memory().unwrap();
+        let mut open = sample("open",Bucket::Mine,TodoStatus::Open,"a");
+        open.created_at = "2026-12-10T00:00:00Z".into();
+        open.due_at_utc = Some(open.created_at.clone());
+        insert(&db,&open).unwrap();
+        let mut done = sample("done",Bucket::Mine,TodoStatus::Done,"b");
+        done.done_at = Some(open.created_at.clone());
+        insert(&db,&done).unwrap();
+        assert_eq!(archive_before(&db,"2026-12-12T00:00:00Z").unwrap(),1);
+        assert_eq!(require(&db,"open").unwrap().status,TodoStatus::Open);
+        assert_eq!(require(&db,"done").unwrap().status,TodoStatus::Archived);
     }
 
     #[test]
