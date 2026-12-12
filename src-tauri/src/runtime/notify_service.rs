@@ -32,6 +32,7 @@ pub fn plan_notices(
 ) -> AppResult<Vec<PendingNotice>> {
     let now = now_utc();
     let mut out = Vec::new();
+    let mut card_planned = false;
 
     if notify_rules::in_dnd(config, now_local_hhmm) {
         return Ok(out);
@@ -59,6 +60,14 @@ pub fn plan_notices(
         };
         if already_fired(db, &plan.dedupe_key)? {
             continue;
+        }
+
+        // 岛内只有一个卡位。其余事项留到下一轮，重新判断是否仍需提醒。
+        if plan.channel == Channel::IslandCard {
+            if card_planned {
+                continue;
+            }
+            card_planned = true;
         }
 
         out.push(PendingNotice {
@@ -173,6 +182,30 @@ mod tests {
         mark_fired(&db, "t1", "due", &first[0].dedupe_key).expect("记录");
         let second = plan_notices(&db, &todos, &config, "12:00", false, true).expect("计划");
         assert!(second.is_empty(), "同一提醒不得重复派发");
+    }
+
+    #[test]
+    fn 同时到达的急事分轮派发且失败不跳过() {
+        let db = Db::in_memory().unwrap();
+        let due = (chrono::Utc::now() + chrono::Duration::minutes(30))
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let todos = [
+            todo("first", &due, Urgency::High),
+            todo("second", &due, Urgency::High),
+            todo("due", &due, Urgency::Normal),
+        ];
+        let scan = || plan_notices(&db, &todos, &ReminderConfig::default(), "12:00", false, true).unwrap();
+        let batch = scan();
+        assert_eq!(batch.len(), 2);
+        assert_eq!(batch[0].todo_id, "first");
+        assert_eq!(batch[1].channel, "system");
+        assert_eq!(scan()[0].todo_id, "first");
+        for notice in batch {
+            mark_fired(&db, &notice.todo_id, "remind", &notice.dedupe_key).unwrap();
+        }
+        let next = scan();
+        assert_eq!(next.len(), 1);
+        assert_eq!(next[0].todo_id, "second");
     }
 
     #[test]

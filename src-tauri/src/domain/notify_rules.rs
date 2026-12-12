@@ -58,7 +58,7 @@ pub fn plan(
     paused: bool,
     island_visible: bool,
 ) -> Option<NotifyPlan> {
-    if paused || !config.enabled {
+    if paused || !config.enabled || minutes_to_due.is_some_and(|minutes| minutes < 0) {
         return None;
     }
 
@@ -71,10 +71,6 @@ pub fn plan(
     }
 
     let minutes = minutes_to_due?;
-    if minutes < 0 {
-        // 过期只置顶，不重复弹窗
-        return None;
-    }
     if minutes <= config.lead_minutes && minutes > config.lead_minutes - TOAST_WINDOW_MINUTES {
         return Some(NotifyPlan {
             channel: Channel::System,
@@ -131,6 +127,7 @@ mod tests {
     #[test]
     fn 过期不重复弹窗() {
         assert!(plan("t1", Some(-5), "normal", &config(), false, true).is_none());
+        assert!(plan("t1", Some(-5), "high", &config(), false, true).is_none());
         assert_eq!(overdue_key("t1"), "todo:t1:overdue");
     }
 

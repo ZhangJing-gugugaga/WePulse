@@ -39,18 +39,19 @@ export function TodoRow({
 }: TodoRowProps): React.ReactElement {
   const [menuOpen, setMenuOpen] = useState(false);
 
-  const overdueText = formatOverdue(item.overdueMinutes);
   const dueText = formatDue(item.dueAtLocal, item.dueHasClock);
   const long = isLongTitle(item.title);
   const statusLabel = STATUS_LABEL[item.status];
   const originLabel = ORIGIN_LABEL[item.origin];
   const isDone = item.status === 'done' || item.status === 'closed' || item.status === 'archived';
+  const overdueText = isDone ? '' : formatOverdue(item.overdueMinutes);
+  const accessibleTime = dueText || (item.origin === 'manual' ? '' : item.dueRaw || UI.timeUnknown);
 
   const rowClass = [
     'wp-row',
     selected ? 'wp-row--selected' : '',
     overdueText ? 'wp-row--overdue' : '',
-    item.urgency === 'high' ? 'wp-row--urgent' : '',
+    !isDone && item.urgency === 'high' ? 'wp-row--urgent' : '',
     isDone ? 'wp-row--done' : '',
   ]
     .filter(Boolean)
@@ -69,7 +70,7 @@ export function TodoRow({
           onOpen(item.id);
         }
       }}
-      aria-label={`${item.title}，${dueText || UI.timeUnknown}`}
+      aria-label={[item.title, accessibleTime, isDone && statusLabel].filter(Boolean).join('，')}
     >
       <button
         type="button"
@@ -142,7 +143,7 @@ export function TodoRow({
           </div>
         ) : null}
 
-        {item.status === 'confirmPending' || item.ownerKind === 'unknown' ? (
+        {!isDone && (item.status === 'confirmPending' || item.ownerKind === 'unknown') ? (
           <div className="wp-row-actions">
             <ConfirmPair
               primaryLabel={UI.isMine}

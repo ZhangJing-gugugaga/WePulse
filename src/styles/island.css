@@ -1238,7 +1238,7 @@
 .wp-row-meta { margin-top: 4px; }
 .wp-tag { padding: 0 4px; font-size: 11.5px; }
 .wp-tag--time { color: var(--wp-fg-dim); font-variant-numeric: tabular-nums; }
-.wp-tag--origin { background: var(--wp-glow); color: var(--wp-ok); }
+.wp-tag--origin, .wp-row--done .wp-tag--status { background: var(--wp-glow); color: var(--wp-ok); }
 .wp-check { display: grid; place-items: center; width: 26px; height: 30px; border-radius: 50%; }
 .wp-check-box { width: 19px; height: 19px; border-radius: 50%; }
 .wp-check:hover .wp-check-box { border-color: var(--wp-ok); box-shadow: 0 0 0 4px var(--wp-glow); }

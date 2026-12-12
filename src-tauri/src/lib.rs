@@ -252,7 +252,10 @@ fn start_desktop_watch(app: &AppHandle) {
                     ipc::emit_todos_changed(&state, "clock");
                 }
                 paused = now_paused;
-                scan_notices(&app, &state);
+                // 冷启动先让 WebView 注册事件监听，再开始派发岛内卡片。
+                if count > 0 {
+                    scan_notices(&app, &state);
+                }
             }
             count = count.wrapping_add(1);
             std::thread::sleep(std::time::Duration::from_millis(250));
@@ -347,7 +350,10 @@ fn scan_notices(app: &AppHandle, state: &AppState) {
         }
     };
 
-    let island_visible = app
+    // 用户正在编辑或锁定清单时，改走系统通知，避免收起后弹出失效的卡片。
+    let card_available = state.island.lock().is_ok_and(|cache| {
+        !cache.tray_only && cache.state != platform::windows::IslandState::Panel
+    }) && app
         .get_webview_window(platform::windows::ISLAND_LABEL)
         .and_then(|window| window.is_visible().ok())
         .unwrap_or(false);
@@ -359,7 +365,7 @@ fn scan_notices(app: &AppHandle, state: &AppState) {
         &config,
         &now_hhmm,
         false,
-        island_visible,
+        card_available,
     ) {
         Ok(list) => list,
         Err(error) => {
