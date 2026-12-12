@@ -18,7 +18,7 @@
 | WebView2 Runtime | `158.0.4370.61` 已装（`C:\Program Files (x86)\Microsoft\EdgeWebView\Application\158.0.4370.61`） | 开发态可直接跑 WebView；打包需带离线安装器 |
 | Node / npm | `v22.23.4` / `10.9.9` | 可用 Vite 8 |
 | NSIS 缓存 | `%LOCALAPPDATA%\tauri\NSIS-3.13` 已存在 | **打包走 NSIS 可离线**；WiX/MSI 未安装，不要选 msi |
-| 微信 | `D:\Tencent\Weixin` 版本 `4.2.0.53` 已安装，但**本机不存在 `xwechat_files` 数据目录**（未登录/未产生数据） | 真实读取链路无法在本机端到端验证 → 必须走夹具 + 明确降级（风险 R3） |
+| 微信 | `D:\Tencent\Weixin` 版本 `4.2.0.53` 已安装，但后续已发现自定义目录，尚无真实数据访问方案 | 真实读取链路无法在本机端到端验证 → 必须走夹具 + 明确降级（风险 R3） |
 | 识别服务 | **真实可用**：`https://aiping.cn/api/v1/chat/completions`，模型 `Hy4-Flash`，OpenAI 兼容 SSE 流式；2026-12-11 23:48 本机 `urllib` 实测 **HTTP 200 + 正常文本** | 默认识别通道走真实服务（风险 R4 已消除）；密钥来源优先级见第 11A 节 |
 
 **四条构建实测的命令与结论（原文摘录见第 13 节「MSVC 降级验证记录」）**
@@ -50,7 +50,7 @@
 
 | 层 | 选择 | 理由 |
 | --- | --- | --- |
-| 桌面宿主 | Tauri `2.13.0` + `tauri-build 2.8.0` | 文档已确认方向；本机实测可编译；自带 WebView2 复用，安装包小 |
+| 桌面宿主 | Tauri `2.13.0` + `tauri-build 2.8.0` | 文档已确认方向；本机实测可编译；已有 WebView2 时复用，离线安装器随包分发 |
 | 前端构建 | Vite `8.4.2` + `@vitejs/plugin-react 6.3.1` | 与 Tauri 官方模板一致，HMR 快 |
 | 前端框架 | React `19.3.1` + `react-dom 19.3.1` | 四态 + 列表 + 详情状态机清晰；团队生态最稳 |
 | 语言 | TypeScript `5.9.3`（**不用 7.x**） | TS 7 是新的原生编译器线，首轮不冒进 |
@@ -66,7 +66,7 @@
 | ID | `uuid 1`（`v4`） | 待办稳定身份 |
 | Tauri 插件 | `notification 2.8.1`、`window-state 2.5.1`、`single-instance 2.5.5`、`dialog 2.9.0`、`clipboard-manager 2.5.0` | 官方插件，`docs/REGISTRY.md` 已列；不引入 fs/shell/http 插件（进程边界最小化） |
 | 原生补强 | `windows` crate（`Win32_Foundation`,`Win32_UI_WindowsAndMessaging`,`Win32_Graphics_Dwm`,`Win32_Security_Cryptography`） | No-Activate、全屏检测、多屏、Acrylic、DPAPI |
-| 毛玻璃 | `window-vibrancy 0.6.0`（可选，P2） | Acrylic/Mica；失败自动退回半透明 CSS 背景，不阻塞主线。若与 tauri 的 `windows` 版本冲突，**直接删除此依赖**，改用纯 CSS 半透明（视觉可接受） |
+| 桌面表面 | CSS 实色底与轻渐变 | 透明范围限于窗体外角，避免底层文字穿透清单、菜单和便签 |
 
 **许可证兼容**：Tauri(MIT/Apache-2.0)、React(MIT)、Vite(MIT)、lucide(ISC)、rusqlite(MIT)、serde(MIT/Apache)、RustCrypto(MIT/Apache)、zstd(MIT)、reqwest(MIT/Apache)、window-vibrancy(MIT/Apache)。群迹移植自 MIT 源码，**必须**在 `src-tauri/src/datasource/wechat/README.md` 与仓库 `THIRD-PARTY-NOTICES.md` 保留上游署名、固定提交 `7e38e74` 与改动说明。**不得**引入 GPL-3.0 源码（HopperDock、dynamic-island-4win、TrendRadar 仅借鉴行为）。
 
@@ -180,8 +180,10 @@
 | `src/runtime/usage.rs` | 本机估算消耗与上限判定 |
 | `src/ipc/mod.rs` | 命令总注册 + 事件常量 |
 | `src/ipc/dto.rs` | 全部入参/出参 DTO（与 `src/ipc/contract.ts` 对齐） |
+| `src/ipc/cmd_backup.rs` | `backup_transfer` |
 | `src/ipc/cmd_config.rs` | `cfg_get` `cfg_patch` `app_info` |
-| `src/ipc/cmd_wechat.rs` | `wx_detect` `key_status` `key_test_and_save` `key_clear` `groups_list` `groups_apply` `groups_discover` |
+| `src/ipc/cmd_wechat.rs` | `wx_detect` `wx_set_storage_root` `key_status` `key_test_and_save` `key_clear` |
+| `src/ipc/cmd_group.rs` | `groups_list` `groups_apply` `groups_discover` `groups_purge_preview` `groups_remove` |
 | `src/ipc/cmd_read.rs` | `read_start` `read_cancel` `read_state` `coverage_list` `import_fixture` |
 | `src/ipc/cmd_todo.rs` | 待办全部命令（第 5.1 节） |
 | `src/ipc/cmd_message.rs` | `msg_search` `msg_get` |
@@ -235,8 +237,8 @@
 | `src/settings/sections/IdentityRules.tsx` | 身份、分群策略、忽略规则可撤回 |
 | `src/settings/sections/Reminders.tsx` | 提醒节奏、免打扰、下班时间 |
 | `src/settings/sections/DesktopDisplay.tsx` | 灵动岛/仅托盘、位置、锁定、减少动效 |
-| `src/settings/sections/PrivacyBackup.tsx` | 外发告知、移除群与清理范围确认（**备份/恢复属 S19[N]，首轮不做**，仅留入口禁用态） |
-| `src/settings/sections/Advanced.tsx` | 管理员：模型更换、JSON 夹具导入 |
+| `src/settings/sections/PrivacyBackup.tsx` | 外发告知、移除群与清理范围确认、本机备份与空库恢复 |
+| `src/settings/sections/Advanced.tsx` | 管理员可更换模型和隔离校验 JSON 夹具 |
 | `src/note/NoteApp.tsx` | 单条 Pin 便签窗口 |
 | `src/lib/format.ts` | 时间显示：今天/明天/已过期 X 分钟/仅日期 |
 | `src/lib/labels.ts` | 全部日常用语文案（一处维护） |
@@ -288,23 +290,21 @@
 ### 3.5 灵动岛四态与尺寸（`platform/windows.rs` 单一事实源）
 | 态 | 逻辑尺寸（DIP） | 触发 |
 | --- | --- | --- |
-| `strip` | 120 × 6（贴边方向 6 × 80~120） | 0 待办无异常 / 鼠标移开且 0 待办 |
+| `strip` | 120 × 6（侧边 6 × 120） | 0 待办无异常 / 鼠标移开且 0 待办 |
 | `capsule` | 320 × 40 | 有待办或异常；细条悬停 200ms |
-| `panel` | 380 × min(内容高, 屏高 55%) | 点击胶囊 / 托盘打开 / 全局快捷键 |
+| `panel` | 380 × min(内容高, 工作区高 55%) | 点击细条、胶囊或托盘打开 |
 | `toast` | 340 × 112 | 高时效提醒到达且岛可见 |
 
-- 展开锚点 `anchor ∈ top|left|right|bottom`，存 `setting("ui.island.anchor")` 与 `ui.island.offset`。
-- 面板**原地生长**：`panel` 的 `x` 由 `anchor` 决定（top/left/right 时保持水平中心或贴边），`y` 从胶囊底部向下；位于 `bottom` 时向上生长。
-- **No-Activate**：`island` 与 `toast` 与 `note-*` 创建后立即 `set_no_activate(hwnd)` + `set_tool_window(hwnd)`。`settings` 窗口正常激活。
-- `panel` 打开时**不自动 `set_focus()`**；只有在快速新增输入框被点击时才允许取得焦点（`WebviewWindow::set_focus()` 由前端在 `onPointerDown` 里显式调用）。
-- 全屏让位：`is_foreground_fullscreen()` 为真 → `island.hide()`；为假且非 `tray_only` → `island.show()`。轮询 1000ms（开销可接受），并在 `panel` 打开、显示器变化时立即重算。
-- 断屏回退：`currentMonitor()` 为 `None` 或窗口矩形与所有显示器工作区无交集 → 拉回主屏 `anchor=top` 并居中。
+- 持久化上、下、左、右锚点及沿边偏移。离边留白 8 DIP。拖动时宿主读取系统光标和抓取点，松手时候选边至少近 32 DIP 才切换。
+- 面板沿锚点向工作区内展开。窗口尺寸变化直接落位，内容按方向进入。相同尺寸下换边可中断缓动。减少动态效果时直接落位。
+- 悬停、通知卡与全屏恢复采用非激活显示。主动点击展开后获得键盘焦点，快速新增可直接输入。设置正常激活。仅托盘模式下收起清单同时隐藏原生窗口。
+- 每 250 ms 检查所在屏幕是否有前台全屏窗口，隐藏浮层及便签。离开全屏后恢复，遵守仅托盘设置。窗口失去所在显示器时重新应用岛布局或将便签居中，混合缩放和拔屏仍待验证。
 
 ### 3.6 提醒
-- 「待我处理」有钟点：截止前 30 分钟系统 Toast（可关）；过期置顶但**不重复弹窗**（`notify_log.dedupe_key = todo:<id>:overdue`）。
-- 「需跟进」到时间提示一次。
-- 高时效（模型 `urgency='high'` 且设置开启）→ 岛内临时通知卡；岛不可见/仅托盘 → 系统 Toast。
-- 免打扰与暂停：入列不弹窗；`status` 中显式可见。
+
+- 桌面启动约 10 秒后第一次扫描，随后每约 10 秒扫描一次。推迟时间优先，提醒关闭、暂停或免打扰时不派发。
+- 「待我处理」有钟点时默认提前 30 分钟发出系统通知。「需跟进」到时间提示一次。逾期置顶，避免重复弹窗。派发调用成功后写入 `notify_log`，普通截止提醒的去重键包含截止时间。
+- 开启高时效卡片后每轮最多展示一张。其余事项下轮重新判断。清单展开、岛不可见或仅托盘时使用系统通知。系统通知返回成功不代表用户已看到。
 
 ### 3.7 时间解析表达式表（`domain/timeparse.rs` 必须支持，超出此表的输入一律走「原词保留 + 待确认」）
 
@@ -601,7 +601,7 @@ export interface TodoDetail extends TodoItem {
 
 ### 5.1 命令清单
 
-> **本节共 52 个命令**（配置 3 + 微信/密钥/群 9 + 读取 5 + 待办 20 + 消息 2 + 灵动岛/窗口 9 + 提醒 3 + 诊断 1）。「读取」含 `import_fixture`，「待办」含 `rules_list`。改契约时必须同步更新此计数，`tests/ipc_contract.rs` 快照会独立拦住漂移。
+> **本节共 54 个命令**（配置 3 + 备份 1 + 微信/密钥/群 10 + 读取 5 + 待办 20 + 消息 2 + 灵动岛/窗口 9 + 提醒 3 + 诊断 1）。「读取」含 `import_fixture`，「待办」含 `rules_list`。改契约时必须同步更新此计数，`tests/ipc_contract.rs` 快照会独立拦住漂移。
 
 **配置与信息**
 
@@ -609,18 +609,19 @@ export interface TodoDetail extends TodoItem {
 | --- | --- | --- | --- |
 | `cfg_get` | `{}` | `ConfigView` | `DB_ERROR` |
 | `cfg_patch` | `{ patch: ConfigPatch }` | `ConfigView` | `INVALID_ARG` `DB_ERROR` |
+| `backup_transfer` | `{ restoreFile: boolean }` | `number`（待办数，取消返回 null） | 仅设置窗口可打开系统文件对话框，恢复失败整批回滚 |
 | `app_info` | `{}` | `{ version, wxVersion?, winVersion, mode, firstRun }` | — |
 
 `ConfigView`：
 ```ts
-{ onboardStep: 0..5, onboardDone: boolean,
+{ onboardStep: 0..5, onboardDone: boolean, localList?: boolean,
   account?: { maskedId: string; wxVersion?: string; lastOkReadAt?: IsoUtc },
   groups: GroupView[],
   read: { mode: 'manual'|'scheduled'; intervalMinutes: number; firstDays: number },
   identity: { myAliases: string[] },
   reminders: { enabled: boolean; leadMinutes: number; highUrgencyCard: boolean;
                dndFrom?: string; dndTo?: string; workStart: string; offWork: string },
-  display: { mode: 'island'|'trayOnly'; pinned: boolean; reduceMotion: boolean;
+  display: { mode: 'island'|'trayOnly'; pinned: boolean; reduceMotion: boolean; protect: boolean;
              anchor: 'top'|'left'|'right'|'bottom'; offset: number },
   privacy: { modelNoticeAccepted: boolean; wxRiskAccepted: boolean },
   usage: { todayCalls: number; monthCalls: number; todayEstMicro: number;
@@ -635,12 +636,12 @@ export interface TodoDetail extends TodoItem {
 `ConfigPatch`（`cfg_patch` 的入参，**全部字段可选、只传要改的**）：
 ```ts
 interface ConfigPatch {
-  onboardStep?: number; onboardDone?: boolean;
+  onboardStep?: number; onboardDone?: boolean; localList?: boolean;
   read?: { mode?: 'manual'|'scheduled'; intervalMinutes?: number; firstDays?: number };
   identity?: { myAliases?: string[] };
   reminders?: { enabled?: boolean; leadMinutes?: number; highUrgencyCard?: boolean;
                 dndFrom?: string; dndTo?: string; workStart?: string; offWork?: string };
-  display?: { mode?: 'island'|'trayOnly'; pinned?: boolean; reduceMotion?: boolean;
+  display?: { mode?: 'island'|'trayOnly'; pinned?: boolean; reduceMotion?: boolean; protect?: boolean;
               anchor?: 'top'|'left'|'right'|'bottom'; offset?: number };
   privacy?: { modelNoticeAccepted?: boolean; wxRiskAccepted?: boolean };
   usage?: { capDailyCalls?: number; capMonthlyCalls?: number };   // 只调本机估算上限
@@ -654,6 +655,7 @@ interface ConfigPatch {
 
 | 命令 | 参数 | 返回 | 错误态 |
 | --- | --- | --- | --- |
+| `wx_set_storage_root` | `{ path: string }` | `void` | 路径不可用时提示重新选择 |
 | `wx_detect` | `{}` | `WxDetect` | 不抛错，`available:false` + `reason` |
 | `key_status` | `{}` | `{ present: boolean; lastResult?: TestResult }` | `DB_ERROR` |
 | `key_test_and_save` | `{ secret: string }` | `TestResult` | 不抛错，结果在 `kind` |
@@ -696,7 +698,7 @@ interface GroupSelection { groupId: string; selected?: boolean; paused?: boolean
 | `read_cancel` | `{ runId: string }` | `void` | `NOT_FOUND` |
 | `read_state` | `{}` | `ReadStateView` | — |
 | `coverage_list` | `{}` | `CoverageView[]` | `DB_ERROR` |
-| `import_fixture` | `{ path: string }` | `{ runId: string }` | `INVALID_ARG`（格式不合规时带字段名） |
+| `import_fixture` | `{ path: string }` | `{ runId: string; count: number }`，内存校验，不写入业务库 | `INVALID_ARG`（格式不合规时带字段名） |
 
 ```ts
 interface CoverageView { groupId: string; groupName: string; source: 'builtin'|'import'|'playback';
@@ -1271,7 +1273,7 @@ tracing-subscriber = "=0.3.20"
 | --- | --- | --- | --- | --- |
 | R1 | MSVC 编译器缺失，Tauri 无法构建 | **已消除** | 实测 `D:\dev-tools\vs-buildtools` 含 MSVC 14.44 + `cl.exe 19.44`；`rc.exe`（SDK 10.0.22621）存在；cargo 经 `vswhere` 自动定位 | 若换机器缺工具：仅允许 `winget install Microsoft.VisualStudio.2022.BuildTools --override "--quiet --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"`；失败则记录阻塞，改用 `stable-x86_64-pc-windows-gnu`（需同时移除 `rusqlite bundled` 依赖的 MSVC 假设并验证，属高风险兜底，非首选） |
 | R2 | Tauri 2.13 在本机 rustc 1.100 上编译失败 | **已消除** | 完整 `cargo check`（tauri + 3 插件 + rusqlite + tray-icon feature）通过 | 若换版本后失败：回退 `tauri = "=2.12.7"`，`tauri-build = "=2.7.6"`（已验证同族可编） |
-| R3 | 微信数据库密钥获取条件不具备 | **高（未消除）** | 本机有 `Weixin 4.2.0.53` 但**无 `xwechat_files` 目录**（未登录/未产生数据），无法端到端验证真实读取 | **首轮按既定降级交付**：① 只读读取器完整实现并用合成夹具对照（含 WAL/解密/提取单测）；② `detect()` 返回 `WX_KEY_UNAVAILABLE`，UI 显示「当前环境暂不支持自动读取微信记录」+「复制诊断信息」；③ 全业务闭环用 `playback` 回放 + 群迹标准 JSON 导入验证；④ 在 `keysource.rs` 与 `wechat/README.md` 记录一次清晰的技术阻塞结论，**不再重复探测** |
+| R3 | 微信数据库密钥获取条件不具备 | **高（未消除）** | 本机有 `Weixin 4.2.0.53` 但尚无可交付的数据库访问方案，无法端到端验证真实读取 | **首轮按既定降级交付**：① 只读读取器完整实现并用合成夹具对照（含 WAL/解密/提取单测）；② `detect()` 返回 `WX_KEY_UNAVAILABLE`，UI 显示「当前环境暂不支持自动读取微信记录」+「复制诊断信息」；③ 规则闭环用隔离测试，设置里的标准 JSON 只做内存校验；④ 在 `keysource.rs` 与 `wechat/README.md` 记录一次清晰的技术阻塞结论，**不再重复探测** |
 | R4 | 真实识别服务可用性与密钥来源 | **已消除（真实服务已验证）** | **已验证真实服务可用**：端点 `https://aiping.cn/api/v1/chat/completions`，模型 `Hy4-Flash`，OpenAI 兼容 **SSE 流式**；2026-12-11 23:48 用本机 `urllib` 实测 **HTTP 200 且返回正常文本**。密钥值不入库、不入文档、不回显 | **默认识别通道 = 真实 OpenAI 兼容流式调用**（`OpenAiCompatClient`，走 `preset.json` 的地址与模型）。**仅当**无密钥 / 超时 / 限流 / 余额不足 / 达到本机估算上限时，进入 S17 的「待分析队列 + 本地规则降级（明确 @本人且含时间，标注未经模型确认）+ 恢复后按序合并」。`MockModel` **保留为自动化测试夹具**（覆盖 S01/S03/S04/S06/S10 场景），**不再是产品默认策略**、不再作为「无密钥时」的产品行为。密钥来源优先级见第 11A 节。 |
 | R5 | 打包：WiX 未安装，`msi` 会失败 | **中** | `%LOCALAPPDATA%\tauri\NSIS-3.13` 已缓存，WiX 无 | `bundle.targets = ["nsis"]`，只出 NSIS 安装包；首轮不追求签名（S25 说明里解释未签名原因） |
 | R6 | `rusqlite`/`zstd` 的 C 编译在别的机器上失败 | 低 | 本机通过（`cc` → `cl.exe`） | 换机后若 `cc` 找不到 `cl`：设置 `LIBSQLITE3_SYS_USE_PKG_CONFIG=0` 无效时，用 `vswhere` 输出的路径设置 `VCINSTALLDIR` 后重试一次；仍失败则该子项记录阻塞并跳过（不重复重试） |
