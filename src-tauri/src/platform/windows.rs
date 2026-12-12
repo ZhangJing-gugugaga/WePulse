@@ -498,15 +498,27 @@ pub fn yield_to_fullscreen(app: &AppHandle, tray_only: bool) -> AppResult<bool> 
 }
 
 /// 打开（或聚焦）设置窗口。
+/// 打开设置窗口。
+///
+/// 设置窗口在 `tauri.conf.json` 里**声明式预建**（与灵动岛同一条创建路径），
+/// 本函数正常只做 show + focus；深链到某个页签时补一次导航
+/// （前端只在挂载时读 `?section=`，等价于旧实现「每次新建窗口」的效果）。
+///
+/// `WebviewWindowBuilder` 分支仅作兜底：运行时创建的 webview 在真机上
+/// 出现过 IPC 桥未注入（`invoke` 抛 `transformCallback`）导致白屏，
+/// 命中该分支会打 `warn`，日志里能一眼看出走的是哪条路。
 pub fn open_settings(app: &AppHandle, section: Option<&str>) -> AppResult<()> {
-    let query = section
-        .map(|value| format!("?win=settings&section={value}"))
-        .unwrap_or_else(|| "?win=settings".to_string());
     if let Some(window) = app.get_webview_window(SETTINGS_LABEL) {
+        navigate_to_section(&window, section);
         window.show()?;
         window.set_focus()?;
         return Ok(());
     }
+
+    tracing::warn!("设置窗口未预建，退回运行时创建");
+    let query = section
+        .map(|value| format!("?win=settings&section={value}"))
+        .unwrap_or_else(|| "?win=settings".to_string());
     let url = WebviewUrl::App(format!("index.html{query}").into());
     WebviewWindowBuilder::new(app, SETTINGS_LABEL, url)
         .title("WePulse 设置")
@@ -514,6 +526,32 @@ pub fn open_settings(app: &AppHandle, section: Option<&str>) -> AppResult<()> {
         .min_inner_size(720.0, 560.0)
         .build()?;
     Ok(())
+}
+
+/// 预建窗口已带 `?win=settings`；只有目标页签与当前 URL 不一致时才导航一次。
+///
+/// 用 `location.replace` 而不是 `navigate(Url)`：相对地址由 webview 自己按当前 origin 解析，
+/// `tauri://localhost`（发行）与 `http://127.0.0.1:5173`（开发）两种协议下都成立。
+/// 导航失败只记日志、不回滚：设置页照常显示默认页签，比白屏或报错好。
+fn navigate_to_section(window: &WebviewWindow, section: Option<&str>) {
+    let Some(section) = section.map(str::trim).filter(|value| !value.is_empty()) else {
+        return;
+    };
+    let wanted = format!("section={section}");
+    let already = window
+        .url()
+        .ok()
+        .and_then(|url| url.query().map(|query| query.to_string()))
+        .map(|query| query.split('&').any(|pair| pair == wanted))
+        .unwrap_or(false);
+    if already {
+        return;
+    }
+    let target = format!("index.html?win=settings&section={section}");
+    let literal = serde_json::json!(target).to_string();
+    if let Err(error) = window.eval(format!("window.location.replace({literal})")) {
+        tracing::warn!(%error, "设置窗口页签导航失败，按默认页签显示");
+    }
 }
 
 /// 打开单条 Pin 便签（`note-<id>`）。

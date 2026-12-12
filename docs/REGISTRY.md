@@ -2,7 +2,7 @@
 
 ## 登记项
 
-当前为文档阶段。待办行、原话详情、浮层入口、托盘状态、连接步骤和 Pin 便签是拟建立的组件条目。实现落地后以组件代码及可运行样例建立登记。
+当前为**第一轮可运行交付**阶段。已落地的组件条目见下方「实际复用怎么登记」，待办行、原话详情、浮层入口、托盘状态、连接步骤和 Pin 便签随代码建立条目。
 
 | 字段 | 内容 |
 | --- | --- |
@@ -50,7 +50,12 @@
 
 | 功能 | 采用方式 | 包版本或上游提交与文件 | 许可证和署名 | 引入的范围及改动 | Windows 验证 | 结论 |
 | --- | --- | --- | --- | --- | --- | --- |
-| 例：多屏拔插 | 小模块移植候选 | 固定提交的窗口几何函数 | 核查该文件与引用类型的许可 | 坐标转换和回退，接到自己的窗口状态 | 双屏不同缩放、拔除副屏、重启 | 待开发验证 |
+| 微信 4.x 只读读取 | **源码移植**（Python → Rust，单一功能目录） | 群迹 `WenNinghan/local-chat-insights` 提交 `7e38e74` 的 `core/wechat.py`；落到 `src-tauri/src/datasource/wechat/{snapshot,wal,page_cipher,extract,text,keysource}.rs` | MIT，归属与上游提交写在 `src-tauri/src/datasource/wechat/README.md` 与 `mod.rs` 首行 | 只移植读取路径：快照隔离、WAL 提交帧、页解密（4096/80 profile，PBKDF2 256000 轮）、群发现与分片抽取、zstd 与脱敏。**未移植**写入、发送、语音/视频/图片解析、朋友圈，以及上游任何调外部进程或网络的逻辑 | 合成明文库夹具对照通过（`reader_fixture`）；真机只读探测命中 `D:\WeChat_files\Documents\xwechat_files`，10 个数据库文件可读；真实解密仍缺密钥 | 采用 |
+| 窗口、托盘、单实例、通知、窗口状态、文件对话框、剪贴板 | **直接用官方包** | `tauri` 2.13.0；`tauri-plugin-{single-instance 2.5.5, notification 2.8.1, window-state 2.5.1, dialog 2.9.0, clipboard-manager 2.5.0}`，版本锁在 `src-tauri/Cargo.toml` | 与 Tauri 一致（MIT/Apache-2.0 双许可） | 托盘菜单、单实例唤起、桌面通知、窗口位置记忆、选目录对话框、复制诊断全部走官方接口；无自写替代 | 真机窗口与托盘由交付者复核；Win32 层单测覆盖窗口标志与位置钳制 | 采用 |
+| 本地持久化 | **直接用官方包** | `rusqlite` 0.32.1（`bundled` 编译内置 SQLite） | MIT | 17 张表幂等迁移、去重键唯一索引、覆盖游标；不用 ORM | `store_migration` 测试；真机数据库落在 `%APPDATA%\com.wepulse.desktop\wepulse.db` | 采用 |
+| 模型凭证保管 | **系统接口 + 自写薄封装** | Windows DPAPI `CryptProtectData` / `CryptUnprotectData`（`windows` 0.62.2，与 Tauri 对齐） | 系统 API，无第三方署名义务 | 仅保护 WePulse 自己的模型 Key 与连接器令牌，范围限当前 Windows 账户；密文落 `%APPDATA%\com.wepulse.desktop\credential.bin`；密钥永不进日志/诊断/错误/前端存储 | 单测覆盖三级优先与掩码；真机未做跨账户与重启后读取实测 | 采用（真机验证待补） |
+| 浮层几何与贴边交互 | **仅参考行为，自行实现** | Mintu `IslandController.ts`、desktop-todo-widget `geometry.rs`、Snapboard `PinWindow.xaml.cs`（均为 MIT） | 未复制源码，无归属义务；参考来源记在此行 | 参考的是「收起/展开状态与位置恢复」「逻辑坐标换算与回退」的行为；实现用 Tauri 窗口 API + 自写 Win32 标志（`WS_EX_NOACTIVATE`/`WS_EX_TOOLWINDOW`）与屏幕坐标取边。**自写理由**：上游是 Electron / C# XAML，跨栈无法直接移植，Windows 窗口标志也不在 Tauri 公共 API 内 | `platform/windows.rs` 与 `platform/win32.rs` 单测覆盖 6 参落位、迟滞判定、位置钳制、窗口标志位 | 采用 |
+| 图标 | **未使用图标库** | — | — | 界面图标用 CSS 与内联 SVG 实现。注意：`package.json` 仍声明 `lucide-react` 但代码零引用，属待清理的冗余依赖 | — | 待清理 |
 
 历史问题见 [原型复盘](../CHANGELOG.md#原型复盘)，开发 Agent 的入口见 [Goal Prompt](DEVELOPMENT.md#开发-agent-goal-prompt)。
 

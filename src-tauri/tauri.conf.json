@@ -32,6 +32,26 @@
         "focus": false,
         "visible": true,
         "contentProtected": false
+      },
+      {
+        "label": "settings",
+        "url": "index.html?win=settings",
+        "title": "WePulse 设置",
+        "width": 880,
+        "height": 720,
+        "minWidth": 720,
+        "minHeight": 560,
+        "resizable": true,
+        "maximizable": true,
+        "minimizable": true,
+        "closable": true,
+        "decorations": true,
+        "transparent": false,
+        "alwaysOnTop": false,
+        "skipTaskbar": false,
+        "center": true,
+        "visible": false,
+        "focus": false
       }
     ],
     "security": {

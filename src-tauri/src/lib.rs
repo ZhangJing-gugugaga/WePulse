@@ -47,7 +47,17 @@ pub fn run() {
                 let _ = app.emit(events::TRAY_OPEN_TODOS, serde_json::json!({}));
             },
         ))
-        .plugin(tauri_plugin_window_state::Builder::default().build())
+        // 窗口状态只记忆尺寸/位置/最大化等，**不记忆可见性**：
+        // 设置窗口是声明式预建的（配置里 `visible: false`），
+        // 若连可见性一起恢复，插件会在每次启动时把它显出来。
+        .plugin(
+            tauri_plugin_window_state::Builder::default()
+                .with_state_flags(
+                    tauri_plugin_window_state::StateFlags::all()
+                        & !tauri_plugin_window_state::StateFlags::VISIBLE,
+                )
+                .build(),
+        )
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
