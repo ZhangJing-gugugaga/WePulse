@@ -1,4 +1,4 @@
-# Package a fresh Tauri x64 skip-mode staging build with a locally verified Microsoft runtime.
+﻿# Package a fresh Tauri x64 skip-mode staging build with a locally verified Microsoft runtime.
 param(
     [Parameter(Mandatory)][string]$Runtime,
     [Parameter(Mandatory)][string]$Compiler
@@ -22,6 +22,22 @@ if (!$source.Contains('!define INSTALLWEBVIEW2MODE ""') -or !$source.Contains('!
     throw 'Expected the Tauri skip-mode staging script for the current release'
 }
 $name = "WePulse_${version}_x64-offline.exe"
+# The pinned Tauri template leaves product placeholders in four Chinese dialogs.
+# Work on a separate language file so the staging files stay reproducible.
+$lang = Join-Path $dir 'SimpChinese.nsh'
+$offlineLang = Join-Path $dir 'SimpChinese-offline.nsh'
+$messages = Get-Content -LiteralPath $lang -Raw -Encoding UTF8
+if (!$source.Contains('!include "'+$lang+'"') -or !$messages.Contains('LangString chooseHowToInstall ')) {
+    throw 'Unexpected Tauri Simplified Chinese language layout'
+}
+$messages = $messages.Replace('{{product_name}}','${PRODUCTNAME}')
+$messages = $messages -replace '(?m)^LangString dontUninstall .*$', 'LangString dontUninstall ${LANG_SIMPCHINESE} "直接覆盖安装"'
+$messages = $messages -replace '(?m)^LangString olderOrUnknownVersionInstalled .*$', 'LangString olderOrUnknownVersionInstalled ${LANG_SIMPCHINESE} "已安装 ${PRODUCTNAME}。请选择升级方式。升级时请保留本机数据。"'
+$messages = $messages -replace '(?m)^LangString uninstallBeforeInstalling .*$', 'LangString uninstallBeforeInstalling ${LANG_SIMPCHINESE} "先卸载当前版本，再安装"'
+$messages = $messages -replace '(?m)^LangString deleteAppData .*$', 'LangString deleteAppData ${LANG_SIMPCHINESE} "同时删除待办、设置和本机消息副本（无法撤销）"'
+[IO.File]::WriteAllText($offlineLang,$messages,[Text.UTF8Encoding]::new($false))
+$source = $source.Replace('!include "'+$lang+'"','!include "'+$offlineLang+'"')
+$source = $source.Replace('LangString choowHowToInstall 0 ""','LangString choowHowToInstall ${LANG_SIMPCHINESE} "选择安装方式"')
 $source = $source.Replace('!define INSTALLWEBVIEW2MODE ""','!define INSTALLWEBVIEW2MODE "offlineInstaller"')
 $source = $source.Replace('!define WEBVIEW2INSTALLERPATH ""','!define WEBVIEW2INSTALLERPATH "'+$runtimeFile+'"')
 $source = $source.Replace('!define OUTFILE "nsis-output.exe"','!define OUTFILE "'+$name+'"')

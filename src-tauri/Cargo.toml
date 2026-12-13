@@ -1,6 +1,6 @@
 [package]
 name = "wepulse"
-version = "0.1.2"
+version = "0.1.3"
 description = "WePulse - Windows 桌面待办浮层"
 authors = ["WePulse Team"]
 edition = "2021"
