@@ -40,6 +40,66 @@ async function actions(open) {
   await page.close();
 }
 
+async function editing(open) {
+  const page = await open('island');
+  const capsule = page.locator('.wp-strip,.wp-capsule').first();
+  await capsule.click();
+  const input = page.locator('.wp-quickadd-input');
+  await input.fill('尚未提交的手记');
+  const row = page.locator('.wp-row-title[title="发新版报价"]').first();
+  await row.click();
+  await click(page, '修改');
+  const title = page.getByLabel('标题', { exact: true });
+  await title.fill('更新报价并复核币种');
+  await send(page, 'toast', { todoId: 't-confirm', title: '不应打断编辑' });
+  await send(page, 'todos-changed', { reason: 'clock', changedIds: [] });
+  await page.waitForFunction(() => window.calls.filter(name => name === 'todo_get').length >= 2);
+  assert.equal(await page.locator('.wp-toast').count(), 0);
+  assert.equal(await title.inputValue(), '更新报价并复核币种');
+  await page.keyboard.press('Escape');
+  await row.click();
+  assert.equal(await title.inputValue(), '更新报价并复核币种');
+  await click(page, '取消');
+  const read = () => page.evaluate(() => window.__wepulseMock.invoke('todo_get', { id: 't-quote' }));
+  const original = await read();
+  await click(page, '推迟');
+  await click(page, '自定义时间');
+  const date = page.getByLabel('自定义时间', { exact: true });
+  await date.fill('2000-01-01T01:00');
+  await page.getByText('请选择未来时间').waitFor();
+  assert.equal(await page.getByRole('button', { name: '确定', exact: true }).isEnabled(), false);
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: '自定义时间' }).waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('.wp-postpone').waitFor({ state: 'detached' });
+  for (const label of ['1 小时后', '明天上午', '自定义时间']) {
+    const previous = await read();
+    await click(page, '推迟');
+    await click(page, label);
+    if (label === '自定义时间') {
+      await date.fill('2099-09-03T16:30');
+      await click(page, '确定');
+    }
+    await page.waitForFunction(async old => {
+      const current = await window.__wepulseMock.invoke('todo_get', { id: 't-quote' });
+      return current.postponeUntil !== old;
+    }, previous.postponeUntil);
+    assert.equal((await read()).dueAtLocal, original.dueAtLocal);
+  }
+  await page.evaluate(() => window.__wepulseMock.invoke('cfg_patch', { patch: { reminders: { offWork: '00:00' } } }));
+  await click(page, '推迟');
+  await page.getByRole('button', { name: /今天下班前.*已过/ }).waitFor();
+  assert.equal(await page.getByRole('button', { name: /今天下班前/ }).isEnabled(), false);
+  await page.keyboard.press('Escape');
+  await click(page, '返回清单');
+  await input.waitFor();
+  await page.keyboard.press('Escape');
+  await capsule.click();
+  assert.equal(await input.inputValue(), '尚未提交的手记');
+  assert.equal(await page.locator('.wp-toast').count(), 0);
+  await page.close();
+}
+
 async function recovery(open) {
   const settings = await open('settings&section=wechat', { cfg_get: 'fail' });
   await settings.getByRole('button', { name: '重新加载', exact: true }).waitFor();
@@ -150,6 +210,7 @@ async function main() {
       return p;
     };
     await actions(open);
+    await editing(open);
     await recovery(open);
     assert.deepEqual(errors, []);
     console.log('通过 Edge 操作失败与恢复测试。');

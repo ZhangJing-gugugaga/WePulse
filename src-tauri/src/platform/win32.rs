@@ -204,6 +204,21 @@ pub fn is_no_activate(bits: u32) -> bool {
     (bits & WS_EX_NOACTIVATE.0) != 0
 }
 
+/// 便签与岛同为置顶窗。仅提升层次，不移动、不激活，也不显示隐藏窗口。
+pub fn raise_passive(window: &WebviewWindow) -> tauri::Result<()> {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOOWNERZORDER,
+    };
+    unsafe {
+        SetWindowPos(
+            window.hwnd()?,
+            Some(HWND_TOPMOST),
+            0, 0, 0, 0,
+            SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOOWNERZORDER,
+        ).map_err(|e| tauri::Error::Io(std::io::Error::other(e)))
+    }
+}
+
 /// 恢复浮层时保留当前应用的键盘焦点。
 pub fn show_passive(window: &WebviewWindow) -> tauri::Result<()> {
     use windows::Win32::UI::WindowsAndMessaging::{ShowWindowAsync, SW_SHOWNOACTIVATE};

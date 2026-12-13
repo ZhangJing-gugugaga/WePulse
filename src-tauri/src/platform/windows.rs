@@ -459,6 +459,13 @@ pub fn apply_layout_watched(
     let diameter = if state == "panel" || state == "toast" { 36. } else { 50. };
     if watch.is_some_and(|counter| counter.load(Ordering::SeqCst) != token) { return Ok(()); }
     let _ = win32::set_passive(&window, !list);
+    if state == "toast" && app.webview_windows().iter().any(|(label, note)| {
+        label.starts_with("note-") && current_bounds(note).is_ok_and(|rect| win32::intersects(target, rect))
+    }) {
+        if let Err(error) = win32::raise_passive(&window) {
+            tracing::warn!(%error, "提醒卡可能被便签挡住");
+        }
+    }
     animate_layout(&window, target, scale, transition, (diameter * scale).round() as i32, watch, token)?;
     if watch.is_some_and(|counter| counter.load(Ordering::SeqCst) != token) { return Ok(()); }
     if !visible && !fullscreen(&monitor) {
@@ -686,6 +693,19 @@ pub fn hide_island(app: &AppHandle) -> AppResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn note_clears_capsule_but_covers_toast_actions_at_125_percent() {
+        let area = Rect::new(0, 0, 1920, 1030);
+        let note = Rect::new(519, 99, 375, 275);
+        let (width, height) = ((TOAST.width * 1.25).round() as i32, (TOAST.height * 1.25).round() as i32);
+        let (x, y) = compute_position("top", area, width, height, 0, 10);
+        let card = Rect::new(x, y, width, height);
+        assert!(!win32::intersects(Rect::new(823, 10, 273, 45), note));
+        assert!(win32::intersects(card, note));
+        let button = Rect::new(796, 116, 1, 1);
+        assert!(win32::intersects(card, button) && win32::intersects(note, button));
+    }
 
     #[test]
     fn 四态尺寸与钳制() {
