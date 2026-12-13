@@ -261,13 +261,29 @@ export function IslandShell(): React.ReactElement {
 
   // ---- 临时通知卡：到达时切到 toast，处理后回到静息态 ----
   useEffect(() => {
-    if (state.toast && state.islandState === 'panel') {
+    if (!state.toast && state.islandState === 'toast') {
+      goState(rest);
+    } else if (state.toast && (state.islandState === 'panel' || state.view?.paused)) {
       // 托盘在通知到达时打开清单，避免收起后重放过期卡片。
       dispatch({ type: 'setToast', toast: null });
     } else if (state.toast && state.islandState !== 'toast' && !dragging) {
       goState('toast');
     }
-  }, [state.toast, state.islandState, goState, dragging, dispatch]);
+  }, [state.toast, state.islandState, state.view?.paused, goState, rest, dragging, dispatch]);
+
+  useEffect(() => {
+    const card = state.toast;
+    if (!card) return;
+    let active = true;
+    const clear = () => { if (active) dispatch({ type: 'setToast', toast: null }); };
+    const off = listenEvent(EVT.settingsChanged, () => {
+      void invokeCmd('cfg_get', {}).then(cfg => {
+        if (!cfg.reminders.enabled || !cfg.reminders.highUrgencyCard || cfg.display.mode === 'trayOnly' ||
+          (card.groupId && !cfg.privacy.wxRiskAccepted)) clear();
+      }).catch(clear);
+    });
+    return () => { active = false; off(); };
+  }, [state.toast, dispatch]);
 
   const dismissToast = useCallback(() => {
     dispatch({ type: 'setToast', toast: null });

@@ -28,7 +28,6 @@ use std::sync::atomic::Ordering;
 use tauri::{AppHandle, Emitter, Manager, RunEvent};
 
 use crate::config::{keys, Defaults, Preset};
-use crate::domain::notify_rules::ReminderConfig;
 use crate::ipc::{cmd_notify, events};
 use crate::runtime::{notify_service, scheduler};
 use crate::state::AppState;
@@ -120,8 +119,8 @@ pub fn run() {
                 cache.pinned = settings_repo::get_bool_or(&inner.db, keys::ISLAND_PINNED, false).unwrap_or(false);
             }
             ipc::apply_saved_layout_instant(inner);
-            for todo in todo_repo::list_for(&inner.db, Some(&inner.account()), None, false, -1, 0).unwrap_or_default().0 {
-                if todo.pinned_note { let _ = platform::windows::open_note(&handle, &todo.id, &todo.title); }
+            for id in todo_repo::pinned_ids(&inner.db, &inner.account()).unwrap_or_default() {
+                let _ = platform::windows::open_note(&handle, &id);
             }
             start_desktop_watch(&handle);
             start_scheduler(&handle);
@@ -307,73 +306,14 @@ fn start_scheduler(app: &AppHandle) {
 
 /// 扫一遍到点提醒：系统 Toast 与岛内卡片按设计文档 2.5 分流，且去重。
 fn scan_notices(app: &AppHandle, state: &AppState) {
-    let enabled = settings_repo::get_bool_or(&state.db, keys::REMIND_ENABLED, Defaults::REMIND_ENABLED)
-        .unwrap_or(Defaults::REMIND_ENABLED);
-    if !enabled {
-        return;
-    }
-    let paused = state
-        .notify
-        .lock()
-        .map(|slot| slot.until_iso().is_some())
-        .unwrap_or(false);
-    if paused {
-        return;
-    }
-
-    let config = ReminderConfig {
-        enabled,
-        lead_minutes: settings_repo::get_i64_or(
-            &state.db,
-            keys::REMIND_LEAD,
-            Defaults::REMIND_LEAD_MINUTES,
-        )
-        .unwrap_or(Defaults::REMIND_LEAD_MINUTES),
-        high_urgency_card: settings_repo::get_bool_or(
-            &state.db,
-            keys::REMIND_CARD,
-            Defaults::HIGH_URGENCY_CARD,
-        )
-        .unwrap_or(Defaults::HIGH_URGENCY_CARD),
-        dnd_from: settings_repo::get(&state.db, keys::DND_FROM)
-            .ok()
-            .flatten()
-            .filter(|value| !value.trim().is_empty()),
-        dnd_to: settings_repo::get(&state.db, keys::DND_TO)
-            .ok()
-            .flatten()
-            .filter(|value| !value.trim().is_empty()),
-        work_start: settings_repo::get_or(&state.db, keys::WORK_START, Defaults::WORK_START)
-            .unwrap_or_else(|_| Defaults::WORK_START.to_string()),
-        off_work: settings_repo::get_or(&state.db, keys::OFF_WORK, Defaults::OFF_WORK)
-            .unwrap_or_else(|_| Defaults::OFF_WORK.to_string()),
-    };
-
-    let todos = match todo_repo::list_for(&state.db, Some(&state.account()), None, false, -1, 0) {
-        Ok((items, _)) => items,
-        Err(error) => {
-            tracing::warn!(code = ?error.code, "读取待办失败，跳过本轮提醒");
-            return;
-        }
-    };
-
-    // 用户正在编辑或锁定清单时，改走系统通知，避免收起后弹出失效的卡片。
-    let card_available = state.island.lock().is_ok_and(|cache| {
+    let card_available = || state.island.lock().is_ok_and(|cache| {
         !cache.tray_only && cache.state != platform::windows::IslandState::Panel
     }) && app
         .get_webview_window(platform::windows::ISLAND_LABEL)
         .and_then(|window| window.is_visible().ok())
         .unwrap_or(false);
-    let now_hhmm = chrono::Local::now().format("%H:%M").to_string();
-
-    let notices = match notify_service::plan_notices(
-        &state.db,
-        &todos,
-        &config,
-        &now_hhmm,
-        false,
-        card_available,
-    ) {
+    let account = state.account();
+    let notices = match notify_service::plan_current(&state.db, &account, None, card_available()) {
         Ok(list) => list,
         Err(error) => {
             tracing::warn!(code = ?error.code, "提醒计划失败");
@@ -381,10 +321,23 @@ fn scan_notices(app: &AppHandle, state: &AppState) {
         }
     };
 
-    let protected = settings_repo::get_bool_or(&state.db, "display.protect", false).unwrap_or(true);
-    for notice in notices {
-        if state.sched.is_stopped() || state.notify.lock().map_or(true, |n| n.until_iso().is_some()) { break; }
+    for planned in notices {
+        if state.sched.is_stopped() || account != state.account()
+            || state.notify.lock().map_or(true, |n| n.until_iso().is_some()) { break; }
+        // 上一条调用 Windows 时可能已暂停群、完成、改期或修改保护设置。
+        let fresh = notify_service::plan_current(&state.db, &account, Some(&planned.todo_id), card_available());
+        let notice = match fresh {
+            Ok(items) => match items.into_iter().find(|n| n.dedupe_key == planned.dedupe_key) {
+                Some(item) => item,
+                None => continue,
+            },
+            Err(error) => {
+                tracing::warn!(code = ?error.code, "无法复核提醒范围，本轮停止派发");
+                break;
+            }
+        };
         if notice.channel == "system" {
+            let protected = settings_repo::get_bool_or(&state.db, "display.protect", false).unwrap_or(true);
             let body = notice
                 .due_text
                 .clone()

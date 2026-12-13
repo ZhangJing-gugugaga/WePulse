@@ -540,6 +540,7 @@ export interface CoverageChangedPayload {
 
 export interface ToastPayload {
   todoId: string;
+  groupId?: string;
   title: string;
   dueText?: string;
   urgency: Urgency;

@@ -5,7 +5,8 @@ use serde::{Deserialize, Serialize};
 use crate::domain::model::{Todo, Urgency};
 use crate::domain::notify_rules::{self, Channel, ReminderConfig};
 use crate::error::AppResult;
-use crate::store::Db;
+use crate::config::{keys, Defaults};
+use crate::store::{settings_repo, todo_repo, Db};
 use crate::util::{now_utc, parse_iso_utc};
 
 /// 一条待派发的提醒。
@@ -13,6 +14,8 @@ use crate::util::{now_utc, parse_iso_utc};
 #[serde(rename_all = "camelCase")]
 pub struct PendingNotice {
     pub todo_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group_id: Option<String>,
     pub title: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub due_text: Option<String>,
@@ -21,8 +24,34 @@ pub struct PendingNotice {
     pub dedupe_key: String,
 }
 
+/// 静默期、设置读取异常或群授权失效时不发送。手记独立于群授权。
+pub(crate) fn plan_current(
+    db: &Db,
+    account: &str,
+    only: Option<&str>,
+    island_visible: bool,
+) -> AppResult<Vec<PendingNotice>> {
+    if !settings_repo::get_bool_or(db, keys::REMIND_ENABLED, Defaults::REMIND_ENABLED)?
+        || is_paused(settings_repo::get(db, keys::NOTIFY_PAUSED_UNTIL)?.as_deref()) {
+        return Ok(Vec::new());
+    }
+    let config = ReminderConfig {
+        lead_minutes: settings_repo::get_i64_or(db, keys::REMIND_LEAD, Defaults::REMIND_LEAD_MINUTES)?,
+        high_urgency_card: settings_repo::get_bool_or(db, keys::REMIND_CARD, Defaults::HIGH_URGENCY_CARD)?,
+        dnd_from: settings_repo::get(db, keys::DND_FROM)?,
+        dnd_to: settings_repo::get(db, keys::DND_TO)?,
+        ..Default::default()
+    };
+    let hhmm = chrono::Local::now().format("%H:%M").to_string();
+    if notify_rules::in_dnd(&config, &hhmm) {
+        return Ok(Vec::new());
+    }
+    let todos = todo_repo::reminder_candidates(db, account, only)?;
+    plan_notices(db, &todos, &config, &hhmm, false, island_visible)
+}
+
 /// 扫描到点待办，返回尚未派发过的提醒。
-pub fn plan_notices(
+fn plan_notices(
     db: &Db,
     todos: &[Todo],
     config: &ReminderConfig,
@@ -56,7 +85,8 @@ pub fn plan_notices(
         let due = todo.due_at_utc.as_deref().filter(|_| todo.due_has_clock);
         let minutes = due.and_then(parse_iso_utc).and_then(|date| parse_iso_utc(&now).map(|now| ((date - now).num_milliseconds() as f64 / 60000.0).ceil() as i64));
         let plan = if let Some(until) = snooze {
-            if paused || !config.enabled || parse_iso_utc(until) > parse_iso_utc(&now) { continue; }
+            if paused || !config.enabled || !matches!((parse_iso_utc(until), parse_iso_utc(&now)),
+                (Some(target), Some(now)) if target <= now) { continue; }
             notify_rules::NotifyPlan { channel: Channel::System, dedupe_key: format!("todo:{}:later:{until}", todo.id) }
         } else {
             let Some(mut plan) = notify_rules::plan(&todo.id, minutes, todo.urgency.as_str(), &config, paused, island_visible)
@@ -78,6 +108,7 @@ pub fn plan_notices(
 
         out.push(PendingNotice {
             todo_id: todo.id.clone(),
+            group_id: todo.group_id.clone(),
             title: todo.title.clone(),
             due_text: todo.due_at_local.clone(),
             urgency: todo.urgency,
@@ -173,6 +204,90 @@ mod tests {
             closed_reason: None,
             sources: vec![],
         }
+    }
+
+    #[test]
+    fn 未选暂停撤权换号均停止群提醒但不影响本机手记() {
+        use crate::store::group_repo;
+        let db = Db::in_memory().unwrap();
+        let due = (chrono::Utc::now() + chrono::Duration::minutes(15)).to_rfc3339();
+        let mut group = todo("group", &due, Urgency::High);
+        group.pinned_note = true;
+        todo_repo::insert(&db, &group).unwrap();
+        let mut local = todo("manual", &due, Urgency::Normal);
+        local.group_id = None;
+        local.origin = Origin::Manual;
+        local.account_id = "local:manual".into();
+        local.pinned_note = true;
+        todo_repo::insert(&db, &local).unwrap();
+        let scan = |account: &str| plan_current(&db, account, None, true).unwrap();
+        let check = || plan_current(&db, "acc", Some("group"), true).unwrap();
+        let consent = |accepted| settings_repo::set_bool(&db, keys::NOTICE_WX, accepted).unwrap();
+        let change = |selected, paused, policy| group_repo::apply_selection(
+            &db, "g1", Some(selected), Some(paused), Some(policy), None).unwrap();
+        settings_repo::set_bool(&db, keys::REMIND_CARD, true).unwrap();
+        consent(true);
+        assert!(check().is_empty());
+        group_repo::upsert_discovered(&db, "acc", &[("g1".into(), "合成".into(), None)]).unwrap();
+        for (selected, paused, policy) in [(false,false,"all"), (true,true,"all"),
+            (true,false,"paused"), (true,false,"intelOnly"), (true,false,"unknown")] {
+            change(selected, paused, policy);
+            let batch = scan("acc");
+            assert_eq!(batch.len(), 1);
+            assert_eq!(batch[0].todo_id, "manual");
+            assert!(check().is_empty());
+        }
+        change(true, false, "taskOnly");
+        assert_eq!(scan("acc").len(), 2);
+        assert_eq!(check()[0].channel, "island");
+        assert_eq!(scan("other").len(), 1);
+        assert_eq!(scan("").len(), 1);
+        assert_eq!(todo_repo::pinned_ids(&db, "other").unwrap(), vec!["manual"]);
+        assert_eq!(todo_repo::pinned_ids(&db, "acc").unwrap().len(), 2);
+        consent(false);
+        assert!(check().is_empty());
+        assert_eq!(scan("acc").len(), 1);
+        consent(true);
+        let pending = check().remove(0);
+        change(true, true, "all");
+        assert!(check().is_empty());
+        assert!(!already_fired(&db, &pending.dedupe_key).unwrap());
+        change(true, false, "all");
+        assert_eq!(check()[0].dedupe_key, pending.dedupe_key);
+        mark_fired(&db, "group", "remind", &pending.dedupe_key).unwrap();
+        assert!(check().is_empty());
+        assert_eq!(todo_repo::list_for(&db, Some("acc"), None, false, -1, 0).unwrap().1, 2);
+    }
+
+    #[test]
+    fn 提交前核对修改推迟暂停和完成() {
+        let db = Db::in_memory().unwrap();
+        let due = (chrono::Utc::now() + chrono::Duration::minutes(15)).to_rfc3339();
+        let mut local = todo("local", &due, Urgency::Normal);
+        local.group_id = None;
+        local.origin = Origin::Manual;
+        local.account_id = "local:manual".into();
+        local.pinned_note = true;
+        todo_repo::insert(&db, &local).unwrap();
+        let scan = || plan_current(&db, "", Some("local"), true).unwrap();
+        let pending = scan().remove(0);
+        settings_repo::set(&db, keys::NOTIFY_PAUSED_UNTIL, &pause_until(Some(5))).unwrap();
+        assert!(scan().is_empty());
+        settings_repo::set(&db, keys::NOTIFY_PAUSED_UNTIL, "").unwrap();
+        settings_repo::set_bool(&db, keys::REMIND_ENABLED, false).unwrap();
+        assert!(scan().is_empty());
+        settings_repo::set_bool(&db, keys::REMIND_ENABLED, true).unwrap();
+        for until in [Some("invalid"), Some(due.as_str()), None] {
+            todo_repo::apply_patch(&db, "local", todo_repo::Patch {
+                title: Some("新标题"), postpone_until_utc: Some(until), ..Default::default()
+            }).unwrap();
+            assert_eq!(scan().is_empty(), until.is_some());
+        }
+        assert_eq!(scan()[0].title, "新标题");
+        todo_repo::set_status(&db, "local", TodoStatus::Done, Some("user")).unwrap();
+        assert!(scan().is_empty());
+        assert!(todo_repo::pinned_ids(&db, "").unwrap().is_empty());
+        assert!(!already_fired(&db, &pending.dedupe_key).unwrap());
     }
 
     #[test]

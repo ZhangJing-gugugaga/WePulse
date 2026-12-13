@@ -261,6 +261,43 @@ pub fn list_for(db: &Db, account: Option<&str>, bucket: Option<Bucket>, include_
     Ok((items, total))
 }
 
+/// 便签启动只需要窗口标识，标题和详情由便签在显示时按账号读取。
+pub(crate) fn pinned_ids(db: &Db, account: &str) -> AppResult<Vec<String>> {
+    db.with(|conn| {
+        let mut stmt = conn.prepare("SELECT id FROM todo
+            WHERE pinned_note=1 AND (account_id='local:manual' OR (?1<>'' AND account_id=?1))
+            AND status IN ('open','confirmPending','suspectDone','suspectTransferred')
+            ORDER BY sort_key, COALESCE(due_at_utc,'9999'), created_at, id")?;
+        let rows = stmt.query_map([account], |row| row.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    })
+}
+
+/// 提醒只查当前仍有权处理的候选，不装载来源链。派发前用同一条件按 ID 复查。
+pub(crate) fn reminder_candidates(db: &Db, account: &str, id: Option<&str>) -> AppResult<Vec<Todo>> {
+    db.with(|conn| {
+        let target = if id.is_some() { "id = ?3 AND" } else { "" };
+        let sql = format!("SELECT {COLUMNS} FROM todo
+            WHERE {target} status IN ('open','confirmPending','suspectDone','suspectTransferred')
+            AND (postpone_until_utc IS NOT NULL OR urgency='high'
+                OR (due_has_clock=1 AND due_at_utc IS NOT NULL))
+            AND ((account_id='local:manual' AND group_id IS NULL AND origin='manual')
+                OR (?1<>'' AND account_id=?1 AND group_id IS NOT NULL
+                    AND EXISTS (SELECT 1 FROM setting WHERE key=?2 AND lower(value) IN ('1','true'))
+                    AND EXISTS (SELECT 1 FROM chat_group g WHERE g.id=todo.group_id
+                        AND g.account_id=todo.account_id AND g.selected=1 AND g.paused=0
+                        AND g.policy IN ('all','taskOnly'))))
+            ORDER BY sort_key, COALESCE(due_at_utc,'9999'), created_at, id");
+        let mut stmt = conn.prepare_cached(&sql)?;
+        let key = crate::config::keys::NOTICE_WX;
+        let rows = match id {
+            Some(id) => stmt.query_map([account, key, id], map_row)?,
+            None => stmt.query_map([account, key], map_row)?,
+        };
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    })
+}
+
 /// 各桶计数与过期数。
 pub fn counts(db: &Db) -> AppResult<(std::collections::BTreeMap<String, i64>, i64)> {
     counts_for(db, None)

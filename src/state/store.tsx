@@ -72,7 +72,7 @@ export interface AppState {
   /** 图钉锁定展开 */
   pinned: boolean;
   /** 临时通知卡 */
-  toast: { todoId: string; title: string; dueText?: string } | null;
+  toast: { todoId: string; groupId?: string; title: string; dueText?: string } | null;
   /** 首次读取后的旧事项是否已归档过 */
   archiveHintVisible: boolean;
   /** 加载中标记 */
@@ -299,7 +299,17 @@ export function StoreProvider({ children, subscribe = true }: StoreProviderProps
   useEffect(() => {
     if (!subscribe) return;
     const un: Unlisten = listenAll({
-      [EVT.todosChanged]: () => {
+      [EVT.todosChanged]: ({ reason }) => {
+        const card = stateRef.current.toast;
+        if (card?.groupId && (reason === 'scope' || reason === 'groupRemoved')) {
+          const clear = () => {
+            if (stateRef.current.toast === card) dispatch({ type: 'setToast', toast: null });
+          };
+          void invokeCmd('groups_list', {}).then(groups => {
+            if (!groups.some(g => g.id === card.groupId && g.selected && !g.paused &&
+              (g.policy === 'all' || g.policy === 'taskOnly'))) clear();
+          }).catch(clear);
+        }
         void reload();
         const current = stateRef.current.detail;
         if (current.kind === 'ready') {
@@ -334,7 +344,7 @@ export function StoreProvider({ children, subscribe = true }: StoreProviderProps
         });
       },
       [EVT.toast]: (p) => {
-        dispatch({ type: 'setToast', toast: { todoId: p.todoId, title: p.title, dueText: p.dueText } });
+        dispatch({ type: 'setToast', toast: p });
       },
       [EVT.connChanged]: () => {
         void invokeCmd('island_state', {}).then((v) => dispatch({ type: 'setView', view: v })).catch(() => {

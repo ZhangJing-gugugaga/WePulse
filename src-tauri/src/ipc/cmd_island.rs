@@ -211,7 +211,7 @@ pub fn note_open(state: State<'_, AppState>, todo_id: String) -> Result<(), AppE
     let app = inner
         .app()
         .ok_or_else(|| AppError::new(ErrCode::Unknown).detail("应用尚未就绪"))?;
-    windows::open_note(&app, &todo.id, &todo.title)?;
+    windows::open_note(&app, &todo.id)?;
     Ok(())
 }
 

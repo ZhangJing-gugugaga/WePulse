@@ -220,7 +220,7 @@ export function WeChatRead({ cfg, onChanged, onAuthorize, onUsage }: WeChatReadP
           <button type="button" className="wp-btn" disabled={!connected || discovering || changing || read?.running}
             onClick={() => void discover()}>{discovering ? '正在更新…' : '刷新群列表'}</button>
         </div>
-        <p className="wp-card-note">勾选后立即生效。同名群请核对尾号，不确定时先不要勾选。暂停后保留已有待办。</p>
+        <p className="wp-card-note">勾选后立即生效。同名群请核对尾号，不确定时先不要勾选。暂停或取消勾选后，保留已有待办，停止该群的读取和提醒。</p>
         <input
           className="wp-input"
           value={keyword}

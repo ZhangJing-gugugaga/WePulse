@@ -121,6 +121,53 @@ async function settings(page) {
   }
 }
 
+async function reminderScope(page) {
+  await page.goto('http://127.0.0.1:53821/?win=island&mock=ok');
+  const rest = page.locator('.wp-strip, .wp-capsule').first();
+  const card = page.locator('.wp-toast-title');
+  await rest.waitFor();
+  // 用模拟窗口总线发送桌面事件。三秒内必须解除，避免将九秒自然消失误计为通过。
+  const send = (name, payload, state) => page.evaluate(event => {
+    const bus = new BroadcastChannel('wepulse-mock-bus');
+    bus.postMessage(event);
+    bus.close();
+  }, { name: 'wp://' + name, payload, state });
+  const group = (await cfg(page)).groups.find(g => g.selected && !g.paused);
+  assert.ok(group);
+  const toast = async (groupId = group.id) => {
+    const title = groupId ? '群待办' : '个人手记';
+    await send('toast', { todoId: title, title, groupId });
+    await page.getByText(title, { exact: true }).first().waitFor({ timeout: 3000 });
+    assert.equal(await card.textContent(), title);
+  };
+  const cleared = async () => {
+    await card.waitFor({ state: 'detached', timeout: 3000 });
+    await rest.waitFor({ timeout: 3000 });
+  };
+  for (const change of [{ paused: true }, { selected: false }, { policy: 'paused' }, null]) {
+    await toast();
+    await send('todos-changed', { reason: change ? 'scope' : 'groupRemoved', changedIds: [] },
+      { groups: change ? [{ ...group, ...change }] : [] });
+    await cleared();
+    await send('todos-changed', { reason: 'scope', changedIds: [] }, { groups: [group] });
+  }
+  const base = await cfg(page);
+  for (const patch of [{ privacy: { wxRiskAccepted: false } }, { reminders: { enabled: false } },
+    { reminders: { highUrgencyCard: false } }, { display: { mode: 'trayOnly' } }]) {
+    await toast();
+    const section = Object.keys(patch)[0];
+    await send('settings-changed', {}, { cfg: { ...base, [section]: { ...base[section], ...patch[section] } } });
+    await cleared();
+    await send('settings-changed', {}, { cfg: base });
+  }
+  await toast(null);
+  await send('todos-changed', { reason: 'groupRemoved', changedIds: [] }, { groups: [] });
+  await page.waitForTimeout(300);
+  assert.equal(await card.textContent(), '个人手记');
+  await click(page, '忽略本次');
+  await cleared();
+}
+
 async function main() {
   const { createServer } = await import('vite');
   const server = await createServer({ mode: 'mock', server: { host: '127.0.0.1', port: 53821, strictPort: true } });
@@ -158,8 +205,13 @@ async function main() {
       await settings(page);
       await page.close();
     }
+    const island = await browser.newPage();
+    island.on('pageerror', error => errors.push(error.message));
+    island.setDefaultTimeout(5000);
+    await reminderScope(island);
+    await island.close();
     assert.deepEqual(errors, []);
-    console.log('通过 Edge 模拟验证，含首次设置、10 种微信状态和明暗两套设置页。');
+    console.log('通过 Edge 模拟验证，含首次设置、10 种微信状态、明暗设置页和提醒卡撤回。');
   } finally {
     try { await browser?.close(); } finally { await server.close(); }
   }

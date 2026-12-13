@@ -598,7 +598,7 @@ fn navigate_to_section(window: &WebviewWindow, section: Option<&str>) {
 }
 
 /// 打开单条 Pin 便签（`note-<id>`）。
-pub fn open_note(app: &AppHandle, todo_id: &str, title: &str) -> AppResult<()> {
+pub fn open_note(app: &AppHandle, todo_id: &str) -> AppResult<()> {
     let label = format!("note-{todo_id}");
     let state = app.state::<crate::state::AppState>();
     let protected = settings_repo::get_bool_or(&state.db, "display.protect", false)?;
@@ -649,7 +649,6 @@ pub fn open_note(app: &AppHandle, todo_id: &str, title: &str) -> AppResult<()> {
     }
     win32::layout_frame(&window, bounds, (34. * window.scale_factor()?).round() as i32, true)?;
     win32::show_passive(&window)?;
-    let _ = title;
     Ok(())
 }
 
