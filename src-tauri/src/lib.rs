@@ -90,24 +90,34 @@ pub fn run() {
             }
             let state: tauri::State<'_, AppState> = app.state::<AppState>();
             state.attach(handle.clone());
+            let inner = state.inner();
+            // 未恢复用户要求的录屏保护前，保持各窗口隐藏，保留原设置。
+            loop {
+                let retry = match settings_repo::get_bool_or(&inner.db, "display.protect", false) {
+                    Ok(false) => break,
+                    Ok(true) => {
+                        if handle.webview_windows().values().all(|w| w.set_content_protected(true).is_ok()) {
+                            break;
+                        }
+                        platform::win32::retry_protection()
+                    }
+                    Err(_) => platform::win32::retry_startup(),
+                };
+                if !retry {
+                    handle.exit(1);
+                    return Ok(());
+                }
+            }
 
             if let Err(error) = platform::tray::setup(&handle) {
                 tracing::warn!(%error, "托盘创建失败");
             }
-            let inner = state.inner();
             if let Err(error) = cmd_notify::restore_state(inner) {
                 tracing::warn!(%error, "恢复提醒暂停状态失败");
             }
             if let Ok(mut cache) = inner.island.lock() {
                 cache.tray_only = settings_repo::get_or(&inner.db, keys::DISPLAY_MODE, "island").unwrap_or_default() == "trayOnly";
                 cache.pinned = settings_repo::get_bool_or(&inner.db, keys::ISLAND_PINNED, false).unwrap_or(false);
-            }
-            if settings_repo::get_bool_or(&inner.db, "display.protect", false).unwrap_or(false) {
-                for window in handle.webview_windows().values() {
-                    if window.set_content_protected(true).is_err() {
-                        let _ = settings_repo::set_bool(&inner.db, "display.protect", false);
-                    }
-                }
             }
             ipc::apply_saved_layout_instant(inner);
             for todo in todo_repo::list_for(&inner.db, Some(&inner.account()), None, false, -1, 0).unwrap_or_default().0 {
@@ -383,9 +393,13 @@ fn scan_notices(app: &AppHandle, state: &AppState) {
                 ("WePulse", "有待办需要处理，请打开清单查看")
             } else { (notice.title.as_str(), body.as_str()) };
             if let Err(error) = platform::notify::toast(app, title, body) {
-                tracing::warn!(%error, "系统提醒发送失败");
+                if let Ok(mut status) = state.notify.lock() {
+                    status.last_failure = Some(crate::util::now_utc());
+                }
+                tracing::warn!(code = ?error.code, "系统提醒发送失败");
                 continue;
             }
+            if let Ok(mut status) = state.notify.lock() { status.last_failure = None; }
         } else {
             if app.emit_to("island", events::TOAST, &notice).is_err() { continue; }
         }

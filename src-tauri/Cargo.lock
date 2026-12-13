@@ -5272,6 +5272,7 @@ dependencies = [
  "chrono",
  "hmac",
  "md-5",
+ "notify-rust",
  "pbkdf2",
  "reqwest 0.12.24",
  "rusqlite",

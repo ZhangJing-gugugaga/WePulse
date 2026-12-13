@@ -59,6 +59,7 @@ export function IslandShell(): React.ReactElement {
   const [offset, setOffset] = useState(0);
   const [reduceMotion, setReduceMotion] = useState(false);
   const [coverages, setCoverages] = useState<CoverageView[]>([]);
+  const [search, setSearch] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
   const [localOnly, setLocalOnly] = useState(true);
   const trayOnlyRef = useRef(false);
@@ -151,7 +152,7 @@ export function IslandShell(): React.ReactElement {
     return () => { disposed = true; };
   }, [ready, state.islandState, anchor, offset, size.width, size.height, motionOff, dispatch]);
 
-  useListPosition(contentRef, state.bucket, state.islandState === 'panel' && state.detail.kind === 'closed');
+  useListPosition(contentRef, state.bucket + (search?.trim() ? ':filtered' : ''), state.islandState === 'panel' && state.detail.kind === 'closed');
 
   // ---- 状态机 ----
   const goState = useCallback(
@@ -211,14 +212,22 @@ export function IslandShell(): React.ReactElement {
   useEffect(() => {
     if (state.islandState !== 'panel') return;
     const onKey = (e: KeyboardEvent): void => {
+      if (e.ctrlKey && e.key.toLowerCase() === 'f' && !e.isComposing &&
+          state.detail.kind === 'closed' && !document.querySelector('dialog[open]')) {
+        e.preventDefault();
+        setSearch(previous => previous ?? '');
+        contentRef.current?.querySelector<HTMLInputElement>('.wp-find input')?.select();
+        return;
+      }
       if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing ||
           e.repeat || document.querySelector('dialog[open]')) return;
       if (state.detail.kind !== 'closed') closeDetail();
+      else if (search != null) { e.preventDefault(); setSearch(null); }
       else collapse();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [state.islandState, state.detail.kind, collapse, closeDetail]);
+  }, [state.islandState, state.detail.kind, collapse, closeDetail, search]);
 
   // ---- 键盘：↑↓ 切换预览，Enter 打开（快捷键仅加速） ----
   useEffect(() => {
@@ -387,7 +396,7 @@ export function IslandShell(): React.ReactElement {
         {state.islandState === 'capsule' ? (
           <Capsule
             top={top}
-            preview={state.bucket === 'archived' ? [] : state.todos.slice(0, 5)}
+            preview={state.preview}
             anchor={anchor}
             onClick={expand}
             onPointerEnter={handleCapsuleEnter}
@@ -405,6 +414,9 @@ export function IslandShell(): React.ReactElement {
           <Panel
             state={state}
             localOnly={localOnly}
+            search={search}
+            onSearch={setSearch}
+            onRetry={() => void reload()}
             onCollapse={collapse}
             onDragStart={onDragStart}
             coverages={coverages}
@@ -423,7 +435,11 @@ export function IslandShell(): React.ReactElement {
             onRejectTransfer={(id) => void resolveTransfer(deps, id, false)}
             onPinNote={(id, pinned) => void setPinnedNote(deps, id, pinned)}
             onUpdate={(id, patch) => updateTodo(deps, id, patch)}
-            onQuickAdd={(title) => quickAdd(deps, title)}
+            onQuickAdd={async (title) => {
+              const saved = await quickAdd(deps, title);
+              if (saved) setSearch(null);
+              return saved;
+            }}
             onDraftChange={(value) => dispatch({ type: 'setDraft', draft: value })}
             onReadNow={() => void startRead(deps, 'manual')}
             onCancelRead={(runId) => void cancelRead(deps, runId)}

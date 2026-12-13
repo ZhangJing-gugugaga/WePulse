@@ -487,13 +487,15 @@ pub fn todo_update(
             &todo.id,
             todo_repo::Patch {
                 title: title.as_deref(),
-                postpone_until_utc: patch.due_at_local.as_ref().map(|_| None),
                 due_at_utc: if patch.due_at_local.is_some() { Some(due_utc.as_deref()) } else { None },
                 due_at_local: if patch.due_at_local.is_some() {
                     Some(due_local.as_deref())
                 } else {
                     None
                 },
+                postpone_until_utc: if patch.due_at_local.is_some() && due_utc != todo.due_at_utc {
+                    Some(None)
+                } else { None },
                 due_has_clock: if patch.due_at_local.is_some() { Some(has_clock) } else { None },
                 remind_at_utc: if patch.due_at_local.is_some() {
                     Some(remind_at.as_deref())

@@ -18,7 +18,7 @@ const empty = {
   followUp: [MessagesSquare, '暂无需要跟进的事', '等同事答复或交付的事项会列在这里'],
   confirm: [CircleHelp, '暂无待确认的事', '归属不确定的任务会留给你判断'],
   earlier: [Timer, '还没有较早的事项', '七天未处理且没有期限的事项会移到这里'],
-  archived: [Archive, '还没有已完成的事项', '勾选完成后，可以在这里重新打开'],
+  archived: [Archive, '还没有可回看的事项', '完成、关闭或归档后，可以在这里重新打开'],
 } as const;
 
 export function EmptyState({ coverages, bucket, view, localOnly, onOpenSettings, onReadNow }: EmptyStateProps): React.ReactElement {

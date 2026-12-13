@@ -5,7 +5,7 @@
 import React, { useState } from 'react';
 import type { TodoItem } from '../ipc/contract';
 import { ORIGIN_LABEL, STATUS_LABEL, UI } from '../lib/labels';
-import { AlarmClock, Check } from 'lucide-react';
+import { AlarmClock, Check, FileText, Pin, PinOff, RotateCcw } from 'lucide-react';
 import { formatDateTime, formatDue, formatOverdue, isLongTitle } from '../lib/format';
 import { ConfirmPair } from './ConfirmPair';
 import { PostponeMenu, type PostponePreset } from './PostponeMenu';
@@ -13,6 +13,7 @@ import { PostponeMenu, type PostponePreset } from './PostponeMenu';
 export interface TodoRowProps {
   item: TodoItem;
   selected?: boolean;
+  onPin: (id: string, pinned: boolean) => void;
   onOpen: (id: string) => void;
   onComplete: (id: string) => void;
   onPostpone: (id: string, preset?: PostponePreset, until?: string) => void;
@@ -27,6 +28,7 @@ export interface TodoRowProps {
 export function TodoRow({
   item,
   selected = false,
+  onPin,
   onOpen,
   onComplete,
   onPostpone,
@@ -37,6 +39,18 @@ export function TodoRow({
   onIsMine,
   onNotMine,
 }: TodoRowProps): React.ReactElement {
+  const [at, setAt] = useState<{x:number; y:number} | null>(null);
+  const menu = React.useRef<HTMLDialogElement>(null);
+  React.useLayoutEffect(() => {
+    const node = menu.current;
+    if (!node || !at) return;
+    node.showModal();
+    node.style.left = Math.max(8, Math.min(at.x, window.innerWidth - node.offsetWidth - 8)) + 'px';
+    node.style.top = Math.max(8, Math.min(at.y, window.innerHeight - node.offsetHeight - 8)) + 'px';
+    const close = () => setAt(null);
+    window.addEventListener('blur', close);
+    return () => { node.close(); window.removeEventListener('blur', close); };
+  }, [at]);
   const [menuOpen, setMenuOpen] = useState(false);
 
   const dueText = formatDue(item.dueAtLocal, item.dueHasClock);
@@ -52,7 +66,7 @@ export function TodoRow({
     selected ? 'wp-row--selected' : '',
     overdueText ? 'wp-row--overdue' : '',
     !isDone && item.urgency === 'high' ? 'wp-row--urgent' : '',
-    isDone ? 'wp-row--done' : '',
+    item.status === 'done' ? 'wp-row--done' : isDone ? 'wp-row--inactive' : '',
   ]
     .filter(Boolean)
     .join(' ');
@@ -61,11 +75,20 @@ export function TodoRow({
     <div
       className={rowClass}
       data-todo-id={item.id}
+      onContextMenu={e => {
+        e.preventDefault();
+        if (!menuOpen) setAt({x:e.clientX,y:e.clientY});
+      }}
       onClick={() => onOpen(item.id)}
       role="button"
       tabIndex={0}
       onKeyDown={(e) => {
         if (e.target !== e.currentTarget) return;
+        if (e.shiftKey && e.key === 'F10') {
+          e.preventDefault();
+          setAt({x:40,y:e.currentTarget.getBoundingClientRect().top});
+          return;
+        }
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
           onOpen(item.id);
@@ -75,19 +98,39 @@ export function TodoRow({
     >
       <button
         type="button"
-        className={`wp-check ${isDone ? 'wp-check--on' : ''}`}
-        aria-label={isDone ? '取消完成' : '标记完成'}
-        title={isDone ? '取消完成' : '标记完成'}
+        className={`wp-check ${item.status === 'done' ? 'wp-check--on' : isDone ? 'wp-check--reopen' : ''}`}
+        aria-label={isDone ? '重新打开' : '标记完成'}
+        title={isDone ? '重新打开' : '标记完成'}
         onClick={(e) => {
           e.stopPropagation();
           onComplete(item.id);
         }}
       >
         <span className="wp-check-box" aria-hidden="true">
-          <Check size={13} strokeWidth={3} />
+          {isDone && item.status !== 'done' ? <RotateCcw size={14}/> : <Check size={13} strokeWidth={3} />}
         </span>
       </button>
 
+      {at && <dialog className="wp-row-menu" ref={menu} aria-label="待办操作"
+        onCancel={e=>{ e.preventDefault(); setAt(null); }}
+        onKeyDown={e=>{
+          if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setAt(null); }
+          if (!['ArrowUp','ArrowDown'].includes(e.key)) return;
+          e.preventDefault();
+          const buttons = [...e.currentTarget.querySelectorAll('button')];
+          const i = buttons.indexOf(document.activeElement as HTMLButtonElement);
+          buttons[(i + buttons.length + (e.key === 'ArrowDown' ? 1 : -1)) % buttons.length]?.focus();
+        }}
+        onClick={e=>{e.stopPropagation();setAt(null);}}>
+        <button onClick={() => onOpen(item.id)}><FileText size={15}/>查看详情</button>
+        {!isDone && <button onClick={()=>setMenuOpen(true)}><AlarmClock size={15}/>推迟提醒</button>}
+        {!isDone && <button onClick={()=>onPin(item.id,!item.pinnedNote)}>
+          {item.pinnedNote ? <><PinOff size={15}/>收回便签</> : <><Pin size={15}/>钉成便签</>}
+        </button>}
+        <button onClick={()=>onComplete(item.id)}>
+          {isDone ? <><RotateCcw size={15}/>重新打开</> : <><Check size={15}/>标记完成</>}
+        </button>
+      </dialog>}
       <div className="wp-row-main">
         <div
           className="wp-row-title"

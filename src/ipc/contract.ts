@@ -482,6 +482,8 @@ export interface IslandLayoutArgs {
 // ---------------------------------------------------------------------------
 
 export interface NotifyStatus {
+  systemAllowed?: boolean | null;
+  lastFailure?: IsoUtc | null;
   paused: boolean;
   until?: IsoUtc;
   enabled: boolean;

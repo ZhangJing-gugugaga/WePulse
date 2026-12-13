@@ -1,11 +1,11 @@
 import { useLayoutEffect, useRef, type RefObject } from 'react';
-import type { Bucket } from '../ipc/contract';
+
 
 interface Bookmark { top: number; id?: string; inset?: number }
 
 /** Store the item at the reading edge, so inserting an urgent task above it doesn't move the text. */
-export function useListPosition(root: RefObject<HTMLDivElement | null>, bucket: Bucket, active: boolean) {
-  const positions = useRef(new Map<Bucket, Bookmark>());
+export function useListPosition(root: RefObject<HTMLDivElement | null>, bucket: string, active: boolean) {
+  const positions = useRef(new Map<string, Bookmark>());
   useLayoutEffect(() => {
     if (!active) return;
     const body = root.current?.querySelector<HTMLElement>('.wp-panel-body');
@@ -25,7 +25,7 @@ export function useListPosition(root: RefObject<HTMLDivElement | null>, bucket: 
     const restore = () => {
       if (body.clientHeight < 80) return;
       const mark = positions.current.get(bucket);
-      if (!mark) return;
+      if (!mark) { body.scrollTop = 0; return; }
       const row = mark.id && body.querySelector<HTMLElement>(`[data-todo-id="${CSS.escape(mark.id)}"]`);
       if (row && mark.inset != null) {
         const shift = row.getBoundingClientRect().top - body.getBoundingClientRect().top - mark.inset;

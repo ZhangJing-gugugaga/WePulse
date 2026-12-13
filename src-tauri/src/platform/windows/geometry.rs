@@ -179,6 +179,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn 重启时旧便签避开上次拖动的清单和当前岛() {
+        let area = Rect::new(0, 0, 1920, 1040);
+        let panel = ListBounds::save("screen".into(), Rect::new(167, 245, 475, 550), area, 1.25)
+            .restore(area, 1.25);
+        let island = Rect::new(823, 10, 273, 45);
+        let old = Rect::new(256, 256, 375, 275);
+        let placed = place_note(old, area, &[panel, island], 1.25);
+        assert_eq!(placed.left, panel.right() + 15);
+        assert_eq!(place_note(placed, area, &[panel, island], 1.25), placed);
+    }
+
+    #[test]
     fn 两张便签不会挡住左上角清单() {
         let area = Rect::new(0,0,1920,1040);
         let panel = Rect::new(23,23,475,550);

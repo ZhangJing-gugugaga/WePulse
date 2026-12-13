@@ -22,6 +22,15 @@ pub fn retry_startup() -> bool {
     }
 }
 
+pub fn retry_protection() -> bool {
+    use windows::{core::w, Win32::UI::WindowsAndMessaging::*};
+    unsafe {
+        MessageBoxW(None,
+            w!("Windows 暂时无法恢复录屏保护，清单仍隐藏。请先停止共享屏幕并检查系统更新，再重试。取消将退出，保护设置会保留。"),
+            w!("WePulse · 暂时无法保护窗口"), MB_ICONWARNING | MB_RETRYCANCEL) == IDRETRY
+    }
+}
+
 /// 平台能力失败原因。
 #[derive(Debug, thiserror::Error)]
 pub enum Win32Error {

@@ -51,6 +51,8 @@ pub fn notify_status(state: State<'_, AppState>) -> Result<NotifyStatusView, App
     let paused = notify_service::is_paused(Some(stored.as_str()));
     let enabled = settings_repo::get_bool_or(&inner.db, keys::REMIND_ENABLED, Defaults::REMIND_ENABLED)?;
     Ok(NotifyStatusView {
+        system_allowed: inner.app().as_ref().and_then(crate::platform::notify::allowed),
+        last_failure: inner.notify.lock().ok().and_then(|n| n.last_failure.clone()),
         paused,
         until: if paused && !stored.trim().is_empty() {
             Some(stored)

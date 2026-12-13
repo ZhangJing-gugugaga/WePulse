@@ -41,7 +41,7 @@ export function ToastCard({
   return (
     <div className="wp-toast" role="alertdialog" aria-label={`${UI.appName} 提醒`}>
       <div className="wp-toast-head">
-        <StatusLamp tone="warn" text="需要马上答复" />
+        <StatusLamp tone="warn" text="高时效待办" />
         {due ? <span className="wp-toast-due">{due}</span> : null}
       </div>
       <div className="wp-toast-title" title={title}>
@@ -55,7 +55,7 @@ export function ToastCard({
           1 小时后提醒
         </button>
         <button type="button" className="wp-btn wp-btn--ghost wp-btn--tiny" onClick={() => onIgnore(todoId)}>
-          忽略
+          忽略本次
         </button>
       </div>
     </div>

@@ -52,6 +52,8 @@ export interface AppState {
   /** 后端给的 IslandView（计数、连接态、优先级） */
   view: IslandView | null;
   todos: TodoItem[];
+  preview: TodoItem[];
+  listError: AppError | null;
   counts: Record<Bucket, number>;
   overdueCount: number;
   read: ReadStateView | null;
@@ -83,6 +85,8 @@ const INITIAL: AppState = {
   islandState: 'strip',
   view: null,
   todos: [],
+  preview: [],
+  listError: null,
   counts: { mine: 0, followUp: 0, confirm: 0, earlier: 0, archived: 0 },
   overdueCount: 0,
   read: null,
@@ -108,7 +112,8 @@ const INITIAL: AppState = {
 export type Action =
   | { type: 'setIslandState'; state: IslandState }
   | { type: 'setView'; view: IslandView }
-  | { type: 'setTodos'; items: TodoItem[]; counts: Record<Bucket, number>; overdueCount: number }
+  | { type: 'listError'; error: AppError }
+  | { type: 'setTodos'; preview: TodoItem[]; items: TodoItem[]; counts: Record<Bucket, number>; overdueCount: number }
   | { type: 'patchTodo'; item: TodoItem }
   | { type: 'setRead'; read: ReadStateView }
   | { type: 'openDetail' }
@@ -135,10 +140,14 @@ function reducer(state: AppState, action: Action): AppState {
       return state.islandState === action.state ? state : { ...state, islandState: action.state };
     case 'setView':
       return { ...state, view: action.view };
+    case 'listError':
+      return { ...state, loading: false, listError: action.error, todos: [], preview: [] };
     case 'setTodos':
       return {
         ...state,
         todos: action.items,
+        preview: action.preview,
+        listError: null,
         counts: action.counts,
         overdueCount: action.overdueCount,
         loading: false,
@@ -166,7 +175,8 @@ function reducer(state: AppState, action: Action): AppState {
     case 'closeDetail':
       return { ...state, detail: { kind: 'closed' } };
     case 'setBucket':
-      return { ...state, bucket: action.bucket, showDone: action.bucket === 'archived' };
+      if (state.bucket === action.bucket) return state;
+      return { ...state, todos: [], loading: true, listError: null, bucket: action.bucket, showDone: action.bucket === 'archived' };
     case 'toggleDone':
       return { ...state, showDone: action.show };
     case 'setUndo':
@@ -238,11 +248,12 @@ export function StoreProvider({ children, subscribe = true }: StoreProviderProps
     const ticket = ++request.current;
     dispatch({ type: 'setLoading', loading: true });
     try {
-      const res = await invokeCmd('todo_list', {
-        bucket: current.bucket,
-        includeDone: current.bucket === 'archived',
-        limit: 200,
-      });
+      const [res, preview] = await Promise.all([
+        invokeCmd('todo_list', {
+          bucket: current.bucket, includeDone: current.bucket === 'archived', limit: 200,
+        }),
+        invokeCmd('todo_list', { includeDone: false, limit: 5 }).catch(() => ({items: []})),
+      ]);
       while (res.items.length && res.items.length < res.total && ticket === request.current) {
         const more = await invokeCmd('todo_list', {bucket: current.bucket, includeDone: current.bucket === 'archived', limit: 200, offset: res.items.length});
         if (!more.items.length) break;
@@ -252,12 +263,13 @@ export function StoreProvider({ children, subscribe = true }: StoreProviderProps
       dispatch({
         type: 'setTodos',
         items: res.items,
+        preview: preview.items,
         counts: res.counts,
         overdueCount: res.overdueCount,
       });
     } catch (e) {
       if (ticket !== request.current) return;
-      dispatch({ type: 'setLoading', loading: false });
+      dispatch({ type: 'listError', error: e as AppError });
       dispatch({ type: 'setLastError', error: e as AppError });
       dispatch({
         type: 'setBanner',

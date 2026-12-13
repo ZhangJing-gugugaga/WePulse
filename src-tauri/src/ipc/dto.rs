@@ -689,6 +689,8 @@ pub struct IslandLayoutArgs {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NotifyStatusView {
+    pub system_allowed: Option<bool>,
+    pub last_failure: Option<String>,
     pub paused: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub until: Option<String>,

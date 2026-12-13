@@ -83,3 +83,7 @@
 日期为本机对应提交日期，不能保证日后维护。上述桌面参考仅 desktop-todo-widget 沿用已有移植，其余均未打包。保留原 Tauri、WebView2、React 运行时，无额外独立动效进程。
 
 登录启动直接复用已有 [winreg 0.56.0](https://github.com/gentoo90/winreg-rs/tree/d14c8bd6758810ec679533ac4dc7b0420f598d23) 的当前用户注册表事务，MIT，许可随包。插件比选、读回和撤销范围见 [登录启动](STARTUP-012.md)。
+
+系统通知直接复用现有 [notify-rust 4.19.0](https://github.com/hoodie/notify-rust/tree/67a27808c2a6bd0e972529dc8ea162b271639c3f)（MIT 或 Apache-2.0，选 MIT）。已核对插件 2.8.1 desktop.rs 的普通异步分支会忽略底层 show 错误。改用 notification.rs、windows.rs 的同步结果，沿用锁定的 tauri-winrt-notification 0.8.1，由 windows 0.62.2 查询 ToastNotifier.Setting。系统接受请求与横幅可见分别记录。
+
+长清单采用 [TanStack Virtual](https://github.com/TanStack/virtual/tree/0741dc6fc67a7103e7012d66fc7276d915bd7a8b)，MIT。锁定 @tanstack/react-virtual 3.14.34 与 virtual-core 3.20.0，npm 源码入口与双方标签所指提交的 SHA-256 一致。适配 React 19，使用 useVirtualizer、动态测量、任务 ID 键和分区滚动偏移。复查现有清单和已装依赖均没有虚拟滚动，原 CSS 只减少屏外绘制，打开时仍会创建全部 React 行。超过 60 行的分区按视口加载，前后各预渲染 6 行。小分区继续普通排版。依赖 WebView2 ResizeObserver，无后台进程。验收按千行、中文长标题、末项筛选、滚动后重开和键盘焦点检查。

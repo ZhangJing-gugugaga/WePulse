@@ -3,10 +3,11 @@
  */
 
 import React from 'react';
-import { Minimize2, MessageSquareText, Settings2, X, RefreshCw, Link2, Check, AlertCircle } from 'lucide-react';
+import { Search, Minimize2, MessageSquareText, Settings2, X, RefreshCw, Link2, Check, AlertCircle } from 'lucide-react';
 import type { Bucket, CoverageView, ReadStateView, TodoDetail as TodoDetailDto, TodoItem } from '../ipc/contract';
 import { UI } from '../lib/labels';
 import type { AppState, UndoEntry } from '../state/store';
+import { InitialReview } from '../components/InitialReview';
 import { GroupTabs } from '../components/GroupTabs';
 import { TodoList } from '../components/TodoList';
 import { TodoDetail } from '../components/TodoDetail';
@@ -20,6 +21,9 @@ import type { PostponePreset } from '../components/PostponeMenu';
 export interface PanelProps {
   state: AppState;
   localOnly: boolean;
+  search: string | null;
+  onSearch: (text: string | null) => void;
+  onRetry: () => void;
   onCollapse: () => void;
   onDragStart: (e: React.PointerEvent<HTMLDivElement>) => void;
   coverages: CoverageView[];
@@ -61,7 +65,18 @@ export interface PanelProps {
 }
 
 export function Panel(props: PanelProps): React.ReactElement {
-  const { state } = props;
+  const { state, search, onSearch } = props;
+  const query = search?.trim().normalize('NFKC').toLocaleLowerCase() ?? '';
+  const rows = React.useMemo(() => query ? state.todos.filter(todo =>
+    [todo.title, todo.groupName, todo.ownerName].some(text =>
+      text?.normalize('NFKC').toLocaleLowerCase().includes(query))) : state.todos, [query, state.todos]);
+  const [slow, setSlow] = React.useState(false);
+  React.useEffect(() => {
+    setSlow(false);
+    if (!state.loading) return;
+    const timeout = window.setTimeout(() => setSlow(true), 4000);
+    return () => window.clearTimeout(timeout);
+  }, [state.loading, state.bucket]);
   const detailOpen = state.detail.kind === 'ready' || state.detail.kind === 'loading' || state.detail.kind === 'error';
   const read: ReadStateView | null = state.read;
   const coverageIssues = props.localOnly ? [] : props.coverages.filter(c => c.lastError || c.gaps.length || !c.coveredTo);
@@ -79,6 +94,9 @@ export function Panel(props: PanelProps): React.ReactElement {
           ) : null}
         </div>
         <div className="wp-panel-head-right">
+          {!detailOpen && <button type="button" className="wp-icon-btn" aria-label="筛选待办"
+            title="筛选待办 (Ctrl+F)" aria-expanded={search != null}
+            onClick={() => onSearch(search == null ? '' : null)}><Search size={16}/></button>}
           {!detailOpen && <button type="button" className="wp-icon-btn wp-organize"
             title="从群消息整理" aria-label="从群消息整理"
             onClick={() => window.dispatchEvent(new Event('wepulse:paste-chat'))}>
@@ -130,7 +148,7 @@ export function Panel(props: PanelProps): React.ReactElement {
 
         <ReadProgress read={read} onCancel={props.onCancelRead} />
 
-        {coverageIssues.length > 0 && state.todos.length > 0 && !detailOpen && !read?.running &&
+        {coverageIssues.length > 0 && !detailOpen && !read?.running &&
           <button type="button" className="wp-coverage-alert" onClick={props.onOpenSettings}>
             <AlertCircle size={14} />{coverageIssues.length} 个群尚未查完，查看设置
           </button>}
@@ -171,9 +189,29 @@ export function Panel(props: PanelProps): React.ReactElement {
       ) : (
         <>
           <GroupTabs active={state.bucket} counts={state.counts} onChange={props.onBucketChange} />
+          {search != null && <div className="wp-find">
+            <Search size={15} />
+            <input autoFocus aria-label="筛选当前分组" placeholder="搜索标题、群名或负责人"
+              value={search} onChange={e => onSearch(e.currentTarget.value)} maxLength={120} />
+            <span role="status">{rows.length} 条</span>
+            <button className="wp-icon-btn" aria-label="关闭筛选" onClick={() => onSearch(null)}><X size={15}/></button>
+          </div>}
           <div className="wp-panel-body">
+            {state.bucket === 'mine' && !query && <InitialReview />}
             {state.loading && state.todos.length === 0 ? (
-              <div className="wp-muted wp-loading">正在读取清单…</div>
+              <div className="wp-muted wp-loading" role="status">
+                {slow ? <>读取用时较长 <button className="wp-btn wp-btn--ghost" onClick={props.onRetry}>重新加载</button></> : '正在读取清单…'}
+              </div>
+            ) : state.listError ? (
+              <div className="wp-error" role="alert">
+                <p>{state.listError.userMessage || '暂时无法读取清单'}</p>
+                <p>{state.listError.nextAction}</p>
+                <button className="wp-btn wp-btn--ghost" onClick={props.onRetry}>重新加载</button>
+              </div>
+            ) : query && !rows.length ? (
+              <div className="wp-loading">当前分组没有匹配项
+                <button className="wp-btn wp-btn--ghost" onClick={() => onSearch(null)}>清除筛选</button>
+              </div>
             ) : state.todos.length === 0 ? (
               <EmptyState
                 bucket={state.bucket}
@@ -186,7 +224,9 @@ export function Panel(props: PanelProps): React.ReactElement {
             ) : (
               <TodoList
                 key={state.bucket}
-                items={state.todos}
+                items={rows}
+                searching={!!query}
+                onPin={props.onPinNote}
                 bucket={state.bucket}
                 onOpen={props.onOpenDetail}
                 onComplete={props.onComplete}

@@ -122,7 +122,7 @@ export function makeAppError(code: ErrCode, detail?: string, retryable = false):
 /** 连接状态 → 胶囊/顶栏可读文字 */
 export const CONN_TEXT: Record<ConnState, string> = {
   ok: '已连接',
-  disconnected: '微信已断开',
+  disconnected: '微信读取未连接',
   unsupported: '当前微信版本暂不支持',
   noKey: '还没有填写密钥',
   balance: '余额不足',

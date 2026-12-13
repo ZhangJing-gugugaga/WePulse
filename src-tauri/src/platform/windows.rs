@@ -396,6 +396,12 @@ pub fn enforce_overlay_flags(window: &WebviewWindow) {
     }
 }
 
+fn saved_list_bounds(state: &crate::state::AppState) -> AppResult<ListBounds> {
+    Ok(settings_repo::get(&state.db, keys::LIST_BOUNDS)?
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default())
+}
+
 /// 启动、断屏和主动切换共用同一位置解析。新请求推进序号后旧动画立即让位。
 pub fn apply_layout_watched(
     app: &AppHandle,
@@ -422,9 +428,7 @@ pub fn apply_layout_watched(
     }
     let list = state == "panel";
     let bounds = if list {
-        settings_repo::get(&managed.db, keys::LIST_BOUNDS)?
-            .and_then(|text| serde_json::from_str::<ListBounds>(&text).ok())
-            .unwrap_or_default()
+        saved_list_bounds(&managed)?
     } else { ListBounds::default() };
     let screen = if list { bounds.screen.clone() }
         else { settings_repo::get_or(&managed.db, keys::ISLAND_SCREEN, "")? };
@@ -557,7 +561,9 @@ pub fn open_settings(app: &AppHandle, section: Option<&str>) -> AppResult<()> {
         .map(|value| format!("?win=settings&section={value}"))
         .unwrap_or_else(|| "?win=settings".to_string());
     let url = WebviewUrl::App(format!("index.html{query}").into());
+    let state = app.state::<crate::state::AppState>();
     WebviewWindowBuilder::new(app, SETTINGS_LABEL, url)
+        .content_protected(settings_repo::get_bool_or(&state.db, "display.protect", false)?)
         .title("WePulse 设置")
         .inner_size(880.0, 720.0)
         .min_inner_size(720.0, 560.0)
@@ -594,8 +600,11 @@ fn navigate_to_section(window: &WebviewWindow, section: Option<&str>) {
 /// 打开单条 Pin 便签（`note-<id>`）。
 pub fn open_note(app: &AppHandle, todo_id: &str, title: &str) -> AppResult<()> {
     let label = format!("note-{todo_id}");
+    let state = app.state::<crate::state::AppState>();
+    let protected = settings_repo::get_bool_or(&state.db, "display.protect", false)?;
     if let Some(window) = app.get_webview_window(&label) {
-        window.show()?;
+        if protected { window.set_content_protected(true)?; }
+        win32::show_passive(&window)?;
         return Ok(());
     }
     let url = WebviewUrl::App(format!("index.html?win=note&todoId={todo_id}").into());
@@ -612,16 +621,30 @@ pub fn open_note(app: &AppHandle, todo_id: &str, title: &str) -> AppResult<()> {
         .visible(false)
         .build()?;
     enforce_overlay_flags(&window);
-    let state = app.state::<crate::state::AppState>();
-    if crate::store::settings_repo::get_bool_or(&state.db, "display.protect", false).unwrap_or(false) {
-        window.set_content_protected(true)?;
+    if protected {
+        if let Err(error) = window.set_content_protected(true) {
+            let _ = window.destroy();
+            return Err(error.into());
+        }
     }
     let mut bounds = current_bounds(&window)?;
     if let Some(monitor) = window.current_monitor()?.or(window.primary_monitor()?) {
         let area = work_rect(&monitor);
-        let occupied: Vec<_> = app.webview_windows().into_iter()
+        let mut occupied: Vec<_> = app.webview_windows().into_iter()
             .filter(|(name, w)| (name == ISLAND_LABEL || name.starts_with("note-")) && w.is_visible().unwrap_or(false))
             .filter_map(|(_, w)| current_bounds(&w).ok()).collect();
+        // 重启时岛已显示，清单尚未打开。为它预留上次使用的工作区。
+        if !state.island.lock().is_ok_and(|s| s.state == IslandState::Panel) {
+            let list = saved_list_bounds(&state)?;
+            if let Some(screen) = window.available_monitors()?.into_iter()
+                .find(|m| m.name() == Some(&list.screen))
+                .or(window.primary_monitor()?)
+            {
+                if screen.position() == monitor.position() {
+                    occupied.insert(0, list.restore(area, monitor.scale_factor()));
+                }
+            }
+        }
         bounds = geometry::place_note(bounds, area, &occupied, monitor.scale_factor());
     }
     win32::layout_frame(&window, bounds, (34. * window.scale_factor()?).round() as i32, true)?;

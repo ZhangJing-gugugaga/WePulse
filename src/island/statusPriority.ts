@@ -31,7 +31,7 @@ export const ERROR_CONNS: readonly ConnState[] = ['disconnected', 'unsupported',
 /** 异常态 → 日常用语（与 labels.ts 的 CONN_TEXT 同源，这里只取胶囊短文案） */
 const CONN_SHORT: Record<ConnState, string> = {
   ok: '',
-  disconnected: '微信已断开',
+  disconnected: '微信读取未连接',
   unsupported: '微信版本不支持',
   noKey: '还没有填写密钥',
   balance: '余额不足',

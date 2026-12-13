@@ -65,6 +65,7 @@ pub struct ReadRuntime {
 /// 提醒暂停状态。
 #[derive(Debug, Clone, Default)]
 pub struct NotifyState {
+    pub last_failure: Option<String>,
     pub paused_until: Option<String>,
 }
 

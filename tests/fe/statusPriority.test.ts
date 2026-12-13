@@ -73,7 +73,7 @@ test('异常连接态各自有独立文案与语气', () => {
   const disconnected = pickTopPriority(input({ conn: 'disconnected' }));
   assert.equal(disconnected.kind, 'error');
   assert.equal(disconnected.tone, 'danger');
-  assert.match(disconnected.text, /微信已断开/);
+  assert.match(disconnected.text, /微信读取未连接/);
 
   const unsupported = pickTopPriority(input({ conn: 'unsupported' }));
   assert.equal(unsupported.tone, 'danger');
