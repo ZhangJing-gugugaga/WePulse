@@ -2,7 +2,11 @@
 
 ## 登记项
 
-当前为 **0.1.3 候选验证**阶段。已落地的组件条目见下方「实际复用怎么登记」，待办行、原话详情、浮层入口、托盘状态、连接步骤和 Pin 便签随代码建立条目。
+当前为 **0.1.6 候选验证**阶段。已落地的组件条目见下方「实际复用怎么登记」，待办行、原话详情、浮层入口、托盘状态、连接步骤和 Pin 便签随代码建立条目。
+
+0.1.6 沿用 windows 0.62.2 的 SetWindowPos。卡片与便签位置相交时设置 HWND_TOPMOST 和 SWP_NOACTIVATE，不移动便签。该系统调用与原有窗口布局共用绑定和许可。
+
+0.1.4–0.1.5 复用已登记的 rusqlite 0.32.1（MIT）参数化查询和语句缓存、Tauri 2.13.0（MIT 或 Apache-2.0）事件、notify-rust 4.19.0（选 MIT）以及 React 19.3.1（MIT）组件状态。按账号、群和去重键复查是本项目的业务规则。没有新增随包依赖或复制其他项目代码。验收脚本仅在开发机使用 Playwright 和 Windows UI 自动化。
 
 0.1.3 继续复用 [reqwest 0.12.24 的阻塞响应读取](https://github.com/seanmonstar/reqwest/blob/b126ca49da7897e5d676639cdbf67a0f6838b586/src/blocking/response.rs)（MIT 或 Apache-2.0）及 Rust 标准库 Read::take。通过回环 HTTP 验证响应中断、截断和重试。离线包沿用 Tauri CLI 2.13.0（MIT 或 Apache-2.0）生成的 NSIS 3.13 脚本和简体中文语言文件，只在打包副本修正占位符及维护选项。未引入新的第三方依赖。
 
