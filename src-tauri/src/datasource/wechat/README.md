@@ -1,54 +1,33 @@
-# 微信只读读取器（移植自「群迹」）
+# 微信只读来源
 
-## 上游与许可证
+本模块部分移植自 [WenNinghan/local-chat-insights 的 core/wechat.py](https://github.com/WenNinghan/local-chat-insights/blob/7e38e74520b16988a987b5938a07f32963df1e78/core/wechat.py)。仅参考读取路径，未集成上游程序。完整来源和验证边界见 [0.1.2 来源复核](../../../../docs/SOURCE-012.md)。
 
-- 上游项目：**群迹**（`core/wechat.py`），固定提交 **`7e38e74`**，许可证 **MIT**。
-- 本目录是 **Python → Rust 的移植**，只保留读取路径：
+- client.rs 用 Windows 官方 API 取得进程存在性、映像文件版本。probe.rs 只认本机候选位置。多个账号时不按修改时间选择。
+- 目录存在、微信进程存在或保存过技术凭据，都不能证明当前登录身份。正式入口必须确认当前账号和本机授权。没有已验证的授权提供方时，诊断、群发现和读取会拒绝继续。
+- snapshot.rs 核对整组文件清单、主库与 WAL 在复制前后是否变化，拒绝非空回滚日志，最多试三轮。明文副本使用内置 SQLite 读取已提交事务并校验。加密库的非空 WAL 暂不支持。独立的 wal.rs 夹具没有参与生产路径。
+- extract.rs 只解析明确选中的群，按群设置时间边界。测试辅助入口 extract_database 仅用于合成明文样本。出现未知成员时不使用群名或分片内的行号代替真实身份。
+- 页面和分片测试只说明合成样本行为。当前尚未核实真实格式、授权续期、增量消息、历史缺段、撤回或同名成员。开发凭据不能用于验收。禁止通过微信窗口、进程内存或绕过保护来取得数据。
 
-| 上游能力 | 本目录文件 | 说明 |
-| --- | --- | --- |
-| 稳定快照 + rollback journal 检查 + `quick_check` | `snapshot.rs` | 三次采样一致才复制；只复制不写入 |
-| WAL 头/帧校验、提交边界、checksum 形态选择 | `wal.rs` | 含坏帧截断 |
-| `PageCipher`：PBKDF2-HMAC-SHA512、逐页 HMAC、AES-256-CBC | `page_cipher.rs` | 4096/80 profile，256000 轮 |
-| 联系人与群发现、`Msg_<md5>` 分片、列校验 | `extract.rs` | 结构不符报 `WX_SCHEMA_UNSUPPORTED` |
-| zstd 解压、XML 卡片正文、`redact` 脱敏 | `text.rs` | 脱敏为红线，诊断必过 |
-| 密钥获取 | `keysource.rs` | 环境变量（开发）/ DPAPI 缓存（生产） |
+## 上游许可
 
-## 边界（硬红线）
+MIT License
 
-1. **只读**：原库只以只读方式打开并复制，从不写入微信目录，不改微信数据。
-2. 不调用微信任何网络接口，不发送消息，不代用户做任何动作。
-3. 无数据目录 / 无密钥 / 结构不支持 → 返回 `WX_KEY_UNAVAILABLE` / `WX_NO_LOCAL_RECORD` /
-   `WX_SCHEMA_UNSUPPORTED`，**不 panic、不静默返回空**。
-4. 密钥与消息原文**绝不**进入日志、诊断、错误 detail。
+Copyright (c) 2026 WenNinghan
 
-## 移植范围与不支持范围
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
 
-- 已移植：快照、WAL 提交边界、页解密、群发现、分片抽取、文本解码与脱敏。
-- **未移植**：写入、发送、语音/视频/图片内容解析、撤回以外的编辑历史、朋友圈、
-  以及上游中任何调用外部进程或网络的逻辑。
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
 
-## 对照方法（本机执行）
-
-```bash
-# 1) 算法自校验（无需真实库）
-cargo test --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc page_cipher
-cargo test --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc wal
-
-# 2) 合成明文库对照夹具（不依赖真实微信数据）
-cargo test --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc reader_fixture
-
-# 3) 真实库（需要本机已登录微信并产生 xwechat_files）
-#    - 先设置 WEPULSE_WECHAT_ROOT 指向 xwechat_files
-#    - 再设置 WEPULSE_WX_KEY（仅内存注入，禁止写文件）
-#    - 期望：detect() 返回 available=true，read() 抽出消息；HMAC 校验失败时报 WX_KEY_UNAVAILABLE
-```
-
-## 如实记录（重要）
-
-- 本机（2026-12-11）**不存在** `xwechat_files` 数据目录（微信已安装但未登录/未产生数据），
-  因此 `page_cipher` / `wal` 的正确性由**自加密→自解密夹具**与合成明文库证明，
-  **未对真实微信库做端到端验证**。首次在真实环境使用时，若 HMAC 校验失败，
-  按 `WX_KEY_UNAVAILABLE` 提示成员复制诊断信息，不要改写成「已支持」。
-- 微信 4.x 各小版本可能调整分片表列名；`extract.rs` 的列校验会明确报出缺失字段，
-  便于按版本补映射，而不是静默丢消息。
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

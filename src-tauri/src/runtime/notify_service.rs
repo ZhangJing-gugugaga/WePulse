@@ -47,6 +47,12 @@ pub fn plan_notices(
         if snooze.is_none() && todo.owner_kind == crate::domain::model::OwnerKind::Other {
             config.lead_minutes = 0;
         }
+        // 首读和回溯导入的旧急事只参与正常到期提醒。
+        if todo.urgency == Urgency::High && db.with(|c| Ok(c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM todo_event WHERE todo_id=?1 AND kind='silentImport')",
+            [&todo.id], |r| r.get::<_, bool>(0))?))? {
+            config.high_urgency_card = false;
+        }
         let due = todo.due_at_utc.as_deref().filter(|_| todo.due_has_clock);
         let minutes = due.and_then(parse_iso_utc).and_then(|date| parse_iso_utc(&now).map(|now| ((date - now).num_milliseconds() as f64 / 60000.0).ceil() as i64));
         let plan = if let Some(until) = snooze {
@@ -166,6 +172,37 @@ mod tests {
             merged_into: None,
             closed_reason: None,
             sources: vec![],
+        }
+    }
+
+    #[test]
+    fn 静音解除后补发且改期重新计时() {
+        let db = Db::in_memory().unwrap();
+        let due = |minutes| (chrono::Utc::now() + chrono::Duration::minutes(minutes))
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let cfg = ReminderConfig { dnd_from: Some("21:00".into()), dnd_to: Some("08:00".into()), ..Default::default() };
+        let scan = |when: &str, at: &str| plan_notices(&db, &[todo("wake", at, Urgency::Normal)], &cfg, when, false, true).unwrap();
+        let first = due(8);
+        assert!(scan("07:59", &first).is_empty());
+        let notice = scan("08:00", &first).remove(0);
+        mark_fired(&db,"wake","due",&notice.dedupe_key).unwrap();
+        assert!(scan("08:01", &first).is_empty());
+        assert_eq!(scan("08:01", &due(24)).len(),1);
+        assert!(scan("08:01", &due(-3)).is_empty());
+    }
+
+    #[test]
+    fn 历史急事不弹卡但保留到期提醒() {
+        let db = Db::in_memory().unwrap();
+        db.with(|c| {
+            c.execute("INSERT INTO todo_event(todo_id,kind,at) VALUES('old','silentImport','now')", [])?;
+            Ok(())
+        }).unwrap();
+        for minutes in [90, 10] {
+            let due = (chrono::Utc::now() + chrono::Duration::minutes(minutes)).to_rfc3339();
+            let notices = plan_notices(&db, &[todo("old",&due,Urgency::High)], &ReminderConfig::default(),"12:00",false,true).unwrap();
+            if minutes == 90 { assert!(notices.is_empty()); }
+            else { assert_eq!(notices[0].channel, "system"); }
         }
     }
 

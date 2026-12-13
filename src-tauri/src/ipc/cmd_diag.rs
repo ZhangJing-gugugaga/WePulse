@@ -22,7 +22,7 @@ pub fn build_diag_text(state: &AppState) -> AppResult<String> {
         .or_else(|| status.account_masked.clone());
 
     let summary = usage_repo::summary(&state.db)?;
-    let pending = queue_repo::pending_count(&state.db)?;
+    let pending = queue_repo::pending_count_for(&state.db, &state.account())?;
     let gaps = coverage_repo::gap_total(&state.db)?;
     let last_error_code = status.reason.as_ref().map(|err| err.code.as_text())
         .or(coverage_repo::list(&state.db)?.into_iter()

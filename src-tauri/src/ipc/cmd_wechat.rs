@@ -38,7 +38,7 @@ pub fn saved_storage_root_of(db: &crate::store::db::Db) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// 探测一次（用户指定路径优先，其次 ini 配置 / 用户目录 / 盘符扫描）。
+/// 指定位置后只检查该位置。自动模式按配置、用户目录、本机盘符查找。
 ///
 /// 阻塞活（扫盘 + 读配置），调用方负责放到独立线程。
 pub fn probe_of(state: &AppState) -> probe::WeChatProbe {
@@ -50,14 +50,7 @@ pub fn probe_of(state: &AppState) -> probe::WeChatProbe {
 pub fn detect_view(state: &AppState) -> AppResult<WxDetectView> {
     let probe = probe_of(state);
     let source = WeChatSource::with_probe(probe.clone(), state.work_dir.clone());
-    let mut status = source.detect();
-    if status.available && crate::datasource::wechat::keysource::resolve_key(&state.work_dir).is_err() {
-        let mut reason = AppError::new(ErrCode::WxKeyUnavailable);
-        reason.user_message = "找到了微信记录，当前环境还不能读取".into();
-        reason.next_action = "可以先用本机清单。复制诊断信息给管理员，确认此设备是否支持读取。".into();
-        status.available = false;
-        status.reason = Some(reason);
-    }
+    let status = source.detect();
 
     let has_local_record = account_repo::any(&state.db)?
         || coverage_repo::latest_ok_at(&state.db)?.is_some();
@@ -65,6 +58,10 @@ pub fn detect_view(state: &AppState) -> AppResult<WxDetectView> {
 
     Ok(WxDetectView {
         available: status.available,
+        installed: probe.install_root.is_some() || probe.client_running == Some(true),
+        client_running: probe.client_running,
+        account_count: probe.account_count,
+        account_verified: probe.account_verified(),
         wx_version: status.wx_version,
         account_masked: status.account_masked,
         storage_root: status.storage_root,
@@ -108,6 +105,9 @@ pub fn wx_set_storage_root(state: State<'_, AppState>, path: String) -> Result<(
     }
 
     // 目录不存在（被删/写错盘符）→ NOT_FOUND；存在但结构不对 → INVALID_ARG
+    if !probe::local_path(std::path::Path::new(&trimmed)) {
+        return Err(AppError::new(ErrCode::InvalidArg).detail("请选择本机磁盘中的微信数据目录"));
+    }
     if !PathBuf::from(&trimmed).exists() {
         return Err(AppError::new(ErrCode::NotFound).detail("这个目录不存在，请重新选择"));
     }
@@ -296,7 +296,10 @@ mod tests {
         settings_repo::set(&state.db, keys::WX_STORAGE_ROOT, &root.display().to_string()).expect("写设置");
         let view = detect_view(&state).expect("探测");
         assert!(!view.available);
-        assert_eq!(view.reason.as_ref().unwrap().code, ErrCode::WxKeyUnavailable);
+        let expected = if view.client_running == Some(false) { ErrCode::WxNotLoggedIn } else { ErrCode::WxKeyUnavailable };
+        assert_eq!(view.reason.as_ref().unwrap().code, expected);
+        assert_eq!(view.account_count, 1);
+        assert!(!view.account_verified);
         assert!(!view.need_path_setup, "已定位路径就不该再要求选路径");
         assert!(view.hint.unwrap().contains("本机清单"));
         assert_eq!(view.storage_root.as_deref(), Some(root.display().to_string().as_str()));
@@ -330,6 +333,10 @@ mod tests {
     fn 探测视图序列化带camelCase字段() {
         let view = WxDetectView {
             available: false,
+            installed: false,
+            client_running: None,
+            account_count: 0,
+            account_verified: false,
             wx_version: None,
             account_masked: None,
             storage_root: None,

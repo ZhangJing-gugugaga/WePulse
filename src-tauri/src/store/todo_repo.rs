@@ -4,7 +4,7 @@ use crate::domain::model::{
     Bucket, Origin, OwnerKind, SourceRole, Todo, TodoSource, TodoStatus, Urgency,
 };
 use crate::error::{AppError, AppResult, ErrCode};
-use crate::store::db::Db;
+use crate::store::db::{Db, QueryDb};
 use crate::util::{now_utc, to_local_string};
 
 const COLUMNS: &str = "id, account_id, group_id, title, action_text, origin, owner_kind, owner_name,
@@ -53,7 +53,7 @@ fn map_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Todo> {
 }
 
 /// 插入待办（同一 `dedupe_hash` 活跃态唯一）。
-pub fn insert(db: &Db, todo: &Todo) -> AppResult<()> {
+pub fn insert(db: &impl QueryDb, todo: &Todo) -> AppResult<()> {
     db.with(|conn| {
         conn.execute(
             &format!(
@@ -103,7 +103,7 @@ pub fn insert(db: &Db, todo: &Todo) -> AppResult<()> {
 }
 
 /// 读取单个待办（含来源）。
-pub fn get(db: &Db, id: &str) -> AppResult<Option<Todo>> {
+pub fn get(db: &impl QueryDb, id: &str) -> AppResult<Option<Todo>> {
     let todo = db.with(|conn| {
         let sql = format!("SELECT {COLUMNS} FROM todo WHERE id = ?1");
         let mut stmt = conn.prepare(&sql)?;
@@ -123,16 +123,16 @@ pub fn get(db: &Db, id: &str) -> AppResult<Option<Todo>> {
 }
 
 /// 必须存在，否则 `NOT_FOUND`。
-pub fn require(db: &Db, id: &str) -> AppResult<Todo> {
+pub fn require(db: &impl QueryDb, id: &str) -> AppResult<Todo> {
     get(db, id)?.ok_or_else(|| AppError::new(ErrCode::NotFound).detail(format!("todo:{id}")))
 }
 
 /// 待办来源列表。
-pub fn sources_of(db: &Db, todo_id: &str) -> AppResult<Vec<TodoSource>> {
+pub fn sources_of(db: &impl QueryDb, todo_id: &str) -> AppResult<Vec<TodoSource>> {
     db.with(|conn| {
         let mut stmt = conn.prepare(
             "SELECT msg_dedupe_key, role, quote_text, sent_at_utc FROM todo_source
-             WHERE todo_id = ?1 ORDER BY added_at ASC, id ASC",
+             WHERE todo_id = ?1 ORDER BY COALESCE(sent_at_utc,added_at), id",
         )?;
         let rows = stmt.query_map([todo_id], |row| {
             Ok(TodoSource {
@@ -151,7 +151,7 @@ pub fn sources_of(db: &Db, todo_id: &str) -> AppResult<Vec<TodoSource>> {
 }
 
 /// 追加来源（`(todo_id, dedupe_key, role)` 唯一，重复忽略）。
-pub fn add_source(db: &Db, todo_id: &str, source: &TodoSource, msg_id: Option<i64>) -> AppResult<()> {
+pub fn add_source(db: &impl QueryDb, todo_id: &str, source: &TodoSource, msg_id: Option<i64>) -> AppResult<()> {
     db.with(|conn| {
         conn.execute(
             "INSERT INTO todo_source(todo_id, msg_id, msg_dedupe_key, role, quote_text, sent_at_utc, added_at)
@@ -172,7 +172,7 @@ pub fn add_source(db: &Db, todo_id: &str, source: &TodoSource, msg_id: Option<i6
 }
 
 /// 记录待办事件。
-pub fn add_event(db: &Db, todo_id: &str, kind: &str, payload: &serde_json::Value) -> AppResult<()> {
+pub fn add_event(db: &impl QueryDb, todo_id: &str, kind: &str, payload: &serde_json::Value) -> AppResult<()> {
     db.with(|conn| {
         conn.execute(
             "INSERT INTO todo_event(todo_id, kind, payload, at) VALUES (?1, ?2, ?3, ?4)",
@@ -183,7 +183,7 @@ pub fn add_event(db: &Db, todo_id: &str, kind: &str, payload: &serde_json::Value
 }
 
 /// 事件列表。
-pub fn events_of(db: &Db, todo_id: &str) -> AppResult<Vec<(String, String, serde_json::Value)>> {
+pub fn events_of(db: &impl QueryDb, todo_id: &str) -> AppResult<Vec<(String, String, serde_json::Value)>> {
     db.with(|conn| {
         let mut stmt = conn.prepare(
             "SELECT kind, at, payload FROM todo_event WHERE todo_id = ?1 ORDER BY at ASC, id ASC",
@@ -213,18 +213,31 @@ pub fn list(
     limit: i64,
     offset: i64,
 ) -> AppResult<(Vec<Todo>, i64)> {
+    list_for(db, None, bucket, include_done, limit, offset)
+}
+
+pub fn require_for(db: &Db, account: &str, id: &str) -> AppResult<Todo> {
+    let todo = require(db, id)?;
+    if todo.account_id != "local:manual" && (account.is_empty() || todo.account_id != account) {
+        return Err(AppError::new(ErrCode::NotFound));
+    }
+    Ok(todo)
+}
+
+pub fn list_for(db: &Db, account: Option<&str>, bucket: Option<Bucket>, include_done: bool,
+    limit: i64, offset: i64) -> AppResult<(Vec<Todo>, i64)> {
     let bucket_text = bucket.map(|value| value.as_str().to_string());
     let rows = db.with(|conn| {
         let sql = format!(
             "SELECT {COLUMNS} FROM todo
-             WHERE (?1 IS NULL OR bucket = ?1) AND (?1 IS NULL OR status != 'rejected')
+             WHERE (?3 IS NULL OR account_id = ?3 OR account_id='local:manual') AND (?1 IS NULL OR bucket = ?1) AND (?1 IS NULL OR status != 'rejected')
                AND (?2 = 1 OR status NOT IN ('done','closed','rejected','archived'))
-             ORDER BY CASE WHEN due_at_utc < strftime('%Y-%m-%dT%H:%M:%SZ','now') AND status NOT IN ('done','closed','archived') THEN 0 ELSE 1 END, sort_key ASC, COALESCE(due_at_utc, '9999') ASC, created_at ASC
-             LIMIT ?3 OFFSET ?4"
+             ORDER BY CASE WHEN due_at_utc < strftime('%Y-%m-%dT%H:%M:%SZ','now') AND status NOT IN ('done','closed','archived') THEN 0 ELSE 1 END, sort_key ASC, COALESCE(due_at_utc, '9999') ASC, created_at ASC, id ASC
+             LIMIT ?4 OFFSET ?5"
         );
         let mut stmt = conn.prepare(&sql)?;
         let mapped = stmt.query_map(
-            rusqlite::params![bucket_text, i64::from(include_done), limit, offset],
+            rusqlite::params![bucket_text, i64::from(include_done), account, limit, offset],
             map_row,
         )?;
         let mut out = Vec::new();
@@ -233,9 +246,9 @@ pub fn list(
         }
         let total: i64 = conn.query_row(
             "SELECT COUNT(*) FROM todo
-             WHERE (?1 IS NULL OR bucket = ?1) AND (?1 IS NULL OR status != 'rejected')
+             WHERE (?3 IS NULL OR account_id = ?3 OR account_id='local:manual') AND (?1 IS NULL OR bucket = ?1) AND (?1 IS NULL OR status != 'rejected')
                AND (?2 = 1 OR status NOT IN ('done','closed','rejected','archived'))",
-            rusqlite::params![bucket_text, i64::from(include_done)],
+            rusqlite::params![bucket_text, i64::from(include_done), account],
             |row| row.get(0),
         )?;
         Ok((out, total))
@@ -250,13 +263,17 @@ pub fn list(
 
 /// 各桶计数与过期数。
 pub fn counts(db: &Db) -> AppResult<(std::collections::BTreeMap<String, i64>, i64)> {
+    counts_for(db, None)
+}
+
+pub fn counts_for(db: &Db, account: Option<&str>) -> AppResult<(std::collections::BTreeMap<String, i64>, i64)> {
     db.with(|conn| {
         let mut map = std::collections::BTreeMap::new();
         for bucket in Bucket::ALL {
             let count: i64 = conn.query_row(
-                "SELECT COUNT(*) FROM todo WHERE bucket = ?1 AND status != 'rejected'
+                "SELECT COUNT(*) FROM todo WHERE bucket = ?1 AND status != 'rejected' AND (?2 IS NULL OR account_id=?2 OR account_id='local:manual')
                  AND (?1 = 'archived' OR status NOT IN ('done','closed','archived'))",
-                [bucket.as_str()],
+                rusqlite::params![bucket.as_str(),account],
                 |row| row.get(0),
             )?;
             map.insert(bucket.as_str().to_string(), count);
@@ -265,8 +282,8 @@ pub fn counts(db: &Db) -> AppResult<(std::collections::BTreeMap<String, i64>, i6
         let overdue: i64 = conn.query_row(
             "SELECT COUNT(*) FROM todo
              WHERE status IN ('open','confirmPending','suspectDone','suspectTransferred')
-               AND due_at_utc IS NOT NULL AND due_at_utc < ?1",
-            [now],
+               AND (?2 IS NULL OR account_id=?2 OR account_id='local:manual') AND due_at_utc IS NOT NULL AND due_at_utc < ?1",
+            rusqlite::params![now,account],
             |row| row.get(0),
         )?;
         Ok((map, overdue))
@@ -274,7 +291,7 @@ pub fn counts(db: &Db) -> AppResult<(std::collections::BTreeMap<String, i64>, i6
 }
 
 /// 更新状态（并记录动作时间）。
-pub fn set_status(db: &Db, id: &str, status: TodoStatus, done_by: Option<&str>) -> AppResult<()> {
+pub fn set_status(db: &impl QueryDb, id: &str, status: TodoStatus, done_by: Option<&str>) -> AppResult<()> {
     let now = now_utc();
     db.with(|conn| {
         conn.execute(
@@ -354,7 +371,7 @@ impl<'a> Default for Patch<'a> {
 }
 
 /// 应用字段补丁。
-pub fn apply_patch(db: &Db, id: &str, patch: Patch<'_>) -> AppResult<()> {
+pub fn apply_patch(db: &impl QueryDb, id: &str, patch: Patch<'_>) -> AppResult<()> {
     let now = now_utc();
     db.with(|conn| {
         let mut sets: Vec<String> = Vec::new();
@@ -432,10 +449,10 @@ pub fn apply_patch(db: &Db, id: &str, patch: Patch<'_>) -> AppResult<()> {
 }
 
 /// 按活跃态查找同 `dedupe_hash` 的待办（合并用）。
-pub fn find_active_by_hash(db: &Db, account_id: &str, dedupe_hash: &str) -> AppResult<Option<String>> {
+pub fn find_active_by_hash(db: &impl QueryDb, account_id: &str, dedupe_hash: &str) -> AppResult<Option<String>> {
     db.with(|conn| {
         let mut stmt = conn.prepare(
-            "SELECT id FROM todo WHERE account_id = ?1 AND dedupe_hash = ?2
+            "SELECT id FROM todo WHERE account_id = ?1 AND (dedupe_hash = ?2 OR merge_key = ?2)
              AND status NOT IN ('done','closed','rejected','archived') LIMIT 1",
         )?;
         let mut rows = stmt.query(rusqlite::params![account_id, dedupe_hash])?;
@@ -446,41 +463,42 @@ pub fn find_active_by_hash(db: &Db, account_id: &str, dedupe_hash: &str) -> AppR
     })
 }
 
-/// 跨群相同文本候选（同发送人、时间差在窗口内）。
+/// 跨群合并要求稳定的发送者 ID，昵称或标题相同不构成身份依据。
 pub fn find_cross_group_candidate(
-    db: &Db,
-    account_id: &str,
-    title_like: &str,
-    sender_name: Option<&str>,
-    sent_at_utc: &str,
-    window_minutes: i64,
+    db: &impl QueryDb,
+    account: &str,
+    message: &crate::domain::model::RawMessage,
+    owner: OwnerKind,
+    owner_name: Option<&str>,
+    title: &str,
 ) -> AppResult<Option<String>> {
-    let sent = crate::util::parse_iso_utc(sent_at_utc);
-    // 说明：`todo` 表不冗余存发送人，发送人一致性由来源消息在合并阶段再校验，
-    // 这里只按「归一标题 + 时间窗」筛选，避免查询不存在的列。
-    let _ = sender_name;
+    let Some(sender) = message.sender_id.as_deref().filter(|v| !v.trim().is_empty()) else {
+        return Ok(None);
+    };
+    if owner == OwnerKind::Unknown || (owner == OwnerKind::Other && owner_name.unwrap_or("").is_empty()) {
+        return Ok(None);
+    }
+    let Some(sent) = crate::util::parse_iso_utc(&message.sent_at_utc) else { return Ok(None); };
     db.with(|conn| {
         let mut stmt = conn.prepare(
-            "SELECT id, title, created_at FROM todo
-             WHERE account_id = ?1 AND status NOT IN ('done','closed','rejected','archived')
-               AND group_id IS NOT NULL",
+            "SELECT DISTINCT t.id, t.title, m.sent_at_utc FROM todo t
+             JOIN todo_source s ON s.todo_id=t.id AND s.role='primary'
+             JOIN msg m ON m.id=s.msg_id AND m.account_id=t.account_id AND m.group_id=t.group_id
+             JOIN chat_group g ON g.id=t.group_id AND g.account_id=t.account_id
+             WHERE t.account_id=?1 AND t.group_id<>?2 AND m.source=?3
+               AND m.sender_id=?4 AND m.text=?5 AND m.withdraw_at IS NULL
+               AND t.owner_kind=?6 AND (?6='me' OR t.owner_name=?7)
+               AND t.status NOT IN ('done','closed','rejected','archived')
+               AND g.selected=1 AND g.paused=0 AND g.policy NOT IN ('paused','intelOnly')
+             ORDER BY m.sent_at_utc DESC, t.id",
         )?;
-        let rows = stmt.query_map([account_id], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-            ))
-        })?;
-        for row in rows {
-            let (id, title, created) = row?;
-            if crate::util::normalize_title(&title) != crate::util::normalize_title(title_like) {
-                continue;
-            }
-            if let (Some(left), Some(right)) = (sent, crate::util::parse_iso_utc(&created)) {
-                if (left - right).num_minutes().abs() <= window_minutes {
-                    return Ok(Some(id));
-                }
+        let mut rows = stmt.query(rusqlite::params![account,message.group_id,message.source.as_str(),
+            sender,message.text,owner.as_str(),owner_name])?;
+        let normalized = crate::util::normalize_title(title);
+        while let Some(row) = rows.next()? {
+            if crate::util::normalize_title(&row.get::<_, String>(1)?) != normalized { continue; }
+            if let Some(other) = crate::util::parse_iso_utc(&row.get::<_, String>(2)?) {
+                if (sent - other).abs() <= chrono::Duration::minutes(30) { return Ok(Some(row.get(0)?)); }
             }
         }
         Ok(None)
@@ -599,7 +617,7 @@ pub fn todos_of_message(db: &Db, account: &str, msg_dedupe_key: &str) -> AppResu
 pub fn source_msg_ids(db: &Db, todo_id: &str) -> AppResult<Vec<i64>> {
     db.with(|conn| {
         let mut stmt = conn.prepare(
-            "SELECT msg_id FROM todo_source WHERE todo_id = ?1 AND msg_id IS NOT NULL ORDER BY id ASC",
+            "SELECT msg_id FROM todo_source WHERE todo_id = ?1 AND msg_id IS NOT NULL ORDER BY COALESCE(sent_at_utc,added_at), id",
         )?;
         let rows = stmt.query_map([todo_id], |row| row.get::<_, i64>(0))?;
         let mut out = Vec::new();

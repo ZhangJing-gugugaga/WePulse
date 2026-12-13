@@ -10,11 +10,17 @@ use crate::error::{AppError, AppResult, ErrCode};
 use crate::ipc::dto::*;
 use crate::ipc::emit_todos_changed;
 use crate::state::AppState;
-use crate::store::{account_repo, coverage_repo, group_repo, message_repo, queue_repo, todo_repo};
+use crate::store::{account_repo, coverage_repo, group_repo, message_repo, todo_repo};
+
+fn stop_read(state: &AppState) {
+    if let Some(cancel) = state.read_snapshot().cancel {
+        cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+}
 
 /// 组装群视图（带覆盖信息）。
 fn group_view(state: &AppState, group: group_repo::GroupRow) -> AppResult<GroupView> {
-    let coverage = match coverage_repo::get(&state.db, &group.id)? {
+    let coverage = match coverage_repo::get(&state.db, &group.id)?.filter(|r| r.account_id == state.account()) {
         Some(row) => Some(CoverageView {
             group_id: row.group_id,
             group_name: group.name.clone(),
@@ -51,7 +57,7 @@ fn group_view(state: &AppState, group: group_repo::GroupRow) -> AppResult<GroupV
 /// 内部实现：把库里所有群拼成视图（两条命令共用，避免口径漂移）。
 fn list_views(state: &AppState) -> AppResult<Vec<GroupView>> {
     let mut out = Vec::new();
-    for group in group_repo::list(&state.db)? {
+    for group in group_repo::list_for(&state.db, &state.account())? {
         out.push(group_view(state, group)?);
     }
     Ok(out)
@@ -83,9 +89,8 @@ pub fn discover_into_store(state: &AppState) -> AppResult<usize> {
         return Err(AppError::new(ErrCode::InvalidArg).detail("请先在首次设置中确认本机读取范围"));
     }
     let probe = super::cmd_wechat::probe_of(state);
-    if !probe.has_storage() {
-        return Err(AppError::new(ErrCode::WxNotLoggedIn));
-    }
+    crate::datasource::wechat::WeChatSource::with_probe(probe.clone(), state.work_dir.clone())
+        .check_access()?;
     let account_id = probe
         .account_dir
         .as_ref()
@@ -120,13 +125,15 @@ pub fn discover_into_store(state: &AppState) -> AppResult<usize> {
                     discovered.push((group_id, group_name, None));
                 }
             }
-            Err(error) if matches!(error.code, ErrCode::WxSchemaUnsupported | ErrCode::WxNoLocalRecord) => {
+            Err(error) if error.code == ErrCode::WxNoLocalRecord => {
                 tracing::debug!("该库没有可识别的群表，跳过");
             }
             Err(error) => return Err(error),
         }
     }
 
+    discovered.sort_by(|a, b| a.0.cmp(&b.0));
+    discovered.dedup_by(|a, b| a.0 == b.0);
     if discovered.is_empty() {
         return Err(AppError::new(ErrCode::WxNoLocalRecord));
     }
@@ -155,25 +162,28 @@ pub fn groups_apply(
     selections: Vec<GroupSelection>,
 ) -> Result<Vec<GroupView>, AppError> {
     let state = state.inner();
-    for selection in &selections {
-        if group_repo::get(&state.db, &selection.group_id)?.is_none() {
-            return Err(AppError::new(ErrCode::NotFound)
-                .detail(format!("未知群：{}", selection.group_id)));
-        }
-        if let Some(policy) = selection.policy.as_deref() {
-            if !matches!(policy, "all" | "taskOnly" | "intelOnly" | "paused") {
-                return Err(AppError::new(ErrCode::InvalidArg).detail(format!("群策略不合法：{policy}")));
+    let account = state.account();
+    state.db.transaction(|tx| {
+        for selection in &selections {
+            if selection.policy.as_deref().is_some_and(|p| !matches!(p, "all" | "taskOnly" | "intelOnly" | "paused")) {
+                return Err(AppError::new(ErrCode::InvalidArg).detail("群策略不合法"));
             }
+            let aliases = selection.my_aliases.as_ref().map(serde_json::to_string).transpose()?;
+            let changed = tx.execute(
+                "UPDATE chat_group SET selected=coalesce(?3,selected), paused=coalesce(?4,paused),
+                 policy=coalesce(?5,policy), my_aliases=coalesce(?6,my_aliases), updated_at=?7
+                 WHERE id=?1 AND account_id=?2",
+                rusqlite::params![selection.group_id,account,selection.selected,selection.paused,
+                    selection.policy,aliases,crate::util::now_utc()])?;
+            if changed != 1 { return Err(AppError::new(ErrCode::NotFound)); }
         }
-        group_repo::apply_selection(
-            &state.db,
-            &selection.group_id,
-            selection.selected,
-            selection.paused,
-            selection.policy.as_deref(),
-            selection.my_aliases.as_deref(),
-        )?;
+        Ok(())
+    })?;
+    if selections.iter().any(|s| s.selected==Some(false) || s.paused==Some(true)
+        || matches!(s.policy.as_deref(),Some("paused" | "intelOnly"))) {
+        stop_read(state);
     }
+    emit_todos_changed(state, "scope");
     list_views(state)
 }
 
@@ -184,7 +194,7 @@ pub fn groups_purge_preview(
     group_id: String,
 ) -> Result<PurgePreviewView, AppError> {
     let state = state.inner();
-    if group_repo::get(&state.db, &group_id)?.is_none() {
+    if !group_repo::list_for(&state.db, &state.account())?.iter().any(|g| g.id == group_id) {
         return Err(AppError::new(ErrCode::NotFound).detail("群不存在"));
     }
     Ok(PurgePreviewView {
@@ -207,38 +217,53 @@ pub fn groups_remove(
 
 /// 移除群的实际逻辑（命令与测试共用，三种 purge 语义要能逐条断言）。
 pub fn purge_group(state: &AppState, group_id: &str, purge: &str) -> AppResult<PurgeResultView> {
-    if group_repo::get(&state.db, group_id)?.is_none() {
-        return Err(AppError::new(ErrCode::NotFound).detail("群不存在"));
-    }
     if !matches!(purge, "none" | "derived" | "all") {
         return Err(AppError::new(ErrCode::InvalidArg).detail("purge 取值不合法"));
     }
-
-    let mut purged = PurgedCount {
-        todos: 0,
-        messages: 0,
-    };
-    // 契约（设计文档 5.1 groups_remove）：
-    // - none   ：只停止后续读取与处理，保留已有待办与原文；
-    // - derived：清原文 + 覆盖/缺口 + 排队，删**机器生成**的待办，保留手工待办；
-    // - all    ：在 derived 的基础上，再删剩下的（含手工）待办。
-    match purge {
-        "derived" => {
-            purged.messages = message_repo::delete_by_group(&state.db, group_id)?;
-            purged.todos = todo_repo::delete_by_group_keeping_manual(&state.db, group_id)?;
-            coverage_repo::delete_by_group(&state.db, group_id)?;
-            queue_repo::drop_by_group(&state.db, group_id)?;
+    let account = state.account();
+    let (purged, notes) = state.db.transaction(|tx| {
+        if tx.execute("DELETE FROM chat_group WHERE id=?1 AND account_id=?2", [group_id, &account])? != 1 {
+            return Err(AppError::new(ErrCode::NotFound).detail("群不存在"));
         }
-        "all" => {
-            purged.messages = message_repo::delete_by_group(&state.db, group_id)?;
-            purged.todos = todo_repo::delete_by_group(&state.db, group_id)?;
-            coverage_repo::delete_by_group(&state.db, group_id)?;
-            queue_repo::drop_by_group(&state.db, group_id)?;
+        let mut purged = PurgedCount { todos: 0, messages: 0 };
+        let mut notes = Vec::new();
+        let args = [group_id, &account];
+        let msg = "SELECT id FROM msg WHERE group_id=?1 AND account_id=?2";
+        if purge == "none" {
+            tx.execute(&format!("UPDATE candidate SET stage='dropped' WHERE msg_id IN ({msg}) AND stage IN ('queued','failed')"),args)?;
+        } else {
+            // 只移除本群的来源。跨群待办仍有其他可核对来源时保留，并清掉旧正文。
+            let mut stmt = tx.prepare("SELECT id FROM todo WHERE group_id=?1 AND account_id=?2 AND (?3 OR origin!='manual')")?;
+            let ids = stmt.query_map(rusqlite::params![group_id,account,purge=="all"], |r| r.get::<_,String>(0))?
+                .collect::<Result<Vec<_>,_>>()?;
+            for id in ids {
+                let moved = tx.execute(
+                    "UPDATE todo SET group_id=(SELECT m.group_id FROM todo_source s JOIN msg m ON m.id=s.msg_id
+                      WHERE s.todo_id=?1 AND m.group_id!=?2 AND m.account_id=?3 AND m.withdraw_at IS NULL LIMIT 1),
+                     action_text=NULL,due_raw=NULL WHERE id=?1 AND EXISTS (SELECT 1 FROM todo_source s JOIN msg m
+                      ON m.id=s.msg_id WHERE s.todo_id=?1 AND m.group_id!=?2 AND m.account_id=?3 AND m.withdraw_at IS NULL)",
+                    rusqlite::params![id,group_id,account])?;
+                if moved == 1 { continue; }
+                for table in ["todo_source","todo_event","notify_log"] {
+                    tx.execute(&format!("DELETE FROM {table} WHERE todo_id=?1"), [&id])?;
+                }
+                purged.todos += tx.execute("DELETE FROM todo WHERE id=?1", [&id])? as i64;
+                notes.push(id);
+            }
+            tx.execute(&format!("DELETE FROM todo_source WHERE msg_id IN ({msg})"),args)?;
+            tx.execute(&format!("DELETE FROM candidate WHERE msg_id IN ({msg})"),args)?;
+            tx.execute("DELETE FROM reject_rule WHERE group_id=?1 AND account_id=?2",args)?;
+            tx.execute("DELETE FROM analysis_batch WHERE group_id=?1",[group_id])?;
+            tx.execute("DELETE FROM coverage_gap WHERE group_id=?1",[group_id])?;
+            tx.execute("DELETE FROM scan_coverage WHERE group_id=?1 AND account_id=?2",args)?;
+            purged.messages = tx.execute("DELETE FROM msg WHERE group_id=?1 AND account_id=?2",args)? as i64;
         }
-        _ => { queue_repo::drop_by_group(&state.db, group_id)?; }
+        Ok((purged,notes))
+    })?;
+    stop_read(state);
+    if let Some(app) = state.app() {
+        for id in notes { let _ = crate::platform::windows::close_note(&app,&id); }
     }
-    group_repo::delete(&state.db, group_id)?;
-
     emit_todos_changed(state, "groupRemoved");
     tracing::info!(purge, todos = purged.todos, messages = purged.messages, "群已移除");
     Ok(PurgeResultView {

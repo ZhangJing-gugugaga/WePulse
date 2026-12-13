@@ -45,14 +45,33 @@ pub fn revoke(db: &Db, rule_id: &str) -> AppResult<bool> {
     })
 }
 
-/// 生效中的规则列表。
+/// 当前帐号的单条规则。不可用其他帐号的 ID 修改撤销状态。
+pub fn revoke_for(db: &Db, account: &str, id: &str) -> AppResult<bool> {
+    db.with(|conn| Ok(conn.execute(
+        "UPDATE reject_rule SET revoked_at=?3 WHERE account_id=?1 AND id=?2 AND revoked_at IS NULL",
+        rusqlite::params![account, id, now_utc()],
+    )? > 0))
+}
+
+pub fn active_for(db: &Db, account: &str) -> AppResult<Vec<RejectRule>> {
+    scoped_rules(db, Some(account), true)
+}
+
+pub fn list_for(db: &Db, account: &str) -> AppResult<Vec<RejectRule>> {
+    scoped_rules(db, Some(account), false)
+}
+
 pub fn active(db: &Db) -> AppResult<Vec<RejectRule>> {
+    scoped_rules(db, None, true)
+}
+
+fn scoped_rules(db: &Db, account: Option<&str>, active_only: bool) -> AppResult<Vec<RejectRule>> {
     db.with(|conn| {
         let mut stmt = conn.prepare(
             "SELECT id, kind, group_id, pattern, scope, created_at, revoked_at
-             FROM reject_rule WHERE revoked_at IS NULL ORDER BY created_at DESC",
+             FROM reject_rule WHERE (?1 IS NULL OR account_id=?1) AND (?2=0 OR revoked_at IS NULL) ORDER BY created_at DESC",
         )?;
-        let rows = stmt.query_map([], |row| {
+        let rows = stmt.query_map(rusqlite::params![account,active_only], |row| {
             Ok(RejectRule {
                 id: row.get(0)?,
                 kind: row.get(1)?,
@@ -113,29 +132,22 @@ pub fn count_matching_todos(db: &Db, pattern: &str, group_id: Option<&str>) -> A
     })
 }
 
-/// 全部规则（含已撤销，设置页「撤销规则」入口要看到撤销态）。
 pub fn list_all(db: &Db) -> AppResult<Vec<RejectRule>> {
+    scoped_rules(db, None, false)
+}
+
+pub fn count_matching_for(db: &Db, account: &str, pattern: &str, group_id: Option<&str>) -> AppResult<i64> {
     db.with(|conn| {
-        let mut stmt = conn.prepare(
-            "SELECT id, kind, group_id, pattern, scope, created_at, revoked_at
-             FROM reject_rule ORDER BY created_at DESC",
-        )?;
-        let rows = stmt.query_map([], |row| {
-            Ok(RejectRule {
-                id: row.get(0)?,
-                kind: row.get(1)?,
-                group_id: row.get(2)?,
-                pattern: row.get(3)?,
-                scope: row.get(4)?,
-                created_at: row.get(5)?,
-                revoked_at: row.get(6)?,
-            })
-        })?;
-        let mut out = Vec::new();
+        let mut stmt = conn.prepare("SELECT title FROM todo WHERE account_id = ?1
+            AND (?2 IS NULL OR group_id = ?2)
+            AND status NOT IN ('done','closed','rejected','archived')")?;
+        let rows = stmt.query_map(rusqlite::params![account, group_id], |row| row.get::<_,String>(0))?;
+        let expected = crate::util::normalize_title(pattern);
+        let mut count = 0;
         for row in rows {
-            out.push(row?);
+            if crate::util::normalize_title(&row?) == expected { count += 1; }
         }
-        Ok(out)
+        Ok(count)
     })
 }
 

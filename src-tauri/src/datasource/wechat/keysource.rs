@@ -63,7 +63,7 @@ fn decode_key(input: &str) -> AppResult<Vec<u8>> {
         // 32 个可打印字符按原始字节用（部分工具直接给 RAW KEY）
         return Ok(cleaned.as_bytes().to_vec());
     }
-    if cleaned.len() != 64 {
+    if cleaned.len() != 64 || !cleaned.is_ascii() {
         return Err(AppError::new(ErrCode::WxKeyUnavailable));
     }
     let mut out = Vec::with_capacity(32);
@@ -89,6 +89,7 @@ mod tests {
 
     #[test]
     fn 非法密钥返回明确错误() {
+        assert!(decode_key(&format!("{}a", "测".repeat(21))).is_err());
         let error = decode_key("not-a-key").expect_err("应报错");
         assert_eq!(error.code, ErrCode::WxKeyUnavailable);
     }

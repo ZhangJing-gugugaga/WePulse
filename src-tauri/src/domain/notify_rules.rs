@@ -44,9 +44,6 @@ pub struct NotifyPlan {
     pub dedupe_key: String,
 }
 
-/// 系统 Toast 的触发窗口（截止前 lead_minutes 起 5 分钟内）。
-pub const TOAST_WINDOW_MINUTES: i64 = 5;
-
 /// 判定某待办此刻是否应提醒。
 ///
 /// `minutes_to_due`：距离截止的分钟数（负数表示已过期）。
@@ -71,7 +68,7 @@ pub fn plan(
     }
 
     let minutes = minutes_to_due?;
-    if minutes <= config.lead_minutes && minutes > config.lead_minutes - TOAST_WINDOW_MINUTES {
+    if minutes <= config.lead_minutes {
         return Some(NotifyPlan {
             channel: Channel::System,
             dedupe_key: format!("todo:{todo_id}:due"),
@@ -120,8 +117,9 @@ mod tests {
         let planned = plan("t1", Some(30), "normal", &config(), false, true).expect("应提醒");
         assert_eq!(planned.channel, Channel::System);
         assert_eq!(planned.dedupe_key, "todo:t1:due");
-        // 窗口外不重复
-        assert!(plan("t1", Some(10), "normal", &config(), false, true).is_none());
+        // 睡眠或免打扰醒来仍在提前量内，由派发日志保证只发送一次。
+        assert!(plan("t1", Some(10), "normal", &config(), false, true).is_some());
+        assert!(plan("t1", Some(31), "normal", &config(), false, true).is_none());
     }
 
     #[test]

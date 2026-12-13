@@ -34,6 +34,9 @@ pub fn validate(output: &ModelOutput, scope: &ValidateScope) -> AppResult<ModelO
             .retain(|key| scope.message_keys.contains(key));
         if let Some(target) = item.merge_target_todo_id.clone() {
             if !scope.todo_ids.contains(&target) {
+                if matches!(item.merge_hint.as_str(), "complete" | "transfer_out" | "reschedule") {
+                    continue;
+                }
                 item.merge_target_todo_id = None;
                 item.merge_hint = MergeHint::New
                     .to_string_hint();
@@ -48,6 +51,9 @@ pub fn validate(output: &ModelOutput, scope: &ValidateScope) -> AppResult<ModelO
         }
         if !scope.message_keys.contains(&completion.evidence_msg_dedupe_key) {
             continue;
+        }
+        if !(0.0..=1.0).contains(&completion.confidence) {
+            return Err(AppError::new(ErrCode::ModelBadOutput).detail("completion.confidence 越界"));
         }
         cleaned.completions.push(completion.clone());
     }

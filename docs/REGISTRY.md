@@ -81,3 +81,5 @@
 | [dynamic-island-4win](https://github.com/souverth/dynamic-island-4win/tree/f0a1ad52dc6bd0d397c8e8a9d29d3957b0aa831c) GPL-3.0，2026-07-18 | 仅看 CompactIsland.tsx 的悬停信息切换与临时内容接替。未复制代码、样式或资产。动画使用现有 windows 0.62.2 的 DWM 与 CSS，按实际窗口逐帧核对。 |
 
 日期为本机对应提交日期，不能保证日后维护。上述桌面参考仅 desktop-todo-widget 沿用已有移植，其余均未打包。保留原 Tauri、WebView2、React 运行时，无额外独立动效进程。
+
+登录启动直接复用已有 [winreg 0.56.0](https://github.com/gentoo90/winreg-rs/tree/d14c8bd6758810ec679533ac4dc7b0420f598d23) 的当前用户注册表事务，MIT，许可随包。插件比选、读回和撤销范围见 [登录启动](STARTUP-012.md)。

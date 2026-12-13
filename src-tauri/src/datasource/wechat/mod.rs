@@ -5,6 +5,7 @@
 //! - 不调用微信任何网络接口，不发送消息；
 //! - 无数据目录 / 无密钥 / 结构不支持时返回明确错误码，**不 panic、不静默返回空**。
 
+mod client;
 pub mod extract;
 pub mod keysource;
 pub mod page_cipher;
@@ -13,7 +14,7 @@ pub mod snapshot;
 pub mod text;
 pub mod wal;
 
-use crate::datasource::{MessageSource};
+use crate::datasource::MessageSource;
 use crate::domain::model::{ReadRequest, SourceBatch, SourceKind, SourceStatus};
 use crate::error::{AppError, AppResult, ErrCode};
 
@@ -34,7 +35,48 @@ impl WeChatSource {
         }
     }
 
-    /// 用给定探测结果构造（测试用）。
+    /// 群发现、诊断、手动读取和调度共用此检查。不得以本机目录或旧凭据替代当前账号授权。
+    pub(crate) fn check_access(&self) -> AppResult<()> {
+        use probe::ProbeState;
+        let state = self.probe.state();
+        if self.probe.directory_unreadable {
+            let mut error = AppError::new(ErrCode::WxSnapshotFailed);
+            error.user_message = "无法访问微信数据目录".into();
+            error.next_action = "请检查当前 Windows 用户能否打开该文件夹，或重新选择存储位置。".into();
+            return Err(error);
+        }
+        if state == ProbeState::NoAccount {
+            let mut error = AppError::new(ErrCode::WxNotLoggedIn);
+            error.user_message = "已找到存储位置，尚未发现账号目录".into();
+            return Err(error);
+        }
+        if state == ProbeState::NotInstalled {
+            let mut error = AppError::new(ErrCode::WxKeyUnavailable);
+            error.user_message = "没有检测到电脑版微信".into();
+            error.next_action = "请确认微信已安装并启动，再重新检测。".into();
+            return Err(error);
+        }
+        if self.probe.client_running == Some(false) {
+            let mut error = AppError::new(ErrCode::WxNotLoggedIn);
+            error.user_message = "未检测到正在运行的电脑版微信".into();
+            return Err(error);
+        }
+        if !self.probe.has_storage() || !self.probe.account_verified() {
+            let mut error = AppError::new(ErrCode::WxKeyUnavailable);
+            error.user_message = match state {
+                ProbeState::MultipleAccounts => "发现多个账号目录，无法确认当前登录账号",
+                ProbeState::NeedsPath => "未找到微信存储位置",
+                _ => "位置已找到，无法确认当前登录账号和读取授权",
+            }.into();
+            error.next_action = self.probe.hint().unwrap_or_else(||
+                "可以先用本机清单。复制诊断信息给管理员，确认此设备是否支持读取。".into()
+            );
+            return Err(error);
+        }
+        keysource::resolve_key(&self.work_dir).map(|_| ())
+    }
+
+    /// 传入本次检测的证据，避免重复扫描。
     pub fn with_probe(probe: WeChatProbe, work_dir: std::path::PathBuf) -> Self {
         Self { probe, work_dir }
     }
@@ -46,44 +88,22 @@ impl MessageSource for WeChatSource {
     }
 
     fn detect(&self) -> SourceStatus {
-        // 无 xwechat_files（未登录/未产生数据）时给出明确降级，不 panic。
-        // 已定位数据根但里面没有帐号 → 报「请先登录」，比笼统的「不支持自动读取」更有指导意义。
-        if !self.probe.has_storage() {
-            let code = match self.probe.state() {
-                crate::datasource::wechat::probe::ProbeState::NoAccount => ErrCode::WxNotLoggedIn,
-                _ => ErrCode::WxKeyUnavailable,
-            };
-            return SourceStatus {
-                available: false,
-                kind: SourceKind::Builtin,
-                account_masked: None,
-                wx_version: self.probe.wx_version.clone(),
-                storage_root: None,
-                reason: Some(AppError::new(code)),
-            };
-        }
+        let reason = self.check_access().err();
         SourceStatus {
-            available: true,
+            available: reason.is_none(),
             kind: SourceKind::Builtin,
             account_masked: self.probe.account_masked(),
             wx_version: self.probe.wx_version.clone(),
-            storage_root: self
-                .probe
-                .storage_root
-                .as_ref()
-                .map(|path| path.display().to_string()),
-            reason: None,
+            storage_root: self.probe.storage_root.as_ref().map(|path| path.display().to_string()),
+            reason,
         }
     }
 
     fn read(&self, request: &ReadRequest) -> AppResult<SourceBatch> {
-        let status = self.detect();
-        if !status.available {
-            return Err(status
-                .reason
-                .unwrap_or_else(|| AppError::new(ErrCode::WxKeyUnavailable)));
+        self.check_access()?;
+        if request.group_ids.is_empty() || request.group_ids.iter().any(|id| !id.ends_with("@chatroom")) {
+            return Err(AppError::new(ErrCode::InvalidArg));
         }
-
         // 1) 取密钥（环境变量 / DPAPI 缓存文件），拿不到就是明确降级
         let key_bytes = keysource::resolve_key(&self.work_dir)?;
         if key_bytes.len() != 32 {
@@ -93,12 +113,11 @@ impl MessageSource for WeChatSource {
         key.copy_from_slice(&key_bytes);
         let cipher = page_cipher::PageCipher::from_key(key);
 
-        // 2) 三次稳定快照（不碰原文件）
+        // 2) 复制前后核对整组文件是否稳定
         let taken = snapshot::take(&self.probe, &self.work_dir)?;
 
         // 3) 逐库处理：加密库先解密成副本，明文库直接读
         let mut batch = SourceBatch::default();
-        if request.group_ids.is_empty() { return Err(AppError::new(ErrCode::InvalidArg)); }
         let files = snapshot::readable_files(&taken, &cipher)?;
         let contacts = extract::contacts_of(&files)?;
         for path in files {
@@ -131,6 +150,27 @@ mod tests {
         assert_eq!(reason.code, ErrCode::WxKeyUnavailable);
         // 读取也必须返回错误而不是 panic
         assert!(source.read(&ReadRequest::new(Vec::new())).is_err());
+    }
+
+    #[test]
+    fn 旧目录及运行状态均不能证明账号授权() {
+        for running in [Some(true), Some(false), None] {
+            let probe = WeChatProbe {
+                client_running: running,
+                account_count: 1,
+                storage_root: Some("test".into()),
+                account_dir: Some("test/wxid_synthetic".into()),
+                ..Default::default()
+            };
+            let source = WeChatSource::with_probe(probe, std::env::temp_dir());
+            let view = source.detect();
+            assert!(!view.available);
+            assert!(view.account_masked.is_some());
+            let expected = if running == Some(false) { ErrCode::WxNotLoggedIn } else { ErrCode::WxKeyUnavailable };
+            assert_eq!(view.reason.unwrap().code, expected);
+            let request = ReadRequest::new(vec!["sample@chatroom".into()]);
+            assert_eq!(source.read(&request).unwrap_err().code, expected);
+        }
     }
 
     #[test]

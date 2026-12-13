@@ -6,7 +6,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 
 use crate::datasource::{json_import, wechat, MessageSource};
-use crate::domain::model::{ReadRequest, SourceBatch, SourceKind};
+use crate::domain::model::{ReadRequest, SourceKind};
 use crate::error::{AppError, AppResult, ErrCode};
 use crate::pipeline::analyze;
 use crate::runtime::usage;
@@ -112,11 +112,19 @@ pub fn run_once(state: &AppState, request: ReadRunRequest) -> AppResult<ReadRunR
         return Err(AppError::new(ErrCode::WxNotLoggedIn));
     }
 
-    let playback = std::env::var("WEPULSE_PLAYBACK").is_ok();
+    let playback = isolated_playback(state);
+    if std::env::var_os("WEPULSE_PLAYBACK").is_some() && !playback {
+        return Err(AppError::new(ErrCode::InvalidArg).detail("消息回放仅限独立测试资料"));
+    }
+    let from = request.from_utc.as_deref().map(crate::util::parse_iso_utc);
+    let to = request.to_utc.as_deref().map(crate::util::parse_iso_utc);
+    if from == Some(None) || to == Some(None) || matches!((from, to), (Some(a), Some(b)) if a > b) {
+        return Err(AppError::new(ErrCode::InvalidArg).detail("请检查读取时间范围"));
+    }
     if !playback && !settings_repo::get_bool_or(&state.db, keys::NOTICE_WX, false)? {
         return Err(AppError::new(ErrCode::InvalidArg).detail("请先确认本机读取范围"));
     }
-    let targets: Vec<_> = group_repo::selected(&state.db)?.into_iter()
+    let targets: Vec<_> = group_repo::selected_for(&state.db, &account_id)?.into_iter()
         .filter(|group| request.group_ids.is_empty() || request.group_ids.contains(&group.id))
         .map(|group| (group.id, group.name)).collect();
     if request.group_ids.iter().any(|id| !targets.iter().any(|(selected,_)| selected == id)) {
@@ -137,7 +145,7 @@ pub fn run_once(state: &AppState, request: ReadRunRequest) -> AppResult<ReadRunR
     coverage_repo::start_run(&state.db, &run_id, Some(&account_id), &request.trigger, &request.group_ids)?;
 
     let report = if playback {
-        read_with(state, &account_id, &ReadPlaybackSource::new(), &targets, &run_id, &request)
+        read_with(state, &account_id, &crate::datasource::playback::PlaybackSource::new(), &targets, &run_id, &request)
     } else {
         let probe = crate::ipc::cmd_wechat::probe_of(state);
         if probe.account_dir.as_deref().and_then(|dir| dir.file_name()).and_then(|id| id.to_str()) != Some(account_id.as_str()) {
@@ -195,27 +203,16 @@ pub fn run_once(state: &AppState, request: ReadRunRequest) -> AppResult<ReadRunR
     }
 }
 
-/// 回放数据源（`WEPULSE_PLAYBACK=1` 时用于演示/自动化，界面上标「回放」）。
-struct ReadPlaybackSource;
-
-impl ReadPlaybackSource {
-    fn new() -> Self {
-        Self
+/// 桌面宿主不能经环境变量切换到回放，持久化测试也不能写正式库。
+fn isolated_playback(state: &AppState) -> bool {
+    if state.app().is_some() || std::env::var("WEPULSE_PLAYBACK").as_deref() != Ok("1") {
+        return false;
     }
-}
-
-impl MessageSource for ReadPlaybackSource {
-    fn kind(&self) -> SourceKind {
-        SourceKind::Playback
-    }
-
-    fn detect(&self) -> crate::domain::model::SourceStatus {
-        crate::datasource::playback_status()
-    }
-
-    fn read(&self, request: &ReadRequest) -> AppResult<SourceBatch> {
-        crate::datasource::playback::PlaybackSource::new().read(request)
-    }
+    let path = state.db.path();
+    path == std::path::Path::new(":memory:") ||
+        (state.account() == "playback" && path.file_name() == Some(std::ffi::OsStr::new("playback.db"))
+         && path.parent().and_then(|p| p.file_name()).and_then(|n| n.to_str())
+             .and_then(|s| s.strip_prefix("wepulse-replay-")).is_some_and(|s| uuid::Uuid::parse_str(s).is_ok()))
 }
 
 /// 用指定数据源读取并落库 + 分析。
@@ -241,15 +238,20 @@ fn read_with(
         let days = settings_repo::get_i64_or(&state.db, keys::READ_FIRST_DAYS, crate::config::Defaults::FIRST_DAYS)?.clamp(1, 365);
         let start = chrono::Utc::now() - chrono::Duration::days(days);
         let overlap = chrono::Duration::minutes(state.preset.read.overlap_minutes.clamp(0, 1440));
-        let mut earliest = None;
+        read_request.overlap_minutes = overlap.num_minutes();
         for (id, _) in targets {
             let cursor = coverage_repo::get(&state.db, id)?
                 .filter(|row| row.account_id == account_id && row.source == source.kind().as_str())
                 .and_then(|row| row.cursor_utc)
                 .and_then(|stamp| crate::util::parse_iso_utc(&stamp)).map(|t| t - overlap).unwrap_or(start);
-            earliest = Some(earliest.map_or(cursor, |prev| std::cmp::min(prev,cursor)));
+            read_request.group_from_utc.insert(id.clone(),
+                cursor.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
         }
-        read_request.from_utc = earliest.map(|value| value.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+    }
+    if let Some(end) = read_request.to_utc.as_deref().and_then(crate::util::parse_iso_utc) {
+        if targets.iter().any(|(id,_)| read_request.from_for(id).and_then(crate::util::parse_iso_utc).is_some_and(|start|start>end)) {
+            return Err(AppError::new(ErrCode::InvalidArg).detail("读取开始时间晚于结束时间"));
+        }
     }
     let total = targets.len() as i64;
 
@@ -286,8 +288,10 @@ fn read_with(
 
     let mut inserted_total = 0i64;
     let analyze_settings = state.analyze_settings();
-    let reject_rules = crate::store::rule_repo::active(&state.db)?;
+
     let client = GuardedModel { state, account_id, playback: source.kind() == SourceKind::Playback,
+        allow_references: !matches!(request.trigger.as_str(), "initial" | "backfill")
+            && request.from_utc.is_none() && request.to_utc.is_none(),
         blocked: std::sync::Mutex::new(None) };
 
     for (index, (group_id, group_name)) in targets.iter().enumerate() {
@@ -300,7 +304,14 @@ fn read_with(
             .collect();
 
         let mut records = batch.per_group.iter().filter(|g| g.group_id == *group_id).peekable();
-        let group_error = if records.peek().is_none() {
+        let from = read_request.from_for(group_id).and_then(crate::util::parse_iso_utc);
+        let to = read_request.to_utc.as_deref().and_then(crate::util::parse_iso_utc);
+        let group_error = if group_messages.iter().any(|m| {
+            m.source != source.kind() || !crate::util::parse_iso_utc(&m.sent_at_utc)
+                .is_some_and(|t| from.map_or(true, |v| t >= v) && to.map_or(true, |v| t <= v))
+        }) {
+            Some(AppError::new(ErrCode::InvalidArg).detail("消息不在本次请求的数据来源或时间范围内"))
+        } else if records.peek().is_none() {
             Some(AppError::new(ErrCode::WxNoLocalRecord))
         } else {
             records.find_map(|record| record.error.clone())
@@ -323,7 +334,11 @@ fn read_with(
         per_group[index].phase = "persist".to_string();
         record_progress(state, run_id, &per_group, total, false);
 
-        let (inserted, skipped) = message_repo::insert_batch(&state.db, account_id, &group_messages)?;
+        let (inserted, skipped) = message_repo::insert_checked(
+            &state.db, account_id, &group_messages,
+            matches!(request.trigger.as_str(), "initial" | "backfill"),
+            |conn| client.check_group(conn, group_id, false),
+        )?;
         inserted_total += inserted as i64;
 
         per_group[index].phase = "analyze".to_string();
@@ -334,10 +349,18 @@ fn read_with(
         // 分析：失败不阻断落库，消息留在待分析队列
         let rule = state.group_rules()?.into_iter().find(|rule| &rule.group_id == group_id && rule.selected && !rule.paused)
             .ok_or_else(|| AppError::new(ErrCode::Cancelled))?;
-        let pending = message_repo::awaiting_analysis(&state.db, account_id, group_id, group_name, source.kind().as_str())?;
+        let start_row = if request.trigger == "initial" {
+            Some(crate::store::first_read::watermark(&state.db)?)
+        } else { None };
+        let mut pending = message_repo::awaiting_analysis(&state.db, account_id, group_id, group_name, source.kind().as_str())?;
+        if matches!(request.trigger.as_str(), "initial" | "backfill") || request.from_utc.is_some() || request.to_utc.is_some() {
+            pending.retain(|m| crate::util::parse_iso_utc(&m.sent_at_utc)
+                .is_some_and(|t| from.map_or(true, |v| t >= v) && to.map_or(true, |v| t <= v)));
+        }
         let outcome: AppResult<()> = (|| {
             for chunk in pending.chunks(state.preset.batch_max_messages.clamp(1, 100)) {
                 ensure_active(state, account_id, group_id)?;
+                let reject_rules = crate::store::rule_repo::active_for(&state.db, account_id)?;
                 analyze::analyze_group(&state.db, account_id, &client, chunk, &rule, &reject_rules, &analyze_settings)?;
             }
             ensure_active(state, account_id, group_id)
@@ -349,16 +372,17 @@ fn read_with(
             .max();
         match outcome {
             Ok(()) => {
+                if let Some(start_row) = start_row {
+                    crate::store::first_read::record(&state.db, account_id, group_id, run_id, start_row, &group_messages)?;
+                }
                 // 只有「消息全部落库 + 分析入队成功」才前移游标
                 if local {
                     let end = read_request.to_utc.as_deref().ok_or_else(|| AppError::new(ErrCode::InvalidArg))?;
-                    coverage_repo::record_check(
+                    coverage_repo::record_check_with_gaps(
                         &state.db, account_id, source.kind().as_str(), group_id,
-                        read_request.from_utc.as_deref(), end, read_to.as_deref(),
+                        read_request.from_for(group_id), end, read_to.as_deref(), &batch.gaps,
+                        |conn| client.check_group(conn, group_id, false),
                     )?;
-                    for gap in batch.gaps.iter().filter(|gap| gap.group_id == *group_id) {
-                        coverage_repo::add_gap(&state.db, group_id, &gap.from_utc, &gap.to_utc, &gap.reason)?;
-                    }
                 }
                 per_group[index] = GroupProgress {
                     group_id: group_id.clone(),
@@ -367,14 +391,18 @@ fn read_with(
                     read_to: read_to.map(|value| crate::util::to_local_string(&value)),
                     inserted: inserted as i64,
                     skipped: skipped as i64,
-                    error: None,
+                    error: crate::store::queue_repo::pending_error_for(&state.db, account_id, group_id)?
+                        .map(AppError::new),
                 };
                 if let Some(app) = state.app() {
                     usage::emit_usage(&app, state)?;
                 }
             }
             Err(error) => {
-                if local { coverage_repo::mark_read_error(&state.db, account_id, group_id, error.code)?; }
+                if error.code == ErrCode::Cancelled { return Err(error); }
+                if local && ensure_active(state, account_id, group_id).is_ok() {
+                    coverage_repo::mark_read_error(&state.db, account_id, group_id, error.code)?;
+                }
                 per_group[index] = GroupProgress {
                     group_id: group_id.clone(),
                     group_name: group_name.clone(),
@@ -392,7 +420,7 @@ fn read_with(
     // 收尾强制刷一次，保证快照与事件都停在最终状态
     record_progress(state, run_id, &per_group, total, true);
 
-    if per_group.iter().all(|g| g.phase=="done") && crate::store::queue_repo::pending_count(&state.db)? == 0 {
+    if local && per_group.iter().all(|g| g.phase=="done") && crate::store::queue_repo::pending_count_for(&state.db, account_id)? == 0 {
         crate::ipc::set_conn(state, "ok");
     }
     // 统一走 `ipc::emit_todos_changed`（载荷含 changedIds / counts，与命令层同源）
@@ -416,6 +444,9 @@ fn set_all_phase(per_group: &mut [GroupProgress], phase: &str) {
 }
 
 fn ensure_active(state: &AppState, account: &str, group: &str) -> AppResult<()> {
+    if !isolated_playback(state) && !settings_repo::get_bool_or(&state.db, keys::NOTICE_WX, false)? {
+        return Err(AppError::new(ErrCode::Cancelled));
+    }
     let cancelled = state.read.lock().map(|slot| slot.running && slot.cancel.as_ref()
         .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::SeqCst))).unwrap_or(true);
     let active: bool = state.db.with(|conn| Ok(conn.query_row(
@@ -429,15 +460,39 @@ struct GuardedModel<'a> {
     state: &'a AppState,
     account_id: &'a str,
     playback: bool,
+    allow_references: bool,
     blocked: std::sync::Mutex<Option<ErrCode>>,
+}
+
+impl GuardedModel<'_> {
+    fn check_group(&self, conn: &rusqlite::Connection, group: &str, success: bool) -> AppResult<()> {
+        let cancelled = self.state.read.lock().map(|slot| slot.running && slot.cancel.as_ref()
+            .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::SeqCst))).unwrap_or(true);
+        let active: bool = conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM chat_group WHERE account_id=?1 AND id=?2
+            AND selected=1 AND paused=0 AND policy NOT IN ('intelOnly','paused'))",
+            [self.account_id, group], |r| r.get(0))?;
+        let consent = |key: &str| conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM setting WHERE key=?1 AND lower(value) IN ('1','true'))",
+            [key], |r| r.get::<_,bool>(0));
+        if cancelled || !active || self.account_id != self.state.account() || self.state.cancel.load(std::sync::atomic::Ordering::SeqCst)
+            || (!self.playback && (!consent(keys::NOTICE_WX)? || (success && !consent(keys::NOTICE_MODEL)?))) {
+            return Err(AppError::new(ErrCode::Cancelled));
+        }
+        Ok(())
+    }
 }
 
 impl ModelClient for GuardedModel<'_> {
     fn model_name(&self) -> String { self.state.model_name() }
+    fn allow_references(&self) -> bool { self.allow_references }
+    fn check_commit(&self, conn: &rusqlite::Connection, context: &Context, success: bool) -> AppResult<()> {
+        self.check_group(conn, &context.group_id, success)
+    }
     fn analyze(&self, context: &Context) -> AppResult<ModelResult> {
         let state = self.state;
         ensure_active(state, self.account_id, &context.group_id)?;
-        if self.playback { return crate::pipeline::MockModel::default().analyze(context); }
+        if self.playback { return crate::pipeline::playback_result(context); }
         if !settings_repo::get_bool_or(&state.db, keys::NOTICE_WX, false)? {
             return Err(AppError::new(ErrCode::Cancelled));
         }
@@ -448,18 +503,25 @@ impl ModelClient for GuardedModel<'_> {
             return Err(AppError::new(code));
         }
         if !usage::has_quota(&state.db)? { return Err(AppError::new(ErrCode::QuotaLocalCap)); }
-        let result = state.model().analyze(context);
+        let client = state.model();
+        let result = client.analyze(context);
         if !matches!(&result, Err(error) if error.code == ErrCode::ModelNoKey) {
             let (input, output) = result.as_ref().map(analyze::tokens_of).unwrap_or_default();
             let price = &state.preset.pricing;
             usage::record_call(&state.db, input, output, price.input_per_k_micro, price.output_per_k_micro)?;
         }
+        ensure_active(state, self.account_id, &context.group_id)?;
+        if !settings_repo::get_bool_or(&state.db, keys::NOTICE_MODEL, false)?
+            || !std::sync::Arc::ptr_eq(&client, &state.model()) {
+            return Err(AppError::new(ErrCode::Cancelled));
+        }
         if let Err(error) = &result {
             if let Ok(mut blocked) = self.blocked.lock() { *blocked = Some(error.code); }
-            crate::ipc::set_conn(state, match error.code {
-                ErrCode::ModelBalance => "balance", ErrCode::ModelNoKey | ErrCode::ModelAuth => "noKey",
-                _ => "disconnected",
-            });
+            match error.code {
+                ErrCode::ModelBalance => crate::ipc::set_conn(state, "balance"),
+                ErrCode::ModelNoKey | ErrCode::ModelAuth => crate::ipc::set_conn(state, "noKey"),
+                _ => {} // 模型超时、限流或输出异常不能据此判定微信断线。
+            }
         }
         ensure_active(state, self.account_id, &context.group_id)?;
         result

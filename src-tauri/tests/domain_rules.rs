@@ -153,8 +153,8 @@ fn 提醒窗口与高时效分流() {
     assert_eq!(plan.channel, Channel::System);
     assert_eq!(plan.dedupe_key, "todo:t1:due");
 
-    // 窗口外（还剩 10 分钟）不重复提醒
-    assert!(notify_rules::plan("t1", Some(10), "normal", &config, false, true).is_none());
+    // 恢复后仍未到期，使用同一个派发键
+    assert_eq!(notify_rules::plan("t1", Some(10), "normal", &config, false, true).unwrap().dedupe_key, "todo:t1:due");
 
     // 已过期不弹
     assert!(notify_rules::plan("t1", Some(-5), "normal", &config, false, true).is_none());

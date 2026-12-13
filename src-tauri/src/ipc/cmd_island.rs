@@ -207,7 +207,7 @@ pub fn island_hide(state: State<'_, AppState>) -> Result<(), AppError> {
 #[tauri::command(async)]
 pub fn note_open(state: State<'_, AppState>, todo_id: String) -> Result<(), AppError> {
     let inner = state.inner();
-    let todo = todo_repo::require(&inner.db, &todo_id)?;
+    let todo = todo_repo::require_for(&inner.db, &inner.account(), &todo_id)?;
     let app = inner
         .app()
         .ok_or_else(|| AppError::new(ErrCode::Unknown).detail("应用尚未就绪"))?;
@@ -222,6 +222,7 @@ pub fn note_close(state: State<'_, AppState>, todo_id: String) -> Result<(), App
         .inner()
         .app()
         .ok_or_else(|| AppError::new(ErrCode::Unknown).detail("应用尚未就绪"))?;
+    todo_repo::require_for(&state.db, &state.account(), &todo_id)?;
     todo_repo::apply_patch(&state.db, &todo_id, todo_repo::Patch { pinned_note: Some(false), ..Default::default() })?;
     crate::ipc::emit_todos_changed(&state, "unpin");
     windows::close_note(&app, &todo_id)?;

@@ -28,6 +28,8 @@ fn build_fixture(dir: &PathBuf) -> (PathBuf, String) {
     let conn = Connection::open(&path).expect("建库");
     conn.execute_batch(&format!(
         "CREATE TABLE contact (local_id INTEGER PRIMARY KEY, username TEXT, nick_name TEXT, remark TEXT);
+         CREATE TABLE Name2Id(user_name TEXT);
+         INSERT INTO Name2Id(rowid,user_name) VALUES(7,'synthetic_sender');
          CREATE TABLE {table} (
             local_id INTEGER PRIMARY KEY,
             server_id TEXT,
@@ -90,7 +92,8 @@ fn 明文库可提取且去重键口径正确() {
 
     let first = &batch.messages[0];
     assert_eq!(first.dedupe_key, "s:9001", "有 server_id 用 s: 口径");
-    assert_eq!(first.sender_name.as_deref(), Some("项目群（正式）"));
+    assert_eq!(first.sender_id.as_deref(), Some("synthetic_sender"));
+    assert_eq!(first.sender_name, None, "群名与发送人行号相同时不得把群名当作成员身份");
     assert!(first.text.contains("周报"));
     assert_eq!(first.sent_at_utc, "2026-12-11T10:00:00Z");
 

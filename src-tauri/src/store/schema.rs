@@ -104,6 +104,9 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
            id INTEGER PRIMARY KEY AUTOINCREMENT, todo_id TEXT NOT NULL,
            kind TEXT NOT NULL, payload TEXT NOT NULL DEFAULT '{}', at TEXT NOT NULL);
 
+         CREATE INDEX IF NOT EXISTS idx_todo_events ON todo_event(todo_id,id);
+         CREATE INDEX IF NOT EXISTS idx_first_review ON todo_event(kind,todo_id) WHERE kind='initial';
+
          CREATE TABLE IF NOT EXISTS reject_rule (
            id TEXT PRIMARY KEY, account_id TEXT NOT NULL, group_id TEXT,
            kind TEXT NOT NULL,

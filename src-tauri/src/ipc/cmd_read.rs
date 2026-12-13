@@ -121,7 +121,7 @@ pub fn read_cancel(state: State<'_, AppState>, run_id: String) -> Result<(), App
 pub fn read_state(state: State<'_, AppState>) -> Result<ReadStateView, AppError> {
     let inner = state.inner();
     let snapshot = inner.read_snapshot();
-    let pending_analysis = queue_repo::pending_count(&inner.db)?;
+    let pending_analysis = queue_repo::pending_count_for(&inner.db, &inner.account())?;
     Ok(ReadStateView {
         running: snapshot.running,
         run_id: snapshot.run_id,

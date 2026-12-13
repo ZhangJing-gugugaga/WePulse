@@ -1,4 +1,4 @@
-//! 稳定快照：三次采样一致才复制，复制后用 `quick_check` 验证副本可读。
+//! 稳定快照：复制整组文件前后核对主库和 WAL，最多试三次，复制后用 `quick_check` 验证副本可读。
 //!
 //! 只读边界：**原文件一律以只读方式打开并复制**，从不写入微信目录。
 
@@ -18,78 +18,71 @@ const SAMPLE_INTERVAL: Duration = Duration::from_millis(120);
 /// 快照结果。
 #[derive(Debug)]
 pub struct Snapshot {
-    pub dir: PathBuf,
-    pub databases: Vec<PathBuf>,
+    dir: PathBuf,
+    databases: Vec<PathBuf>,
 }
 
-/// 文件指纹（大小 + 修改时间）。
-fn fingerprint(path: &Path) -> Option<(u64, u128)> {
-    let meta = std::fs::metadata(path).ok()?;
-    let modified = meta
-        .modified()
-        .ok()
-        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|duration| duration.as_millis());
-    Some((meta.len(), modified.unwrap_or(0)))
+type Stamp = (u64, std::time::SystemTime);
+
+fn snapshot_error(_: std::io::Error) -> AppError {
+    AppError::new(ErrCode::WxSnapshotFailed)
 }
 
-/// 等文件在 `SAMPLES` 次采样内指纹不变（微信正在写入时不能复制）。
-fn wait_stable(path: &Path) -> AppResult<()> {
-    let mut last = fingerprint(path);
-    for _ in 0..SAMPLES {
-        std::thread::sleep(SAMPLE_INTERVAL);
-        let current = fingerprint(path);
-        if current.is_none() {
-            return Err(AppError::new(ErrCode::WxSnapshotFailed)
-                .detail(format!("文件不可访问：{}", path.display())));
+fn sidecar(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(suffix);
+    name.into()
+}
+
+fn stamp(path: &Path) -> AppResult<Option<Stamp>> {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_file() => Ok(Some((meta.len(), meta.modified().map_err(snapshot_error)?))),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        _ => Err(AppError::new(ErrCode::WxSnapshotFailed)),
+    }
+}
+
+fn stamps(databases: &[PathBuf]) -> AppResult<Vec<(Stamp, Option<Stamp>)>> {
+    databases.iter().map(|path| {
+        if stamp(&sidecar(path, "-journal"))?.is_some_and(|(size, _)| size > 0) {
+            return Err(AppError::new(ErrCode::WxDbLocked));
         }
-        if current != last {
-            last = current;
-            // 仍在变化，继续再采样一轮
+        let db = stamp(path)?.ok_or_else(|| AppError::new(ErrCode::WxSnapshotFailed))?;
+        Ok((db, stamp(&sidecar(path, "-wal"))?))
+    }).collect()
+}
+
+/// 每轮独立目录。失败、重试和返回值释放时都由 Snapshot 回收。
+pub fn take(probe: &WeChatProbe, work_dir: &Path) -> AppResult<Snapshot> {
+    for attempt in 0..SAMPLES {
+        if attempt != 0 { std::thread::sleep(SAMPLE_INTERVAL); }
+        let databases = probe.database_files().map_err(snapshot_error)?;
+        if databases.is_empty() {
+            return Err(AppError::new(ErrCode::WxNoLocalRecord));
+        }
+        let before = stamps(&databases)?;
+        let dir = work_dir.join("snapshot").join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir_all(&dir).map_err(snapshot_error)?;
+        let mut taken = Snapshot { dir, databases: Vec::new() };
+        for (index, source) in databases.iter().enumerate() {
+            let name = source.file_name().ok_or_else(|| AppError::new(ErrCode::WxSnapshotFailed))?;
+            let target = taken.dir.join(format!("{index}-{}", name.to_string_lossy()));
+            std::fs::copy(source, &target).map_err(snapshot_error)?;
+            // SQLite 在临时目录内重建共享索引，不复制来源的瞬时锁状态。
+            if before[index].1.is_some() {
+                std::fs::copy(sidecar(source, "-wal"), sidecar(&target, "-wal")).map_err(snapshot_error)?;
+            }
+            taken.databases.push(target);
+        }
+        if probe.database_files().map_err(snapshot_error)? != databases || stamps(&databases)? != before {
             continue;
         }
-        return Ok(());
-    }
-    Err(AppError::new(ErrCode::WxDbLocked).detail("文件仍在变化，读取时微信正在写入"))
-}
-
-/// 创建一次快照。
-pub fn take(probe: &WeChatProbe, work_dir: &Path) -> AppResult<Snapshot> {
-    let databases = probe.database_files();
-    if databases.is_empty() {
-        return Err(AppError::new(ErrCode::WxNoLocalRecord)
-            .detail("帐号目录下没有可读的 .db 文件"));
-    }
-
-    let snapshot_dir = work_dir.join("snapshot").join(uuid::Uuid::new_v4().to_string());
-    std::fs::create_dir_all(&snapshot_dir)?;
-    let mut taken = Snapshot { dir: snapshot_dir.clone(), databases: Vec::new() };
-    for source in databases {
-        wait_stable(&source)?;
-        let name = source
-            .file_name()
-            .map(|value| value.to_string_lossy().to_string())
-            .unwrap_or_else(|| "unknown.db".to_string());
-        let name = format!("{}-{name}", taken.databases.len());
-        let target = snapshot_dir.join(&name);
-        std::fs::copy(&source, &target).map_err(|error| {
-            AppError::new(ErrCode::WxBlockedBySecurity).detail(error.to_string())
-        })?;
-
-        // 同目录的 `-wal` 一并带走（只读），否则会漏掉最近提交
-        for suffix in ["-wal", "-shm"] {
-            let side = PathBuf::from(format!("{}{suffix}", source.display()));
-            if side.is_file() {
-                let target_side = snapshot_dir.join(format!("{name}{suffix}"));
-                std::fs::copy(side, target_side)?;
-            }
+        for target in &taken.databases {
+            if !looks_encrypted(target)? { quick_check(target)?; }
         }
-
-        quick_check(&target)?;
-        taken.databases.push(target);
+        return Ok(taken);
     }
-
-    Ok(taken)
+    Err(AppError::new(ErrCode::WxDbLocked))
 }
 
 impl Drop for Snapshot {
@@ -104,9 +97,16 @@ impl Drop for Snapshot {
 pub fn readable_files(taken: &Snapshot, cipher: &super::page_cipher::PageCipher) -> AppResult<Vec<PathBuf>> {
     taken.databases.iter().map(|database| {
         if !looks_encrypted(database)? { return Ok(database.clone()); }
+        // 当前适配器不能证明加密库的 WAL 已合并，不能静默使用过时的主库。
+        if stamp(&sidecar(database, "-wal"))?.is_some_and(|(size, _)| size > 0) {
+            return Err(AppError::new(ErrCode::WxSchemaUnsupported));
+        }
         let target = database.with_extension("plain");
-        super::page_cipher::decrypt_database(cipher, database, &target)
+        let (_, authenticated) = super::page_cipher::decrypt_database(cipher, database, &target)
             .map_err(|_| AppError::new(ErrCode::WxSnapshotFailed))?;
+        if !authenticated {
+            return Err(AppError::new(ErrCode::WxKeyUnavailable));
+        }
         quick_check(&target)?;
         Ok(target)
     }).collect()
@@ -114,20 +114,16 @@ pub fn readable_files(taken: &Snapshot, cipher: &super::page_cipher::PageCipher)
 
 /// 副本可读性校验（`PRAGMA quick_check`）。
 fn quick_check(path: &Path) -> AppResult<()> {
-    if looks_encrypted(path)? {
-        // 加密库此时还不能打开，校验放到解密之后
-        return Ok(());
-    }
     let conn = rusqlite::Connection::open_with_flags(
         path,
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
-    .map_err(|error| AppError::new(ErrCode::WxSnapshotFailed).detail(error.to_string()))?;
+    .map_err(|_| AppError::new(ErrCode::WxSnapshotFailed))?;
     let result: String = conn
         .query_row("PRAGMA quick_check(1)", [], |row| row.get(0))
-        .map_err(|error| AppError::new(ErrCode::WxDbLocked).detail(error.to_string()))?;
+        .map_err(|_| AppError::new(ErrCode::WxSnapshotFailed))?;
     if result != "ok" {
-        return Err(AppError::new(ErrCode::WxSnapshotFailed).detail(format!("quick_check: {result}")));
+        return Err(AppError::new(ErrCode::WxSnapshotFailed));
     }
     Ok(())
 }
@@ -135,9 +131,9 @@ fn quick_check(path: &Path) -> AppResult<()> {
 /// 文件是否加密（前 16 字节不是 SQLite 头即视为加密）。
 pub fn looks_encrypted(path: &Path) -> AppResult<bool> {
     use std::io::Read;
-    let mut file = std::fs::File::open(path)?;
+    let mut file = std::fs::File::open(path).map_err(snapshot_error)?;
     let mut head = [0u8; 16];
-    let read = file.read(&mut head)?;
+    let read = file.read(&mut head).map_err(snapshot_error)?;
     if read < 16 {
         return Err(AppError::new(ErrCode::WxSnapshotFailed).detail("文件过短"));
     }
@@ -162,6 +158,52 @@ mod tests {
         let encrypted = dir.join("enc.db");
         std::fs::write(&encrypted, vec![0xAAu8; 128]).expect("写密文");
         assert!(looks_encrypted(&encrypted).expect("判断"));
+    }
+
+    #[test]
+    fn 合成明文库可见已提交的写入且排除其他数据库() {
+        let tmp = std::env::temp_dir().join(format!("wp-synthetic-{}", uuid::Uuid::new_v4()));
+        let dir = tmp.join("db_storage/message");
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("message_0.db");
+        let writer = rusqlite::Connection::open(&db).unwrap();
+        writer.execute_batch("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;
+            CREATE TABLE synthetic(id INTEGER); INSERT INTO synthetic VALUES(1);
+            BEGIN; INSERT INTO synthetic VALUES(2);").unwrap();
+        assert!(sidecar(&db, "-wal").exists());
+        std::fs::write(dir.join("unrelated.db"), b"ignore").unwrap();
+        let probe = WeChatProbe { account_dir: Some(tmp.clone()), ..Default::default() };
+        for count in [1, 2] {
+            let snap = take(&probe, &tmp).unwrap();
+            assert_eq!(snap.databases.len(), 1);
+            let reader = rusqlite::Connection::open_with_flags(&snap.databases[0], rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+            let n: i64 = reader.query_row("SELECT count(*) FROM synthetic", [], |row| row.get(0)).unwrap();
+            assert_eq!(n, count);
+            drop(reader);
+            let path = snap.dir.clone();
+            drop(snap);
+            assert!(!path.exists());
+            if count == 1 { writer.execute_batch("COMMIT").unwrap(); }
+        }
+        drop(writer);
+        std::fs::write(sidecar(&db, "-journal"), b"pending").unwrap();
+        assert_eq!(take(&probe, &tmp).unwrap_err().code, ErrCode::WxDbLocked);
+        std::fs::remove_dir_all(tmp).unwrap();
+    }
+
+    #[test]
+    fn 加密副本有未确认日志时不得返回过时结果() {
+        let dir = std::env::temp_dir().join(format!("wp-synthetic-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("message_0.db");
+        std::fs::write(&db, [0xffu8; 128]).unwrap();
+        std::fs::write(sidecar(&db, "-wal"), b"unverified").unwrap();
+        let snap = Snapshot { dir, databases: vec![db.clone()] };
+        let cipher = super::super::page_cipher::PageCipher::from_key([0u8; 32]);
+        assert_eq!(readable_files(&snap, &cipher).unwrap_err().code, ErrCode::WxSchemaUnsupported);
+        assert!(!db.with_extension("plain").exists());
+        std::fs::remove_file(sidecar(&db, "-wal")).unwrap();
+        assert_eq!(readable_files(&snap, &cipher).unwrap_err().code, ErrCode::WxKeyUnavailable);
     }
 
     #[test]

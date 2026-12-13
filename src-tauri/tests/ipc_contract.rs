@@ -15,8 +15,8 @@ use wepulse_lib::ipc::COMMAND_NAMES;
 
 #[test]
 fn 命令名清单与前端契约一致() {
-    // contract.ts 的 CommandMap 共 54 条命令（含 rules_list 与 wx_set_storage_root）
-    assert_eq!(COMMAND_NAMES.len(), 54, "命令数量必须与 contract.ts 一致");
+    // contract.ts 的 CommandMap 共 55 条命令（含 rules_list 与 wx_set_storage_root）
+    assert_eq!(COMMAND_NAMES.len(), 55, "命令数量必须与 contract.ts 一致");
 
     for required in [
         "rules_list",
@@ -158,6 +158,10 @@ fn 微信探测视图的指引字段形状锁定() {
 
     let need = WxDetectView {
         available: false,
+        installed: true,
+        client_running: Some(true),
+        account_count: 0,
+        account_verified: false,
         wx_version: None,
         account_masked: None,
         storage_root: None,
@@ -169,6 +173,10 @@ fn 微信探测视图的指引字段形状锁定() {
     };
     let value = serde_json::to_value(&need).expect("序列化");
     assert_eq!(value["available"], json!(false));
+    assert_eq!(value["installed"], json!(true));
+    assert_eq!(value["clientRunning"], json!(true));
+    assert_eq!(value["accountVerified"], json!(false));
+    assert_eq!(value["accountCount"], json!(0));
     assert_eq!(value["needPathSetup"], json!(true), "必须带 needPathSetup 供前端切换指引");
     assert!(value["hint"].is_string(), "必须带日常用语提示");
     assert_eq!(value["reason"]["code"], json!("WX_KEY_UNAVAILABLE"));
@@ -180,6 +188,9 @@ fn 微信探测视图的指引字段形状锁定() {
     // 可读时：hint 缺省、needPathSetup 为 false
     let ready = WxDetectView {
         available: true,
+        account_count: 1,
+        account_verified: true,
+        reason: None,
         need_path_setup: false,
         hint: None,
         ..need

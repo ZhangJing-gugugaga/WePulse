@@ -7,7 +7,7 @@
 use std::collections::HashSet;
 
 use crate::domain::model::{
-    Attribution, Bucket, Context, GroupRule, ModelItem, ModelOutput, Origin, OwnerKind, ParsedDue,
+    Attribution, Context, GroupRule, ModelItem, ModelOutput, Origin, OwnerKind, ParsedDue,
     RawMessage, RejectRule, SourceRole, Todo, TodoSource, TodoStatus, Urgency,
 };
 use crate::domain::{attribution, merge, timeparse, todo_rules};
@@ -15,7 +15,7 @@ use crate::error::{AppError, AppResult};
 use crate::pipeline::prefilter;
 use crate::pipeline::validate::{self, ValidateScope};
 use crate::pipeline::{ModelClient, ModelResult};
-use crate::store::db::Db;
+use crate::store::db::{Db, QueryDb};
 use crate::store::{message_repo, queue_repo, todo_repo};
 use crate::util::{looks_like_dedupe_key, normalize_title, now_utc, truncate_chars};
 
@@ -50,7 +50,7 @@ pub struct AnalyzeOutcome {
 /// 规则的作用范围是否覆盖当前群（`single` 由消息键 / 标题相等自行限定）。
 fn rule_scope_matches(reject: &RejectRule, group_id: &str) -> bool {
     match reject.scope.as_str() {
-        "group" => reject.group_id.as_deref() == Some(group_id),
+        "group" | "single" => reject.group_id.as_deref().map_or(true, |id| id == group_id),
         _ => true,
     }
 }
@@ -100,6 +100,7 @@ pub fn analyze_group(
     // - ignore_kind / not_mine_pattern 按**归一标题**相等命中，原文包含只作兜底；
     // - 其余规则（transfer_out 等）仍按原文包含。
     let mut not_mine_keys: HashSet<String> = HashSet::new();
+    let mut rejected_actions = HashSet::new();
     let mut ignored_titles: Vec<String> = Vec::new();
     let mut reject_patterns: Vec<String> = Vec::new();
     for reject in reject_rules {
@@ -114,7 +115,17 @@ pub fn analyze_group(
         let scope_ok = rule_scope_matches(reject, &rule.group_id);
         match reject.kind.as_str() {
             crate::store::rule_repo::kind::NOT_MINE_MSG if looks_like_dedupe_key(pattern) => {
-                not_mine_keys.insert(pattern.to_string());
+                if !scope_ok { continue; }
+                let titles = db.with(|conn| {
+                    let mut stmt = conn.prepare("SELECT t.title FROM todo t JOIN todo_source s ON t.id=s.todo_id
+                        WHERE t.account_id=?1 AND t.group_id=?2 AND t.status='rejected' AND s.msg_dedupe_key=?3")?;
+                    let rows = stmt.query_map([account_id,&rule.group_id,pattern], |row| row.get::<_,String>(0))?;
+                    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+                })?;
+                if titles.is_empty() {
+                    not_mine_keys.insert(pattern.to_string());
+                }
+                for t in titles { rejected_actions.insert((pattern.to_string(), normalize_title(&t))); }
             }
             crate::store::rule_repo::kind::NOT_MINE_MSG
             | crate::store::rule_repo::kind::NOT_MINE_PATTERN
@@ -133,7 +144,8 @@ pub fn analyze_group(
     }
     let mut kept: Vec<(i64, RawMessage)> = Vec::new();
     for message in messages {
-        let msg_id = match message_repo::id_of_key(db, &message.dedupe_key)? {
+        if message.group_id != rule.group_id { continue; }
+        let msg_id = match message_repo::id_in_scope(db, account_id, &message.group_id, message.source.as_str(), &message.dedupe_key)? {
             Some(id) => id,
             None => continue, // 还没落库的消息不参与分析
         };
@@ -147,7 +159,7 @@ pub fn analyze_group(
             prefilter::Verdict::Keep | prefilter::Verdict::KeepTruncated(_) => {
                 queue_repo::enqueue(db, msg_id, &message.group_id, None)?;
                 let mut input = message.clone();
-                if let prefilter::Verdict::KeepTruncated(limit) = verdict { input.text = truncate_chars(&input.text, limit); }
+                if let prefilter::Verdict::KeepTruncated(_) = verdict { input.text = prefilter::bounded_text(&input.text); }
                 kept.push((msg_id, input));
             }
             prefilter::Verdict::Drop(_reason) => {
@@ -162,66 +174,131 @@ pub fn analyze_group(
 
     // 2) 最小上下文
     let (candidate_todos, todo_ids) = candidate_todos(db, account_id, &rule.group_id)?;
-    let context = Context {
+    let mut references = Vec::new();
+    if client.allow_references() {
+        let mut keys: HashSet<String> = kept.iter().map(|(_,m)|m.dedupe_key.clone()).collect();
+        for (index, (_, message)) in kept.iter().enumerate() {
+            if references.len() >= 3 { break; }
+            if let Some(key) = &message.quote_key {
+                if keys.contains(key) { continue; }
+            } else if index != 0 || !["这","那","它","他","她","改到","延到","提前","不用了","发了","办好"]
+                .iter().any(|word|message.text.contains(word)) { continue; }
+            if let Some(previous) = message_repo::reference_for(db, account_id, message)? {
+                if keys.insert(previous.dedupe_key.clone())
+                    && !not_mine_keys.contains(&previous.dedupe_key)
+                    && !rejected_actions.iter().any(|(key, _)| key == &previous.dedupe_key)
+                    && !matches!(prefilter::judge(&previous, rules, &reject_patterns), prefilter::Verdict::Drop(_)) {
+                    references.push(previous);
+                }
+            }
+        }
+    }
+    let mut context = Context {
+        references,
         group_id: rule.group_id.clone(),
-        group_name: messages
+        group_name: kept
             .first()
-            .map(|message| message.group_name.clone())
+            .map(|(_,message)| message.group_name.clone())
             .unwrap_or_else(|| rule.group_id.clone()),
         my_aliases: rule.my_aliases.clone(),
         messages: kept.iter().map(|(_, message)| message.clone()).collect(),
         candidate_todos,
     };
 
-    // 3) 调模型（失败则本地降级，消息留在队列）
-    let result = match client.analyze(&context) {
-        Ok(result) => result,
-        Err(error) if error.code == crate::error::ErrCode::Cancelled => return Err(error),
-        Err(error) => {
-            for (msg_id, _) in &kept {
-                queue_repo::mark_failed(db, *msg_id, &error.code.as_text())?;
-            }
-            for (_, message) in &kept {
-                let mentioned = rule.my_aliases.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).any(|alias| {
-                    message.text.match_indices(&format!("@{alias}")).any(|(start, hit)| {
-                        message.text[..start].chars().next_back().map_or(true, |c| !c.is_alphanumeric()) &&
-                        message.text[start+hit.len()..].chars().next().map_or(true, |c| !c.is_alphanumeric() && c != '_')
-                    })
-                });
-                if !mentioned { continue; }
-                let item = local_item(message, rule);
-                if item.due_date.is_none() { continue; }
-                // 降级路径同样要尊重「忽略此类 / 不是我的任务」规则
-                if title_is_ignored(&item.action, &ignored_titles) {
-                    continue;
-                }
-                commit_item(db, account_id, &item, message, None, settings, &mut outcome, false)?;
-            }
-            outcome.degraded = true;
-            tracing::warn!(
-                code = ?error.code,
-                "识别失败，已按本地规则降级并保留待分析队列"
-            );
-            return Ok(outcome);
-        }
-    };
-
-    // 4) 校验
+    // 只把本批可区分的发言者序号交给识别服务。昵称相同不能证明本人。
+    let mut people = std::collections::HashMap::new();
+    for message in context.messages.iter_mut().chain(context.references.iter_mut()) {
+        let next = people.len() + 1;
+        message.sender_id = message.sender_id.take().filter(|id| !id.trim().is_empty()).map(|id| {
+            if id == account_id { "self".to_string() }
+            else { people.entry(id).or_insert_with(||format!("member{next}")).clone() }
+        });
+    }
     let scope = ValidateScope {
         message_keys: kept.iter().map(|(_, message)| message.dedupe_key.clone()).collect::<HashSet<_>>(),
         todo_ids,
     };
-    let cleaned = validate::validate(&result.output, &scope)?;
-    // 「忽略此类」的兜底：模型标题归一后与规则标题相等 → 不建待办
-    let cleaned = suppress_ignored_titles(cleaned, &ignored_titles);
+    let result = match client.analyze(&context) {
+        Ok(reply) => match validate::validate(&reply.output, &scope) {
+            Ok(cleaned) => Ok(cleaned),
+            Err(error) => {
+                db.transaction(|tx| {
+                    client.check_commit(tx, &context, false)?;
+                    for (id, _) in &kept {
+                        queue_repo::mark_failed(tx, *id, &error.code.as_text())?;
+                    }
+                    Ok(())
+                })?;
+                return Err(error);
+            }
+        },
+        Err(error) => Err(error),
+    };
+    // 网络调用期间不持有数据库锁。提交时复查权限，在同一事务中写入任务、依据和队列。
+    db.transaction(|tx| {
+        client.check_commit(tx, &context, result.is_ok())?;
+        for (id, message) in &kept {
+            if message_repo::id_in_scope(tx, account_id, &message.group_id, message.source.as_str(),
+                &message.dedupe_key)? != Some(*id) {
+                return Err(AppError::new(crate::error::ErrCode::Cancelled));
+            }
+        }
+        let cleaned = match result {
+            Ok(output) => output,
+            Err(error) if error.code == crate::error::ErrCode::Cancelled => return Err(error),
+            Err(error) => {
+                for (msg_id, _) in &kept {
+                    queue_repo::mark_failed(tx, *msg_id, &error.code.as_text())?;
+                }
+                for (_, message) in &kept {
+                    let mentioned = rule.my_aliases.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).any(|alias| {
+                        message.text.match_indices(&format!("@{alias}")).any(|(start, hit)| {
+                            message.text[..start].chars().next_back().map_or(true, |c| !c.is_alphanumeric()) &&
+                            message.text[start+hit.len()..].chars().next().map_or(true, |c| !c.is_alphanumeric() && c != '_')
+                        })
+                    });
+                    if !mentioned || rejected_actions.iter().any(|(key, _)| key == &message.dedupe_key) { continue; }
+                    if ["撤回", "取消", "不用", "已完成", "已经发", "转述", "转发", "他说", "她说"]
+                        .iter().any(|phrase| message.text.contains(phrase)) { continue; }
+                    let item = local_item(message, rule);
+                    if item.due_date.is_none() { continue; }
+                    // 降级路径同样要尊重「忽略此类 / 不是我的任务」规则
+                    if title_is_ignored(&item.action, &ignored_titles) {
+                        continue;
+                    }
+                    commit_item(tx, account_id, &item, message, None, settings, &mut outcome, false)?;
+                }
+                outcome.degraded = true;
+                tracing::warn!(
+                    code = ?error.code,
+                    "识别失败，已按本地规则降级并保留待分析队列"
+                );
+                return Ok(outcome);
+            }
+        };
 
-    // 5) 提交
-    commit_output(db, account_id, &cleaned, &kept, rule, settings, &mut outcome)?;
-
-    for (msg_id, _) in &kept {
-        queue_repo::mark_analyzed(db, *msg_id)?;
-    }
-    Ok(outcome)
+        let mut cleaned = suppress_ignored_titles(cleaned, &ignored_titles);
+        cleaned.items.retain(|item| !rejected_actions.contains(&(item.primary_msg_dedupe_key.clone(), normalize_title(&item.action))));
+        cleaned.items.retain_mut(|item| {
+            if matches!(item.merge_hint.as_str(), "complete" | "transfer_out") { return true; }
+            if item.attribution == "myPromise" {
+                let mine = context.messages.iter().find(|m|m.dedupe_key==item.primary_msg_dedupe_key)
+                    .and_then(|m|m.sender_id.as_deref()) == Some("self");
+                if !mine {
+                    item.attribution = "confirm".into();
+                    item.owner_kind = "unknown".into();
+                    item.urgency = "normal".into();
+                    item.merge_target_todo_id = None;
+                }
+            }
+            item.owner_kind != "other" || matches!(item.attribution.as_str(), "followUp" | "confirm")
+        });
+        commit_output(tx, account_id, &cleaned, &kept, rule, settings, &mut outcome)?;
+        for (msg_id, _) in &kept {
+            queue_repo::mark_analyzed(tx, *msg_id)?;
+        }
+        Ok(outcome)
+    })
 }
 
 /// 候选待办（供模型引用，最多 5 条）。
@@ -230,27 +307,43 @@ fn candidate_todos(
     account_id: &str,
     group_id: &str,
 ) -> AppResult<(Vec<(String, String)>, HashSet<String>)> {
-    let (items, _) = todo_repo::list(db, Some(Bucket::Mine), false, 20, 0)?;
-    let mut list = Vec::new();
-    let mut ids = HashSet::new();
-    for item in items {
-        if item.account_id != account_id {
-            continue;
+    db.with(|conn| {
+        let mut stmt = conn.prepare(
+            "SELECT id, title FROM todo WHERE account_id=?1 AND group_id=?2
+             AND status IN ('open','confirmPending','suspectDone','suspectTransferred')
+             AND origin!='manual' ORDER BY updated_at DESC, rowid DESC LIMIT 5")?;
+        let rows = stmt.query_map([account_id, group_id], |row| Ok((row.get::<_,String>(0)?, row.get::<_,String>(1)?)))?;
+        let list = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        let ids = list.iter().map(|(id,_)| id.clone()).collect();
+        Ok((list, ids))
+    })
+}
+
+/// 保留用户意图。旧事件只有 by 字段，保守地把三个字段都视为用户改过。
+fn manual_changes(db: &impl QueryDb, id: &str) -> AppResult<(bool, bool, bool)> {
+    let mut fields = (false,false,false);
+    for (kind, _, payload) in todo_repo::events_of(db, id)? {
+        if kind == "updated" {
+            fields.0 |= payload.get("title").and_then(|v| v.as_bool()).unwrap_or(true);
+            fields.1 |= payload.get("due").and_then(|v| v.as_bool()).unwrap_or(true);
+            fields.2 |= payload.get("owner").and_then(|v| v.as_bool()).unwrap_or(true);
         }
-        if item.group_id.as_deref() != Some(group_id) {
-            continue;
-        }
-        ids.insert(item.id.clone());
-        list.push((item.id, item.title));
-        if list.len() >= 5 {
-            break;
-        }
+        if matches!(kind.as_str(), "acceptTransfer" | "rejectTransfer") { fields.2 = true; }
     }
-    Ok((list, ids))
+    Ok(fields)
+}
+
+fn add_evidence(db: &impl QueryDb, account: &str, id: &str, msg: &RawMessage, role: SourceRole) -> AppResult<()> {
+    todo_repo::add_source(db,id,&TodoSource{
+        msg_dedupe_key:msg.dedupe_key.clone(),
+        role,
+        quote_text: Some(truncate_chars(&msg.text,120)),
+        sent_at_utc:Some(msg.sent_at_utc.clone())
+    },message_repo::id_in_scope(db,account,&msg.group_id,msg.source.as_str(),&msg.dedupe_key)?)
 }
 
 fn commit_output(
-    db: &Db,
+    db: &impl QueryDb,
     account_id: &str,
     output: &ModelOutput,
     kept: &[(i64, RawMessage)],
@@ -267,46 +360,52 @@ fn commit_output(
         let Some(message) = by_key.get(&item.primary_msg_dedupe_key) else {
             continue;
         };
-        let target = item
-            .merge_target_todo_id
-            .as_deref()
-            .filter(|id| todo_repo::get(db, id).ok().flatten().is_some());
-        commit_item(db, account_id, item, message, target, settings, outcome, true)?;
-    }
-
-    for completion in &output.completions {
-        if let Some(todo) = todo_repo::get(db, &completion.todo_id)? {
-            if todo.status.is_active() {
-                todo_repo::set_status(db, &todo.id, TodoStatus::SuspectDone, Some("model"))?;
-                todo_repo::add_source(
-                    db,
-                    &todo.id,
-                    &TodoSource {
-                        msg_dedupe_key: completion.evidence_msg_dedupe_key.clone(),
-                        role: SourceRole::Completion,
-                        quote_text: None,
-                        sent_at_utc: None,
-                    },
-                    message_repo::id_of_key(db, &completion.evidence_msg_dedupe_key)?,
-                )?;
-                todo_repo::add_event(
-                    db,
-                    &todo.id,
-                    "suspectDone",
-                    &serde_json::json!({"confidence": completion.confidence}),
-                )?;
-                outcome.completed += 1;
+        let target = item.merge_target_todo_id.as_deref();
+        if let Some(id) = target {
+            let Some(current) = todo_repo::get(db, id)? else { continue; };
+            if !current.status.is_active() || current.account_id != account_id
+                || current.group_id.as_deref() != Some(&rule.group_id) { continue; }
+        }
+        if matches!(item.merge_hint.as_str(), "transfer_out" | "complete") {
+            let Some(id) = target else { continue; };
+            let transfer = item.merge_hint == "transfer_out";
+            let status = if transfer { TodoStatus::SuspectTransferred } else { TodoStatus::SuspectDone };
+            let role = if transfer { SourceRole::Transfer } else { SourceRole::Completion };
+            if prefilter::is_noise(&message.text) { continue; }
+            add_evidence(db,account_id,id,message,role)?;
+            todo_repo::set_status(db,id,status,Some("model"))?;
+            todo_repo::add_event(db,id,status.as_str(),&serde_json::json!({"confidence":item.confidence}))?;
+            continue;
+        }
+        if let Some(id) = commit_item(db, account_id, item, message, target, settings, outcome, true)? {
+            for key in &item.evidence_msg_dedupe_keys {
+                if let Some(other) = by_key.get(key) {
+                    if key != &message.dedupe_key && !todo_repo::sources_of(db,&id)?.iter().any(|s| s.msg_dedupe_key == *key) {
+                        add_evidence(db,account_id,&id,other,SourceRole::Primary)?;
+                    }
+                }
             }
         }
     }
 
-    let _ = rule;
+    for completion in &output.completions {
+        let Some(message) = by_key.get(&completion.evidence_msg_dedupe_key) else { continue; };
+        if prefilter::is_noise(&message.text) { continue; }
+        if let Some(todo) = todo_repo::get(db, &completion.todo_id)? {
+            if todo.status.is_active() && todo.account_id == account_id && todo.group_id.as_deref() == Some(&rule.group_id) {
+                todo_repo::set_status(db, &todo.id, TodoStatus::SuspectDone, Some("model"))?;
+                add_evidence(db, account_id, &todo.id, message, SourceRole::Completion)?;
+                todo_repo::add_event(db,&todo.id,"suspectDone",&serde_json::json!({"confidence": completion.confidence}))?;
+                outcome.completed += 1;
+            }
+        }
+    }
     Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
 fn commit_item(
-    db: &Db,
+    db: &impl QueryDb,
     account_id: &str,
     item: &ModelItem,
     message: &RawMessage,
@@ -314,39 +413,73 @@ fn commit_item(
     settings: &AnalyzeSettings,
     outcome: &mut AnalyzeOutcome,
     model_confirmed: bool,
-) -> AppResult<()> {
+) -> AppResult<Option<String>> {
     let owner_kind = OwnerKind::from_str(&item.owner_kind);
     let title = truncate_chars(item.action.trim(), 120);
     let due = resolve_due(item, message, settings);
 
     // 合并判定（纯函数 + 查库结果）
-    let hash = merge::dedupe_hash(Some(&message.group_id), owner_kind, &title);
-    // 识别恢复时标题常被改写，按同一条原话找到本地降级记录，保留用户纠偏。
+    let identity = if owner_kind == OwnerKind::Other {
+        format!("{title}#{}#{}",item.owner_name.as_deref().unwrap_or(""),message.sender_id.as_deref().unwrap_or(""))
+    } else { title.clone() };
+    let hash = if item.merge_hint == "split" {
+        merge::split_hash(Some(&message.group_id),owner_kind,&identity,&item.action)
+    } else {
+        merge::dedupe_hash(Some(&message.group_id), owner_kind, &identity)
+    };
+    // 恢复和断点重试必须匹配同一帐号、群和原话，避免已完成/手改后的事项复活。
     let previous = db.with(|conn| {
-        use rusqlite::OptionalExtension;
-        Ok(conn.query_row("SELECT t.id FROM todo t JOIN todo_source s ON s.todo_id=t.id
-            WHERE t.account_id=?1 AND t.group_id=?2 AND s.msg_dedupe_key=?3 AND t.model_confirmed=0
-            AND t.origin NOT IN ('manual','rebuilt') LIMIT 1",
-            [account_id, &message.group_id, &message.dedupe_key], |row| row.get::<_,String>(0)).optional()?)
+        let mut stmt = conn.prepare("SELECT t.id,t.title,t.dedupe_hash,t.model_confirmed,t.origin FROM todo t JOIN todo_source s ON s.todo_id=t.id
+            WHERE t.account_id=?1 AND t.group_id=?2 AND s.msg_dedupe_key=?3 AND t.origin!='manual'
+            AND s.role IN ('primary','rebuilt') ORDER BY t.model_confirmed DESC,t.rowid")?;
+        let mut rows = stmt.query([account_id,&message.group_id,&message.dedupe_key])?;
+        while let Some(row) = rows.next()? {
+            let confirmed:bool = row.get(3)?;
+            let rebuilt = row.get::<_,String>(4)? == "rebuilt";
+            if (!confirmed && !rebuilt) || row.get::<_,String>(2)? == hash ||
+                normalize_title(&row.get::<_,String>(1)?) == normalize_title(&title) {
+                return Ok(Some((row.get::<_,String>(0)?, confirmed || rebuilt)));
+            }
+        }
+        Ok(None)
     })?;
-    if let Some(id) = previous {
-        if model_confirmed {
-            todo_repo::apply_patch(db, &id, todo_repo::Patch {model_confirmed:Some(true), ..Default::default()})?;
+    if let Some((id,confirmed)) = previous {
+        let old = todo_repo::require(db,&id)?;
+        if !confirmed && model_confirmed && old.status.is_active() {
+            let (keep_title, keep_due, keep_owner) = manual_changes(db,&id)?;
+            let revised = build_todo(account_id,item,message,owner_kind,&title,due.as_ref(),&hash,true,settings)?;
+            // 重新计算归属、期限和提醒，保留人工设置的标题、推迟及置顶。
+            db.with(|conn| {
+                conn.execute(
+                    "UPDATE todo SET model_confirmed=1,confidence=?2,urgency=?3,must_read=?4,
+                    title=CASE WHEN ?5 THEN title ELSE ?6 END,
+                    origin=CASE WHEN ?7 THEN origin ELSE ?8 END,
+                    owner_kind=CASE WHEN ?7 THEN owner_kind ELSE ?9 END,
+                    owner_name=CASE WHEN ?7 THEN owner_name ELSE ?10 END,
+                    status=CASE WHEN ?7 THEN status ELSE ?11 END,
+                    bucket=CASE WHEN ?7 THEN bucket ELSE ?12 END,
+                    due_at_utc=CASE WHEN ?13 THEN due_at_utc ELSE ?14 END,
+                    due_at_local=CASE WHEN ?13 THEN due_at_local ELSE ?15 END,
+                    due_raw=CASE WHEN ?13 THEN due_raw ELSE ?16 END,
+                    due_has_clock=CASE WHEN ?13 THEN due_has_clock ELSE ?17 END,
+                    remind_at_utc=CASE WHEN ?13 THEN remind_at_utc ELSE ?18 END,
+                    sort_key=CASE WHEN ?13 OR sort_key<0 THEN sort_key ELSE ?19 END,
+                    merge_key=?20, updated_at=?21 WHERE id=?1",
+                    rusqlite::params![id,item.confidence,revised.urgency.as_str(),item.must_read,
+                        keep_title,title,keep_owner,revised.origin.as_str(),owner_kind.as_str(),item.owner_name,
+                        revised.status.as_str(),revised.bucket.as_str(),keep_due,revised.due_at_utc,revised.due_at_local,
+                        revised.due_raw,revised.due_has_clock,revised.remind_at_utc,revised.sort_key,hash,now_utc()])?;
+                Ok(())
+            })?;
+            todo_repo::add_event(db,&id,"modelRecovered",&serde_json::json!({}))?;
             outcome.merged += 1;
         }
-        return Ok(());
+        return Ok(Some(id));
     }
     let lookup = merge::MergeLookup {
-        model_target_valid: model_target.map(|value| value.to_string()),
+        model_target_valid: model_target.map(str::to_string),
         same_hash: todo_repo::find_active_by_hash(db, account_id, &hash)?,
-        cross_group: todo_repo::find_cross_group_candidate(
-            db,
-            account_id,
-            &title,
-            message.sender_name.as_deref(),
-            &message.sent_at_utc,
-            30,
-        )?,
+        cross_group: todo_repo::find_cross_group_candidate(db,account_id,message,owner_kind,item.owner_name.as_deref(),&title)?,
     };
     let decision = merge::decide(
         &merge::MergeInput {
@@ -361,39 +494,27 @@ fn commit_item(
 
     match decision {
         merge::MergeDecision::Create => {
-            let todo = build_todo(db, account_id, item, message, owner_kind, &title, due.as_ref(), &hash, model_confirmed, settings)?;
+            let todo = build_todo(account_id, item, message, owner_kind, &title, due.as_ref(), &hash, model_confirmed, settings)?;
             todo_repo::insert(db, &todo)?;
-            todo_repo::add_source(
-                db,
-                &todo.id,
-                &TodoSource {
-                    msg_dedupe_key: message.dedupe_key.clone(),
-                    role: SourceRole::Primary,
-                    quote_text: Some(truncate_chars(&message.text, 120)),
-                    sent_at_utc: Some(message.sent_at_utc.clone()),
-                },
-                message_repo::id_of_key(db, &message.dedupe_key)?,
-            )?;
+            add_evidence(db,account_id,&todo.id,message,SourceRole::Primary)?;
             todo_repo::add_event(
                 db,
                 &todo.id,
                 "created",
                 &serde_json::json!({"by": if model_confirmed { "model" } else { "local" }}),
             )?;
+            if message_repo::silent_import(db, account_id, &message.dedupe_key)? {
+                todo_repo::add_event(db, &todo.id, "silentImport", &serde_json::json!({}))?;
+            }
             outcome.created += 1;
+            Ok(Some(todo.id))
         }
         merge::MergeDecision::MergeInto { target, role, reschedule } => {
-            todo_repo::add_source(
-                db,
-                &target,
-                &TodoSource {
-                    msg_dedupe_key: message.dedupe_key.clone(),
-                    role,
-                    quote_text: Some(truncate_chars(&message.text, 120)),
-                    sent_at_utc: Some(message.sent_at_utc.clone()),
-                },
-                message_repo::id_of_key(db, &message.dedupe_key)?,
-            )?;
+            let current = todo_repo::require(db,&target)?;
+            let stale = current.sources.iter().filter_map(|source| source.sent_at_utc.as_ref())
+                .any(|sent| sent > &message.sent_at_utc);
+            add_evidence(db,account_id,&target,message,role)?;
+            let reschedule = reschedule && !stale && !manual_changes(db,&target)?.1;
             if reschedule {
                 if let Some(due) = due.as_ref() {
                     apply_due(db, &target, due, settings)?;
@@ -405,22 +526,10 @@ fn commit_item(
                 if reschedule { "reschedule" } else { "merged" },
                 &serde_json::json!({"msg": message.dedupe_key}),
             )?;
-            // 恢复后合并：本地降级条目被模型结果命中时摘掉「待确认」标记（S17）。
-            // 只在模型确认的场景升级，降级重放不会把已确认的条目降回去。
-            if model_confirmed {
-                todo_repo::apply_patch(
-                    db,
-                    &target,
-                    todo_repo::Patch {
-                        model_confirmed: Some(true),
-                        ..Default::default()
-                    },
-                )?;
-            }
             outcome.merged += 1;
+            Ok(Some(target))
         }
     }
-    Ok(())
 }
 
 /// 本地时间解析优先于模型（设计文档 3.4/3.7）。
@@ -434,7 +543,14 @@ fn resolve_due(item: &ModelItem, message: &RawMessage, settings: &AnalyzeSetting
         .as_deref()
         .filter(|value| !value.trim().is_empty())
         .unwrap_or(&message.text);
-    if let Some(parsed) = timeparse::parse(raw, base_date, &settings.clock) {
+    if let Some(mut parsed) = timeparse::parse(raw, base_date, &settings.clock) {
+        // 模型给出的是时段原词时不把默认钟点包装成精确截止。
+        if ["今晚","明早","明晚","今早","明天早上","下午","晚上","早上","上午","傍晚"]
+            .iter().any(|term| raw.contains(term))
+            && !raw.contains(['点','时',':','：']) && !raw.contains("班前") {
+            parsed.time = None;
+            parsed.has_clock = false;
+        }
         return Some(parsed);
     }
 
@@ -458,7 +574,6 @@ fn resolve_due(item: &ModelItem, message: &RawMessage, settings: &AnalyzeSetting
 
 #[allow(clippy::too_many_arguments)]
 fn build_todo(
-    db: &Db,
     account_id: &str,
     item: &ModelItem,
     message: &RawMessage,
@@ -472,9 +587,8 @@ fn build_todo(
     let now = now_utc();
     let (due_utc, due_local, has_clock) = due_fields(due);
     let origin = attribution_from(&item.attribution, owner_kind);
-    let status = if origin == Origin::FollowUp {
-        TodoStatus::Open
-    } else if item.attribution == "confirm" || owner_kind == OwnerKind::Unknown {
+    let status = if item.attribution == "confirm" || owner_kind == OwnerKind::Unknown
+        || (due.is_none() && item.due_raw.as_deref().is_some_and(|raw| !raw.trim().is_empty())) {
         TodoStatus::ConfirmPending
     } else {
         TodoStatus::Open
@@ -490,13 +604,7 @@ fn build_todo(
     );
     let sort_key = todo_rules::sort_key(due_utc.as_deref(), has_clock, &now, due.map(|value| value.date));
     let remind_at = todo_rules::remind_at(due_utc.as_deref(), has_clock, settings.remind_lead_minutes);
-    let dedupe_hash = if item.merge_hint == "split" {
-        merge::split_hash(Some(&message.group_id), owner_kind, title, &item.action)
-    } else {
-        hash.to_string()
-    };
-
-    let _ = db;
+    let dedupe_hash = hash.to_string();
     Ok(Todo {
         id: uuid::Uuid::new_v4().to_string(),
         account_id: account_id.to_string(),
@@ -511,7 +619,7 @@ fn build_todo(
         due_at_utc: due_utc,
         due_at_local: due_local,
         due_has_clock: has_clock,
-        due_raw: due.map(|value| value.raw.clone()),
+        due_raw: due.map(|value| value.raw.clone()).or_else(|| item.due_raw.clone()),
         remind_at_utc: remind_at,
         postpone_until_utc: None,
         urgency: Urgency::from_str(&item.urgency),
@@ -559,7 +667,7 @@ fn due_fields(due: Option<&ParsedDue>) -> (Option<String>, Option<String>, bool)
     (utc, local, due.has_clock)
 }
 
-fn apply_due(db: &Db, todo_id: &str, due: &ParsedDue, settings: &AnalyzeSettings) -> AppResult<()> {
+fn apply_due(db: &impl QueryDb, todo_id: &str, due: &ParsedDue, settings: &AnalyzeSettings) -> AppResult<()> {
     let (due_utc, due_local, has_clock) = due_fields(Some(due));
     let now = now_utc();
     let sort_key = todo_rules::sort_key(due_utc.as_deref(), has_clock, &now, Some(due.date));
@@ -568,7 +676,7 @@ fn apply_due(db: &Db, todo_id: &str, due: &ParsedDue, settings: &AnalyzeSettings
         db,
         todo_id,
         todo_repo::Patch {
-            postpone_until_utc: Some(None),
+            touch_action: false,
             due_at_utc: Some(due_utc.as_deref()),
             due_at_local: Some(due_local.as_deref()),
             due_has_clock: Some(has_clock),
@@ -591,6 +699,11 @@ fn local_item(message: &RawMessage, rule: &GroupRule) -> ModelItem {
         my_aliases: &rule.my_aliases,
         is_pat: message.is_pat,
     });
+    // 本地兜底没有可验证的本人发送者标识，不能把他人说的“我”当作本人。
+    let decision = if matches!(decision, Attribution::MyPromise)
+        || ["我明天", "我今晚", "我今天", "我会", "我负责"].iter().any(|term| message.text.contains(term)) {
+        Attribution::Confirm
+    } else { decision };
     let owner_kind = match decision {
         Attribution::Assigned | Attribution::MyPromise => OwnerKind::Me,
         Attribution::FollowUp => OwnerKind::Other,
@@ -599,7 +712,7 @@ fn local_item(message: &RawMessage, rule: &GroupRule) -> ModelItem {
     ModelItem {
         action: truncate_chars(&message.text, 40),
         owner_kind: owner_kind.as_str().to_string(),
-        owner_name: message.sender_name.clone(),
+        owner_name: None,
         attribution: match decision {
             Attribution::Assigned => "assigned",
             Attribution::MyPromise => "myPromise",
@@ -614,7 +727,7 @@ fn local_item(message: &RawMessage, rule: &GroupRule) -> ModelItem {
             .and_then(|value| value.time)
             .map(|time| time.format("%H:%M").to_string()),
         due_confidence: parsed.as_ref().map(|value| f64::from(value.confidence) / 100.0),
-        urgency: if parsed.is_some() { "normal" } else { "normal" }.to_string(),
+        urgency: "normal".to_string(),
         must_read: false,
         primary_msg_dedupe_key: message.dedupe_key.clone(),
         evidence_msg_dedupe_keys: vec![],
@@ -637,7 +750,7 @@ pub fn as_app_error(error: AppError) -> AppError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::model::SourceKind;
+    use crate::domain::model::{Bucket, SourceKind};
     use crate::error::ErrCode;
     use crate::pipeline::MockModel;
     use crate::store::db::Db;

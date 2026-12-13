@@ -61,6 +61,7 @@ pub mod events {
 /// 契约测试用的命令名清单（顺序即注册顺序，便于逐条核对）。
 pub const COMMAND_NAMES: &[&str] = &[
     // 配置与信息
+    "startup_preference",
     "cfg_get",
     "cfg_patch",
     "app_info",
@@ -142,7 +143,7 @@ pub fn emit_todos_changed(state: &AppState, reason: &str) {
     let Some(app) = state.app() else {
         return;
     };
-    let counts = crate::store::todo_repo::counts(&state.db)
+    let counts = crate::store::todo_repo::counts_for(&state.db, Some(&state.account()))
         .map(|(counts, _)| counts)
         .unwrap_or_default();
     let payload = serde_json::json!({

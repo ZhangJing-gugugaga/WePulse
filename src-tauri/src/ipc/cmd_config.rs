@@ -26,7 +26,7 @@ pub fn build_config_view(state: &AppState) -> AppResult<ConfigView> {
     };
 
     let mut groups = Vec::new();
-    for group in group_repo::list(db)? {
+    for group in group_repo::list_for(db, &state.account())? {
         let coverage = match coverage_repo::get(db, &group.id)? {
             Some(row) => {
                 let gaps = coverage_repo::gaps_of(db, &group.id)?
@@ -241,10 +241,6 @@ pub fn apply_patch(state: &AppState, patch: &ConfigPatch) -> AppResult<()> {
 
     if let Some(display) = patch.display.as_ref() {
         if let Some(protect) = display.protect {
-            if let Some(app) = state.app() {
-                use tauri::Manager;
-                for window in app.webview_windows().values() { window.set_content_protected(protect)?; }
-            }
             pairs.push(("display.protect", bool_text(protect)));
         }
         if let Some(mode) = display.mode.as_deref() {
@@ -321,7 +317,32 @@ pub fn apply_patch(state: &AppState, patch: &ConfigPatch) -> AppResult<()> {
         // 同一事务使旧服务的测试结论失效，空值沿用 key_status 的 None 语义。
         pairs.push((keys::KEY_LAST_TEST, "null".into()));
     }
-    settings_repo::set_many(db, &pairs)?;
+    let revoke = patch.privacy.as_ref().is_some_and(|p| p.wx_risk_accepted == Some(false));
+    if revoke {
+        pairs.push((keys::READ_MODE, "manual".into()));
+        pairs.push((keys::NOTICE_MODEL, bool_text(false)));
+    }
+    // 完成全部参数校验后再改变捕获保护。任一窗口或设置写入失败都恢复上一状态。
+    if let (Some(app), Some(protect)) = (state.app(), patch.display.as_ref().and_then(|d| d.protect)) {
+        use tauri::Manager;
+        let previous = settings_repo::get_bool_or(db, "display.protect", false)?;
+        let windows = app.webview_windows();
+        let apply = |enabled:bool| -> AppResult<()> {
+            for window in windows.values() { window.set_content_protected(enabled)?; }
+            Ok(())
+        };
+        if let Err(error) = apply(protect).and_then(|_| settings_repo::set_many(db, &pairs)) {
+            for window in windows.values() { let _ = window.set_content_protected(previous); }
+            return Err(error);
+        }
+    } else {
+        settings_repo::set_many(db, &pairs)?;
+    }
+    if revoke || service_changed || patch.privacy.as_ref().is_some_and(|p| p.model_notice_accepted == Some(false)) {
+        if let Some(cancel) = state.read_snapshot().cancel {
+            cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
     if let Some(generation) = test_generation.as_mut().filter(|_| service_changed) {
         **generation += 1;
     }
@@ -376,7 +397,7 @@ pub fn app_info(state: State<'_, AppState>) -> Result<AppInfoView, AppError> {
 
 /// 桶计数（跨命令共用，保证各入口口径一致）。
 pub fn bucket_counts(state: &AppState) -> AppResult<std::collections::BTreeMap<String, i64>> {
-    let (counts, _) = crate::store::todo_repo::counts(&state.db)?;
+    let (counts, _) = crate::store::todo_repo::counts_for(&state.db, Some(&state.account()))?;
     let mut out = std::collections::BTreeMap::new();
     for bucket in Bucket::ALL {
         out.insert(

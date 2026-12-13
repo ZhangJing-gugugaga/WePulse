@@ -41,7 +41,8 @@ pub fn run() {
     tauri::Builder::default()
         // 单实例必须最先注册：第二次启动只唤起已有实例的浮层，不再开新进程。
         .plugin(tauri_plugin_single_instance::init(
-            |app: &AppHandle, _argv: Vec<String>, _cwd: String| {
+            |app: &AppHandle, argv: Vec<String>, _cwd: String| {
+                if argv.iter().skip(1).any(|arg| arg == "--autostart") { return; }
                 tracing::info!("检测到第二个实例，唤起已有浮层");
                 crate::ipc::show_panel_from_settings(app);
             },
@@ -72,18 +73,19 @@ pub fn run() {
         })
         .setup(|app| {
             let handle = app.handle().clone();
-            match bootstrap_state(&handle) {
-                Ok(state) => {
-                    app.manage(state);
-                }
-                Err(error) => {
-                    // 数据库打不开时仍然让窗口起来（前端会显示降级提示）。
-                    tracing::error!(code = ?error.code, "应用状态初始化失败");
-                    app.manage(AppState::new(
-                        Db::in_memory().expect("内存库必须可用"),
-                        Preset::load().expect("预置文件必须随包发布"),
-                        fallback_work_dir(&handle),
-                    ));
+            loop {
+                match bootstrap_state(&handle) {
+                    Ok(state) => {
+                        app.manage(state);
+                        break;
+                    }
+                    Err(error) => {
+                        tracing::error!(code = ?error.code, "无法打开本机数据");
+                        if !platform::win32::retry_startup() {
+                            handle.exit(1);
+                            return Ok(());
+                        }
+                    }
                 }
             }
             let state: tauri::State<'_, AppState> = app.state::<AppState>();
@@ -108,7 +110,7 @@ pub fn run() {
                 }
             }
             ipc::apply_saved_layout_instant(inner);
-            for todo in todo_repo::list(&inner.db, None, false, -1, 0).unwrap_or_default().0 {
+            for todo in todo_repo::list_for(&inner.db, Some(&inner.account()), None, false, -1, 0).unwrap_or_default().0 {
                 if todo.pinned_note { let _ = platform::windows::open_note(&handle, &todo.id, &todo.title); }
             }
             start_desktop_watch(&handle);
@@ -121,6 +123,7 @@ pub fn run() {
             ipc::cmd_config::cfg_get,
             ipc::cmd_config::cfg_patch,
             ipc::cmd_config::app_info,
+            platform::autostart::startup_preference,
             // 微信连接与密钥
             ipc::cmd_wechat::wx_detect,
             ipc::cmd_wechat::wx_set_storage_root,
@@ -159,7 +162,7 @@ pub fn run() {
             ipc::cmd_todo::todo_set_pinned_note,
             ipc::cmd_todo::todo_reorder,
             ipc::cmd_todo::todo_rebuild_from_message,
-            ipc::cmd_todo::todo_archive_before,
+            ipc::cmd_todo::initial_review,
             ipc::cmd_todo::todo_canned_text,
             // 消息
             ipc::cmd_message::msg_search,
@@ -189,7 +192,7 @@ pub fn run() {
                     api.prevent_exit();
                     tracing::debug!("窗口全部关闭，按托盘常驻处理（不退出）");
                 } else {
-                    let state = app.state::<AppState>();
+                    let Some(state) = app.try_state::<AppState>() else { return };
                     state.sched.stop();
                     state.cancel.store(true, Ordering::SeqCst);
                     tracing::info!("显式退出：调度已停止");
@@ -212,10 +215,7 @@ fn init_tracing() {
 
 /// 打开数据库、读预置、解析凭据，装配 `AppState`。
 fn bootstrap_state(app: &AppHandle) -> error::AppResult<AppState> {
-    let data_dir = app
-        .path()
-        .app_data_dir()
-        .unwrap_or_else(|_| fallback_work_dir(app));
+    let data_dir = app.path().app_data_dir()?;
     std::fs::create_dir_all(&data_dir)?;
     let db = Db::open(&data_dir.join("wepulse.db"))?;
     let preset = Preset::load()?;
@@ -227,13 +227,6 @@ fn bootstrap_state(app: &AppHandle) -> error::AppResult<AppState> {
         state.set_account(&account.id);
     }
     Ok(state)
-}
-
-/// 兜底工作目录（`app_data_dir` 取不到时用临时目录，保证程序还能跑）。
-fn fallback_work_dir(app: &AppHandle) -> std::path::PathBuf {
-    app.path()
-        .app_data_dir()
-        .unwrap_or_else(|_| std::env::temp_dir().join("com.wepulse.desktop"))
 }
 
 /// 窗口跟随桌面状态，提醒独立于微信轮询。显式退出时停止。
@@ -278,8 +271,10 @@ fn start_scheduler(app: &AppHandle) {
     inner.sched.start(move || {
         let state = tick_handle.state::<AppState>();
         let inner = state.inner();
-        if inner.account().is_empty() || !settings_repo::get_bool_or(&inner.db, keys::NOTICE_WX, false).unwrap_or(false)
-            || crate::store::group_repo::selected(&inner.db).unwrap_or_default().is_empty() { return; }
+        if inner.account().is_empty()
+            || !settings_repo::get_bool_or(&inner.db, keys::ONBOARD_DONE, false).unwrap_or(false)
+            || !settings_repo::get_bool_or(&inner.db, keys::NOTICE_WX, false).unwrap_or(false)
+            || crate::store::group_repo::selected_for(&inner.db, &inner.account()).unwrap_or_default().is_empty() { return; }
 
         let mode = settings_repo::get_or(&inner.db, keys::READ_MODE, Defaults::READ_MODE)
             .unwrap_or_else(|_| Defaults::READ_MODE.to_string());
@@ -344,7 +339,7 @@ fn scan_notices(app: &AppHandle, state: &AppState) {
             .unwrap_or_else(|_| Defaults::OFF_WORK.to_string()),
     };
 
-    let todos = match todo_repo::list(&state.db, None, false, -1, 0) {
+    let todos = match todo_repo::list_for(&state.db, Some(&state.account()), None, false, -1, 0) {
         Ok((items, _)) => items,
         Err(error) => {
             tracing::warn!(code = ?error.code, "读取待办失败，跳过本轮提醒");
@@ -376,13 +371,18 @@ fn scan_notices(app: &AppHandle, state: &AppState) {
         }
     };
 
+    let protected = settings_repo::get_bool_or(&state.db, "display.protect", false).unwrap_or(true);
     for notice in notices {
+        if state.sched.is_stopped() || state.notify.lock().map_or(true, |n| n.until_iso().is_some()) { break; }
         if notice.channel == "system" {
             let body = notice
                 .due_text
                 .clone()
                 .unwrap_or_else(|| "该处理了".to_string());
-            if let Err(error) = platform::notify::toast(app, &notice.title, &body) {
+            let (title, body) = if protected {
+                ("WePulse", "有待办需要处理，请打开清单查看")
+            } else { (notice.title.as_str(), body.as_str()) };
+            if let Err(error) = platform::notify::toast(app, title, body) {
                 tracing::warn!(%error, "系统提醒发送失败");
                 continue;
             }

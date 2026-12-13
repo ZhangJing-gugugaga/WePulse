@@ -216,7 +216,7 @@ impl AppState {
     /// 群规则（预筛与归属判定用）。
     pub fn group_rules(&self) -> AppResult<Vec<GroupRule>> {
         let aliases = settings_repo::get_string_list(&self.db, crate::config::keys::MY_ALIASES)?;
-        Ok(group_repo::list(&self.db)?
+        Ok(group_repo::list_for(&self.db, &self.account())?
             .into_iter()
             .map(|group| GroupRule {
                 group_id: group.id,
@@ -270,9 +270,9 @@ impl AppState {
 
     /// 当前灵动岛视图（由缓存 + 待办计数拼出）。
     pub fn island_view(&self) -> IslandView {
-        let (counts, overdue) = crate::store::todo_repo::counts(&self.db).unwrap_or_default();
+        let (counts, overdue) = crate::store::todo_repo::counts_for(&self.db, Some(&self.account())).unwrap_or_default();
         let cache = self.island.lock().map(|slot| slot.clone()).unwrap_or_default();
-        let pending_analysis = crate::store::queue_repo::pending_count(&self.db).unwrap_or(0);
+        let pending_analysis = crate::store::queue_repo::pending_count_for(&self.db, &self.account()).unwrap_or(0);
         let paused = self
             .notify
             .lock()
@@ -411,6 +411,7 @@ mod tests {
                 group_name: "g".to_string(),
                 my_aliases: vec![],
                 messages: vec![],
+                references: vec![],
                 candidate_todos: vec![],
             })
             .expect_err("应报错");

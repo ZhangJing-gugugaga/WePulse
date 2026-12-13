@@ -154,9 +154,41 @@ impl Transition {
     }
 }
 
+/// 保留不遮挡的旧位置，发生碰撞时优先沿清单或已有便签四周找空位。
+pub(super) fn place_note(note: Rect, area: Rect, occupied: &[Rect], scale: f64) -> Rect {
+    let gap = logical_i32_to_physical(12, scale);
+    let candidate = |x, y| {
+        let (x,y) = win32::clamp_position(x,y,note.width,note.height,area);
+        Rect::new(x,y,note.width,note.height)
+    };
+    let overlap = |r: &Rect| -> i64 {
+        occupied.iter().map(|other| {
+            let w = (r.right().min(other.right()+gap) - r.left.max(other.left-gap)).max(0);
+            let h = (r.bottom().min(other.bottom()+gap) - r.top.max(other.top-gap)).max(0);
+            i64::from(w)*i64::from(h)
+        }).sum()
+    };
+    std::iter::once(candidate(note.left,note.top)).chain(occupied.iter().flat_map(|r| [
+        candidate(r.right()+gap,r.top), candidate(r.left-note.width-gap,r.top),
+        candidate(r.left,r.bottom()+gap), candidate(r.left,r.top-note.height-gap),
+    ])).min_by_key(overlap).unwrap_or(note)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn 两张便签不会挡住左上角清单() {
+        let area = Rect::new(0,0,1920,1040);
+        let panel = Rect::new(23,23,475,550);
+        let note = Rect::new(32,32,375,275);
+        let first = place_note(note,area,&[panel],1.25);
+        let second = place_note(note,area,&[panel,first],1.25);
+        assert!(first.left >= panel.right());
+        assert!(second.left >= first.right() || second.top >= panel.bottom() || second.top >= first.bottom());
+        assert_eq!(place_note(first,area,&[panel],1.25),first);
+    }
 
     #[test]
     fn 清单布局落库不改变岛锚点() {

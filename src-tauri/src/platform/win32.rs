@@ -12,6 +12,16 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
 };
 
+/// 数据目录或数据库异常时阻止进入无法持久化的空清单。
+pub fn retry_startup() -> bool {
+    use windows::{core::w, Win32::UI::WindowsAndMessaging::*};
+    unsafe {
+        MessageBoxW(None,
+            w!("WePulse 无法打开本机数据。请检查磁盘空间、文件夹写入权限和程序文件是否完整，再重试。请保留原数据文件。取消将退出程序。"),
+            w!("WePulse · 无法打开清单"), MB_ICONWARNING | MB_RETRYCANCEL) == IDRETRY
+    }
+}
+
 /// 平台能力失败原因。
 #[derive(Debug, thiserror::Error)]
 pub enum Win32Error {
@@ -48,6 +58,64 @@ impl Rect {
 
     pub fn bottom(&self) -> i32 {
         self.top + self.height
+    }
+}
+
+/// 远距切换时留在起点的纯色轮廓。只在动画线程存活，不接收输入，也不复制窗口内容。
+pub struct Departure(HWND);
+
+impl Departure {
+    pub fn new(from: Rect, dark: bool) -> Option<Self> {
+        use windows::{core::w, Win32::{Foundation::COLORREF, Graphics::Gdi::{CreateSolidBrush,DeleteObject}, UI::WindowsAndMessaging::*}};
+        use std::sync::OnceLock;
+        use windows::Win32::Foundation::{WPARAM, LPARAM, LRESULT};
+        unsafe extern "system" fn paint(h: HWND, msg:u32, w:WPARAM, l:LPARAM) -> LRESULT {
+            unsafe { DefWindowProcW(h, msg, w, l) }
+        }
+        static LIGHT: OnceLock<bool> = OnceLock::new();
+        static DARK: OnceLock<bool> = OnceLock::new();
+        let class = if dark { w!("WePulse.Leave.Dark") } else { w!("WePulse.Leave.Light") };
+        let registered = if dark { &DARK } else { &LIGHT };
+        // 每种背景只注册一次，类刷由系统在进程结束时释放。
+        let ready = registered.get_or_init(|| unsafe {
+            let brush = CreateSolidBrush(COLORREF(if dark { 0x00253920 } else { 0x00f6faf8 }));
+            if brush.is_invalid() { return false; }
+            let ok = RegisterClassW(&WNDCLASSW {
+                lpfnWndProc: Some(paint), lpszClassName: class,
+                hbrBackground: brush, ..Default::default()
+            }) != 0;
+            if !ok { let _ = DeleteObject(brush.into()); }
+            ok
+        });
+        if !*ready { return None; }
+        let h = unsafe { CreateWindowExW(
+            WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+            class, w!(""), WS_POPUP, from.left, from.top, from.width, from.height,
+            None, None, None, None).ok()? };
+        Some(Self(h))
+    }
+
+    pub fn frame(&self, r: Rect, diameter: i32, alpha: u8) {
+        use windows::Win32::{Foundation::COLORREF, Graphics::Gdi::*, UI::WindowsAndMessaging::*};
+        unsafe {
+            let d = diameter.min(r.width).min(r.height);
+            let mask = CreateRoundRectRgn(0,0,r.width+1,r.height+1,d,d);
+            if mask.is_invalid() { return; }
+            if SetWindowRgn(self.0,Some(mask),true) == 0 {
+                let _ = DeleteObject(mask.into());
+                return;
+            }
+            if SetLayeredWindowAttributes(self.0,COLORREF(0),alpha,LWA_ALPHA).is_err() { return; }
+            let _ = SetWindowPos(self.0,None,r.left,r.top,r.width,r.height,
+                SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW);
+            let _ = UpdateWindow(self.0);
+        }
+    }
+}
+
+impl Drop for Departure {
+    fn drop(&mut self) {
+        unsafe { let _ = windows::Win32::UI::WindowsAndMessaging::DestroyWindow(self.0); }
     }
 }
 

@@ -39,9 +39,11 @@ fn snapshot(db: &Db) -> AppResult<Backup> {
                 ("todo", "action_text") => "CASE WHEN origin='manual' AND group_id IS NULL THEN action_text END",
                 ("todo", "title") => "CASE WHEN origin='manual' AND group_id IS NULL THEN title
                     WHEN (model_confirmed=0 AND origin!='rebuilt')
-                      OR (length(action_text)>0 AND instr(title,action_text)>0)
+                      OR (length(action_text)>0 AND (instr(title,action_text)>0 OR instr(action_text,title)>0))
+                      OR EXISTS (SELECT 1 FROM todo_source s JOIN msg m ON m.id=s.msg_id
+                        WHERE s.todo_id=todo.id AND length(m.text)>0 AND (instr(title,m.text)>0 OR instr(m.text,title)>0))
                       OR EXISTS (SELECT 1 FROM todo_source s WHERE s.todo_id=todo.id
-                         AND length(s.quote_text)>0 AND (instr(title,s.quote_text)>0 OR title=substr(s.quote_text,1,40)))
+                         AND length(s.quote_text)>0 AND (instr(title,s.quote_text)>0 OR instr(s.quote_text,title)>0))
                     THEN '群待办（请核对标题）' ELSE title END",
                 ("todo", "due_raw") => "CASE WHEN origin='manual' AND group_id IS NULL THEN due_raw END",
                 _ => field,
@@ -78,6 +80,9 @@ fn restore(db: &Db, data: Backup) -> AppResult<usize> {
                 stmt.execute([serde_json::to_string(row)?]).map_err(|_| malformed())?;
             }
         }
+        // 旧版群任务可能带入正文副本，恢复时同样排除。个人手记归本机。
+        tx.execute("UPDATE todo SET action_text=NULL,due_raw=NULL WHERE origin!='manual' OR group_id IS NOT NULL", [])?;
+        tx.execute("UPDATE todo SET account_id='local:manual' WHERE origin='manual' AND group_id IS NULL", [])?;
         let mut stmt = tx.prepare("INSERT OR REPLACE INTO setting(key,value,updated_at) VALUES(?1,?2,?3)")?;
         for (key,value) in data.preferences {
             if !OPTIONS.contains(&key.as_str()) { return Err(malformed()); }

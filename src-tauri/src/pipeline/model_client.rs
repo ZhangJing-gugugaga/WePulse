@@ -250,10 +250,16 @@ impl OpenAiCompatClient {
     }
 
     fn client(&self) -> AppResult<reqwest::blocking::Client> {
-        reqwest::blocking::Client::builder()
+        let builder = reqwest::blocking::Client::builder();
+        let local = reqwest::Url::parse(&self.base_url).ok().is_some_and(|url|
+            matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]")));
+        let builder = if local { builder.no_proxy() } else { builder };
+        builder
+            // 307/308 可能重发含正文的 POST，服务地址变更必须重新确认。
+            .redirect(reqwest::redirect::Policy::none())
             .timeout(self.timeout)
             .build()
-            .map_err(|error| AppError::new(ErrCode::ModelTimeout).detail(error.to_string()))
+            .map_err(|error| AppError::new(ErrCode::ModelTimeout).detail(error.without_url().to_string()))
     }
 
     fn require_credential(&self) -> AppResult<&Credential> {
@@ -263,15 +269,8 @@ impl OpenAiCompatClient {
     }
 
     /// 系统提示：只输出 JSON，不解释。
-    fn system_prompt() -> String {
-        "你是群聊待办识别器。只输出一个 JSON 对象，不要输出解释、Markdown 或代码块标记。\
-         结构：{\"items\":[{\"action\":\"\",\"ownerKind\":\"me|other|unknown\",\"ownerName\":null,\
-         \"attribution\":\"assigned|myPromise|followUp|confirm\",\"dueRaw\":null,\"dueDate\":null,\
-         \"dueTime\":null,\"dueConfidence\":0.0,\"urgency\":\"normal|high\",\"mustRead\":false,\
-         \"primaryMsgDedupeKey\":\"\",\"evidenceMsgDedupeKeys\":[],\"mergeTargetTodoId\":null,\
-         \"mergeHint\":\"new|reschedule|duplicate|complete|transfer_out|split\",\"confidence\":0.0}],\
-         \"completions\":[{\"todoId\":\"\",\"evidenceMsgDedupeKey\":\"\",\"confidence\":0.0}],\"notes\":null}"
-            .to_string()
+    fn system_prompt() -> &'static str {
+        crate::pipeline::context::SYSTEM_PROMPT
     }
 
     fn request_body(&self, user_text: &str, stream: bool, max_tokens: u32) -> serde_json::Value {
@@ -291,8 +290,6 @@ impl OpenAiCompatClient {
         let credential = self.require_credential()?;
         let accept = if accept_sse { "text/event-stream" } else { "application/json" };
         tracing::debug!(
-            endpoint = %self.endpoint(),
-            model = %self.model,
             authorization = %format!("Bearer {REDACTED}"),
             "调用识别服务"
         );
@@ -304,7 +301,7 @@ impl OpenAiCompatClient {
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .body(body.to_string())
             .send()
-            .map_err(|error| AppError::new(ErrCode::ModelTimeout).detail(error.to_string()))?;
+            .map_err(|error| AppError::new(ErrCode::ModelTimeout).detail(error.without_url().to_string()))?;
         Ok(response)
     }
 
@@ -312,6 +309,12 @@ impl OpenAiCompatClient {
     fn map_status(status: u16, body: &str) -> AppError {
         let lower = body.to_lowercase();
         match status {
+            300..=399 => {
+                let mut err = AppError::new(ErrCode::InvalidArg);
+                err.user_message = "识别服务要求转到其他地址，已停止发送".into();
+                err.next_action = "请核对服务地址并重新测试。".into();
+                err
+            }
             401 | 403 => AppError::new(ErrCode::ModelAuth),
             402 => AppError::new(ErrCode::ModelBalance),
             429 | 503 => {
@@ -345,11 +348,57 @@ impl OpenAiCompatClient {
             .trim_start_matches("```")
             .trim_end_matches("```")
             .trim();
-        match serde_json::from_str::<ModelOutput>(cleaned) {
-            Ok(output) => Ok(output),
-            Err(error) => Err(AppError::new(ErrCode::ModelBadOutput)
-                .detail(format!("输出不是合法 JSON：{error}"))),
+        let invalid = || AppError::new(ErrCode::ModelBadOutput).detail("识别结果结构不完整");
+        let value: serde_json::Value = serde_json::from_str(cleaned).map_err(|_| invalid())?;
+        if !value["items"].is_array() || !value["completions"].is_array() {
+            return Err(invalid());
         }
+        serde_json::from_value(value).map_err(|_| invalid())
+    }
+}
+
+/// 本机去重键可能含群标识与分片路径。服务端只使用批内序号，回包时按白名单还原。
+struct ServiceBatch {
+    messages: std::collections::HashMap<String, String>,
+    todos: std::collections::HashMap<String, String>,
+    payload: String,
+}
+
+impl ServiceBatch {
+    fn new(context: &Context) -> Self {
+        let mut input = context.clone();
+        let mut messages = std::collections::HashMap::new();
+        let mut todo_keys = std::collections::HashMap::new();
+        let mut aliases = std::collections::HashMap::new();
+        for (i, msg) in input.messages.iter_mut().chain(input.references.iter_mut()).enumerate() {
+            let alias = format!("m{}", i + 1);
+            aliases.insert(msg.dedupe_key.clone(), alias.clone());
+            messages.insert(alias.clone(), std::mem::replace(&mut msg.dedupe_key, alias));
+        }
+        for msg in &mut input.messages {
+            msg.quote_key = msg.quote_key.as_ref().and_then(|key| aliases.get(key)).cloned();
+        }
+        for (i, (id, _)) in input.candidate_todos.iter_mut().enumerate() {
+            let alias = format!("t{}", i + 1);
+            todo_keys.insert(alias.clone(), std::mem::replace(id, alias));
+        }
+        Self { messages, todos: todo_keys, payload: crate::pipeline::context::render_user_payload(&input) }
+    }
+
+    fn restore(&self, mut output: ModelOutput) -> ModelOutput {
+        // 无效序号不能直接充当本机键。保留非空占位符，交给通用目标和来源校验。
+        let message = |key: &str| self.messages.get(key).cloned().unwrap_or_else(|| "invalid".into());
+        let todo = |key: &str| self.todos.get(key).cloned().unwrap_or_else(|| "invalid".into());
+        for item in &mut output.items {
+            item.primary_msg_dedupe_key = message(&item.primary_msg_dedupe_key);
+            for key in &mut item.evidence_msg_dedupe_keys { *key = message(key); }
+            item.merge_target_todo_id = item.merge_target_todo_id.as_deref().map(todo);
+        }
+        for done in &mut output.completions {
+            done.todo_id = todo(&done.todo_id);
+            done.evidence_msg_dedupe_key = message(&done.evidence_msg_dedupe_key);
+        }
+        output
     }
 }
 
@@ -359,9 +408,9 @@ impl crate::pipeline::ModelClient for OpenAiCompatClient {
     }
 
     fn analyze(&self, context: &Context) -> AppResult<crate::pipeline::ModelResult> {
-        let payload = crate::pipeline::context::render_user_payload(context);
-        let body = self.request_body(&payload, true, 1200);
-        let prompt_chars = payload.len() + Self::system_prompt().len();
+        let batch = ServiceBatch::new(context);
+        let body = self.request_body(&batch.payload, true, 1200);
+        let prompt_chars = batch.payload.chars().count() + Self::system_prompt().chars().count();
         let response = self.post(&body, true)?;
         let status = response.status().as_u16();
         let content_type = response
@@ -394,11 +443,11 @@ impl crate::pipeline::ModelClient for OpenAiCompatClient {
                 .to_string()
         };
 
-        let output = Self::parse_completion_string(&raw)?;
+        let output = batch.restore(Self::parse_completion_string(&raw)?);
         Ok(crate::pipeline::ModelResult::new(
             output,
             crate::pipeline::ModelResult::estimate_tokens(prompt_chars),
-            crate::pipeline::ModelResult::estimate_tokens(raw.len()),
+            crate::pipeline::ModelResult::estimate_tokens(raw.chars().count()),
         ))
     }
 
@@ -412,6 +461,10 @@ impl crate::pipeline::ModelClient for OpenAiCompatClient {
                 if !(200..300).contains(&status) {
                     let error = Self::map_status(status, &text);
                     return TestResult::from_error(&error, &self.model);
+                }
+                let value = serde_json::from_str::<serde_json::Value>(&text).unwrap_or_default();
+                if value.get("error").is_some() || !value["choices"][0]["message"].is_object() {
+                    return TestResult::from_error(&AppError::new(ErrCode::ModelBadOutput), &self.model);
                 }
                 TestResult {
                     ok: true,
@@ -554,6 +607,7 @@ mod tests {
                 group_name: "群".to_string(),
                 my_aliases: vec![],
                 messages: vec![],
+                references: vec![],
                 candidate_todos: vec![],
             })
             .expect_err("应失败");

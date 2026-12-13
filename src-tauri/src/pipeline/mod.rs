@@ -53,6 +53,12 @@ pub trait ModelClient: Send + Sync {
     /// 分析一段最小上下文。
     fn analyze(&self, context: &Context) -> AppResult<ModelResult>;
 
+    /// 指定时间范围的回溯只分析请求内的原话。
+    fn allow_references(&self) -> bool { true }
+
+    /// 模型返回后复核应用授权。与落库共用事务，不在此回调内发起网络请求。
+    fn check_commit(&self, _conn: &rusqlite::Connection, _context: &Context, _success: bool) -> AppResult<()> { Ok(()) }
+
     /// 连通性测试。默认实现按「未配置」处理，真实客户端会覆写。
     fn test(&self) -> TestResult {
         TestResult {
@@ -64,6 +70,33 @@ pub trait ModelClient: Send + Sync {
             model: Some(self.model_name()),
         }
     }
+}
+
+/// 仅在独立回放进程内使用，逐批按合成消息键产生预设识别结果。
+/// 未登记的消息不会触发网络请求或被误标为分析成功。
+pub(crate) fn playback_result(context: &Context) -> AppResult<ModelResult> {
+    let mut output = ModelOutput::default();
+    for message in &context.messages {
+        let (action, owner, attribution, due, hint) = match message.dedupe_key.as_str() {
+            "s:4101" => ("发新版报价", "me", "assigned", Some("明天上午十点前"), "new"),
+            "s:4102" => ("发新版报价", "me", "assigned", Some("中午"), "reschedule"),
+            "s:4201" => ("整理交接清单", "me", "assigned", None, "new"),
+            "s:1001" => ("发周报", "me", "assigned", Some("明天上午十点前"), "new"),
+            "s:1003" => ("处理报错并给结论", "me", "myPromise", Some("明早"), "new"),
+            "s:2001" => ("确认口径", "me", "assigned", Some("十点前"), "new"),
+            "s:2002" => ("给客户答复", "unknown", "confirm", Some("下班前"), "new"),
+            "s:3001" => ("确认排期", "unknown", "confirm", None, "new"),
+            "s:1002" | "s:3002" => continue,
+            _ => return Err(AppError::new(ErrCode::ModelBadOutput).detail("该消息未登记回放结果")),
+        };
+        let target = context.candidate_todos.iter().find(|(_, title)| title == action).map(|(id, _)| id);
+        output.items.push(serde_json::from_value(serde_json::json!({
+            "action": action, "ownerKind": owner, "attribution": attribution, "dueRaw":due,
+            "primaryMsgDedupeKey":message.dedupe_key, "mergeHint":hint, "mergeTargetTodoId":target,
+            "confidence":0.96
+        }))?);
+    }
+    MockModel::new(vec![output]).analyze(context)
 }
 
 /// 测试夹具：按预设脚本返回固定输出，**不是产品默认路径**。
@@ -140,6 +173,7 @@ mod tests {
             group_name: "项目群".to_string(),
             my_aliases: vec!["小寇".to_string()],
             messages: vec![],
+            references: vec![],
             candidate_todos: vec![],
         }
     }

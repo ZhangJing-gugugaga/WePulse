@@ -26,15 +26,19 @@ pub fn upsert_discovered(
         let now = now_utc();
         let mut count = 0;
         for (id, name, member_count) in groups {
-            tx.execute(
+            let changed = tx.execute(
                 "INSERT INTO chat_group(id, account_id, name, member_count, selected, paused, policy,
                                         my_aliases, first_seen_at, updated_at)
                  VALUES (?1, ?2, ?3, ?4, 0, 0, 'all', '[]', ?5, ?5)
                  ON CONFLICT(id) DO UPDATE SET name = excluded.name,
                    member_count = COALESCE(excluded.member_count, chat_group.member_count),
-                   updated_at = excluded.updated_at",
+                   updated_at = excluded.updated_at WHERE chat_group.account_id=excluded.account_id",
                 rusqlite::params![id, account_id, name, member_count, now],
             )?;
+            if changed == 0 {
+                return Err(crate::error::AppError::new(crate::error::ErrCode::InvalidArg)
+                    .detail("另一帐号已登记同一群，请先核对帐号"));
+            }
             count += 1;
         }
         Ok(count)
@@ -56,12 +60,26 @@ fn map_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<GroupRow> {
 
 /// 列出全部群。
 pub fn list(db: &Db) -> AppResult<Vec<GroupRow>> {
+    scoped_list(db, None)
+}
+
+pub fn list_for(db: &Db, account: &str) -> AppResult<Vec<GroupRow>> {
+    scoped_list(db, Some(account))
+}
+
+pub fn selected_for(db: &Db, account: &str) -> AppResult<Vec<GroupRow>> {
+    Ok(list_for(db, account)?.into_iter()
+        .filter(|group| group.selected && !group.paused && !matches!(group.policy.as_str(), "paused" | "intelOnly"))
+        .collect())
+}
+
+fn scoped_list(db: &Db, account: Option<&str>) -> AppResult<Vec<GroupRow>> {
     db.with(|conn| {
         let mut stmt = conn.prepare(
             "SELECT id, name, member_count, selected, paused, policy, my_aliases
-             FROM chat_group ORDER BY name",
+             FROM chat_group WHERE (?1 IS NULL OR account_id=?1) ORDER BY name",
         )?;
-        let rows = stmt.query_map([], map_row)?;
+        let rows = stmt.query_map([account], map_row)?;
         let mut out = Vec::new();
         for row in rows {
             out.push(row?);

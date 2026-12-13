@@ -46,7 +46,7 @@ pub fn record_call(db: &Db, tokens_in: i64, tokens_out: i64, input_per_k: i64, o
 pub fn emit_usage(app: &tauri::AppHandle, state: &crate::state::AppState) -> AppResult<()> {
     use tauri::Emitter;
     let summary = summary(&state.db)?;
-    let pending = crate::store::queue_repo::pending_count(&state.db)?;
+    let pending = crate::store::queue_repo::pending_count_for(&state.db, &state.account())?;
     let _ = app.emit(
         crate::ipc::events::USAGE_CHANGED,
         serde_json::json!({

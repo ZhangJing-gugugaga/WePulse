@@ -152,6 +152,9 @@ pub struct SourceBatch {
 #[serde(rename_all = "camelCase")]
 pub struct ReadRequest {
     pub group_ids: Vec<String>,
+    /// 一批快照内不同群沿用自己的游标，避免历史群扩大新选群的首读范围。
+    #[serde(default)]
+    pub group_from_utc: std::collections::BTreeMap<String,String>,
     pub from_utc: Option<String>,
     pub to_utc: Option<String>,
     /// 与上次覆盖重叠的分钟数，默认 5
@@ -159,9 +162,14 @@ pub struct ReadRequest {
 }
 
 impl ReadRequest {
+    pub fn from_for(&self, group: &str) -> Option<&str> {
+        self.group_from_utc.get(group).map(String::as_str).or(self.from_utc.as_deref())
+    }
+
     pub fn new(group_ids: Vec<String>) -> Self {
         Self {
             group_ids,
+            group_from_utc: Default::default(),
             from_utc: None,
             to_utc: None,
             overlap_minutes: 5,
@@ -592,6 +600,8 @@ pub struct Context {
     pub group_name: String,
     pub my_aliases: Vec<String>,
     pub messages: Vec<RawMessage>,
+    /// 仅用于解释指代的前文，不能独立建单或完成事项。
+    pub references: Vec<RawMessage>,
     /// 可合并的目标待办（供模型引用）
     pub candidate_todos: Vec<(String, String)>,
 }

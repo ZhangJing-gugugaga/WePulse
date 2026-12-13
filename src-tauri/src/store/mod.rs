@@ -5,6 +5,7 @@
 pub mod account_repo;
 pub mod coverage_repo;
 pub mod db;
+pub mod first_read;
 pub mod diag_repo;
 pub mod group_repo;
 pub mod message_repo;

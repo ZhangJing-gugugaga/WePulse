@@ -37,12 +37,12 @@ pub fn todo_list(
     let limit = limit.unwrap_or(100).clamp(1, 500);
     let offset = offset.unwrap_or(0).max(0);
 
-    let (items, total) = todo_repo::list(&state.db, bucket_value, include_done.unwrap_or(false), limit, offset)?;
+    let (items, total) = todo_repo::list_for(&state.db, Some(&state.account()), bucket_value, include_done.unwrap_or(false), limit, offset)?;
     let mut views = Vec::new();
     for todo in items {
         views.push(TodoItemView::from_todo(&state.db, todo)?);
     }
-    let (counts, overdue) = todo_repo::counts(&state.db)?;
+    let (counts, overdue) = todo_repo::counts_for(&state.db, Some(&state.account()))?;
     Ok(TodoListResultView {
         items: views,
         total,
@@ -54,6 +54,7 @@ pub fn todo_list(
 /// 待办详情（含事件链与消息链）。
 #[tauri::command]
 pub fn todo_get(state: State<'_, AppState>, id: String) -> Result<TodoDetailView, AppError> {
+    todo_repo::require_for(&state.db, &state.account(), &id)?;
     detail_of(&state.db, &id)
 }
 
@@ -69,7 +70,7 @@ pub fn todo_complete(
     mode: Option<String>,
 ) -> Result<TodoDetailView, AppError> {
     let state = state.inner();
-    let todo = todo_repo::require(&state.db, &id)?;
+    let todo = todo_repo::require_for(&state.db, &state.account(), &id)?;
     let by = match mode.as_deref() {
         Some("confirmSuspected") => "confirmSuspected",
         _ => "user",
@@ -84,7 +85,7 @@ pub fn todo_complete(
 #[tauri::command]
 pub fn todo_undo(state: State<'_, AppState>, id: String) -> Result<TodoDetailView, AppError> {
     let state = state.inner();
-    let todo = todo_repo::require(&state.db, &id)?;
+    let todo = todo_repo::require_for(&state.db, &state.account(), &id)?;
     if !matches!(
         todo.status,
         TodoStatus::Done | TodoStatus::Closed | TodoStatus::Rejected
@@ -101,7 +102,7 @@ pub fn todo_undo(state: State<'_, AppState>, id: String) -> Result<TodoDetailVie
 #[tauri::command]
 pub fn todo_reopen(state: State<'_, AppState>, id: String) -> Result<TodoDetailView, AppError> {
     let state = state.inner();
-    let todo = todo_repo::require(&state.db, &id)?;
+    let todo = todo_repo::require_for(&state.db, &state.account(), &id)?;
     todo_repo::set_status(&state.db, &todo.id, TodoStatus::Open, None)?;
     todo_repo::apply_patch(
         &state.db,
@@ -120,7 +121,7 @@ pub fn todo_reopen(state: State<'_, AppState>, id: String) -> Result<TodoDetailV
 #[tauri::command]
 pub fn todo_close(state: State<'_, AppState>, id: String) -> Result<TodoDetailView, AppError> {
     let state = state.inner();
-    let todo = todo_repo::require(&state.db, &id)?;
+    let todo = todo_repo::require_for(&state.db, &state.account(), &id)?;
     todo_repo::set_status(&state.db, &todo.id, TodoStatus::Closed, Some("user"))?;
     todo_repo::apply_patch(
         &state.db,
@@ -144,7 +145,7 @@ pub fn todo_postpone(
     until: Option<String>,
 ) -> Result<TodoDetailView, AppError> {
     let state = state.inner();
-    let todo = todo_repo::require(&state.db, &id)?;
+    let todo = todo_repo::require_for(&state.db, &state.account(), &id)?;
     let target_local = match (preset.as_deref(), until.as_deref()) {
         (_, Some(value)) => normalize_local(value)?,
         (Some("1h"), None) => {
@@ -222,7 +223,7 @@ fn normalize_local(input: &str) -> AppResult<String> {
 #[tauri::command]
 pub fn todo_set_not_mine(state: State<'_, AppState>, id: String) -> Result<RuleCreated, AppError> {
     let state = state.inner();
-    let todo = todo_repo::require(&state.db, &id)?;
+    let todo = todo_repo::require_for(&state.db, &state.account(), &id)?;
     let account = state.account();
     let rule_id = uuid::Uuid::new_v4().to_string();
     let pattern = todo
@@ -264,7 +265,7 @@ pub fn todo_ignore_kind(
     if !matches!(scope.as_str(), "group" | "account") {
         return Err(AppError::new(ErrCode::InvalidArg).detail("scope 只能是 group 或 account"));
     }
-    let todo = todo_repo::require(&state.db, &id)?;
+    let todo = todo_repo::require_for(&state.db, &state.account(), &id)?;
     let pattern = crate::util::normalize_title(&todo.title);
     if pattern.is_empty() {
         return Err(AppError::new(ErrCode::InvalidArg).detail("标题为空，无法生成规则"));
@@ -274,7 +275,7 @@ pub fn todo_ignore_kind(
     } else {
         None
     };
-    let affected = rule_repo::count_matching_todos(&state.db, &pattern, group_id.as_deref())?;
+    let affected = rule_repo::count_matching_for(&state.db, &state.account(), &pattern, group_id.as_deref())?;
     let rule_id = uuid::Uuid::new_v4().to_string();
     let account = state.account();
     rule_repo::insert(
@@ -305,7 +306,7 @@ pub fn todo_ignore_kind(
 #[tauri::command]
 pub fn todo_revoke_rule(state: State<'_, AppState>, rule_id: String) -> Result<(), AppError> {
     let state = state.inner();
-    let revoked = rule_repo::revoke(&state.db, &rule_id)?;
+    let revoked = rule_repo::revoke_for(&state.db, &state.account(), &rule_id)?;
     if !revoked {
         return Err(AppError::new(ErrCode::NotFound).detail("规则不存在或已撤销"));
     }
@@ -318,7 +319,7 @@ pub fn todo_revoke_rule(state: State<'_, AppState>, rule_id: String) -> Result<(
 pub fn rules_list(state: State<'_, AppState>) -> Result<RulesListResult, AppError> {
     let state = state.inner();
     let mut items = Vec::new();
-    for rule in rule_repo::list_all(&state.db)? {
+    for rule in rule_repo::list_for(&state.db, &state.account())? {
         items.push(RejectRuleView::from_rule(&state.db, rule)?);
     }
     Ok(RulesListResult { items })
@@ -332,7 +333,7 @@ pub fn rules_list(state: State<'_, AppState>) -> Result<RulesListResult, AppErro
 #[tauri::command]
 pub fn todo_accept_transfer(state: State<'_, AppState>, id: String) -> Result<TodoDetailView, AppError> {
     let state = state.inner();
-    let todo = todo_repo::require(&state.db, &id)?;
+    let todo = todo_repo::require_for(&state.db, &state.account(), &id)?;
     todo_repo::set_status(&state.db, &todo.id, TodoStatus::Open, None)?;
     todo_repo::apply_patch(
         &state.db,
@@ -352,7 +353,7 @@ pub fn todo_accept_transfer(state: State<'_, AppState>, id: String) -> Result<To
 #[tauri::command]
 pub fn todo_reject_transfer(state: State<'_, AppState>, id: String) -> Result<TodoDetailView, AppError> {
     let state = state.inner();
-    let todo = todo_repo::require(&state.db, &id)?;
+    let todo = todo_repo::require_for(&state.db, &state.account(), &id)?;
     todo_repo::set_status(&state.db, &todo.id, TodoStatus::Rejected, Some("user"))?;
     let account = state.account();
     rule_repo::insert(
@@ -366,6 +367,7 @@ pub fn todo_reject_transfer(state: State<'_, AppState>, id: String) -> Result<To
     )?;
     todo_repo::add_event(&state.db, &todo.id, "rejectTransfer", &serde_json::json!({}))?;
     emit_todos_changed(state, "transfer");
+    todo_repo::require_for(&state.db, &state.account(), &id)?;
     detail_of(&state.db, &id)
 }
 
@@ -446,7 +448,7 @@ pub fn todo_update(
     patch: TodoUpdatePatch,
 ) -> Result<TodoDetailView, AppError> {
     let state = state.inner();
-    let todo = todo_repo::require(&state.db, &id)?;
+    let todo = todo_repo::require_for(&state.db, &state.account(), &id)?;
 
     let mut due_utc: Option<String> = None;
     let mut due_local: Option<String> = None;
@@ -479,38 +481,46 @@ pub fn todo_update(
         .map(|value| truncate_chars(value.trim(), 120))
         .filter(|value| !value.is_empty());
 
-    todo_repo::apply_patch(
-        &state.db,
-        &todo.id,
-        todo_repo::Patch {
-            title: title.as_deref(),
-            postpone_until_utc: patch.due_at_local.as_ref().map(|_| None),
-            due_at_utc: if patch.due_at_local.is_some() { Some(due_utc.as_deref()) } else { None },
-            due_at_local: if patch.due_at_local.is_some() {
-                Some(due_local.as_deref())
-            } else {
-                None
+    state.db.transaction(|tx| {
+        todo_repo::apply_patch(
+            tx,
+            &todo.id,
+            todo_repo::Patch {
+                title: title.as_deref(),
+                postpone_until_utc: patch.due_at_local.as_ref().map(|_| None),
+                due_at_utc: if patch.due_at_local.is_some() { Some(due_utc.as_deref()) } else { None },
+                due_at_local: if patch.due_at_local.is_some() {
+                    Some(due_local.as_deref())
+                } else {
+                    None
+                },
+                due_has_clock: if patch.due_at_local.is_some() { Some(has_clock) } else { None },
+                remind_at_utc: if patch.due_at_local.is_some() {
+                    Some(remind_at.as_deref())
+                } else {
+                    None
+                },
+                sort_key: Some(if patch.pin_to_top == Some(true) { -1.0 } else { sort_key }),
+                owner_kind: patch.owner_kind.as_deref().map(parse_owner_kind),
+                action_text: patch.note.as_deref().map(Some),
+                bucket: if patch.pin_to_top == Some(true) || patch.owner_kind.as_deref() == Some("me") {
+                    Some(Bucket::Mine)
+                } else { None },
+                touch_action: true,
+                ..Default::default()
             },
-            due_has_clock: if patch.due_at_local.is_some() { Some(has_clock) } else { None },
-            remind_at_utc: if patch.due_at_local.is_some() {
-                Some(remind_at.as_deref())
-            } else {
-                None
-            },
-            sort_key: Some(if patch.pin_to_top == Some(true) { -1.0 } else { sort_key }),
-            owner_kind: patch.owner_kind.as_deref().map(parse_owner_kind),
-            action_text: patch.note.as_deref().map(Some),
-            bucket: if patch.pin_to_top == Some(true) || patch.owner_kind.as_deref() == Some("me") {
-                Some(Bucket::Mine)
-            } else { None },
-            touch_action: true,
-            ..Default::default()
-        },
-    )?;
-    if patch.owner_kind.as_deref() == Some("me") && todo.status == TodoStatus::ConfirmPending {
-        todo_repo::set_status(&state.db, &todo.id, TodoStatus::Open, None)?;
-    }
-    todo_repo::add_event(&state.db, &todo.id, "updated", &serde_json::json!({"by": "user"}))?;
+        )?;
+        if patch.owner_kind.as_deref() == Some("me") && todo.status == TodoStatus::ConfirmPending {
+            todo_repo::set_status(tx, &todo.id, TodoStatus::Open, None)?;
+        }
+        todo_repo::add_event(tx, &todo.id, "updated", &serde_json::json!({
+            "by": "user",
+            "title": title.as_ref().is_some_and(|v| v != &todo.title),
+            "due": patch.due_at_local.is_some() && (due_utc != todo.due_at_utc || has_clock != todo.due_has_clock),
+            "owner": patch.owner_kind.as_deref().is_some_and(|v| v != todo.owner_kind.as_str())
+        }))?;
+        Ok(())
+    })?;
     emit_todos_changed(state, "update");
     detail_of(&state.db, &id)
 }
@@ -523,7 +533,7 @@ pub fn todo_set_pinned_note(
     pinned: bool,
 ) -> Result<TodoDetailView, AppError> {
     let state = state.inner();
-    let todo = todo_repo::require(&state.db, &id)?;
+    let todo = todo_repo::require_for(&state.db, &state.account(), &id)?;
     todo_repo::apply_patch(
         &state.db,
         &todo.id,
@@ -549,6 +559,7 @@ pub fn todo_reorder(state: State<'_, AppState>, ids: Vec<String>) -> Result<(), 
     if ids.is_empty() {
         return Err(AppError::new(ErrCode::InvalidArg).detail("排序列表为空"));
     }
+    for id in &ids { todo_repo::require_for(&state.db, &state.account(), id)?; }
     todo_repo::reorder(&state.db, &ids)?;
     emit_todos_changed(state, "reorder");
     Ok(())
@@ -625,35 +636,54 @@ pub fn todo_rebuild_from_message(
         closed_reason: None,
         sources: Vec::new(),
     };
-    let id = todo.id.clone();
-    todo_repo::insert(&state.db, &todo)?;
-    todo_repo::add_source(
-        &state.db,
-        &id,
-        &TodoSource {
-            msg_dedupe_key: message.dedupe_key.clone(),
-            role: SourceRole::Rebuilt,
-            quote_text: Some(truncate_chars(&message.text, 120)),
-            sent_at_utc: Some(message.sent_at_utc.clone()),
-        },
-        Some(message.id),
-    )?;
-    todo_repo::add_event(&state.db, &id, "rebuilt", &serde_json::json!({"messageId": message_id}))?;
+    let id = state.db.transaction(|tx| {
+        let allowed: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM msg m JOIN chat_group g ON g.id=m.group_id AND g.account_id=m.account_id
+              WHERE m.id=?1 AND m.account_id=?2 AND m.withdraw_at IS NULL AND g.selected=1 AND g.paused=0
+                AND g.policy NOT IN ('paused','intelOnly'))",
+            rusqlite::params![message_id,todo.account_id], |r| r.get(0))?;
+        if !allowed { return Err(AppError::new(ErrCode::NotFound)); }
+        // 手工改名后，仍能按首次提交的去重标识找回同一原话。
+        let existing = tx.query_row(
+            "SELECT t.id FROM todo t JOIN todo_source s ON t.id=s.todo_id
+             WHERE t.account_id=?1 AND s.msg_dedupe_key=?2 AND t.dedupe_hash=?3 LIMIT 1",
+            rusqlite::params![todo.account_id,message.dedupe_key,todo.dedupe_hash],
+            |r| r.get::<_,String>(0));
+        match existing {
+            Ok(id) => return Ok(id),
+            Err(rusqlite::Error::QueryReturnedNoRows) => (),
+            Err(e) => return Err(e.into()),
+        }
+        let id = todo.id.clone();
+        todo_repo::insert(tx, &todo)?;
+        todo_repo::add_source(
+            tx,
+            &id,
+            &TodoSource {
+                msg_dedupe_key: message.dedupe_key.clone(),
+                role: SourceRole::Rebuilt,
+                quote_text: Some(truncate_chars(&message.text, 120)),
+                sent_at_utc: Some(message.sent_at_utc.clone()),
+            },
+            Some(message.id),
+        )?;
+        todo_repo::add_event(tx, &id, "rebuilt", &serde_json::json!({"messageId": message_id}))?;
+        Ok(id)
+    })?;
     emit_todos_changed(state, "rebuild");
     detail_of(&state.db, &id)
 }
 
-/// 归档某时间点之前已完成的待办（30 天保留策略的手动触发）。
+/// 不传 selected 时预览。提交时在同一事务内重新校验每条候选。
 #[tauri::command]
-pub fn todo_archive_before(
-    state: State<'_, AppState>,
-    before_local: String,
-) -> Result<ArchiveResult, AppError> {
+pub fn initial_review(
+    state: State<'_, AppState>, run_id: Option<String>,
+    selected: Option<Vec<crate::store::first_read::Candidate>>,
+) -> AppResult<Vec<crate::store::first_read::Candidate>> {
     let state = state.inner();
-    let before_utc = crate::util::to_utc_string(&normalize_local(&before_local)?);
-    let archived = todo_repo::archive_before(&state.db, &before_utc)?;
-    emit_todos_changed(state, "archive");
-    Ok(ArchiveResult { archived })
+    let rows = crate::store::first_read::review(&state.db, &state.account(), run_id.as_deref(), selected.as_deref())?;
+    if selected.is_some() { emit_todos_changed(state, "archive"); }
+    Ok(rows)
 }
 
 /// 生成一条可直接发到群里的话术（不自动发送，只复制）。
@@ -664,7 +694,7 @@ pub fn todo_canned_text(
     kind: String,
 ) -> Result<CannedTextResult, AppError> {
     let state = state.inner();
-    let todo = todo_repo::require(&state.db, &id)?;
+    let todo = todo_repo::require_for(&state.db, &state.account(), &id)?;
     let due = crate::util::due_text(todo.due_at_local.as_deref(), todo.due_has_clock, &now_utc());
     let text = match kind.as_str() {
         "group" => {

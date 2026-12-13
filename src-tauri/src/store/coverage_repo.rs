@@ -139,6 +139,17 @@ pub fn record_check(
     db: &Db, account_id: &str, source: &str, group_id: &str,
     read_from_utc: Option<&str>, read_to_utc: &str, last_message: Option<&str>,
 ) -> AppResult<()> {
+    record_check_with_gaps(db, account_id, source, group_id, read_from_utc, read_to_utc,
+        last_message, &[], |_| Ok(()))
+}
+
+/// 成功记录、游标与来源声明的缺口必须一并提交，授权复核也在事务内完成。
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn record_check_with_gaps(
+    db: &Db, account_id: &str, source: &str, group_id: &str,
+    read_from_utc: Option<&str>, read_to_utc: &str, last_message: Option<&str>,
+    gaps: &[crate::domain::model::Gap], check: impl FnOnce(&rusqlite::Connection) -> AppResult<()>,
+) -> AppResult<()> {
     let to = utc(read_to_utc)?;
     let from = utc(read_from_utc.unwrap_or(read_to_utc))?;
     let last = last_message.map(utc).transpose()?;
@@ -146,7 +157,17 @@ pub fn record_check(
         return Err(AppError::new(ErrCode::InvalidArg).detail("消息与读取区间不一致"));
     }
     db.transaction(|tx| {
+        check(tx)?;
         check_scope(tx, account_id, source, group_id)?;
+        let record_gaps = || {
+            for gap in gaps.iter().filter(|gap| gap.group_id == group_id) {
+                let start = utc(&gap.from_utc)?;
+                let end = utc(&gap.to_utc)?;
+                if start >= end { return Err(AppError::new(ErrCode::InvalidArg)); }
+                insert_gap(tx, group_id, &start, &end, &gap.reason)?;
+            }
+            recount(tx, group_id)
+        };
         tx.execute(
             "INSERT INTO scan_coverage(group_id, account_id, source, last_ok_at)
              VALUES (?1, ?2, ?3, ?4)
@@ -154,7 +175,7 @@ pub fn record_check(
                last_ok_at=excluded.last_ok_at, last_error_code=NULL, last_error_at=NULL",
             rusqlite::params![group_id, account_id, source, now_utc()],
         )?;
-        let Some(last) = last else { return Ok(()) };
+        let Some(last) = last else { return record_gaps() };
         let (old_from, old_to): (Option<String>, Option<String>) = tx.query_row(
             "SELECT covered_from, covered_to FROM scan_coverage WHERE group_id=?1",
             [group_id], |row| Ok((row.get(0)?, row.get(1)?)),
@@ -174,7 +195,7 @@ pub fn record_check(
              cursor_utc=MAX(COALESCE(cursor_utc, ?4), ?4) WHERE group_id=?1",
             rusqlite::params![group_id, from, to, last],
         )?;
-        recount(tx, group_id)
+        record_gaps()
     })
 }
 
@@ -418,6 +439,21 @@ mod tests {
         assert!(advance(&db, "a", "builtin", "g", Some("bad"), LAST).is_err());
         assert!(get(&db, "g").unwrap().unwrap().last_error_code.is_none());
         assert_eq!(gap_total(&db).unwrap(), 1);
+    }
+
+    #[test]
+    fn 来源缺口无效或授权撤销不能前移游标() {
+        let db = Db::in_memory().unwrap();
+        advance(&db, "a", "builtin", "g", Some(START), END).unwrap();
+        let invalid = crate::domain::model::Gap {
+            group_id: "g".into(), from_utc: LAST.into(), to_utc: NEXT.into(), reason: "fixture".into()
+        };
+        assert!(record_check_with_gaps(&db, "a", "builtin", "g", Some(NEXT), LAST, Some(NEXT),
+            &[invalid], |_| Ok(())).is_err());
+        assert!(record_check_with_gaps(&db, "a", "builtin", "g", Some(NEXT), LAST, Some(NEXT),
+            &[], |_| Err(AppError::new(ErrCode::Cancelled))).is_err());
+        assert_eq!(get(&db, "g").unwrap().unwrap().cursor_utc.as_deref(), Some(END));
+        assert_eq!(gap_total(&db).unwrap(), 0);
     }
 
     #[test]

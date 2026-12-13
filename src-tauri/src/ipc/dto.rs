@@ -558,14 +558,19 @@ pub struct AppInfoView {
 
 /// 微信探测结果。
 ///
-/// 三态指引（用户反馈：「找不到路径时指引配置路径，而不是直接显示失败」）：
-/// - `available=true`：读到数据根与帐号，可以读取；
-/// - `available=false` + `needPathSetup=true`：没找到数据根，界面应引导「选择数据目录」；
-/// - `available=false` + `needPathSetup=false`：数据根在但没帐号，界面应引导「先登录微信」。
+/// 分别报告安装、运行、目录、当前身份和授权。目录和运行状态不能推断登录态。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WxDetectView {
     pub available: bool,
+    #[serde(default)]
+    pub installed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_running: Option<bool>,
+    #[serde(default)]
+    pub account_count: usize,
+    #[serde(default)]
+    pub account_verified: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wx_version: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

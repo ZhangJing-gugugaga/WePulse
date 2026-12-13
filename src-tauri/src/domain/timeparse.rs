@@ -46,7 +46,7 @@ pub fn parse(text: &str, base: NaiveDate, clock: &ClockSettings) -> Option<Parse
 
     // 1) 相对量：「N 天内」优先，避免被当成日期
     if let Some(days) = parse_days_within(&joined) {
-        let date = base + Duration::days(days);
+        let date = base.checked_add_signed(Duration::try_days(days)?)?;
         return Some(parsed(date, None, false, &raw, 80));
     }
 
@@ -61,6 +61,10 @@ pub fn parse(text: &str, base: NaiveDate, clock: &ClockSettings) -> Option<Parse
             Some(parsed(date, Some(time), true, &raw, 95))
         }
         (Some(date), None) => {
+            if joined.contains("上班前") || joined.contains("下班前") {
+                let time = if joined.contains("上班前") { clock.work_start } else { clock.off_work };
+                return Some(parsed(date, Some(time), true, &raw, 90));
+            }
             // 只给日期：特定词有产品约定的默认钟点
             if joined.contains("今晚") || joined.contains("明晚") {
                 let time = NaiveTime::from_hms_opt(20, 0, 0)?;
@@ -390,7 +394,6 @@ fn build_date(year: i32, month: u32, day: u32, base: NaiveDate) -> Option<NaiveD
 }
 
 /// 钟点短语 → `(hour, minute)`。
-#[allow(unused_assignments)]
 fn parse_time_hit(chars: &[char]) -> Option<(u32, u32)> {
     // 1) `HH:MM`
     for index in 0..chars.len() {
@@ -424,23 +427,21 @@ fn parse_time_hit(chars: &[char]) -> Option<(u32, u32)> {
         }
         let numeral_start = back_numeral_start(chars, index);
         let number: String = chars[numeral_start..index].iter().collect();
-        let hour_raw = parse_number(&number)?;
+        // “时间改到下午三点”中的第一个“时”没有钟点，不应中止后续搜索。
+        let Some(hour_raw) = parse_number(&number) else { continue; };
+        if hour_raw >= 24 { continue; }
         let mut minute = 0u32;
-        let mut consumed = index + 1;
-        if consumed < chars.len() && chars[consumed] == '半' {
+        let after = index + 1;
+        if chars.get(after) == Some(&'半') {
             minute = 30;
-            consumed += 1;
         } else {
-            let minute_digits: String = chars
-                .iter()
-                .skip(consumed + 1)
-                .take_while(|c| c.is_ascii_digit())
-                .collect();
-            if consumed + 1 < chars.len()
-                && chars[consumed + 1] == '分'
-                && !minute_digits.is_empty()
-            {
-                minute = parse_number(&minute_digits)?;
+            let digits: String = chars[after..].iter().take_while(|c| is_numeral(**c)).collect();
+            if !digits.is_empty() {
+                let end = after + digits.chars().count();
+                if chars.get(end) == Some(&'分') || digits.chars().all(|c| c.is_ascii_digit()) {
+                    minute = parse_number(&digits)?;
+                    if minute >= 60 { return None; }
+                }
             }
         }
         let period = period_before(chars, numeral_start);
@@ -492,7 +493,7 @@ fn apply_period_with_minute(hour: u32, minute: u32, period: Period, _chars: &[ch
             if hour == 12 || hour == 0 {
                 (12, minute)
             } else {
-                (hour + 12, minute)
+                (if hour < 12 { hour + 12 } else { hour }, minute)
             }
         }
         Period::Afternoon | Period::Evening => {
@@ -558,6 +559,9 @@ mod tests {
             ("中午对一下", base(), at(12, 0), true),
             ("晚上八点汇报", base(), at(20, 0), true),
             ("早上九点半出发", base(), at(9, 30), true),
+            ("时间改到下午三点三十五分", base(), at(15, 35), true),
+            ("明天十点25分", base() + Duration::days(1), at(10, 25), true),
+            ("明天上班前发", base() + Duration::days(1), at(9, 0), true),
             ("明天上午十点前交", base() + Duration::days(1), at(10, 0), true),
             ("十点前发我", base(), at(10, 0), true),
             ("上班前给我", base(), at(9, 0), true),

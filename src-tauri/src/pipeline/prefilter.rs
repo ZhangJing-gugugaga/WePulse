@@ -8,6 +8,17 @@ use crate::domain::model::{GroupRule, RawMessage};
 /// 超长文本按此长度折叠（超过则截断后再送模型）。
 pub const LONG_TEXT_LIMIT: usize = 1200;
 
+/// 展示给识别服务的长度受限时同时保留开头和结尾，并标明省略。
+pub fn bounded_text(text: &str) -> String {
+    let len = text.chars().count();
+    if len <= LONG_TEXT_LIMIT { return text.to_string(); }
+    let marker = "…[中间已省略]…";
+    let n = (LONG_TEXT_LIMIT - marker.chars().count()) / 2;
+    let head: String = text.chars().take(n).collect();
+    let tail: String = text.chars().skip(len - n).collect();
+    format!("{head}{marker}{tail}")
+}
+
 /// 预筛结果。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Verdict {
@@ -21,6 +32,9 @@ pub enum Verdict {
 
 /// 主入口。
 pub fn judge(message: &RawMessage, rules: &[GroupRule], reject_patterns: &[String]) -> Verdict {
+    if crate::domain::merge::is_withdrawn(message.withdraw_at.as_deref()) {
+        return Verdict::Drop("withdrawn");
+    }
     if message.text.trim().is_empty() {
         return Verdict::Drop("empty");
     }

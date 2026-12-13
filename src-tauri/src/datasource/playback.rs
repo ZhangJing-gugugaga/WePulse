@@ -6,10 +6,23 @@ use serde::Deserialize;
 
 use crate::datasource::{playback_status, MessageSource};
 use crate::domain::model::{GroupBatch, RawMessage, ReadRequest, SourceBatch, SourceKind, SourceStatus};
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult, ErrCode};
 
 /// 夹具文件（编译期编入，安装后无需外部文件）。
-const FIXTURES: [(&str, &str); 3] = [
+const FIXTURES: [(&str, &str); 5] = [
+    ("quote", r#"{
+      "scenario":"跨夜报价、改期",
+      "groupId":"demo-quote","groupName":"报价项目（回放）",
+      "messages":[
+        {"localKey":"quote-1","serverId":"4101","sentAt":"2026-12-11T20:30:00+08:00","senderName":"小陈","text":"@小寇，明天上午十点前发新版报价"},
+        {"localKey":"quote-2","serverId":"4102","sentAt":"2026-12-12T08:30:00+08:00","senderName":"小陈","text":"报价改中午再交"}
+      ]}"#),
+    ("archive", r#"{
+      "scenario":"首读旧事项",
+      "groupId":"demo-archive","groupName":"旧事项（回放）",
+      "messages":[
+        {"localKey":"past-1","serverId":"4201","sentAt":"2026-12-11T19:30:00+08:00","senderName":"小陈","text":"@小寇，整理交接清单"}
+      ]}"#),
     ("s01", include_str!("../../fixtures/playback/s01.json")),
     ("s03", include_str!("../../fixtures/playback/s03.json")),
     ("s11", include_str!("../../fixtures/playback/s11.json")),
@@ -76,7 +89,8 @@ impl PlaybackSource {
             group_name: fixture.group_name.clone(),
             sent_at: message.sent_at.clone(),
             sent_at_utc: String::new(),
-            sender_id: None,
+            // 固定夹具明确指定合成本人的发言，避免根据昵称猜测身份。
+            sender_id: (message.server_id.as_deref() == Some("1003")).then(|| "playback".into()),
             sender_name: Some(message.sender_name.clone()),
             type_code: message.type_code,
             type_full: None,
@@ -111,20 +125,30 @@ impl MessageSource for PlaybackSource {
     }
 
     fn read(&self, request: &ReadRequest) -> AppResult<SourceBatch> {
+        let bound = |stamp: &str| crate::util::parse_iso_utc(stamp)
+            .ok_or_else(|| AppError::new(ErrCode::InvalidArg).detail("回放时间无效"));
+        let from = request.from_utc.as_deref().map(bound).transpose()?;
+        let to = request.to_utc.as_deref().map(bound).transpose()?;
+        if matches!((from, to), (Some(a), Some(b)) if a > b) {
+            return Err(AppError::new(ErrCode::InvalidArg).detail("回放时间顺序有误"));
+        }
         let fixtures = Self::load_all()?;
         let mut batch = SourceBatch::default();
         for fixture in fixtures {
             if !request.group_ids.is_empty() && !request.group_ids.contains(&fixture.group_id) {
                 continue;
             }
+            let from = request.from_for(&fixture.group_id).map(bound).transpose()?;
+            if matches!((from, to), (Some(a), Some(b)) if a > b) {
+                return Err(AppError::new(ErrCode::InvalidArg));
+            }
             let messages: Vec<RawMessage> = fixture
                 .messages
                 .iter()
                 .map(|message| Self::to_raw(&fixture, message))
+                .filter(|m| crate::util::parse_iso_utc(&m.sent_at_utc).is_some_and(|t|
+                    from.map_or(true, |a| t >= a) && to.map_or(true, |b| t <= b)))
                 .collect();
-            if messages.is_empty() {
-                continue;
-            }
             let read_to = messages
                 .iter()
                 .map(|message| message.sent_at_utc.clone())

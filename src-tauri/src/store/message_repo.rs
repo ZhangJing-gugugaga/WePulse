@@ -2,7 +2,7 @@
 
 use crate::domain::model::RawMessage;
 use crate::error::{AppError, AppResult, ErrCode};
-use crate::store::db::Db;
+use crate::store::db::{Db, QueryDb};
 use crate::util::{now_utc, to_local_string};
 
 /// 消息行（对外视图）。
@@ -49,19 +49,39 @@ fn map_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<MsgRow> {
     })
 }
 
+// 由宿主在首次落库时指定。重扫或重试不得改变最初的静默策略。
+const SILENT_IMPORT: &str = r#"{"silentImport":true}"#;
+
+pub(crate) fn silent_import(db: &impl QueryDb, account: &str, key: &str) -> AppResult<bool> {
+    db.with(|conn| Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM msg WHERE account_id=?1 AND dedupe_key=?2 AND raw_meta=?3)",
+        [account, key, SILENT_IMPORT], |r| r.get(0))?))
+}
+
 /// 批量幂等写入，返回 `(inserted, skipped)`。
 pub fn insert_batch(db: &Db, account_id: &str, messages: &[RawMessage]) -> AppResult<(usize, usize)> {
+    insert_checked(db, account_id, messages, false, |_| Ok(()))
+}
+
+/// 快照返回时可能已撤销授权，校验与消息写入必须共用同一事务。
+pub(crate) fn insert_checked(
+    db: &Db, account_id: &str, messages: &[RawMessage],
+    silent: bool,
+    check: impl FnOnce(&rusqlite::Connection) -> AppResult<()>,
+) -> AppResult<(usize, usize)> {
     db.transaction(|tx| {
+        check(tx)?;
         let now = now_utc();
         let mut inserted = 0usize;
         let mut skipped = 0usize;
         for message in messages {
+            let withdrawn = crate::domain::merge::is_withdrawn(message.withdraw_at.as_deref());
             let changed = tx.execute(
                 "INSERT INTO msg(account_id, group_id, source, dedupe_key, server_id, local_key,
                                  sent_at, sent_at_utc, sender_id, sender_name, type_code, type_full,
                                  is_system, is_pat, text, text_decoded, quote_msg_key, withdraw_at,
-                                 inserted_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)
+                                 inserted_at, raw_meta)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)
                  ON CONFLICT(account_id, dedupe_key) DO NOTHING",
                 rusqlite::params![
                     account_id,
@@ -78,14 +98,20 @@ pub fn insert_batch(db: &Db, account_id: &str, messages: &[RawMessage]) -> AppRe
                     message.type_full,
                     i64::from(message.is_system),
                     i64::from(message.is_pat),
-                    message.text,
+                    if withdrawn { "" } else { message.text.as_str() },
                     i64::from(message.text_decoded),
                     message.quote_key,
                     message.withdraw_at,
                     now,
+                    silent.then_some(SILENT_IMPORT),
                 ],
             )?;
             if changed == 0 {
+                let id = id_in_scope(tx, account_id, &message.group_id, message.source.as_str(), &message.dedupe_key)?
+                    .ok_or_else(|| AppError::new(ErrCode::InvalidArg).detail("同一消息键出现不同群或来源"))?;
+                if withdrawn {
+                    withdraw(tx, id, message.withdraw_at.as_deref().unwrap_or_default(), &now)?;
+                }
                 skipped += 1;
             } else {
                 inserted += 1;
@@ -93,6 +119,29 @@ pub fn insert_batch(db: &Db, account_id: &str, messages: &[RawMessage]) -> AppRe
         }
         Ok((inserted, skipped))
     })
+}
+
+/// 只接受源适配器给出的撤回标识，不从聊天命令猜测。历史完成状态不重开。
+fn withdraw(tx: &rusqlite::Transaction<'_>, id: i64, stamp: &str, now: &str) -> AppResult<()> {
+    let previous: Option<String> = tx.query_row("SELECT withdraw_at FROM msg WHERE id=?1",[id], |r| r.get(0))?;
+    if crate::domain::merge::is_withdrawn(previous.as_deref()) { return Ok(()); }
+    tx.execute("UPDATE todo SET
+         action_text=CASE WHEN action_text=(SELECT text FROM msg WHERE id=?1) THEN NULL ELSE action_text END,
+         title=CASE WHEN model_confirmed=0 AND title IN (substr((SELECT text FROM msg WHERE id=?1),1,40),substr((SELECT text FROM msg WHERE id=?1),1,40)||'…')
+             THEN '原话已撤回，请核对' ELSE title END,
+         updated_at=?2
+         WHERE id IN (SELECT todo_id FROM todo_source WHERE msg_id=?1)", rusqlite::params![id,now])?;
+    tx.execute("UPDATE todo SET status='confirmPending',bucket='confirm',urgency='normal',remind_at_utc=NULL
+        WHERE status IN ('open','suspectDone','suspectTransferred')
+          AND id IN (SELECT todo_id FROM todo_source WHERE msg_id=?1)
+          AND NOT EXISTS (SELECT 1 FROM todo_event e WHERE e.todo_id=todo.id
+            AND e.kind IN ('updated','reopen','undo','acceptTransfer','rejectTransfer'))",[id])?;
+    tx.execute("UPDATE todo_source SET role='withdraw',quote_text=NULL WHERE msg_id=?1 AND id IN
+        (SELECT MIN(id) FROM todo_source WHERE msg_id=?1 GROUP BY todo_id)",[id])?;
+    tx.execute("UPDATE todo_source SET quote_text=NULL WHERE msg_id=?1",[id])?;
+    tx.execute("UPDATE msg SET withdraw_at=?2,text='' WHERE id=?1",rusqlite::params![id,stamp])?;
+    tx.execute("UPDATE candidate SET stage='filtered',error_code=NULL,updated_at=?2 WHERE msg_id=?1",rusqlite::params![id,now])?;
+    Ok(())
 }
 
 /// 按群 + 时间区间查询（时间字符串用 UTC 形式比较）。
@@ -127,6 +176,25 @@ const HISTORY_SCOPE: &str = "msg.account_id = ?1 AND ?1 <> ''
                 WHERE g.id = msg.group_id AND g.account_id = msg.account_id
                   AND g.selected = 1 AND g.paused = 0
                   AND g.policy NOT IN ('paused', 'intelOnly'))";
+
+/// 已分析的引用原话限定在同帐号、同群、同来源。无引用键时只取五分钟内的一句前文。
+pub(crate) fn reference_for(db: &Db, account: &str, message: &RawMessage) -> AppResult<Option<RawMessage>> {
+    use rusqlite::OptionalExtension;
+    let Some(end) = crate::util::parse_iso_utc(&message.sent_at_utc) else { return Ok(None); };
+    let span = if message.quote_key.is_some() { chrono::Duration::days(7) } else { chrono::Duration::minutes(5) };
+    let start = (end - span).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    db.with(|conn| {
+        let query = format!("SELECT {COLUMNS} FROM msg WHERE {HISTORY_SCOPE}
+             AND group_id=?2 AND source=?3 AND sent_at_utc >= ?4 AND sent_at_utc < ?5
+             AND (?6 IS NULL OR dedupe_key=?6) AND withdraw_at IS NULL AND text_decoded=1
+             AND is_system=0 AND is_pat=0 AND text!=''
+             AND EXISTS (SELECT 1 FROM candidate c WHERE c.msg_id=msg.id AND c.stage='analyzed')
+             ORDER BY sent_at_utc DESC,id DESC LIMIT 1");
+        let row = conn.query_row(&query, rusqlite::params![account, message.group_id, message.source.as_str(),
+            start, message.sent_at_utc, message.quote_key], map_row).optional()?;
+        Ok(row.as_ref().map(to_raw))
+    })
+}
 
 /// 搜索本帐号启用群的原话。分页前先限定范围，避免总数或页边界透露其他群的信息。
 pub fn search(
@@ -174,6 +242,13 @@ pub fn get(db: &Db, account: &str, id: i64) -> AppResult<Option<MsgRow>> {
         let sql = format!("SELECT {COLUMNS} FROM msg WHERE {HISTORY_SCOPE} AND id = ?2");
         Ok(conn.query_row(&sql, rusqlite::params![account, id], map_row).optional()?)
     })
+}
+
+/// 消息键只在帐号范围内唯一，不能把别人的记录当成本轮的分析依据。
+pub fn id_in_scope(db: &impl QueryDb, account: &str, group: &str, source: &str, key: &str) -> AppResult<Option<i64>> {
+    use rusqlite::OptionalExtension;
+    db.with(|conn| Ok(conn.query_row("SELECT id FROM msg WHERE account_id=?1 AND group_id=?2 AND source=?3 AND dedupe_key=?4",
+        [account, group, source, key], |row| row.get(0)).optional()?))
 }
 
 /// 按 dedupe_key 取 id。

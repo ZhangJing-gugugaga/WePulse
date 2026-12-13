@@ -141,6 +141,9 @@ function scenarioConn(scenario: string): ConnState {
   switch (scenario) {
     case 'needpath':
       return customStorageRoot ? 'ok' : 'disconnected';
+    case 'multiwx':
+    case 'stoppedwx':
+    case 'uninstalledwx':
     case 'notlogged':
     case 'unreadable':
     case 'security':
@@ -160,6 +163,10 @@ function scenarioConn(scenario: string): ConnState {
 /** 场景 → 微信检测结果里的错误码 */
 function scenarioWxError(scenario: string): AppError | undefined {
   switch (scenario) {
+    case 'stoppedwx':
+      return makeAppError('WX_NOT_LOGGED_IN');
+    case 'multiwx':
+    case 'uninstalledwx':
     case 'unreadable':
       return makeAppError('WX_KEY_UNAVAILABLE');
     case 'needpath':
@@ -1256,7 +1263,12 @@ function emitFor(t: MockTodo, reason: string): void {
   emitTodosChanged(reason, [t.id]);
 }
 
+let loginStartup = false;
 const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K> | Promise<CommandResult<K>> } = {
+  startup_preference: ({ enabled }) => {
+    if (enabled !== undefined) loginStartup = enabled;
+    return loginStartup ? 'enabled' : 'disabled';
+  },
   cfg_get: () => {
     refreshAll();
     return viewCfg();
@@ -1308,6 +1320,16 @@ const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K>
   }),
 
   wx_detect: () => {
+    if (['multiwx', 'stoppedwx', 'uninstalledwx'].includes(scenario)) {
+      const installed = scenario !== 'uninstalledwx';
+      return {
+        available: false, installed, clientRunning: scenario === 'multiwx',
+        accountCount: scenario === 'multiwx' ? 2 : installed ? 1 : 0, accountVerified: false,
+        storageRoot: installed ? customStorageRoot ?? 'D:\\Documents\\xwechat_files' : undefined,
+        wxVersion: installed ? '4.2.1.53' : undefined,
+        hasLocalRecord: false, reason: scenarioWxError(scenario), needPathSetup: !installed,
+      };
+    }
     // needpath 场景：找不到聊天记录存放位置 → 展示路径配置指引
     if (scenarioNeedsPath(scenario) && customStorageRoot === undefined) {
       return {
@@ -1324,6 +1346,7 @@ const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K>
     }
     if (scenario === 'unreadable') {
       return {
+        installed: true, clientRunning: true, accountCount: 1, accountVerified: false,
         available: false, wxVersion: cfg.account?.wxVersion, accountMasked: cfg.account?.maskedId,
         storageRoot: customStorageRoot ?? 'D:\\Documents\\xwechat_files',
         hasLocalRecord: false, reason: makeAppError('WX_KEY_UNAVAILABLE'), needPathSetup: false,
@@ -1346,7 +1369,8 @@ const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K>
     const reason = scenarioWxError(scenario);
     const available = reason === undefined;
     return {
-      available,
+      available, installed: true, clientRunning: true, accountVerified: available,
+      accountCount: available ? 1 : undefined,
       wxVersion: available ? cfg.account?.wxVersion : undefined,
       accountMasked: available ? cfg.account?.maskedId : undefined,
       storageRoot: available ? (customStorageRoot ?? 'D:\\Tencent\\Weixin\\xwechat_files') : undefined,
@@ -1843,21 +1867,7 @@ const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K>
     return toDetail(decorate(t, now));
   },
 
-  todo_archive_before: (args) => {
-    const before = parseLocal(args.beforeLocal);
-    if (!before) throw makeAppError('INVALID_ARG', 'beforeLocal 格式不对');
-    const affected = todos.filter((t) => {
-      if (!isActive(t)) return false;
-      const created = parseLocal(t.createdAt);
-      return created !== null && created.getTime() < before.getTime();
-    });
-    affected.forEach((t) => {
-      t.status = 'archived';
-      pushEvent(t, 'archive');
-    });
-    emitTodosChanged('archive', affected.map((t) => t.id));
-    return { archived: affected.length };
-  },
+  initial_review: () => [],
 
   todo_canned_text: (args) => {
     const t = findTodo(args.id);

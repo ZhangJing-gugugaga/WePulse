@@ -301,6 +301,12 @@ export interface AppInfo {
 
 export interface WxDetect {
   available: boolean;
+  /** 本机安装和运行证据。进程检测失败时省略 clientRunning。 */
+  installed?: boolean;
+  clientRunning?: boolean;
+  /** 当前存储位置的候选账号目录数。只有受支持来源能确认正在登录的账号。 */
+  accountCount?: number;
+  accountVerified?: boolean;
   wxVersion?: string;
   accountMasked?: string;
   storageRoot?: string;
@@ -312,8 +318,7 @@ export interface WxDetect {
    *
    * 语义（与后端对齐）：
    * - `true`：展示「告诉我们聊天记录放在哪」的路径配置指引页；
-   * - `false` 且 `available=false`：数据根已找到但里面还没有帐号目录（`reason.code`
-   *   为 `WX_NOT_LOGGED_IN`），此时**不要**渲染成「连接失败」，要引导成员先登录微信；
+   * - 已找到目录仍需依据候选数量、当前账号和读取授权解释阻塞。
    * - `false` 且 `available=true`：正常。
    *
    * 前端不得把所有 `available=false` 一律渲染成「连接失败」。
@@ -343,7 +348,7 @@ export interface KeyStatus {
 // 读取与覆盖
 // ---------------------------------------------------------------------------
 
-export type ReadTrigger = 'manual' | 'scheduled' | 'boot' | 'backfill';
+export type ReadTrigger = 'manual' | 'scheduled' | 'boot' | 'backfill' | 'initial';
 export type GroupPhase =
   | 'queued'
   | 'snapshot'
@@ -598,8 +603,18 @@ export const EVT = {
 // ---------------------------------------------------------------------------
 
 /** 命令名 → 入参 / 出参。`client.ts` 与 `mock.ts` 都以它为唯一类型来源。 */
+export interface InitialCandidate {
+  id: string;
+  title: string;
+  day: string;
+  runId: string;
+  revision: number;
+  updatedAt: string;
+}
+
 export interface CommandMap {
   // 配置与信息
+  startup_preference: { args: { enabled?: boolean }; result: 'enabled' | 'disabled' | 'conflict' | 'blocked' | 'unconfirmed' };
   cfg_get: { args: Record<string, never>; result: ConfigView };
   cfg_patch: { args: { patch: ConfigPatch }; result: ConfigView };
   app_info: { args: Record<string, never>; result: AppInfo };
@@ -694,7 +709,7 @@ export interface CommandMap {
     args: { messageId: number; title: string; dueAtLocal?: IsoLocal; dueHasClock?: boolean };
     result: TodoDetail;
   };
-  todo_archive_before: { args: { beforeLocal: IsoLocal }; result: { archived: number } };
+  initial_review: { args: { runId?: string; selected?: InitialCandidate[] }; result: InitialCandidate[] };
   todo_canned_text: { args: { id: string; kind: 'group' | 'urge' }; result: { text: string } };
 
   // 消息
@@ -735,6 +750,7 @@ export type CommandResult<K extends CommandName> = CommandMap[K]['result'];
 
 /** 命令名常量（组件层只引用这里，不手写字符串） */
 export const CMD = {
+  startupPreference: 'startup_preference',
   cfgGet: 'cfg_get',
   cfgPatch: 'cfg_patch',
   appInfo: 'app_info',
@@ -772,7 +788,7 @@ export const CMD = {
   todoSetPinnedNote: 'todo_set_pinned_note',
   todoReorder: 'todo_reorder',
   todoRebuildFromMessage: 'todo_rebuild_from_message',
-  todoArchiveBefore: 'todo_archive_before',
+  initialReview: 'initial_review',
   todoCannedText: 'todo_canned_text',
   msgSearch: 'msg_search',
   msgGet: 'msg_get',

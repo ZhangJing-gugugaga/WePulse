@@ -337,6 +337,10 @@ fn animate_layout(
     diameter: i32, watch: Option<&AtomicU64>, token: u64,
 ) -> AppResult<()> {
     let current = current_bounds(window)?;
+    let mut departure = if transition == Transition::Relay {
+        let compact = current.height.min(current.width) < (65. * scale) as i32;
+        win32::Departure::new(current, compact || window.theme().ok() == Some(tauri::Theme::Dark))
+    } else { None };
     let start = std::time::Instant::now();
     let changed = current.width != target.width || current.height != target.height;
     let duration_ms = if !changed {
@@ -346,13 +350,24 @@ fn animate_layout(
     } else {
         235.
     };
+    let simultaneous = departure.is_some();
     let mut last = current;
     loop {
         let t = if transition == Transition::Direct { 1. }
             else { (start.elapsed().as_secs_f64() * 1000. / duration_ms).min(1.) };
-        let rect = transition.frame(current, target, t);
+        // 双位置同时变化。无法创建临时轮廓时保留单窗口的两段过渡。
+        let phase = if simultaneous {
+            0.30 + 0.70 * t
+        } else { t };
+        let rect = transition.frame(current, target, phase);
         if watch.is_some_and(|counter| counter.load(Ordering::SeqCst) != token) {
             return Ok(());
+        }
+        if let Some(ghost) = &departure {
+            let fade = (t / 0.55).min(1.);
+            let r = transition.frame(current, target, fade * 0.299);
+            ghost.frame(r, (38. * scale).round() as i32, (220. * (1.-fade).powi(2)) as u8);
+            if fade >= 1. { departure = None; }
         }
         if rect != last || t == 1. {
             let d = if t == 1. { diameter } else { (40. * scale).round() as i32 };
@@ -439,7 +454,7 @@ pub fn apply_layout_watched(
     let transition = Transition::between(current_bounds(&window)?, target, scale, same_screen, direct);
     let diameter = if state == "panel" || state == "toast" { 36. } else { 50. };
     if watch.is_some_and(|counter| counter.load(Ordering::SeqCst) != token) { return Ok(()); }
-    let _ = win32::set_passive(&window, state == "toast");
+    let _ = win32::set_passive(&window, !list);
     animate_layout(&window, target, scale, transition, (diameter * scale).round() as i32, watch, token)?;
     if watch.is_some_and(|counter| counter.load(Ordering::SeqCst) != token) { return Ok(()); }
     if !visible && !fullscreen(&monitor) {
@@ -587,6 +602,8 @@ pub fn open_note(app: &AppHandle, todo_id: &str, title: &str) -> AppResult<()> {
     let window = WebviewWindowBuilder::new(app, &label, url)
         .title("WePulse 便签")
         .inner_size(300.0, 220.0)
+        .resizable(false)
+        .shadow(false)
         .decorations(false)
         .transparent(true)
         .always_on_top(true)
@@ -599,6 +616,15 @@ pub fn open_note(app: &AppHandle, todo_id: &str, title: &str) -> AppResult<()> {
     if crate::store::settings_repo::get_bool_or(&state.db, "display.protect", false).unwrap_or(false) {
         window.set_content_protected(true)?;
     }
+    let mut bounds = current_bounds(&window)?;
+    if let Some(monitor) = window.current_monitor()?.or(window.primary_monitor()?) {
+        let area = work_rect(&monitor);
+        let occupied: Vec<_> = app.webview_windows().into_iter()
+            .filter(|(name, w)| (name == ISLAND_LABEL || name.starts_with("note-")) && w.is_visible().unwrap_or(false))
+            .filter_map(|(_, w)| current_bounds(&w).ok()).collect();
+        bounds = geometry::place_note(bounds, area, &occupied, monitor.scale_factor());
+    }
+    win32::layout_frame(&window, bounds, (34. * window.scale_factor()?).round() as i32, true)?;
     win32::show_passive(&window)?;
     let _ = title;
     Ok(())

@@ -1,7 +1,7 @@
 //! 待分析队列仓储（`candidate` / `analysis_batch`）。
 
-use crate::error::AppResult;
-use crate::store::db::Db;
+use crate::error::{AppResult, ErrCode};
+use crate::store::db::{Db, QueryDb};
 use crate::util::now_utc;
 
 /// 队列阶段常量。
@@ -42,10 +42,10 @@ pub fn mark_filtered(db: &Db, msg_id: i64, group_id: &str, run_id: Option<&str>)
 }
 
 /// 标记分析完成。
-pub fn mark_analyzed(db: &Db, msg_id: i64) -> AppResult<()> {
+pub fn mark_analyzed(db: &impl QueryDb, msg_id: i64) -> AppResult<()> {
     db.with(|conn| {
         conn.execute(
-            "UPDATE candidate SET stage = 'analyzed', updated_at = ?2 WHERE msg_id = ?1",
+            "UPDATE candidate SET stage = 'analyzed', error_code = NULL, updated_at = ?2 WHERE msg_id = ?1",
             rusqlite::params![msg_id, now_utc()],
         )?;
         Ok(())
@@ -53,7 +53,7 @@ pub fn mark_analyzed(db: &Db, msg_id: i64) -> AppResult<()> {
 }
 
 /// 标记失败并累加重试次数（保留在队列里等恢复后重放）。
-pub fn mark_failed(db: &Db, msg_id: i64, error_code: &str) -> AppResult<()> {
+pub fn mark_failed(db: &impl QueryDb, msg_id: i64, error_code: &str) -> AppResult<()> {
     db.with(|conn| {
         conn.execute(
             "UPDATE candidate SET stage = 'failed', attempt = attempt + 1, error_code = ?2,
@@ -73,6 +73,31 @@ pub fn pending_count(db: &Db) -> AppResult<i64> {
             [],
             |row| row.get::<_, i64>(0),
         )?)
+    })
+}
+
+/// 只计入当前帐号仍允许分析的消息。暂停不会删除积压。
+pub fn pending_count_for(db: &Db, account: &str) -> AppResult<i64> {
+    db.with(|conn| Ok(conn.query_row(
+        "SELECT count(*) FROM candidate c JOIN msg m ON m.id=c.msg_id AND m.group_id=c.group_id
+         JOIN chat_group g ON g.id=m.group_id AND g.account_id=m.account_id
+         WHERE m.account_id=?1 AND c.stage IN ('queued','failed')
+         AND g.selected=1 AND g.paused=0 AND g.policy NOT IN ('paused','intelOnly')",
+        [account], |row| row.get(0))?))
+}
+
+/// 读取已完成仍可能有待识别数据。仅回传当前已授权群的错误类别。
+pub fn pending_error_for(db: &Db, account: &str, group: &str) -> AppResult<Option<ErrCode>> {
+    use rusqlite::OptionalExtension;
+    db.with(|conn| {
+        let code: Option<String> = conn.query_row(
+            "SELECT c.error_code FROM candidate c JOIN msg m ON m.id=c.msg_id AND m.group_id=c.group_id
+             JOIN chat_group g ON g.id=m.group_id AND g.account_id=m.account_id
+             WHERE m.account_id=?1 AND m.group_id=?2 AND c.stage='failed' AND c.error_code IS NOT NULL
+             AND g.selected=1 AND g.paused=0 AND g.policy NOT IN ('paused','intelOnly')
+             ORDER BY c.updated_at DESC,c.id DESC LIMIT 1",
+            [account,group], |row| row.get(0)).optional()?;
+        Ok(code.map(|v| serde_json::from_value(serde_json::Value::String(v)).unwrap_or(ErrCode::Unknown)))
     })
 }
 

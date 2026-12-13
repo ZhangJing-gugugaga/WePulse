@@ -18,6 +18,23 @@ pub struct Db {
     path: PathBuf,
 }
 
+/// 同一组仓储操作既能独立运行，也能借用当前事务，避免嵌套锁。
+pub trait QueryDb {
+    fn with<T>(&self, f: impl FnOnce(&Connection) -> AppResult<T>) -> AppResult<T>;
+}
+
+impl QueryDb for Db {
+    fn with<T>(&self, f: impl FnOnce(&Connection) -> AppResult<T>) -> AppResult<T> {
+        Db::with(self, f)
+    }
+}
+
+impl QueryDb for rusqlite::Transaction<'_> {
+    fn with<T>(&self, f: impl FnOnce(&Connection) -> AppResult<T>) -> AppResult<T> {
+        f(self)
+    }
+}
+
 impl Db {
     /// 打开（或创建）数据库文件并执行迁移。
     pub fn open(path: &Path) -> AppResult<Self> {

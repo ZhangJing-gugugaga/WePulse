@@ -1,23 +1,11 @@
 //! 只读探测：安装目录、`xwechat_files` 数据目录、帐号目录、版本。
 //!
-//! 只用文件系统元信息：不打开微信数据库、不读进程内存、**不改微信任何文件**。
-//!
-//! 候选数据根来源（按优先级排序，见 [`candidates`]）：
-//! 1. 用户在设置里手动指定的数据根（`wx_set_storage_root` 落到 settings 表）；
-//! 2. `WEPULSE_WECHAT_ROOT` 环境变量（自动化验证）；
-//! 3. `%APPDATA%\Tencent\xwechat\config\*.ini` —— 微信自己记录的「存储位置」父目录。
-//!    真机实测该文件只有一行（如 `D:\WeChat_files\Documents`），
-//!    实际数据根 = 该行 + `\xwechat_files`；文件无密钥，读取安全；
-//! 4. 用户目录 / OneDrive 的 `Documents`；
-//! 5. 逐个盘符扫描 `\xwechat_files`、`\WeChat_files\Documents\xwechat_files`、
-//!    `\WeChat Files\Documents\xwechat_files`、`\Documents\xwechat_files`
-//!    （微信允许在「设置 → 账号与存储 → 存储位置」里把数据放到任意盘）。
-//!
-//! 找不到时**不只报「无数据」**：[`ProbeState`] 把「没装微信」「装了但没找到数据根」
-//! 「找到数据根但没有帐号目录」分开，设置页据此给出「选择数据目录」的下一步，
-//! 而不是一句「连接失败」。
+//! 只检查进程及文件元信息和存储位置配置，不打开微信数据库，不读取进程内存。
+//! 指定存储位置后只检查该位置。自动模式依次参考测试配置、微信位置配置、
+//! 用户文档目录及本机磁盘。账号目录仅供定位，不证明登录与授权。
 
 use std::path::{Path, PathBuf};
+use super::client;
 
 /// 新版本微信的数据目录名（`xwechat_files`）。
 pub const STORAGE_DIR_NAME: &str = "xwechat_files";
@@ -69,12 +57,13 @@ pub struct Candidate {
     pub source: RootSource,
 }
 
-/// 探测结论三态（+「找到目录但没帐号」共四态）。
+/// 数据目录探测状态，独立于本机授权。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProbeState {
-    /// 数据根与帐号目录都找到了：可以读取。
-    Ready,
-    /// 数据根找到了，但里面还没有帐号目录（用户还没登录过）。
+    /// 唯一候选目录。不能据此确认登录或访问权限。
+    SingleCandidate,
+    MultipleAccounts,
+    /// 已定位数据根，没有发现候选账号。
     NoAccount,
     /// 装了微信（或装了但装在其他盘），却找不到数据根：需要用户指定路径。
     NeedsPath,
@@ -86,7 +75,8 @@ impl ProbeState {
     /// 对外文本形式（便于日志与诊断）。
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::Ready => "ready",
+            Self::SingleCandidate => "singleCandidate",
+            Self::MultipleAccounts => "multipleAccounts",
             Self::NoAccount => "noAccount",
             Self::NeedsPath => "needsPath",
             Self::NotInstalled => "notInstalled",
@@ -96,7 +86,7 @@ impl ProbeState {
 
 /// 探测结果。
 ///
-/// 只有「目录结构 + 文件元信息」，**不含群名、聊天内容、密钥**。
+/// 只记录客户端及目录的元信息，**不含群名、聊天内容、密钥**。
 #[derive(Debug, Clone, Default)]
 pub struct WeChatProbe {
     pub install_root: Option<PathBuf>,
@@ -105,29 +95,41 @@ pub struct WeChatProbe {
     /// 形如 `...\xwechat_files\wxid_xxx`
     pub account_dir: Option<PathBuf>,
     pub wx_version: Option<String>,
+    pub client_running: Option<bool>,
+    pub account_count: usize,
+    pub directory_unreadable: bool,
+    /// 仅由受支持的本机授权来源提供，目录、旧设置和凭据都不能填充此字段。
+    pub(super) verified_account_dir: Option<PathBuf>,
     /// 命中的数据根来源（未命中为 `None`；只用于诊断，不外发路径）。
     pub root_source: Option<RootSource>,
     /// 一共尝试了多少个候选位置（用于「已检查 N 个常见位置」这类提示）。
     pub candidates_tried: usize,
-    /// 第一个「存在但没给出帐号目录」的候选（诊断用；只记类型化信息）。
-    pub nearest_candidate: Option<PathBuf>,
 }
 
 impl WeChatProbe {
-    /// 是否有可用数据目录。
+    /// 是否有且仅有一个候选账号目录。
     pub fn has_storage(&self) -> bool {
         self.account_dir.is_some() && self.storage_root.is_some()
     }
 
-    /// 探测结论（四态，前端据此决定「直接读取」还是「引导选目录」）。
+    pub fn account_verified(&self) -> bool {
+        self.client_running == Some(true)
+            && self.account_dir.is_some()
+            && self.account_dir == self.verified_account_dir
+    }
+
+    /// 目录探测与登录授权分开判断。
     pub fn state(&self) -> ProbeState {
+        if self.account_count > 1 {
+            return ProbeState::MultipleAccounts;
+        }
         if self.has_storage() {
-            return ProbeState::Ready;
+            return ProbeState::SingleCandidate;
         }
         if self.storage_root.is_some() {
             return ProbeState::NoAccount;
         }
-        if self.install_root.is_some() {
+        if self.install_root.is_some() || self.client_running == Some(true) {
             return ProbeState::NeedsPath;
         }
         ProbeState::NotInstalled
@@ -143,8 +145,14 @@ impl WeChatProbe {
     /// 用户反馈：「找不到路径时指引用户配置路径，而不是直接显示失败」——
     /// 这里给出的每一步都是「用户下一步能做什么」。
     pub fn hint(&self) -> Option<String> {
+        if self.directory_unreadable {
+            return Some("微信数据目录无法访问，请检查当前 Windows 用户是否可以打开该文件夹。".into());
+        }
         match self.state() {
-            ProbeState::Ready => None,
+            ProbeState::SingleCandidate => None,
+            ProbeState::MultipleAccounts => Some(
+                "发现多个账号目录，无法确认当前登录账号。请核对存储位置，暂时可先用本机清单。".into()
+            ),
             ProbeState::NoAccount => Some(
                 "已找到微信数据目录，但里面还没有账号记录。请先打开电脑版微信登录一次，再点「重新检测」。"
                     .to_string(),
@@ -167,35 +175,35 @@ impl WeChatProbe {
         Some(crate::store::account_repo::mask_id(&name))
     }
 
-    /// 该帐号目录下的数据库文件。
-    pub fn database_files(&self) -> Vec<PathBuf> {
+    /// 只收集消息分片和群目录。权限错误不能变成一次成功的空扫描。
+    pub(super) fn database_files(&self) -> std::io::Result<Vec<PathBuf>> {
         let Some(account) = self.account_dir.as_ref() else {
-            return Vec::new();
+            return Ok(Vec::new());
         };
         let mut out = Vec::new();
         for sub in ["db_storage", "db_storage/message", "db_storage/contact"] {
             let dir = account.join(sub);
-            if !dir.is_dir() {
-                continue;
+            if !dir.try_exists()? { continue; }
+            if !std::fs::symlink_metadata(&dir)?.is_dir() {
+                return Err(std::io::ErrorKind::InvalidData.into());
             }
-            let Ok(entries) = std::fs::read_dir(&dir) else {
-                continue;
-            };
-            for entry in entries.flatten() {
+            for entry in std::fs::read_dir(&dir)? {
+                let entry = entry?;
                 let path = entry.path();
-                if path.is_file()
-                    && path
-                        .extension()
-                        .and_then(|ext| ext.to_str())
-                        .is_some_and(|ext| ext.eq_ignore_ascii_case("db") || ext.eq_ignore_ascii_case("sqlite"))
-                {
-                    out.push(path);
+                let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+                let shard = name.strip_prefix("message_").and_then(|s| s.strip_suffix(".db"))
+                    .is_some_and(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()));
+                if !shard && name != "contact.db" { continue; }
+                if !entry.file_type()?.is_file() {
+                    return Err(std::io::ErrorKind::InvalidData.into());
                 }
+                out.push(path);
             }
         }
         out.sort();
-        out
+        Ok(out)
     }
+
 }
 
 // ---------------------------------------------------------------------------
@@ -206,7 +214,7 @@ impl WeChatProbe {
 pub fn config_dir() -> Option<PathBuf> {
     if let Some(appdata) = std::env::var_os("APPDATA") {
         let dir = PathBuf::from(appdata).join("Tencent").join("xwechat").join("config");
-        if dir.is_dir() {
+        if client::is_local(&dir) && dir.is_dir() {
             return Some(dir);
         }
     }
@@ -218,7 +226,7 @@ pub fn config_dir() -> Option<PathBuf> {
         .join("Tencent")
         .join("xwechat")
         .join("config");
-    dir.is_dir().then_some(dir)
+    (client::is_local(&dir) && dir.is_dir()).then_some(dir)
 }
 
 /// 该目录下的 `.ini` 文件（按文件名排序，保证结果稳定）。
@@ -269,7 +277,7 @@ pub fn parse_ini_line(line: &str) -> Option<PathBuf> {
         return None;
     }
     let path = PathBuf::from(text);
-    if !path.is_absolute() || !path.is_dir() {
+    if !client::is_local(&path) || !path.is_dir() {
         return None;
     }
     Some(path)
@@ -281,6 +289,7 @@ pub fn parse_ini_line(line: &str) -> Option<PathBuf> {
 pub fn read_config_roots(dir: &Path) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = Vec::new();
     for file in ini_files(dir) {
+        if !file.metadata().is_ok_and(|m| m.len() <= 16 * 1024) { continue; }
         let Ok(bytes) = std::fs::read(&file) else {
             continue;
         };
@@ -306,16 +315,16 @@ pub fn drive_candidates(letter: char) -> Vec<PathBuf> {
     ]
 }
 
-/// 存在的盘符（A..Z，逐个判断根目录是否存在；不存在的盘符 `exists()` 立即返回）。
+/// 本机可用盘符，避免探测映射网络驱动器。
 fn existing_drives() -> Vec<char> {
     ('A'..='Z')
-        .filter(|letter| Path::new(&format!("{letter}:\\")).exists())
+        .filter(|letter| client::is_local(Path::new(&format!("{letter}:\\"))))
         .collect()
 }
 
 /// 追加候选（按小写路径去重，保留首次出现的顺序）。
 fn push_candidate(out: &mut Vec<Candidate>, seen: &mut Vec<String>, path: PathBuf, source: RootSource) {
-    if path.as_os_str().is_empty() {
+    if !client::is_local(&path) {
         return;
     }
     let key = path.to_string_lossy().to_lowercase().replace('/', "\\");
@@ -327,7 +336,7 @@ fn push_candidate(out: &mut Vec<Candidate>, seen: &mut Vec<String>, path: PathBu
     out.push(Candidate { path, source });
 }
 
-/// 构造全部候选（去重、按可信度排序）。
+/// 手工指定时只查该位置，自动查找时按来源优先级去重。
 ///
 /// `hint` = 用户在设置里手动指定的数据根，**永远排第一**；
 /// `config_override` = 配置目录（测试注入；`None` 用真实 `%APPDATA%`）；
@@ -351,12 +360,17 @@ pub fn candidates(hint: Option<&Path>, config_override: Option<&Path>, scan_driv
                 RootSource::UserSetting,
             );
         }
+        // 明确指定了来源后，失效也不能退回其他历史目录。
+        return out;
     }
 
-    if let Some(value) = std::env::var_os("WEPULSE_WECHAT_ROOT") {
-        let text = value.to_string_lossy().trim().to_string();
-        if !text.is_empty() {
-            push_candidate(&mut out, &mut seen, PathBuf::from(text), RootSource::Env);
+    if config_override.is_none() {
+        if let Some(value) = std::env::var_os("WEPULSE_WECHAT_ROOT") {
+            let text = value.to_string_lossy().trim().to_string();
+            if !text.is_empty() {
+                push_candidate(&mut out, &mut seen, PathBuf::from(text), RootSource::Env);
+                return out;
+            }
         }
     }
 
@@ -364,12 +378,13 @@ pub fn candidates(hint: Option<&Path>, config_override: Option<&Path>, scan_driv
         Some(dir) => Some(dir.to_path_buf()),
         None => config_dir(),
     };
-    if let Some(dir) = config_dir.as_deref() {
+    if let Some(dir) = config_dir.as_deref().filter(|path| client::is_local(path)) {
         for root in read_config_roots(dir) {
             push_candidate(&mut out, &mut seen, root, RootSource::ConfigIni);
         }
     }
 
+    if !scan_drives && config_override.is_some() { return out; }
     if let Some(profile) = std::env::var_os("USERPROFILE") {
         let profile = PathBuf::from(profile);
         push_candidate(
@@ -476,48 +491,30 @@ fn looks_like_account_name(name: &str) -> bool {
     name.len() > 5 && name.to_ascii_lowercase().starts_with("wxid_")
 }
 
-/// 在数据根里挑一个帐号目录（优先「有 `db_storage` 的最新一个」）。
-///
-/// 判定必须**按结构**，不能只看「是不是子目录」：
-/// - 真机上 `xwechat_files` 下有多个 `wxid_*`、`all_users`、`Backup`；
-/// - 旧实现误把 `all_users` 当帐号目录（「有数据也说没有」）；
-/// - 若还接受任意子目录，父目录候选里的 `xwechat_files` 又会被当成帐号
-///   （「没登录」被误判成「已就绪」）。
-///
-/// 因此只接受：`wxid_*` 命名的目录，或含 `db_storage` 的目录。
-pub fn pick_account(root: &Path) -> Option<PathBuf> {
-    let entries = std::fs::read_dir(root).ok()?;
-    let mut best: Option<(bool, std::time::SystemTime, PathBuf)> = None;
-    for entry in entries.flatten() {
+/// 扫描目录不能证明登录身份。多个候选一律保留为歧义，不按修改时间选择。
+fn accounts(root: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(root)? {
+        let entry = entry?;
+        if !entry.file_type()?.is_dir() { continue; }
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.is_empty() || is_non_account_dir(&name) { continue; }
         let path = entry.path();
-        if !path.is_dir() {
-            continue;
-        }
-        let name = path
-            .file_name()
-            .map(|value| value.to_string_lossy().to_string())
-            .unwrap_or_default();
-        if name.is_empty() || is_non_account_dir(&name) {
-            continue;
-        }
-        let has_db = path.join("db_storage").is_dir();
-        if !has_db && !looks_like_account_name(&name) {
-            // 既不是 wxid_* 也没有 db_storage：不是帐号目录（资源/临时/父目录里的数据根）
-            continue;
-        }
-        let modified = entry
-            .metadata()
-            .and_then(|meta| meta.modified())
-            .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
-        let better = match best.as_ref() {
-            Some((best_db, best_time, _)) => (has_db, modified) > (*best_db, *best_time),
-            None => true,
-        };
-        if better {
-            best = Some((has_db, modified, path));
+        if looks_like_account_name(&name) || path.join("db_storage").is_dir() {
+            found.push(path);
         }
     }
-    best.map(|(_, _, path)| path)
+    Ok(found)
+}
+
+pub fn pick_account(root: &Path) -> Option<PathBuf> {
+    let mut found = accounts(root).ok()?;
+    if found.len() == 1 { found.pop() } else { None }
+}
+
+pub fn local_path(path: &Path) -> bool {
+    client::is_local(path)
 }
 
 /// 校验并规范化用户手动指定的数据根。
@@ -530,6 +527,7 @@ pub fn validate_storage_root(raw: &str) -> Result<PathBuf, String> {
         return Err("请选择微信的数据目录".to_string());
     }
     let path = PathBuf::from(text);
+    if !local_path(&path) { return Err("请选择本机磁盘中的微信数据目录".into()); }
     if !path.exists() {
         return Err("这个目录不存在，请重新选择".to_string());
     }
@@ -570,67 +568,56 @@ pub fn detect() -> WeChatProbe {
     detect_with(None)
 }
 
-/// 带「用户指定的数据根」执行探测（该路径优先）。
+/// 传入指定位置时只检查该位置。
 pub fn detect_with(hint: Option<&Path>) -> WeChatProbe {
-    detect_ex(hint, config_dir().as_deref(), true)
+    detect_ex(hint, None, true)
 }
 
 /// 探测实现（可注入配置目录与是否扫盘，便于单测）。
 pub fn detect_ex(hint: Option<&Path>, config_dir: Option<&Path>, scan_drives: bool) -> WeChatProbe {
     let mut probe = WeChatProbe::default();
 
-    for install in candidate_installs() {
-        if install.is_dir() {
-            probe.install_root = Some(install.clone());
-            // 版本从目录名/可执行文件时间无法可靠取得；这里只给「已安装」标记，
-            // 版本号由后续 probe_version 读签名文件（缺失则为 None，不猜）。
-            probe.wx_version = version_of(&install);
-            break;
+    let client = client::detect();
+    probe.client_running = client.running;
+    if let Some(image) = client.image {
+        probe.install_root = image.parent().map(Path::to_path_buf);
+        probe.wx_version = client::version(&image);
+    } else {
+        for install in candidate_installs() {
+            if !client::is_local(&install) { continue; }
+            if ["Weixin.exe", "WeChat.exe"].iter().any(|exe| install.join(exe).is_file()) {
+                probe.wx_version = version_of(&install);
+                probe.install_root = Some(install);
+                break;
+            }
         }
     }
 
     let list = candidates(hint, config_dir, scan_drives);
-    probe.candidates_tried = list.len();
     for candidate in list {
-        if !candidate.path.is_dir() {
+        probe.candidates_tried += 1;
+        let is_root = candidate.path.file_name().is_some_and(|name| name.eq_ignore_ascii_case(STORAGE_DIR_NAME));
+        // 不把普通父目录误报成微信存储位置。只探测规范化后的数据根。
+        if !is_root || !candidate.path.is_dir() {
             continue;
         }
-        match pick_account(&candidate.path) {
-            Some(account) => {
-                probe.storage_root = Some(candidate.path);
-                probe.account_dir = Some(account);
-                probe.root_source = Some(candidate.source);
-                return probe;
-            }
-            None => {
-                // 目录在但没帐号：记下第一个（用于「找到目录但还没登录」的提示）
-                if probe.nearest_candidate.is_none() {
-                    probe.nearest_candidate = Some(candidate.path.clone());
-                }
-                if probe.storage_root.is_none() {
-                    probe.storage_root = Some(candidate.path);
-                    probe.root_source = Some(candidate.source);
-                }
-            }
-        }
+        probe.storage_root = Some(candidate.path.clone());
+        probe.root_source = Some(candidate.source);
+        let Ok(mut found) = accounts(&candidate.path) else {
+            probe.directory_unreadable = true;
+            return probe;
+        };
+        probe.account_count = found.len();
+        if found.len() == 1 { probe.account_dir = found.pop(); }
+        // 当前配置里的空目录也有意义，不改用其他盘的历史账号。
+        return probe;
     }
-
     probe
 }
 
-/// 从安装目录读取版本号（`version` 文件或 `Weixin.exe` 的产品版本）。
+/// 从安装文件读取版本资源，不用文件大小或任意文本伪装版本号。
 pub fn version_of(install: &Path) -> Option<String> {
-    let marker = install.join("version");
-    if let Ok(text) = std::fs::read_to_string(&marker) {
-        let trimmed = text.trim();
-        if !trimmed.is_empty() {
-            return Some(trimmed.to_string());
-        }
-    }
-    let exe = install.join("Weixin.exe");
-    let meta = std::fs::metadata(exe).ok()?;
-    // 只记录文件大小作为「已安装」证据，不伪装成版本号
-    Some(format!("unknown(size={})", meta.len()))
+    ["Weixin.exe", "WeChat.exe"].iter().find_map(|name| client::version(&install.join(name)))
 }
 
 #[cfg(test)]
@@ -680,7 +667,7 @@ mod tests {
         assert!(probe.candidates_tried > 0, "至少要尝试用户目录候选");
         if !probe.has_storage() {
             assert!(probe.account_masked().is_none());
-            assert!(probe.need_path_setup() || probe.state() == ProbeState::NoAccount);
+            assert!(probe.need_path_setup() || matches!(probe.state(), ProbeState::NoAccount | ProbeState::MultipleAccounts));
         }
     }
 
@@ -713,7 +700,7 @@ mod tests {
 
         // 真实探测路径：只给配置目录，不给 hint，也应命中
         let probe = detect_ex(None, Some(&config), false);
-        assert_eq!(probe.state(), ProbeState::Ready, "应能从 ini 找到数据根");
+        assert_eq!(probe.state(), ProbeState::SingleCandidate, "应能从 ini 找到数据根");
         assert_eq!(probe.root_source, Some(RootSource::ConfigIni));
         assert_eq!(probe.storage_root.as_deref(), Some(root.as_path()));
         assert!(probe.account_masked().is_some());
@@ -796,6 +783,15 @@ mod tests {
     fn 帐号目录跳过备份与all_users() {
         let temp = TempDir::new("account");
         let root = fake_wechat_tree(temp.path(), &["wxid_abcdefg123_aaaa", "wxid_zzzzzz999_bbbb"]);
+        assert!(pick_account(&root).is_none(), "不得推断最近使用的账号");
+        let detected = detect_ex(Some(&root), None, false);
+        assert_eq!(detected.account_count, 2);
+        assert_eq!(detected.state(), ProbeState::MultipleAccounts);
+        assert!(detected.account_dir.is_none() && detected.account_masked().is_none());
+        assert!(!detected.need_path_setup());
+        assert!(!detected.account_verified());
+        let single = TempDir::new("single");
+        let root = fake_wechat_tree(single.path(), &["wxid_abcdefg123_aaaa"]);
         let account = pick_account(&root).expect("应有帐号目录");
         let name = account.file_name().expect("名字").to_string_lossy().to_string();
         assert!(name.starts_with("wxid_"), "不能把 all_users / Backup 当帐号：{name}");
@@ -864,6 +860,32 @@ mod tests {
         let error = validate_storage_root(&empty_dir.display().to_string()).expect_err("应拒绝");
         assert!(error.contains("xwechat_files"), "错误要说清缺什么：{error}");
         assert!(validate_storage_root("   ").is_err());
+    }
+
+    #[test]
+    fn 指定路径失效或为空时不回退到其他帐号() {
+        let temp = TempDir::new("stale");
+        let config = temp.path().join("config");
+        std::fs::create_dir_all(&config).unwrap();
+        fake_wechat_tree(temp.path(), &["wxid_older"]);
+        std::fs::write(config.join("old.ini"), temp.path().display().to_string()).unwrap();
+        let missing = temp.path().join("lost").join(STORAGE_DIR_NAME);
+        let probe = detect_ex(Some(&missing), Some(&config), false);
+        assert!(probe.storage_root.is_none() && probe.account_dir.is_none());
+        std::fs::create_dir_all(&missing).unwrap();
+        let probe = detect_ex(Some(&missing), Some(&config), false);
+        assert_eq!(probe.state(), ProbeState::NoAccount);
+        assert!(!probe.account_verified());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn 不探测网络与设备路径() {
+        for path in [r"\\example.invalid\xwechat_files", r"\\?\C:\xwechat_files", r"C:\..\xwechat_files", r"C:xwechat_files"] {
+            assert!(!local_path(Path::new(path)));
+            assert!(validate_storage_root(path).is_err());
+            assert!(candidates(Some(Path::new(path)), None, false).is_empty());
+        }
     }
 
     #[test]
