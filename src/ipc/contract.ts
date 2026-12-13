@@ -631,6 +631,14 @@ export interface ChatFileBatch {
 }
 
 export interface CommandMap {
+  flow_watch: {
+    args: { op: 'discover'|'enable'|'status'|'stop'|'pause'|'resume'|'check'; port?: number; token?: string; alias?: string; ticket?: string };
+    result: {
+      name: string|null; suffix: string|null; ticket: string|null; alias: string|null;
+      checked: string|null; through: string|null; lastCount: number; added: number;
+      paused: boolean; busy: boolean; problem: string|null;
+    };
+  };
   chat_file: {
     args: { op: 'pick'|'enable'|'stop'|'check'|'status'; token?: string; alias?: string };
     result: { status: ChatFileStatus; batch: ChatFileBatch | null; token: string | null };
@@ -792,6 +800,7 @@ export const CMD = {
   coverageList: 'coverage_list',
   backupTransfer: 'backup_transfer',
   chatFile: 'chat_file',
+  flowWatch: 'flow_watch',
   importFixture: 'import_fixture',
   todoList: 'todo_list',
   todoGet: 'todo_get',

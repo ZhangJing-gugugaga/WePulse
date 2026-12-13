@@ -7,6 +7,7 @@ import { toAppError } from '../../lib/labels';
 import { connectionStatus, detectionFacts, storageFailure } from './needsPathSetup';
 import { DiagnosticCopy } from '../../components/DiagnosticCopy';
 import { PathSetupGuide } from './PathSetupGuide';
+import { FlowConnection } from './FlowConnection';
 
 interface Props {
   onDetect: (result: WxDetect | null) => void;
@@ -100,6 +101,7 @@ export function WeChatConnection({ onDetect, onboarding }: Props): React.ReactEl
           {showGuide ? '收起图解' : '查看存储位置图解'}<ChevronDown size={14}/>
         </button>
       </div>
+      <FlowConnection />
       {showGuide && <>
         {result?.storageRoot && <p className="wp-storage-current">当前检测位置 <bdi>{result.storageRoot}</bdi></p>}
         <PathSetupGuide busy={busy} onSave={path => void check(path)} error={saveError}

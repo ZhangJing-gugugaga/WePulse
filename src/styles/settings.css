@@ -673,6 +673,13 @@
 
 /* 微信存储位置图解。示意图采用微信设置页自己的浅色表面。 */
 .wp-connection { container-type:inline-size; }
+.wp-flow { margin-top:14px; padding:12px 0; border-block:1px solid var(--wp-hairline-strong); overflow-wrap:anywhere; }
+.wp-flow summary { cursor:pointer; font-size:14px; font-weight:600; }
+.wp-flow summary span { color:var(--wp-text-2); font-size:12px; font-weight:400; margin-left:6px; }
+.wp-flow .wp-field { margin:10px 0 0; min-width:0; font-size:13px; }
+.wp-flow-fields { display:grid; grid-template-columns:minmax(0,1fr) 94px; gap:10px; }
+.wp-flow .wp-input { width:100%; box-sizing:border-box; }
+.wp-flow p[role=alert] { color:var(--wp-tone-danger); }
 .wp-connection-summary { display:flex; gap:12px; align-items:flex-start; }
 .wp-connection-summary > svg { color:var(--wp-tone-ok); flex:none; margin-top:1px; }
 .wp-connection-summary h3 { font-size:16px; font-weight:600; }

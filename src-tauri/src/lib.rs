@@ -125,6 +125,7 @@ pub fn run() {
             start_desktop_watch(&handle);
             start_scheduler(&handle);
             runtime::chat_watch::start(&handle);
+            runtime::flow_watch::start(&handle);
             tracing::info!(version = env!("CARGO_PKG_VERSION"), "WePulse 启动完成");
             Ok(())
         })
@@ -154,6 +155,7 @@ pub fn run() {
             ipc::cmd_read::import_fixture,
             ipc::cmd_backup::backup_transfer,
             ipc::cmd_chat::chat_file,
+            ipc::cmd_chat::flow_watch,
             // 待办
             ipc::cmd_todo::todo_list,
             ipc::cmd_todo::todo_get,

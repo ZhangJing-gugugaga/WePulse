@@ -7,6 +7,7 @@ pub mod chat_file;
 pub mod json_import;
 pub mod playback;
 pub mod wechat;
+pub mod weflow;
 
 use crate::domain::model::{ReadRequest, SourceBatch, SourceKind, SourceStatus};
 use crate::error::AppResult;

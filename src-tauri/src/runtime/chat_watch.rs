@@ -48,11 +48,14 @@ fn status(rt:&Runtime, binding:Option<Binding>)->Status {
         problem:rt.problem.clone(),added:b.added,changed:Some(b.changed) }
 }
 
-fn action<'a>(text:&'a str, alias:&str)->Option<&'a str> {
+pub(super) fn action<'a>(text:&'a str, alias:&str)->Option<&'a str> {
     let rest=text.trim_start().strip_prefix(['@','＠'])?.strip_prefix(alias)?;
     let delimiter=|c:char| c.is_whitespace() || "，,:：、".contains(c);
     if !rest.starts_with(delimiter) {return None;}
-    let title=rest.trim_start_matches(delimiter);
+    instruction(rest.trim_start_matches(delimiter))
+}
+
+pub(super) fn instruction(title: &str) -> Option<&str> {
     if title.is_empty() || ["不用","无需","取消","不必","先别","已完成","已提交","不需要","不要","已处理","撤回了一条消息","@","＠"]
         .iter().any(|s|title.contains(s)) {return None;}
     ["请","麻烦","务必","记得","提交","核对","跟进","整理","发一下","发给","发新版","确认","反馈","交付","准备","处理","回复","报名","参加","上传","更新","开会","填写","汇总","检查","修改","完成"]

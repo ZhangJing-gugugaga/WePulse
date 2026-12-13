@@ -2,6 +2,15 @@ use crate::{datasource::chat_file::{invalid,Batch}, error::AppResult, runtime::c
 use tauri_plugin_dialog::DialogExt;
 use serde::Serialize;
 
+#[tauri::command(async)]
+pub fn flow_watch(window: tauri::WebviewWindow, state: tauri::State<'_, AppState>,
+    op: String, port: Option<u16>, token: Option<String>, alias: Option<String>,
+    ticket: Option<String>) -> AppResult<crate::runtime::flow_watch::View> {
+    if window.label() != "settings" { return Err(invalid("请从微信连接设置打开。")); }
+    crate::util::run_blocking(|| crate::runtime::flow_watch::run(&state, &op, port,
+        token.as_deref(), alias.as_deref(), ticket.as_deref()))
+}
+
 #[derive(Serialize)]
 pub struct FileView {
     status: Status,

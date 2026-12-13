@@ -1,0 +1,171 @@
+//! 本机 HTTP 合成回放。用临时端口验证分页、撤权、断线和跨启动恢复。
+use serde_json::{json, Value};
+use std::{io::{BufRead, BufReader, Read, Write}, net::TcpListener,
+    sync::{Arc, atomic::{AtomicUsize, Ordering::SeqCst}}, thread, time::Duration};
+use wepulse_lib::{config::Preset, domain::model::TodoStatus, runtime::flow_watch,
+    state::AppState, store::{Db, settings_repo, todo_repo}};
+
+struct Server {
+    port: u16,
+    mode: Arc<AtomicUsize>,
+    calls: Arc<AtomicUsize>,
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        self.mode.store(99, SeqCst);
+        let _ = std::net::TcpStream::connect(("127.0.0.1", self.port));
+    }
+}
+
+fn server() -> Server {
+    let tcp = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = tcp.local_addr().unwrap().port();
+    let mode = Arc::new(AtomicUsize::new(0));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let server = Server { port, mode: mode.clone(), calls: calls.clone() };
+    thread::spawn(move || {
+        for stream in tcp.incoming() {
+            let mut stream = stream.unwrap();
+            let flag = mode.load(SeqCst);
+            if flag == 99 { break; }
+            calls.fetch_add(1, SeqCst);
+            let mut r = BufReader::new(&stream);
+            let mut line = String::new();
+            r.read_line(&mut line).unwrap();
+            let challenge = line.starts_with("GET /v1/capabilities ");
+            assert!(challenge || line.starts_with("POST /v1/query "));
+            let mut size = 0;
+            let mut auth = false;
+            loop {
+                line.clear();
+                if r.read_line(&mut line).unwrap() == 0 || line == "\r\n" {break;}
+                if let Some(len) = line.to_lowercase().strip_prefix("content-length: ") {
+                    size = len.trim().parse::<usize>().unwrap();
+                }
+                if line.to_lowercase().starts_with("authorization: bearer wfi_") {auth = true;}
+            }
+            assert_eq!(auth, !challenge);
+            if challenge || flag == 3 {
+                let realm = if flag == 7 { "other" } else { "WeFlow-Lite integrations" };
+                write!(stream, "HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Bearer realm=\"{realm}\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+                continue;
+            }
+            let mut bytes = vec![0; size];
+            r.read_exact(&mut bytes).unwrap();
+            let v:Value = serde_json::from_slice(&bytes).unwrap();
+            let op = v["operation"].as_str().unwrap();
+            let q = &v["input"];
+            let data = match op {
+                "accounts.list" => json!({"items":[{"id":if flag==1 {"switched"} else {"qa-account"}, "ready":true}]}),
+                "conversations.list" => json!({"items":[{"id":"qa-room","kind":if flag==4 {1} else {2},"displayName":"合成群"}],"nextCursor":""}),
+                "messages.list" => {
+                    assert_eq!(q["conversationId"], "qa-room");
+                    let second = q["cursor"] == "next";
+                    if second && flag == 2 {continue;}
+                    if flag == 8 { thread::sleep(Duration::from_millis(300)); }
+                    let row = |id:&str, text:&str| json!({"id":id, "direction":1, "kind":if id=="1" {json!(1)} else {json!("text")},
+                        "conversationId":if flag==5 {"other"} else {"qa-room"},
+                        "text":text, "sentAtUnixMs":q["endTimeUnixMs"].to_string()});
+                    if q["startTimeUnixMs"] == q["endTimeUnixMs"] {
+                        json!({"items":[],"nextCursor":""})
+                    } else if second {
+                        json!({"items":[row("1","@甲 请提交"),row("2","请大家明天十点前填写报表"),
+                            row("3","@乙 请填写"), row("4","@甲 不用提交了")],"nextCursor":if flag==6 {"next"} else {""}})
+                    } else {
+                        json!({"items":[row("1","@甲 请提交")],"nextCursor":"next"})
+                    }
+                }
+                _ => panic!("不应查询其他操作"),
+            };
+            let body=json!({"schema":"weflow-lite.integration.result.v1","operation":op,"data":data}).to_string();
+            let _=write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",body.len(),body);
+        }
+    });
+    server
+}
+
+fn state(db: Db) -> AppState {
+    AppState::new(db, Preset::load().unwrap(), std::env::temp_dir())
+}
+fn call(s:&AppState, op:&str)->Value {
+    serde_json::to_value(flow_watch::run(s,op,None,None,None,None).unwrap()).unwrap()
+}
+fn pair(s:&AppState, server:&Server) {
+    let token=format!("wfi_{}", "A".repeat(43));
+    let v=flow_watch::run(s,"discover",Some(server.port),Some(&token),None,None).unwrap();
+    let preview=serde_json::to_value(v).unwrap();
+    assert!(!preview.to_string().contains(&token));
+    assert!(flow_watch::run(s,"enable",None,None,Some("甲"),Some("wrong")).is_err());
+    flow_watch::run(s,"enable",None,None,Some("甲"),preview["ticket"].as_str()).unwrap();
+    assert!(!settings_repo::get(&s.db,"local.flowWatch.v1").unwrap().unwrap().contains(&token));
+    thread::sleep(Duration::from_millis(10));
+}
+
+#[test]
+fn rejects_wrong_service_and_private_chat() {
+    let server=server();
+    let s=state(Db::in_memory().unwrap());
+    for flag in [7,4] {
+        server.mode.store(flag,SeqCst);
+        assert!(flow_watch::run(&s,"discover",Some(server.port),Some(&format!("wfi_{}", "A".repeat(43))),None,None).is_err());
+        if flag==7 { assert_eq!(server.calls.load(SeqCst),1); }
+        assert!(call(&s,"status")["name"].is_null());
+    }
+}
+
+#[test]
+fn atomic_pages_restart_and_correction() {
+    let server=server();
+    let db=Db::in_memory().unwrap();
+    let s=state(db.clone());
+    pair(&s,&server);
+    let previous=settings_repo::get(&db,"local.flowWatch.v1").unwrap();
+    for flag in [1,2,3,5,6] {
+        server.mode.store(flag,SeqCst);
+        assert!(call(&s,"check")["problem"].is_string());
+        assert_eq!(settings_repo::get(&db,"local.flowWatch.v1").unwrap(),previous);
+        assert_eq!(todo_repo::list(&db,None,false,10,0).unwrap().1,0);
+    }
+    server.mode.store(0,SeqCst);
+    db.with(|c|{c.execute_batch("CREATE TRIGGER fail_event BEFORE INSERT ON todo_event BEGIN SELECT RAISE(ABORT,'test'); END;")?;Ok(())}).unwrap();
+    assert!(call(&s,"check")["problem"].is_string());
+    assert_eq!(settings_repo::get(&db,"local.flowWatch.v1").unwrap(),previous);
+    db.with(|c|{c.execute_batch("DROP TRIGGER fail_event")?;Ok(())}).unwrap();
+    assert_eq!(call(&s,"check")["added"],2);
+    let (rows,total)=todo_repo::list(&db,None,false,10,0).unwrap();
+    assert_eq!(total,2);
+    assert!(rows.iter().any(|v|v.due_at_local.as_deref().is_some_and(|t|t.contains("T10:00"))));
+    todo_repo::set_status(&db,&rows[0].id,TodoStatus::Done,Some("user")).unwrap();
+    call(&s,"pause");
+    drop(s);
+    let s=state(db.clone());
+    let before=server.calls.load(SeqCst);
+    assert_eq!(call(&s,"check")["paused"],true);
+    assert_eq!(server.calls.load(SeqCst),before);
+    call(&s,"resume");
+    assert_eq!(call(&s,"check")["added"],2);
+    assert_eq!(todo_repo::list(&db,None,false,10,0).unwrap().1,1);
+    call(&s,"stop");
+    assert!(call(&s,"check")["name"].is_null());
+}
+
+#[test]
+fn disconnect_during_read_discards_pending_data() {
+    let server=server();
+    let s=state(Db::in_memory().unwrap());
+    pair(&s,&server);
+    server.mode.store(8,SeqCst);
+    let start=server.calls.load(SeqCst);
+    thread::scope(|scope| {
+        let read=scope.spawn(|| call(&s,"check"));
+        for _ in 0..200 {
+            if server.calls.load(SeqCst)>=start+3 {break;}
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(server.calls.load(SeqCst)>=start+3);
+        call(&s,"stop");
+        assert!(read.join().unwrap()["name"].is_null());
+    });
+    assert_eq!(todo_repo::list(&s.db,None,false,10,0).unwrap().1,0);
+}

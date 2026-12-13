@@ -86,6 +86,7 @@ pub const COMMAND_NAMES: &[&str] = &[
     "import_fixture",
     "backup_transfer",
     "chat_file",
+    "flow_watch",
     // 待办
     "todo_list",
     "todo_get",

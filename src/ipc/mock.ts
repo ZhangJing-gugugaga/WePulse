@@ -1550,6 +1550,11 @@ const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K>
     return list;
   },
 
+  flow_watch: (args) => {
+    if (args.op !== 'status') throw makeAppError('INVALID_ARG', '请在 Windows 应用中连接本机服务');
+    return { name:null, suffix:null, ticket:null, alias:null, checked:null, through:null,
+      lastCount:0, added:0, paused:false, busy:false, problem:null };
+  },
   chat_file: (args) => {
     if (args.op !== 'status') throw makeAppError('INVALID_ARG', '请在 Windows 应用中选择文件');
     return { status:{group:null,alias:null,changed:null,checked:null,problem:null,added:0}, batch:null,token:null };
