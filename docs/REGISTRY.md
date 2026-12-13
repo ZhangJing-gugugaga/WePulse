@@ -2,7 +2,7 @@
 
 ## 登记项
 
-当前为**第一轮可运行交付**阶段。已落地的组件条目见下方「实际复用怎么登记」，待办行、原话详情、浮层入口、托盘状态、连接步骤和 Pin 便签随代码建立条目。
+当前为 **0.1.2 候选验证**阶段。已落地的组件条目见下方「实际复用怎么登记」，待办行、原话详情、浮层入口、托盘状态、连接步骤和 Pin 便签随代码建立条目。
 
 | 字段 | 内容 |
 | --- | --- |
@@ -36,7 +36,7 @@
 
 | 要做的能力 | 参考入口与采用方式 |
 | --- | --- |
-| 微信本机只读读取 | **群迹（`WenNinghan/local-chat-insights`），MIT。** 已核对本机副本 `E:\Desktop\work\WxProject\local-chat-insights`（提交 `7e38e74`）。`core/wechat.py` 与 `skills/local-chat-insights/references/wechat-local.md` 实现了经验证的 WeChat 4.x（4096 字节页、80 字节保留区、AES-CBC、HMAC-SHA512）只读快照、WAL 提交帧校验、按页认证解密、联系人和群发现、分片提取与类型解析。优先按 MIT 许可移植核心只读逻辑到 WePulse（保留版权与署名），并以同一夹具对照原 Python 版输出。**明确缺口**：群迹只接受已有派生密钥缓存，不读取进程、不获取密钥；面向不懂技术的成员，WePulse 需另行验证和实现本机密钥获取，或明确不支持的环境。外部导出文件导入（群迹标准 JSON，见 `data-schema.md`；以及 `imldy/chatlog` 的 Apache-2.0 格式参考，提交 `a7162bc`）仅保留在高级设置中供开发与问题复现，不作为成员使用路径。原 `sjzar/chatlog` 当前只保留移除说明。 [local-chat-insights](https://github.com/WenNinghan/local-chat-insights/tree/7e38e74) · [imldy 文档](https://github.com/imldy/chatlog/blob/a7162bca9454fa43b5950a2414670983fe180e56/README.md) · [Apache-2.0 许可](https://github.com/imldy/chatlog/blob/a7162bca9454fa43b5950a2414670983fe180e56/LICENSE) · [原上游说明](https://github.com/sjzar/chatlog) |
+| 微信本机只读读取 | **群迹（`WenNinghan/local-chat-insights`），MIT。** 已核对本机副本（提交 `7e38e74520b16988a987b5938a07f32963df1e78`）。`core/wechat.py` 与 `skills/local-chat-insights/references/wechat-local.md` 实现了经验证的 WeChat 4.x（4096 字节页、80 字节保留区、AES-CBC、HMAC-SHA512）只读快照、WAL 提交帧校验、按页认证解密、联系人和群发现、分片提取与类型解析。优先按 MIT 许可移植核心只读逻辑到 WePulse（保留版权与署名），并以同一夹具对照原 Python 版输出。**明确缺口**：群迹只接受已有派生密钥缓存，不读取进程、不获取密钥；面向不懂技术的成员，WePulse 需另行验证受支持且绑定当前登录身份的授权入口，或明确不支持的环境。外部导出文件导入（群迹标准 JSON，见 `data-schema.md`；以及 `imldy/chatlog` 的 Apache-2.0 格式参考，提交 `a7162bc`）仅保留在高级设置中供开发与问题复现，不作为成员使用路径。原 `sjzar/chatlog` 当前只保留移除说明。 [local-chat-insights](https://github.com/WenNinghan/local-chat-insights/tree/7e38e74) · [imldy 文档](https://github.com/imldy/chatlog/blob/a7162bca9454fa43b5950a2414670983fe180e56/README.md) · [Apache-2.0 许可](https://github.com/imldy/chatlog/blob/a7162bca9454fa43b5950a2414670983fe180e56/LICENSE) · [原上游说明](https://github.com/sjzar/chatlog) |
 | WePulse 的凭证保管 | PRD 提到 **`Sherlock488/wechat-chatlog-plus`**。实现选用 Windows 系统保护接口或已审查的系统凭证库，保护范围限定为 WePulse 自己的模型 Key、邮件凭证和连接器令牌。分别验证 Windows 账户隔离、重启后的读取和诊断日志脱敏。 [Windows 数据保护 API](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata) |
 | 跨群搜索 | **liaoji 的第一方源码仅授权自建使用，未授予再分发。** `search.py` 可用于理解字符片段、发送者筛选与分页排序。实现用 SQLite FTS5 和 `rusqlite`，先用中文短词、群名／发言人／日期组合和分页样本检验分词效果，再评估是否需引入 `jieba-rs`。 [liaoji 搜索源码](https://github.com/LonglongLab/liaoji/blob/ff34af88a407279441db0c533cd97faec4d2f17a/chat-archive/backend/src/chat_archive/search.py) · [许可](https://github.com/LonglongLab/liaoji/blob/ff34af88a407279441db0c533cd97faec4d2f17a/SOURCE-LICENSE.txt) · [SQLite FTS5](https://sqlite.org/fts5.html) · [jieba-rs](https://github.com/messense/jieba-rs) |
 | 历史面板与热力图 | **WeFlow 的根许可证是 CC BY-NC-SA 4.0**，参考其星期 × 小时的呈现及筛选方式；`wechat-history-dashboard` 在查阅提交根目录未找到许可证，只参考公开展示与页面交互。基于本应用的覆盖模型聚合，分别渲染零消息和未覆盖。 [WeFlow 热力图](https://github.com/hicccc77/WeFlow/blob/477956c6b5bb97131dbac02a65afd3cea01801cf/apps/desktop/src/renderer/src/components/charts/WeekdayHourHeatmap.tsx) · [WeFlow 许可](https://github.com/hicccc77/WeFlow/blob/477956c6b5bb97131dbac02a65afd3cea01801cf/LICENSE) · [历史看板说明](https://github.com/allen7u/wechat-history-dashboard/blob/8aa3bccc7dc7bd92c0f66e342f043d532ea90a34/README.md) |
@@ -50,7 +50,7 @@
 
 | 功能 | 采用方式 | 包版本或上游提交与文件 | 许可证和署名 | 引入的范围及改动 | Windows 验证 | 结论 |
 | --- | --- | --- | --- | --- | --- | --- |
-| 微信 4.x 只读读取 | **源码移植**（Python → Rust，单一功能目录） | 群迹 `WenNinghan/local-chat-insights` 提交 `7e38e74` 的 `core/wechat.py`；落到 `src-tauri/src/datasource/wechat/{snapshot,wal,page_cipher,extract,text,keysource}.rs` | MIT，归属与上游提交写在 `src-tauri/src/datasource/wechat/README.md` 与 `mod.rs` 首行 | 只移植读取路径：快照隔离、WAL 提交帧、页解密（4096/80 profile，PBKDF2 256000 轮）、群发现与分片抽取、zstd 与脱敏。**未移植**写入、发送、语音/视频/图片解析、朋友圈，以及上游任何调外部进程或网络的逻辑 | 合成明文库夹具对照通过（`reader_fixture`）；真机只读探测命中 `D:\WeChat_files\Documents\xwechat_files`，10 个数据库文件可读；真实解密仍缺密钥 | 采用 |
+| 微信 4.x 只读读取 | **源码移植**（Python → Rust，单一功能目录） | 群迹 `WenNinghan/local-chat-insights` 提交 `7e38e74` 的 `core/wechat.py`；落到 `src-tauri/src/datasource/wechat/{snapshot,wal,page_cipher,extract,text,keysource}.rs` | MIT，归属与上游提交写在 `src-tauri/src/datasource/wechat/README.md` 与 `mod.rs` 首行 | 只移植读取路径：快照隔离、明文 WAL 由 SQLite 处理、加密副本非空 WAL 拒读（独立 wal.rs 未接入）、页解密（4096/80 profile，PBKDF2 256000 轮）、群发现与分片抽取、zstd 与脱敏。**未移植**写入、发送、语音/视频/图片解析、朋友圈，以及上游任何调外部进程或网络的逻辑 | 合成明文库夹具对照通过（`reader_fixture`）；本机仅确认客户端和候选目录。登录身份与授权未知，不能读取真实群 | 采用 |
 | 窗口、托盘、单实例、通知、窗口状态、文件对话框、剪贴板 | **直接用官方包** | `tauri` 2.13.0；`tauri-plugin-{single-instance 2.5.5, notification 2.8.1, window-state 2.5.1, dialog 2.9.0, clipboard-manager 2.5.0}`，版本锁在 `src-tauri/Cargo.toml` | 与 Tauri 一致（MIT/Apache-2.0 双许可） | 托盘菜单、单实例唤起、桌面通知、窗口位置记忆、选目录对话框、复制诊断全部走官方接口；无自写替代 | 真机窗口与托盘由交付者复核；Win32 层单测覆盖窗口标志与位置钳制 | 采用 |
 | 本地持久化 | **直接用官方包** | `rusqlite` 0.32.1（`bundled` 编译内置 SQLite） | MIT | 17 张表幂等迁移、去重键唯一索引、覆盖游标；不用 ORM | `store_migration` 测试；真机数据库落在 `%APPDATA%\com.wepulse.desktop\wepulse.db` | 采用 |
 | 模型凭证保管 | **系统接口 + 自写薄封装** | Windows DPAPI `CryptProtectData` / `CryptUnprotectData`（`windows` 0.62.2，与 Tauri 对齐） | 系统 API，无第三方署名义务 | 仅保护 WePulse 自己的模型 Key 与连接器令牌，范围限当前 Windows 账户；密文落 `%APPDATA%\com.wepulse.desktop\credential.bin`；密钥永不进日志/诊断/错误/前端存储 | 单测覆盖三级优先与掩码；真机未做跨账户与重启后读取实测 | 采用（真机验证待补） |
@@ -65,3 +65,19 @@
 ## 构建与分发
 
 只有组件需要独立复用时才建立单独构建产物和版本。使用项目锁定的工具，验证干净环境可复现、示例状态齐全、构建物不含个人数据或密钥。建立发布记录后随应用交付，外部注册表或公开示例需批准。实际桌面能力用目标 Windows 环境验证，组件样例与分发工程记录可独立复核。 [开发流程](DEVELOPMENT.md)
+
+
+## 0.1.2 复核记录
+
+数据来源见 [本机来源对照](SOURCE-012.md)，含指定四项和额外候选的固定版本、关键源码、限制与验证入口。回放见 [识别验收](REPLAY-ACCEPTANCE.md)。未增加微信进程访问、外部守护进程或云端转发。随包放入 THIRD-PARTY-NOTICES.md。
+
+| 固定源码与许可 | 复核结果、选择和 Windows 验收 |
+| --- | --- |
+| [reqwest 0.12.24](https://github.com/seanmonstar/reqwest/tree/b126ca49da7897e5d676639cdbf67a0f6838b586) MIT 或 Apache-2.0 | 复用锁定的阻塞客户端、redirect::Policy::none 和回环无代理能力，避免授权内容被重定向。测试本机 307、308 和非服务响应。 |
+| [desktop-todo-widget](https://github.com/alanfloyd-dev/desktop-todo-widget/tree/01aae73f0e8410b10c7e2fd1300e400017668dd6) MIT，2026-11-15 | 复查 product_window.rs 的窗口边缘和 DPI 换算。继续使用已有 geometry.rs 移植与版权，位置保存只在手势结束时发生。验证拖动和缩放后重开。 |
+| [Widgeto](https://github.com/Mxqius/Widgeto/tree/7043799b03253de04a2d6489777705512fc79869) MIT，2026-12-06 | island.rs 的光标坐标和缩放换算可复用作对照。现有 Win32 区域裁剪避免新增指针轮询和事件穿透切换。实测四角和中心。 |
+| [Snapboard](https://github.com/Flowdesktech/Snapboard/tree/379651086cd7ce6eb50733925ffe4c74f006fdab) MIT，2026-04-18 | PinWindow.xaml.cs 的自由拖动与置顶作为交互参考，按钮区域保留点击。无须增加 WPF 运行时。复验首张便签与清单互不遮挡。 |
+| [ScreenPrompt](https://github.com/dan0dev/ScreenPrompt/tree/f2c07e37d3189fd00ce364c976e446b8e8b01557) MIT，2026-12-10 | windows_api.rs 的捕获排除及窗口样式可供诊断。继续调用 Tauri 的 set_content_protected，避免重复修改 WebView 合成样式。逐窗取回系统标志，另验采集。 |
+| [dynamic-island-4win](https://github.com/souverth/dynamic-island-4win/tree/f0a1ad52dc6bd0d397c8e8a9d29d3957b0aa831c) GPL-3.0，2026-07-18 | 仅看 CompactIsland.tsx 的悬停信息切换与临时内容接替。未复制代码、样式或资产。动画使用现有 windows 0.62.2 的 DWM 与 CSS，按实际窗口逐帧核对。 |
+
+日期为本机对应提交日期，不能保证日后维护。上述桌面参考仅 desktop-todo-widget 沿用已有移植，其余均未打包。保留原 Tauri、WebView2、React 运行时，无额外独立动效进程。

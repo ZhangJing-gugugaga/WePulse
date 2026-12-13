@@ -52,7 +52,7 @@
 
 - 上游项目：**群迹**（`core/wechat.py`），固定提交 **`7e38e74`**，许可证 **MIT**。
 - 移植范围（T02 落地，落点 `src-tauri/src/datasource/wechat/`）：
-  稳定快照与 WAL 提交边界校验、逐页 HMAC 认证 + AES-256-CBC 解密、联系人与群发现、
+  明文快照由 SQLite 应用 WAL，加密快照遇非空 WAL 拒读（独立 WAL 模块未接入）、逐页 HMAC 认证 + AES-256-CBC 解密、联系人与群发现、
   `Msg_<md5>` 分片提取、XML 卡片正文提取、`redact` 脱敏正则集。
 - 改动说明：由 Python 移植为 Rust；只保留读取路径，移除写入与发送能力；
   所有网络与外部进程调用不移植；密钥来源独立封装（`keysource.rs`），缺失时明确降级。
@@ -61,6 +61,8 @@
 
 ```text
 MIT License
+
+Copyright (c) 2026 WenNinghan
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
