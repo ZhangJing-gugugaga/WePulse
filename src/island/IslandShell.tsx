@@ -491,17 +491,12 @@ export function IslandShell(): React.ReactElement {
 
         {state.islandState === 'toast' && state.toast ? (
           <ToastCard
+            key={state.toast.todoId}
             todoId={state.toast.todoId}
             title={state.toast.title}
             dueText={state.toast.dueText}
-            onDone={(id) => {
-              void completeTodo(deps, id);
-              dismissToast();
-            }}
-            onLater={(id) => {
-              void postponeTodo(deps, id, '1h');
-              dismissToast();
-            }}
+            onDone={(id) => completeTodo(deps, id, true)}
+            onLater={(id) => postponeTodo(deps, id, '1h', undefined, true)}
             onIgnore={() => {
               dismissToast();
             }}

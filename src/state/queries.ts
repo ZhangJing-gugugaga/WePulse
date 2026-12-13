@@ -46,7 +46,7 @@ function pushUndo(dispatch: React.Dispatch<Action>, id: string, title: string, a
 }
 
 /** 勾选完成（乐观更新 + 撤销条） */
-export async function completeTodo(deps: ActionDeps, id: string): Promise<void> {
+export async function completeTodo(deps: ActionDeps, id: string, fromCard = false): Promise<boolean> {
   const { state, dispatch } = deps;
   const before = state.todos.find((t) => t.id === id);
   const mode = before?.status === 'suspectDone' ? 'confirmSuspected' : 'user';
@@ -54,11 +54,13 @@ export async function completeTodo(deps: ActionDeps, id: string): Promise<void> 
     const detail = await invokeCmd('todo_complete', { id, mode });
     dispatch({ type: 'patchTodo', item: toItem(detail) });
     pushUndo(dispatch, id, detail.title, 'undo');
-    dispatch({ type: 'closeDetail' });
-    await deps.reload();
+    if (!fromCard) dispatch({ type: 'closeDetail' });
+    void deps.reload();
+    return true;
   } catch (e) {
-    showError(dispatch, e);
-    await deps.reload();
+    if (!fromCard) showError(dispatch, e);
+    void deps.reload();
+    return false;
   }
 }
 
@@ -99,7 +101,8 @@ export async function postponeTodo(
   id: string,
   preset?: '1h' | 'offWork' | 'tomorrowMorning',
   until?: string,
-): Promise<void> {
+  fromCard = false,
+): Promise<boolean> {
   const { dispatch } = deps;
   try {
     const args: { id: string; preset?: '1h' | 'offWork' | 'tomorrowMorning'; until?: string } = { id };
@@ -107,10 +110,12 @@ export async function postponeTodo(
     if (until) args.until = until;
     const detail = await invokeCmd('todo_postpone', args);
     dispatch({ type: 'patchTodo', item: toItem(detail) });
-    flash(dispatch, FEEDBACK.postponed);
-    await deps.reload();
+    if (!fromCard) flash(dispatch, FEEDBACK.postponed);
+    void deps.reload();
+    return true;
   } catch (e) {
-    showError(dispatch, e);
+    if (!fromCard) showError(dispatch, e);
+    return false;
   }
 }
 

@@ -1,7 +1,7 @@
 {
   "name": "wepulse",
   "private": true,
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "WePulse - Windows 桌面待办浮层（Tauri + React）",
   "type": "module",
   "engines": {

@@ -244,6 +244,8 @@ export function StoreProvider({ children, subscribe = true }: StoreProviderProps
 
   const request = useRef(0);
   const reload = useCallback(async () => {
+    // 设置和便签只读自己的页面数据，避免每开一张便签就复制整份清单。
+    if (!subscribe) return;
     const current = stateRef.current;
     const ticket = ++request.current;
     dispatch({ type: 'setLoading', loading: true });
@@ -276,7 +278,7 @@ export function StoreProvider({ children, subscribe = true }: StoreProviderProps
         banner: { text: (e as AppError).userMessage, nextAction: (e as AppError).nextAction, tone: 'danger' },
       });
     }
-  }, []);
+  }, [subscribe]);
 
   const openDetail = useCallback(async (id: string) => {
     dispatch({ type: 'detailLoading', id });
@@ -358,6 +360,7 @@ export function StoreProvider({ children, subscribe = true }: StoreProviderProps
 
   // 初始视图
   useEffect(() => {
+    if (!subscribe) return;
     void invokeCmd('island_state', {})
       .then((v) => dispatch({ type: 'setView', view: v }))
       .catch(() => {
@@ -368,7 +371,7 @@ export function StoreProvider({ children, subscribe = true }: StoreProviderProps
       .catch(() => {
         /* 同上 */
       });
-  }, []);
+  }, [subscribe]);
 
   const value = useMemo<StoreValue>(
     () => ({ state, dispatch, reload, openDetail, closeDetail }),
