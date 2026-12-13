@@ -4,6 +4,7 @@
 //! 命令名一律 `snake_case`，事件名一律 `wp://kebab-case`。
 
 pub mod cmd_backup;
+pub mod cmd_chat;
 pub mod cmd_config;
 pub mod cmd_diag;
 pub mod cmd_group;
@@ -84,6 +85,7 @@ pub const COMMAND_NAMES: &[&str] = &[
     "coverage_list",
     "import_fixture",
     "backup_transfer",
+    "chat_file",
     // 待办
     "todo_list",
     "todo_get",

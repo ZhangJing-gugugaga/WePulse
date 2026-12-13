@@ -1,6 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { suggestTasks } from '../../src/lib/chatDraft.ts';
+import { suggestTasks, suggestFileTasks } from '../../src/lib/chatDraft.ts';
+
+test('单群记录按每条的原始发言时间解析，跨日同文和同条多事项可分别核对', () => {
+  const entries = suggestFileTasks([
+    {id:'first',sender:'甲',sent:'2026-12-31 23:59',text:'明天上午十点前发新版报价；请整理表格'},
+    {id:'second',sender:'乙',sent:'2027-01-01 00:01',text:'明天上午十点前发新版报价'},
+  ]);
+  assert.deepEqual(entries.map(r=>r.day),['2027-01-01','','2027-01-02']);
+  assert.deepEqual(entries.map(r=>r.chatKey),['first','first-1','second']);
+  assert.match(entries[0]!.evidence,/23:59 · 甲/);
+});
 
 const parse = (text: string) => suggestTasks(text, new Date(2026, 11, 12, 16, 0));
 

@@ -3,6 +3,7 @@
 //! 三个实现必须产出**同一份** `RawMessage` 语义，`dedupe_key` 规则一致（设计文档 3.1），
 //! 这样同一份夹具经不同数据源进入，落库后不会重复。
 
+pub mod chat_file;
 pub mod json_import;
 pub mod playback;
 pub mod wechat;

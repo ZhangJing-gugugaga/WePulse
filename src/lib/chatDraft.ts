@@ -1,11 +1,22 @@
 import { parse } from 'chrono-node/zh';
 
 export interface ChatDraft {
+  chatKey?: string;
   title: string;
   day: string;
   time: string;
   evidence: string;
   reason: string;
+}
+
+export function suggestFileTasks(records: Array<{ id:string; sender:string; sent:string; text:string }>): ChatDraft[] {
+  return records.flatMap(record => {
+    const reference = new Date(record.sent.replace(' ', 'T'));
+    return suggestTasks(record.text, reference).map((item,index) => ({
+      ...item, chatKey: index ? record.id + '-' + index : record.id,
+      evidence: [record.sent, record.sender, item.evidence].filter(Boolean).join(' · '),
+    }));
+  });
 }
 
 const action = /请|麻烦|记得|务必|帮忙|帮我|需要|发一下|给我|交给|整理|发给|提交|上交|交付|核对|转发|检查|联系|跟进|报名|查收|登记|汇报|填写|反馈|上传|开会|参会|参加|修改|补充|确认|安排|处理|打卡|回复|交回来|发出|发送|收集|准备|汇总|更新|修复|完成|交[一份下]|发新版|报价|交报|我来|我会/;

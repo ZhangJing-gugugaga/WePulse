@@ -5,3 +5,4 @@ pub mod notify_service;
 pub mod read_service;
 pub mod scheduler;
 pub mod usage;
+pub mod chat_watch;

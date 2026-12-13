@@ -15,10 +15,10 @@ use wepulse_lib::ipc::COMMAND_NAMES;
 
 #[test]
 fn 命令名清单与前端契约一致() {
-    // contract.ts 的 CommandMap 共 55 条命令（含 rules_list 与 wx_set_storage_root）
-    assert_eq!(COMMAND_NAMES.len(), 55, "命令数量必须与 contract.ts 一致");
+    assert_eq!(COMMAND_NAMES.len(), 56, "命令数量必须与 contract.ts 一致");
 
     for required in [
+        "chat_file",
         "rules_list",
         "key_test_and_save",
         "island_layout",

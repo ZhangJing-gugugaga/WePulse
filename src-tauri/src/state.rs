@@ -71,6 +71,7 @@ pub struct NotifyState {
 
 /// 应用状态。
 pub struct AppState {
+    pub(crate) chat_watch: Mutex<crate::runtime::chat_watch::Runtime>,
     pub db: Db,
     pub preset: Preset,
     pub work_dir: PathBuf,
@@ -102,6 +103,7 @@ impl AppState {
         let credential = model_client::resolve_credential();
         let model = build_model(&preset, &db, &credential);
         Self {
+            chat_watch: Mutex::default(),
             db,
             preset,
             work_dir,

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Check, MessageSquareText, X } from 'lucide-react';
+import { ArrowLeft, Check, FileUp, MessageSquareText, X } from 'lucide-react';
+import type { AppError, ChatFileBatch, ChatFileStatus } from './ipc/contract';
 import { invokeCmd } from './ipc/client';
 import { toIsoLocal } from './lib/format';
 import type { ChatDraft } from './lib/chatDraft';
@@ -29,6 +30,15 @@ function Editor({ close }: {close: () => void}) {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [existing, setExisting] = useState(new Set<string>());
+  const [file, setFile] = useState<ChatFileBatch | null>(null);
+  const [token, setToken] = useState<string | null>(null);
+  const [alias, setAlias] = useState('');
+  const [watch, setWatch] = useState<ChatFileStatus | null>(null);
+  const [page, setPage] = useState(0);
+  const size = 100;
+  const batch = file?.messages.slice(page * size, (page + 1) * size);
+  const pages = Math.ceil((file?.messages.length ?? 0) / size);
+  const timeLabel = (v:string | null) => v ? v.slice(5,16).replace('T',' ') : '等待检查';
   const saved = rows?.filter(row => row.saved).length ?? 0;
   const selected = rows?.filter(row => row.selected && !row.saved) ?? [];
   useEffect(() => {
@@ -38,24 +48,67 @@ function Editor({ close }: {close: () => void}) {
     return () => el.close();
   }, []);
 
-  async function preview() {
-    if (!text.trim() || !date || busy) return;
-    if (!/^\d{4}-\d\d-\d\d$/.test(date)) { setNotice('请核对发言日期。'); return; }
+  useEffect(() => {
+    if (busy || rows) return;
+    let active = true;
+    const refresh = () => void invokeCmd('chat_file',{op:'status'}).then(r=>{
+      if (active) setWatch(r.status);
+    }).catch(()=>{ if (active) setNotice('未能获取文件检查状态，请重新打开。'); });
+    refresh();
+    const timer = window.setInterval(refresh, 15000);
+    return () => {active=false; window.clearInterval(timer);};
+  }, [busy, rows]);
+
+  async function operate(op: 'pick'|'enable'|'stop'|'check') {
+    if (busy) return;
     setBusy(true);
     setNotice('');
     try {
-      const { suggestTasks } = await import('./lib/chatDraft');
-      const suggestions = suggestTasks(text, new Date(date+'T12:00:00'));
+      const r = await invokeCmd('chat_file', {op, token:token ?? undefined, alias}, op==='pick'?600000:30000);
+      setWatch(r.status);
+      if (op==='pick' && r.batch) {
+        setPage(Math.max(0,Math.ceil(r.batch.messages.length / size)-1));
+        setFile(r.batch.plain ? null : r.batch);
+        if (r.batch.plain) setText(r.batch.plain);
+        setAlias('');
+        setToken(r.token);
+      } else if (op==='enable' || op==='stop') {
+        setToken(null);
+      }
+    } catch (error) {
+      setNotice((error as AppError).userMessage || '请检查文件后重试。');
+    } finally { setBusy(false); }
+  }
+
+  async function preview() {
+    if (busy || (!file && (!text.trim() || !date))) return;
+    if (!file && !/^\d{4}-\d\d-\d\d$/.test(date)) { setNotice('请核对发言日期。'); return; }
+    setBusy(true);
+    setNotice('');
+    try {
+      const { suggestTasks, suggestFileTasks } = await import('./lib/chatDraft');
+      if (batch && batch.reduce((sum,m)=>sum+m.text.length,0)>160000) {
+        setNotice('本批文字过长，请按较短时段导出后重试。');
+        return;
+      }
+      const suggestions = batch ? suggestFileTasks(batch) : suggestTasks(text, new Date(date+'T12:00:00'));
+      if (suggestions.length>500) {
+        setNotice('一次最多核对 500 件事，请缩短消息范围。');
+        return;
+      }
       const names = new Set<string>();
       let offset = 0;
       for (;;) {
-        const page = await invokeCmd('todo_list', { bucket:'mine', limit:200, offset });
-        for (const item of page.items) names.add(key(item.title));
+        const page = await invokeCmd('todo_list', { ...(batch ? {includeDone:true} : {bucket:'mine' as const}), limit:200, offset });
+        for (const item of page.items) {
+          if (item.id.startsWith('chat-')) names.add('id:' + item.id.slice(5));
+          if (item.bucket==='mine') names.add(key(item.title));
+        }
         offset += page.items.length;
         if (!page.items.length || offset >= page.total) break;
       }
       setExisting(names);
-      setRows(suggestions.map(row => ({ ...row, selected:false })));
+      setRows(suggestions.map(row => ({ ...row, selected:false, saved:!!row.chatKey && names.has('id:'+row.chatKey) })));
     } catch {
       setNotice('暂时无法整理。文字还在，请稍后重试。');
     } finally { setBusy(false); }
@@ -86,7 +139,7 @@ function Editor({ close }: {close: () => void}) {
       for (const row of selected) {
         const when = row.day ? new Date(row.day + 'T' + (row.time || '00:00')) : null;
         await invokeCmd('todo_create_manual', {
-          title: row.title.trim(),
+          title: row.title.trim(), chatKey:row.chatKey,
           ...(when ? { dueAtLocal:toIsoLocal(when), dueHasClock:!!row.time } : {}),
         });
         change(rows.indexOf(row), { saved:true, selected:false });
@@ -95,8 +148,8 @@ function Editor({ close }: {close: () => void}) {
       }
       dispatch({ type:'setBanner', banner:{ text:'已添加 ' + count + ' 条到待我处理', tone:'neutral' } });
       close();
-    } catch {
-      setNotice('已保存 ' + (saved + count) + ' 条。其余勾选项还在，请核对后重试。');
+    } catch (err) {
+      setNotice('已保存 ' + (saved + count) + ' 条。' + ((err as AppError).userMessage || '其余勾选项还在，请核对后重试。'));
     } finally {
       setBusy(false);
       if (count) void reload();
@@ -106,17 +159,51 @@ function Editor({ close }: {close: () => void}) {
   return <dialog className="wp-import" ref={dialog} aria-labelledby="chat-heading"
     onCancel={e => { e.preventDefault(); if (!busy) close(); }}>
     <header>
-      {rows && !saved ? <button type="button" aria-label="返回消息" disabled={busy} onClick={() => {setRows(null);setNotice('');}}><ArrowLeft size={17}/></button>
+      {rows && (!saved || file) ? <button type="button" aria-label="返回消息" disabled={busy} onClick={() => {setRows(null);setNotice('');}}><ArrowLeft size={17}/></button>
         : <MessageSquareText size={18}/>}
       <h2 id="chat-heading">{rows ? '核对待办' : '从群消息整理'}</h2>
       <button type="button" title="关闭并清空临时内容" aria-label="关闭并清空临时内容" onClick={close} disabled={busy}><X size={17}/></button>
     </header>
     <div className="wp-import-body">
       {!rows ? <>
-        <p>从微信复制消息，按同一天的发言分批粘贴。仅在本机分析，关闭后清空原文。</p>
+        {watch?.group && <section className="wp-file-info">
+          <strong>跟踪文件 · {watch.group}</strong>
+          <p>每 30 秒检查一次文件，已添加 {watch.added} 条给 @{watch.alias} 的事项。</p>
+          <p>上次成功 {timeLabel(watch.checked)} · 记录更新 {timeLabel(watch.changed)}</p>
+          {watch.problem && <p role="alert">{watch.problem}</p>}
+          <div><button disabled={busy} onClick={()=>operate('check')}>立即检查</button>
+            <button disabled={busy} onClick={()=>operate('stop')}>停止跟踪</button></div>
+        </section>}
+        <button className="wp-file-pick" type="button" disabled={busy} onClick={()=>operate('pick')}>
+          <FileUp size={16}/>{file ? '换一份记录' : '导入聊天记录'}
+        </button>
+        {file ? <>
+          <section className="wp-file-info">
+            <strong>{file.group || '微信分享记录 · 请核对群来源'}</strong>
+            <p>{file.messages.length} 条文字 · 已跳过 {file.skipped} 条非文字或重复记录</p>
+            {batch?.length ? <p>{batch[0]?.sent} 至 {batch.at(-1)?.sent}</p> : null}
+            {pages>1 && <div>
+              <button disabled={busy || !page} onClick={()=>setPage(page-1)}>更早</button>
+              <span>第 {page+1} / {pages} 批</span>
+              <button disabled={busy || page+1>=pages} onClick={()=>setPage(page+1)}>更晚</button>
+            </div>}
+            {batch?.length ? <details><summary>查看本批 {batch.length} 条文字</summary>
+              {batch.map((m,i)=><p key={i}>{m.sent} {m.sender}<br/>{m.text}</p>)}</details> : null}
+            <button disabled={busy} onClick={()=>{setFile(null);setToken(null);setNotice('');}}>返回粘贴</button>
+          </section>
+          {token && <section className="wp-file-info">
+            <strong>自动收下新指派</strong>
+            <p>需要其他程序持续更新同一文件。只将新增的、以 @你的昵称 开头且含行动词的文字存为本机待办，标题可能含原话。已有记录请分批整理。不会直读微信。</p>
+            <label>我的群昵称<input maxLength={48} disabled={busy} value={alias} onChange={e=>setAlias(e.target.value)} placeholder="不含 @"/></label>
+            <button disabled={busy || !alias.trim()} onClick={()=>operate('enable')}>{watch?.group ? '替换原跟踪文件' : '开启后台跟踪'}</button>
+          </section>}
+          {!token && !watch?.group && <p>本次只整理所选记录。持续跟踪需要文件带有账号和群标识。</p>}
+        </> : <>
+        <p>支持微信分享 ZIP、TXT、ChatLab JSON / JSONL 和群迹 JSON。也可以按天粘贴，原文只在本机整理。</p>
         <textarea maxLength={16000} aria-label="群消息" placeholder="例如，明天上午十点前发新版报价" disabled={busy} value={text} onChange={e=>setText(e.target.value)}/>
         <label>发言日期<input type="date" required value={date} disabled={busy} onChange={e=>setDate(e.target.value)} /></label>
         <p>用来判断“明天”等时间。不会自动读取群聊。</p>
+        </>}
       </> : <>
         <p>{rows.length ? '勾选你要做的事，核对标题和截止时间。只保存勾选的标题与时间。' : '没有找出明确的行动。可以返回修改消息，或手动补一条。'}</p>
         {rows.map((row,i)=><fieldset key={i} disabled={busy || row.saved}>
@@ -132,9 +219,9 @@ function Editor({ close }: {close: () => void}) {
     </div>
     {notice && <p role="alert">{notice}</p>}
     <footer>
-      <span>{rows ? '存为本机手记' : text.length + ' / 16000'}</span>
-      <button type="button" className="wp-import-primary" disabled={busy || (rows ? !selected.length : !text.trim() || !date)}
-        onClick={rows ? save : preview}>{rows && <Check size={15}/>}{busy ? '处理中…' : rows ? '添加所选 · ' + selected.length : '整理待办'}</button>
+      <span>{rows ? '存为本机手记' : file ? '按每条发言时间识别' : text.length + ' / 16000'}</span>
+      <button type="button" className="wp-import-primary" disabled={busy || (rows ? !selected.length : file ? !batch?.length : !text.trim() || !date)}
+        onClick={rows ? save : preview}>{rows && <Check size={15}/>}{busy ? '处理中…' : rows ? '添加所选 · ' + selected.length : file ? '整理本批' : '整理待办'}</button>
     </footer>
   </dialog>;
 }

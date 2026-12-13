@@ -1550,6 +1550,10 @@ const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K>
     return list;
   },
 
+  chat_file: (args) => {
+    if (args.op !== 'status') throw makeAppError('INVALID_ARG', '请在 Windows 应用中选择文件');
+    return { status:{group:null,alias:null,changed:null,checked:null,problem:null,added:0}, batch:null,token:null };
+  },
   backup_transfer: () => { throw makeAppError('INVALID_ARG', '请在 Windows 应用中操作备份'); },
   import_fixture: (args) => {
     if (!args.path || !args.path.toLowerCase().endsWith('.json')) {

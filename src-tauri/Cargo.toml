@@ -1,10 +1,10 @@
 [package]
 name = "wepulse"
-version = "0.1.6"
+version = "0.1.7"
 description = "WePulse - Windows 桌面待办浮层"
 authors = ["WePulse Team"]
 edition = "2021"
-rust-version = "1.77"
+rust-version = "1.88"
 
 # 库名固定为 wepulse_lib，main.rs 通过 `wepulse_lib::run()` 启动。
 # 同时产出 staticlib/cdylib 是 Tauri 移动端与桌面端共用 crate 的官方约定。
@@ -32,6 +32,8 @@ hmac = "=0.12.1"
 sha2 = "=0.10.9"
 pbkdf2 = "=0.12.2"
 zstd = "=0.13.3"
+zip = { version = "=8.6.0", default-features = false, features = ["deflate-flate2"] }
+regex = "=1.13.2"
 # `blocking`：识别调用走同步阻塞客户端（由调度线程承载，命令层不阻塞）。
 # `stream`：为 SSE 流式读取保留（设计文档 3.8 要求按行读取 `text/event-stream`）。
 reqwest = { version = "=0.12.24", default-features = false, features = [

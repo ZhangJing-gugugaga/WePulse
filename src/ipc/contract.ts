@@ -615,7 +615,26 @@ export interface InitialCandidate {
   updatedAt: string;
 }
 
+export interface ChatFileStatus {
+  group: string | null;
+  alias: string | null;
+  changed: string | null;
+  checked: string | null;
+  problem: string | null;
+  added: number;
+}
+export interface ChatFileBatch {
+  group: string;
+  messages: Array<{ id:string; sender: string; sent: string; text: string }>;
+  plain: string | null;
+  skipped: number;
+}
+
 export interface CommandMap {
+  chat_file: {
+    args: { op: 'pick'|'enable'|'stop'|'check'|'status'; token?: string; alias?: string };
+    result: { status: ChatFileStatus; batch: ChatFileBatch | null; token: string | null };
+  };
   // 配置与信息
   startup_preference: { args: { enabled?: boolean }; result: 'enabled' | 'disabled' | 'conflict' | 'blocked' | 'unconfirmed' };
   cfg_get: { args: Record<string, never>; result: ConfigView };
@@ -689,7 +708,7 @@ export interface CommandMap {
   todo_accept_transfer: { args: { id: string }; result: TodoDetail };
   todo_reject_transfer: { args: { id: string }; result: TodoDetail };
   todo_create_manual: {
-    args: { title: string; dueAtLocal?: IsoLocal; dueHasClock?: boolean; note?: string };
+    args: { title: string; dueAtLocal?: IsoLocal; dueHasClock?: boolean; note?: string; chatKey?:string };
     result: TodoDetail;
   };
   todo_update: {
@@ -772,6 +791,7 @@ export const CMD = {
   readState: 'read_state',
   coverageList: 'coverage_list',
   backupTransfer: 'backup_transfer',
+  chatFile: 'chat_file',
   importFixture: 'import_fixture',
   todoList: 'todo_list',
   todoGet: 'todo_get',

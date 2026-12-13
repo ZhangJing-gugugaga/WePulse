@@ -383,8 +383,33 @@ pub fn todo_create_manual(
     due_at_local: Option<String>,
     due_has_clock: Option<bool>,
     note: Option<String>,
+    chat_key: Option<String>,
 ) -> Result<TodoDetailView, AppError> {
     let state = state.inner();
+    let mut todo = local_todo(&title, due_at_local.as_deref(), due_has_clock, note,
+        state.analyze_settings().remind_lead_minutes)?;
+    if let Some(key) = chat_key {
+        let (hash,part) = key.split_once('-').unwrap_or((&key,"0"));
+        if hash.len()!=64 || !hash.bytes().all(|c|c.is_ascii_hexdigit()) || part.parse::<u32>().is_err() {
+            return Err(AppError::new(ErrCode::InvalidArg));
+        }
+        todo.id = format!("chat-{key}");
+        todo.dedupe_hash = todo.id.clone();
+    }
+    let id = todo.id.clone();
+    state.db.transaction(|tx| {
+        if id.starts_with("chat-") && todo_repo::get(tx,&id)?.is_some() {
+            return Err(crate::datasource::chat_file::invalid("这条消息已整理过，请取消勾选，或在回看中查找。"));
+        }
+        todo_repo::insert(tx, &todo)?;
+        todo_repo::add_event(tx, &id, "created", &serde_json::json!({"by": "manual"}))
+    })?;
+    emit_todos_changed(state, "createManual");
+    detail_of(&state.db, &id)
+}
+
+pub(crate) fn local_todo(title:&str, due_at_local:Option<&str>, due_has_clock:Option<bool>,
+    note:Option<String>, lead:i64) -> AppResult<Todo> {
     let title = truncate_chars(title.trim(), 120);
     if title.is_empty() {
         return Err(AppError::new(ErrCode::InvalidArg).detail("标题不能为空"));
@@ -393,10 +418,9 @@ pub fn todo_create_manual(
     let account = "local:manual".to_string();
 
     let now = now_utc();
-    let (due_utc, due_local, has_clock) = due_fields(due_at_local.as_deref(), due_has_clock)?;
-    let settings = state.analyze_settings();
+    let (due_utc, due_local, has_clock) = due_fields(due_at_local, due_has_clock)?;
     let sort_key = todo_rules::sort_key(due_utc.as_deref(), has_clock, &now, due_date(due_local.as_deref()));
-    let remind_at = todo_rules::remind_at(due_utc.as_deref(), has_clock, settings.remind_lead_minutes);
+    let remind_at = todo_rules::remind_at(due_utc.as_deref(), has_clock, lead);
     let todo = Todo {
         id: uuid::Uuid::new_v4().to_string(),
         account_id: account,
@@ -433,11 +457,7 @@ pub fn todo_create_manual(
         closed_reason: None,
         sources: Vec::new(),
     };
-    let id = todo.id.clone();
-    todo_repo::insert(&state.db, &todo)?;
-    todo_repo::add_event(&state.db, &id, "created", &serde_json::json!({"by": "manual"}))?;
-    emit_todos_changed(state, "createManual");
-    detail_of(&state.db, &id)
+    Ok(todo)
 }
 
 /// 编辑待办（只允许白名单字段）。

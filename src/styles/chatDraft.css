@@ -33,6 +33,13 @@
 .wp-import input[type=checkbox] { accent-color:var(--wp-accent); margin:0; width:16px; height:16px; }
 .wp-import label > input[type=date] { margin-left:auto; }
 .wp-import-extra { justify-content:center; }
+.wp-import .wp-file-pick { justify-content:center; background:var(--wp-accent-soft); padding:10px; font-weight:600; }
+.wp-file-info { display:grid; gap:6px; border:1px solid var(--wp-hairline); border-radius:12px; padding:10px; min-width:0; overflow-wrap:anywhere; }
+.wp-file-info > div { display:flex; align-items:center; justify-content:space-between; }
+.wp-file-info label input { flex:1; }
+.wp-file-info button { justify-content:center; color:var(--wp-accent); background:var(--wp-accent-soft); }
+.wp-file-info details p { border-bottom:1px solid var(--wp-hairline); padding:6px 0; user-select:text; white-space:pre-wrap; }
+.wp-import-body { grid-template-columns:minmax(0,1fr); grid-auto-rows:max-content; }
 @media (max-height:350px) {
   .wp-import :is(header,footer) { padding:5px 10px; }
   .wp-import-body { gap:6px; }

@@ -107,7 +107,7 @@ export function WeChatConnection({ onDetect, onboarding }: Props): React.ReactEl
       </>}
       {(!onboarding || !available) && !busy && <div className="wp-paste-fallback">
         <button type="button" className="wp-btn wp-btn--ghost" onClick={() => window.dispatchEvent(new Event('wepulse:paste-chat'))}>
-          <ClipboardPaste size={15}/>粘贴群消息
+          <ClipboardPaste size={15}/>导入或粘贴群消息
         </button>
         <span>仅在本机整理，勾选后加入清单。不会开启自动读取。</span>
       </div>}

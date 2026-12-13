@@ -2,7 +2,9 @@
 
 ## 登记项
 
-当前为 **0.1.6 候选验证**阶段。已落地的组件条目见下方「实际复用怎么登记」，待办行、原话详情、浮层入口、托盘状态、连接步骤和 Pin 便签随代码建立条目。
+当前为 **0.1.7 个人自用**阶段。已落地的组件条目见下方「实际复用怎么登记」，待办行、原话详情、浮层入口、托盘状态、连接步骤和 Pin 便签随代码建立条目。
+
+0.1.7 对照 [Speedboat 0aa5ae1a](https://github.com/zhaocore/Speedboat/blob/0aa5ae1a552102bec1d2c2786638878041dbb378/crates/speedboat-core/src/archive.rs#L24-L116)（MIT）的消息头和多行分段规则，使用 zip 8.6.0（MIT，含 typed-path 0.12.4）与 regex 1.13.2（后两者可选 MIT）读取 TXT，不解出媒体。Cargo.lock 锁定摘要，Rust 最低版本随 zip 调为 1.88。声明见 [THIRD-PARTY-NOTICES](../THIRD-PARTY-NOTICES.md)。对照 [ChatLab 格式](https://github.com/ChatLab/ChatLab/blob/f6fc654ca80336db6008a69ec0dd07ef189c233f/docs/cn/standard/chatlab-format.md)独立解析文本消息，未移植其 AGPL 程序。[WeChatBridge 合成分享包](https://github.com/freestylefly/WeChatBridge/blob/f0f2b98284e613948f13d17ebc0a3730ac7a0ecb/windows/tests/WeChatBridge.Windows.Tests/ArchiveTests.cs#L7-L32)仅用于本机试验，未随包分发。
 
 0.1.6 沿用 windows 0.62.2 的 SetWindowPos。卡片与便签位置相交时设置 HWND_TOPMOST 和 SWP_NOACTIVATE，不移动便签。该系统调用与原有窗口布局共用绑定和许可。
 
