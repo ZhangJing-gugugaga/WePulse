@@ -7,8 +7,8 @@ export function StepExample({ onNext }: { onNext: () => void }): React.ReactElem
   const [done, setDone] = useState(false);
   return (
     <div className="wp-step wp-welcome">
-      <h2 className="wp-step-title">群里交代的事，留在桌面上</h2>
-      <p className="wp-step-desc">鼠标停在灵动岛上，扫一眼最近的任务。点一下，清单就会出现在左上角。拖到顺手的位置，下次还能接着用。</p>
+      <h2 className="wp-step-title">把要做的事，放在桌面上</h2>
+      <p className="wp-step-desc">悬停灵动岛看一眼，点击打开常驻清单。清单首次出现在左上角，拖到顺手的位置，下次还能接着用。</p>
       <div className="wp-demo">
         <div className="wp-demo-label"><ListChecks size={17}/> 示例待办 <span>仅供体验，不会保存</span></div>
         <div className="wp-demo-item">
@@ -23,7 +23,7 @@ export function StepExample({ onNext }: { onNext: () => void }): React.ReactElem
         {open && <blockquote><b>小陈 · 今天 16:20</b>明天上午十点前，麻烦把新版报价单发我一份。</blockquote>}
       </div>
       <p className="wp-demo-tip"><MousePointerClick size={16}/>{done ? '点撤销，就能把它放回清单。' : '点标题查看原话，勾选左边的圆圈标记完成。'}</p>
-      <div className="wp-step-actions"><button className="wp-btn wp-btn--primary" onClick={onNext}>连接微信 <ArrowRight size={16}/></button></div>
+      <div className="wp-step-actions"><span className="wp-card-note">本机清单无需连接微信。自动读取需先检测本机支持情况。</span><button className="wp-btn wp-btn--primary" onClick={onNext}>连接微信 <ArrowRight size={16}/></button></div>
     </div>
   );
 }

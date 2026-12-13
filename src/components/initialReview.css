@@ -1,0 +1,8 @@
+.wp-review { margin: 6px 8px; padding: 8px 10px; border-radius: 12px; background: color-mix(in srgb, currentColor 5%, transparent); font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
+.wp-review button { color: var(--wp-tone-ok); border-radius: 7px; padding: 4px 6px; font-weight: 550; }
+.wp-review button:disabled { opacity: .48; }
+.wp-review button:hover:not(:disabled) { background: color-mix(in srgb, currentColor 9%, transparent); }
+.wp-review label, .wp-review footer { display: flex; align-items: baseline; gap: 8px; padding: 5px 0; }
+.wp-review label { cursor: pointer; }
+.wp-review small { font-variant-numeric: tabular-nums; opacity: .8; }
+.wp-review footer { justify-content: flex-end; }

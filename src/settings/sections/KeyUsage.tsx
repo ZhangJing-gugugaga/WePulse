@@ -9,11 +9,14 @@
  * - 密钥值只在输入框里存在：不写入本地存储、不回显、不进地址栏与剪贴板。
  */
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { ConfigView, KeySource, TestResult } from '../../ipc/contract';
 import { invokeCmd } from '../../ipc/client';
 import { KEY_SOURCE_TEXT, KEY_TEST_TEXT, toAppError } from '../../lib/labels';
 import { DiagnosticCopy } from '../../components/DiagnosticCopy';
+import { callLimit, usageWarning } from './serviceSettings';
+import { EVT } from '../../ipc/contract';
+import { listenEvent } from '../../ipc/events';
 
 export interface KeyUsageProps {
   cfg: ConfigView;
@@ -30,6 +33,10 @@ export function KeyUsage({ cfg, onChanged }: KeyUsageProps): React.ReactElement 
   const [result, setResult] = useState<TestResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [capMessage, setCapMessage] = useState('');
+  const [savingCap, setSavingCap] = useState(false);
+  const [confirmClear, setConfirmClear] = useState(false);
+  const version = useRef(0);
 
   /** 密钥来源以配置为准（后端未提供时按未填写处理） */
   const keySource: KeySource = cfg.advanced.keySource ?? 'none';
@@ -37,16 +44,40 @@ export function KeyUsage({ cfg, onChanged }: KeyUsageProps): React.ReactElement 
   const sourceText = KEY_SOURCE_TEXT[keySource];
 
   useEffect(() => {
+    const id = ++version.current;
     void invokeCmd('key_status', {})
       .then((s) => {
-        if (s.present && s.lastResult?.ok) setResult(s.lastResult);
+        if (id === version.current && s.present && s.lastResult) setResult(s.lastResult);
       })
       .catch(() => {
-        /* 取不到状态时忽略 */
+        if (id === version.current) setError('无法核实上一次测试结果。请重新测试，或稍后再试。');
       });
-  }, []);
+    return () => { version.current++; };
+  }, [cfg.advanced.baseUrl, cfg.advanced.model]);
+
+  useEffect(() => listenEvent(EVT.usageChanged, () => void onChanged()), [onChanged]);
+
+  const saveLimits = async (form: HTMLFormElement) => {
+    const values = new FormData(form);
+    const capDailyCalls = callLimit(String(values.get('daily')));
+    const capMonthlyCalls = callLimit(String(values.get('monthly')));
+    if (capDailyCalls === null || capMonthlyCalls === null) {
+      setCapMessage('请分别填写非负整数。输入 0 表示不设上限，原设置未改变。');
+      return;
+    }
+    setSavingCap(true);
+    setCapMessage('');
+    try {
+      await invokeCmd('cfg_patch', { patch: { usage: { capDailyCalls, capMonthlyCalls } } });
+      await onChanged();
+      setCapMessage('本机调用上限已保存。');
+    } catch (e) { setCapMessage(toAppError(e).userMessage); }
+    finally { setSavingCap(false); }
+  };
 
   const test = async (): Promise<void> => {
+    version.current++;
+    setResult(null);
     setBusy(true);
     setError('');
     try {
@@ -62,13 +93,18 @@ export function KeyUsage({ cfg, onChanged }: KeyUsageProps): React.ReactElement 
   };
 
   const clear = async (): Promise<void> => {
+    version.current++;
+    setBusy(true);
+    setError('');
     try {
       await invokeCmd('key_clear', {});
       setResult(null);
+      setSecret('');
+      setConfirmClear(false);
       await onChanged();
     } catch (e) {
       setError(toAppError(e).userMessage);
-    }
+    } finally { setBusy(false); }
   };
 
   const text = result ? KEY_TEST_TEXT[result.kind] : null;
@@ -76,10 +112,11 @@ export function KeyUsage({ cfg, onChanged }: KeyUsageProps): React.ReactElement 
   return (
     <section className="wp-section">
       <h2 className="wp-section-title">密钥与用量</h2>
-      {error ? <div className="wp-error">{error}</div> : null}
+      {error ? <div className="wp-error" role="alert">{error}</div> : null}
 
       <div className="wp-card">
         <div className="wp-card-title">我的密钥</div>
+        <p className="wp-card-note">测试会将密钥发送至 <bdi>{cfg.advanced.baseUrl}</bdi>，不会附带群消息。请先核对地址。</p>
         <div className={fromEnv ? 'wp-card wp-card--ok' : 'wp-card'}>
           <div className="wp-card-title">{sourceText.status}</div>
           <div className="wp-card-note">{fromEnv ? '本机已提供密钥，无需再次填写。如需更换，请联系管理员。' : sourceText.hint}</div>
@@ -94,7 +131,7 @@ export function KeyUsage({ cfg, onChanged }: KeyUsageProps): React.ReactElement 
               fromEnv ? '想换成自己的密钥时粘贴在这里' : keySource === 'dpapi' ? '已保存，重新粘贴可覆盖' : '粘贴密钥'
             }
             disabled={busy}
-            onChange={(e) => { setSecret(e.target.value); setResult(null); setError(''); }}
+            onChange={(e) => { version.current++; setSecret(e.target.value); setResult(null); setError(''); setConfirmClear(false); }}
             autoComplete="off"
             spellCheck={false}
           />
@@ -109,11 +146,18 @@ export function KeyUsage({ cfg, onChanged }: KeyUsageProps): React.ReactElement 
             {busy ? '正在测试…' : result && !result.ok ? '重试' : '测试并保存'}
           </button>
           {keySource === 'dpapi' ? (
-            <button type="button" className="wp-btn wp-btn--ghost" disabled={busy} onClick={() => void clear()}>
+            <button type="button" className="wp-btn wp-btn--ghost" disabled={busy || confirmClear} onClick={() => setConfirmClear(true)}>
               清除密钥
             </button>
           ) : null}
-        </div></>}
+        </div>
+        {confirmClear && <div className="wp-card wp-card--warn">
+          <p>清除本机保存的密钥后，新的群消息将无法在线识别。已有待办会保留。</p>
+          <div className="wp-card-actions">
+            <button type="button" className="wp-btn" disabled={busy} onClick={() => setConfirmClear(false)}>取消</button>
+            <button type="button" className="wp-btn wp-btn--danger" disabled={busy} onClick={() => void clear()}>确认清除</button>
+          </div>
+        </div>}</>}
 
         {!fromEnv && result && text ? (
           <div className={result.ok ? 'wp-card wp-card--ok' : 'wp-card wp-card--warn'}>
@@ -140,6 +184,7 @@ export function KeyUsage({ cfg, onChanged }: KeyUsageProps): React.ReactElement 
             {cfg.usage.capDailyCalls ? (
               <span className="wp-usage-cap">上限 {cfg.usage.capDailyCalls}</span>
             ) : null}
+            <span className="wp-cov-gap">{usageWarning(cfg.usage.todayCalls, cfg.usage.capDailyCalls)}</span>
           </div>
           <div className="wp-usage-cell">
             <span className="wp-usage-label">本月调用次数</span>
@@ -147,6 +192,7 @@ export function KeyUsage({ cfg, onChanged }: KeyUsageProps): React.ReactElement 
             {cfg.usage.capMonthlyCalls ? (
               <span className="wp-usage-cap">上限 {cfg.usage.capMonthlyCalls}</span>
             ) : null}
+            <span className="wp-cov-gap">{usageWarning(cfg.usage.monthCalls, cfg.usage.capMonthlyCalls)}</span>
           </div>
           <div className="wp-usage-cell">
             <span className="wp-usage-label">今日估算</span>
@@ -157,6 +203,7 @@ export function KeyUsage({ cfg, onChanged }: KeyUsageProps): React.ReactElement 
             <span className="wp-usage-value">约 {yuan(cfg.usage.monthEstMicro)} 元</span>
           </div>
         </div>
+        <form noValidate onSubmit={e => { e.preventDefault(); void saveLimits(e.currentTarget); }} onInput={() => setCapMessage('')}>
         <div className="wp-form-row">
           <label className="wp-field">
             <span className="wp-field-label">今日调用次数上限</span>
@@ -164,12 +211,8 @@ export function KeyUsage({ cfg, onChanged }: KeyUsageProps): React.ReactElement 
               className="wp-input"
               type="number"
               min={0}
-              value={cfg.usage.capDailyCalls ?? 0}
-              onChange={(e) =>
-                void invokeCmd('cfg_patch', {
-                  patch: { usage: { capDailyCalls: Math.max(0, Number(e.target.value) || 0) } },
-                }).then(() => onChanged()).catch(e => setError(toAppError(e).userMessage))
-              }
+              name="daily" disabled={savingCap} key={cfg.usage.capDailyCalls}
+              defaultValue={cfg.usage.capDailyCalls ?? 0}
             />
           </label>
           <label className="wp-field">
@@ -178,18 +221,17 @@ export function KeyUsage({ cfg, onChanged }: KeyUsageProps): React.ReactElement 
               className="wp-input"
               type="number"
               min={0}
-              value={cfg.usage.capMonthlyCalls ?? 0}
-              onChange={(e) =>
-                void invokeCmd('cfg_patch', {
-                  patch: { usage: { capMonthlyCalls: Math.max(0, Number(e.target.value) || 0) } },
-                }).then(() => onChanged()).catch(e => setError(toAppError(e).userMessage))
-              }
+              name="monthly" disabled={savingCap} key={cfg.usage.capMonthlyCalls}
+              defaultValue={cfg.usage.capMonthlyCalls ?? 0}
             />
           </label>
         </div>
         <p className="wp-card-note">
-          达到上限后，新的消息先进入「待分析」，明确提到你且带时间的消息仍会生成待办，并标明未经确认。
+          0 表示不设上限。达到 80% 时在这里提示。到达上限后暂停新的付费识别，未处理的消息保留为待分析。
         </p>
+        <button type="submit" className="wp-btn wp-btn--primary" disabled={savingCap}>{savingCap ? '保存中…' : '保存用量上限'}</button>
+        {capMessage && <p className="wp-card-note" role="status">{capMessage}</p>}
+        </form>
       </div>
     </section>
   );

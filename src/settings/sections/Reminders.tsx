@@ -2,7 +2,7 @@
  * 设置 · 提醒：提醒节奏、免打扰、下班时间、暂停提醒。
  */
 
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { ConfigView, NotifyStatus } from '../../ipc/contract';
 import { invokeCmd } from '../../ipc/client';
 import { toAppError, UI } from '../../lib/labels';
@@ -17,12 +17,35 @@ export function Reminders({ cfg, onChanged }: RemindersProps): React.ReactElemen
   const [status, setStatus] = useState<NotifyStatus | null>(null);
   const [error, setError] = useState('');
   const [tip, setTip] = useState('');
+  const [updating, setUpdating] = useState(false);
+  const [statusError, setStatusError] = useState('');
+  const latestStatus = useRef(0);
+
+  const refresh = useCallback(async () => {
+    const id = ++latestStatus.current;
+    setStatusError('');
+    try {
+      const next = await invokeCmd('notify_status', {});
+      if (id === latestStatus.current) setStatus(next);
+    } catch (e) {
+      if (id === latestStatus.current) setStatusError(toAppError(e).userMessage);
+    }
+  }, []);
 
   useEffect(() => {
-    void invokeCmd('notify_status', {})
-      .then(setStatus)
-      .catch((e) => setError(toAppError(e).userMessage));
-  }, []);
+    void refresh();
+    const onFocus = () => { setTip(''); void refresh(); };
+    window.addEventListener('focus', onFocus);
+    return () => { latestStatus.current++; window.removeEventListener('focus', onFocus); };
+  }, [refresh]);
+
+  useEffect(() => {
+    if (!status?.paused || !status.until) return;
+    const delay = Date.parse(status.until) - Date.now();
+    if (!Number.isFinite(delay)) return;
+    const timer = window.setTimeout(() => { setTip(''); void refresh(); }, Math.max(1000, delay + 200));
+    return () => window.clearTimeout(timer);
+  }, [status?.paused, status?.until, refresh]);
 
   const patch = async (p: Partial<ConfigView['reminders']>): Promise<void> => {
     setError('');
@@ -35,30 +58,19 @@ export function Reminders({ cfg, onChanged }: RemindersProps): React.ReactElemen
     }
   };
 
-  const pause = async (minutes: number): Promise<void> => {
+  const changePause = async (minutes?: number): Promise<void> => {
+    setUpdating(true);
+    latestStatus.current++;
     setError('');
     setTip('');
     try {
-      await invokeCmd('notify_pause', { minutes });
-      const s = await invokeCmd('notify_status', {});
-      setStatus(s);
-      setTip(`已暂停提醒，到 ${formatDateTime(s.until)} 恢复`);
+      if (minutes) await invokeCmd('notify_pause', { minutes });
+      else await invokeCmd('notify_resume', {});
+      await refresh();
+      if (!minutes) setTip(cfg.reminders.enabled ? '已解除临时暂停。免打扰设置仍然生效。' : '已解除临时暂停。到期提醒仍处于关闭状态。');
     } catch (e) {
       setError(toAppError(e).userMessage);
-    }
-  };
-
-  const resume = async (): Promise<void> => {
-    setError('');
-    setTip('');
-    try {
-      await invokeCmd('notify_resume', {});
-      const s = await invokeCmd('notify_status', {});
-      setStatus(s);
-      setTip('已恢复提醒');
-    } catch (e) {
-      setError(toAppError(e).userMessage);
-    }
+    } finally { setUpdating(false); }
   };
 
   const r = cfg.reminders;
@@ -66,8 +78,8 @@ export function Reminders({ cfg, onChanged }: RemindersProps): React.ReactElemen
   return (
     <section className="wp-section">
       <h2 className="wp-section-title">提醒</h2>
-      {error ? <div className="wp-error">{error}</div> : null}
-      {tip ? <div className="wp-banner wp-banner--neutral">{tip}</div> : null}
+      {error ? <div className="wp-error" role="alert">{error}</div> : null}
+      {tip ? <div className="wp-banner wp-banner--neutral" role="status">{tip}</div> : null}
 
       <div className="wp-card">
         <div className="wp-card-title">提醒节奏</div>
@@ -100,6 +112,7 @@ export function Reminders({ cfg, onChanged }: RemindersProps): React.ReactElemen
           <input
             type="checkbox"
             checked={r.highUrgencyCard}
+            disabled={!r.enabled}
             onChange={(e) => void patch({ highUrgencyCard: e.target.checked })}
           />
           <span>临时要答复的事，用桌面小卡片提醒我</span>
@@ -128,7 +141,12 @@ export function Reminders({ cfg, onChanged }: RemindersProps): React.ReactElemen
             />
           </label>
         </div>
-        <p className="wp-card-note">免打扰时任务照常进入清单。结束时间早于开始时间时，自动跨到次日。</p>
+        <p className="wp-card-note" role="status">
+          {!r.dndFrom || !r.dndTo ? '免打扰未开启。填好起止时间后生效。' :
+            r.dndFrom === r.dndTo ? '起止时间相同，免打扰未开启。' :
+              '每天 ' + r.dndFrom + ' 至 ' + (r.dndFrom > r.dndTo ? '次日 ' : '') + r.dndTo + ' 不主动提醒，任务照常进入清单。'}
+        </p>
+        {(r.dndFrom || r.dndTo) && <button type="button" className="wp-btn" onClick={() => void patch({dndFrom:'',dndTo:''})}>清除免打扰时段</button>}
       </div>
 
       <div className="wp-card">
@@ -158,22 +176,22 @@ export function Reminders({ cfg, onChanged }: RemindersProps): React.ReactElemen
 
       <div className="wp-card">
         <div className="wp-card-title">临时暂停</div>
-        {!status ? <button type="button" className="wp-btn" onClick={() => void invokeCmd('notify_status', {})
-          .then(s => { setError(''); setStatus(s); }).catch(e => setError(toAppError(e).userMessage))}>重新获取提醒状态</button> : status.paused ? (
+        {statusError ? <div role="alert" className="wp-error">{statusError} <button type="button" className="wp-btn" onClick={() => void refresh()}>重新获取提醒状态</button></div>
+          : !status ? <p className="wp-muted" role="status">正在获取提醒状态…</p> : status.paused ? (
           <>
-            <div className="wp-card-row">已暂停，到 {formatDateTime(status.until)} 恢复</div>
+            <div className="wp-card-row" role="status">已暂停，到 {formatDateTime(status.until)} 解除暂停</div>
             <div className="wp-card-actions">
-              <button type="button" className="wp-btn wp-btn--primary" onClick={() => void resume()}>
+              <button type="button" className="wp-btn wp-btn--primary" disabled={updating} onClick={() => void changePause()}>
                 {UI.resume}
               </button>
             </div>
           </>
         ) : (
           <div className="wp-card-actions">
-            <button type="button" className="wp-btn wp-btn--ghost" onClick={() => void pause(30)}>
+            <button type="button" className="wp-btn wp-btn--ghost" disabled={updating} onClick={() => void changePause(30)}>
               暂停 30 分钟
             </button>
-            <button type="button" className="wp-btn wp-btn--ghost" onClick={() => void pause(120)}>
+            <button type="button" className="wp-btn wp-btn--ghost" disabled={updating} onClick={() => void changePause(120)}>
               暂停 2 小时
             </button>
           </div>

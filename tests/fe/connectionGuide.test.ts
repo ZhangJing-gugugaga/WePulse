@@ -21,7 +21,8 @@ test('首次设置和重连识别目录、账号与可读状态，不能从目�
   assert.match(blocked.title, /已找到.*无法读取/);
   assert.equal(blocked.action, 'diagnose');
   assert.ok(!JSON.stringify(blocked).includes(location.storageRoot!));
-  assert.equal(connectionStatus({ ...missing, available: true }).action, 'continue');
+  assert.notEqual(connectionStatus({ ...missing, available: true }).action, 'continue');
+  assert.equal(connectionStatus({ ...missing, available: true, accountVerified: true }).action, 'continue');
 });
 
 test('每种连接错误提供可执行的恢复指引，不展示诊断详情', () => {

@@ -4,6 +4,7 @@
 
 import React, { useState } from 'react';
 import type { Anchor, ConfigView } from '../../ipc/contract';
+import { StartupPreference } from './StartupPreference';
 import { invokeCmd } from '../../ipc/client';
 import { toAppError } from '../../lib/labels';
 
@@ -22,6 +23,7 @@ const ANCHOR_LABEL: Record<Anchor, string> = {
 export function DesktopDisplay({ cfg, onChanged }: DesktopDisplayProps): React.ReactElement {
   const [error, setError] = useState('');
   const [tip, setTip] = useState('');
+  const [savingOffset, setSavingOffset] = useState(false);
   const d = cfg.display;
 
   const patch = async (p: Partial<ConfigView['display']>): Promise<void> => {
@@ -39,8 +41,8 @@ export function DesktopDisplay({ cfg, onChanged }: DesktopDisplayProps): React.R
   return (
     <section className="wp-section">
       <h2 className="wp-section-title">桌面显示</h2>
-      {error ? <div className="wp-error">{error}</div> : null}
-      {tip ? <div className="wp-banner wp-banner--neutral">{tip}</div> : null}
+      {error ? <div className="wp-error" role="alert">{error}</div> : null}
+      {tip ? <div className="wp-banner wp-banner--neutral" role="status">{tip}</div> : null}
 
       <div className="wp-card">
         <div className="wp-card-title">显示方式</div>
@@ -64,6 +66,8 @@ export function DesktopDisplay({ cfg, onChanged }: DesktopDisplayProps): React.R
         </label>
       </div>
 
+      <StartupPreference />
+
       <div className="wp-card">
         <div className="wp-card-title">位置</div>
         <p className="wp-card-note">也可以直接把灵动岛拖到屏幕边缘，它会自动贴边。</p>
@@ -82,14 +86,27 @@ export function DesktopDisplay({ cfg, onChanged }: DesktopDisplayProps): React.R
           </select>
         </label>
         <label className="wp-field">
-          <span className="wp-field-label">沿边偏移（像素）</span>
+          <span className="wp-field-label">距屏幕中点的偏移（逻辑像素）</span>
           <input
             className="wp-input"
             type="number"
+            disabled={savingOffset}
+            min={-2000}
+            max={2000}
             key={d.offset}
             defaultValue={d.offset}
-            onBlur={(e) => void patch({ offset: Number(e.target.value) || 0 })}
+            onBlur={e => {
+              const value = e.target.valueAsNumber;
+              if (!Number.isInteger(value) || Math.abs(value) > 2000) {
+                e.target.value = String(d.offset);
+                setError('请输入 −2000 至 2000 之间的整数，已保留原位置。');
+              } else if (value !== d.offset) {
+                setSavingOffset(true);
+                void patch({ offset: value }).finally(() => setSavingOffset(false));
+              }
+            }}
           />
+          <span className="wp-field-hint">0 表示居中。正数向右或向下，负数向左或向上。</span>
         </label>
       </div>
 
@@ -108,7 +125,7 @@ export function DesktopDisplay({ cfg, onChanged }: DesktopDisplayProps): React.R
           <input type="checkbox" checked={d.protect ?? false} onChange={e => void patch({protect: e.target.checked})} />
           <span>请求 Windows 隐藏截图和录屏中的清单、便签与设置</span>
         </label>
-        <p className="wp-card-note">保护效果取决于系统和采集方式。共享敏感内容前，请先测试或切到仅托盘并关闭便签。</p>
+        <p className="wp-card-note">保护效果取决于系统和采集方式，系统通知可能仍然可见。共享敏感内容前，请先测试，或暂停提醒、切到仅托盘并关闭便签和设置。</p>
         <p className="wp-card-note">
           全屏看视频或放映时会自动让位隐藏；普通窗口最大化时保持可见。
         </p>

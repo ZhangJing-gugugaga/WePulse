@@ -18,36 +18,32 @@ import { DiagnosticCopy } from '../../components/DiagnosticCopy';
 
 export interface StepKeyProps {
   endpoint: string;
+  keySource: KeySource;
   onNext: () => void;
   onBack: () => void;
 }
 
-export function StepKey({ onNext, onBack, endpoint }: StepKeyProps): React.ReactElement {
+export function StepKey({ onNext, onBack, endpoint, keySource: initialSource }: StepKeyProps): React.ReactElement {
   const [secret, setSecret] = useState('');
-  const [keySource, setKeySource] = useState<KeySource>('none');
+  const [keySource, setKeySource] = useState<KeySource>(initialSource);
   const [result, setResult] = useState<TestResult | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(initialSource === 'dpapi');
   const [error, setError] = useState('');
 
   useEffect(() => {
-    void (async () => {
-      try {
-        const cfg = await invokeCmd('cfg_get', {});
-        setKeySource(cfg.advanced.keySource ?? 'none');
-      } catch {
-        /* 配置拿不到时按未填写处理 */
-      }
-      try {
-        const s = await invokeCmd('key_status', {});
-        if (s.present && s.lastResult?.ok) setResult(s.lastResult);
-      } catch {
-        /* 状态拿不到时忽略 */
-      }
-    })();
+    if (initialSource !== 'dpapi') return;
+    let active = true;
+    void invokeCmd('key_status', {}).then(s => {
+      if (active && s.present && s.lastResult) setResult(s.lastResult);
+    }).catch(() => {
+      if (active) setError('暂时无法核实上一次测试结果。请重新粘贴并测试，或稍后再试。');
+    }).finally(() => { if (active) setBusy(false); });
+    return () => { active = false; };
   }, []);
 
   const test = async (): Promise<void> => {
     setBusy(true);
+    setResult(null);
     setError('');
     try {
       const res = await invokeCmd('key_test_and_save', { secret: secret.trim() }, 25_000);
@@ -76,12 +72,13 @@ export function StepKey({ onNext, onBack, endpoint }: StepKeyProps): React.React
         粘贴你的密钥并测试。继续后，所选群的群名、消息片段、发言人、时间、你的昵称及相关待办标题将发往 {endpoint}，用于识别待办。请确认这些群适合使用此服务。
       </p>
 
-      {error ? <div className="wp-error">{error}</div> : null}
+      {error ? <div className="wp-error" role="alert">{error}</div> : null}
 
       {/* 密钥来源三态 */}
       <div className={fromEnv ? 'wp-card wp-card--ok' : 'wp-card'}>
         <div className="wp-card-title">{sourceText.status}</div>
-        <div className="wp-card-note">{fromEnv ? '本机已提供密钥，无需再次填写。如需更换，请联系管理员。' : sourceText.hint}</div>
+        <div className="wp-card-note">{fromEnv ? '本机已提供密钥，无需再次填写。实际可用性需在读取时确认。' :
+          keySource === 'dpapi' && !result && !busy ? '尚未核实当前服务。请重新粘贴密钥并测试。' : sourceText.hint}</div>
       </div>
 
       {!fromEnv && <><label className="wp-field">
@@ -105,7 +102,7 @@ export function StepKey({ onNext, onBack, endpoint }: StepKeyProps): React.React
           onClick={() => void test()}
           disabled={busy || secret.trim().length === 0}
         >
-          {busy ? '正在测试…' : result && !ok ? '重试' : '测试并保存'}
+          {busy ? secret ? '正在测试…' : '正在核实…' : result && !ok ? '重试' : '测试并保存'}
         </button>
       </div></>}
 

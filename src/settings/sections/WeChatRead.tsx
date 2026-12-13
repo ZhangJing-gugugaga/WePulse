@@ -2,22 +2,25 @@
  * 设置 · 微信与读取：检测、选群、昵称、回溯、覆盖。
  */
 
-import React, { useCallback, useEffect, useState } from 'react';
-import type { ConfigView, CoverageView, GroupSelection, GroupView, WxDetect } from '../../ipc/contract';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { ConfigView, CoverageView, GroupSelection, GroupView, ReadStateView, WxDetect } from '../../ipc/contract';
 import { invokeCmd } from '../../ipc/client';
 import { toAppError, UI } from '../../lib/labels';
-import { daysAgo, formatDateOnly, formatDateTime, fromLocalInput, toIsoLocal } from '../../lib/format';
+import { daysAgo, fromLocalInput, toIsoLocal, toLocalInput } from '../../lib/format';
 import { WeChatConnection } from '../onboarding/WeChatConnection';
 import { listenEvent } from '../../ipc/events';
-import { backfillGroupIds, enabledForTasks, splitAliases } from '../onboarding/groupRules';
+import { backfillGroupIds, enabledForTasks, groupLabels, retryGroupIds, splitAliases } from '../onboarding/groupRules';
+import { CoverageList } from '../CoverageList';
 import { EVT } from '../../ipc/contract';
 
 export interface WeChatReadProps {
   cfg: ConfigView;
+  onAuthorize: () => void;
+  onUsage: () => void;
   onChanged: () => Promise<void>;
 }
 
-export function WeChatRead({ cfg, onChanged }: WeChatReadProps): React.ReactElement {
+export function WeChatRead({ cfg, onChanged, onAuthorize, onUsage }: WeChatReadProps): React.ReactElement {
   const [detect, setDetect] = useState<WxDetect | null>(null);
   const [groups, setGroups] = useState<GroupView[]>(cfg.groups);
   const [coverages, setCoverages] = useState<CoverageView[]>([]);
@@ -26,43 +29,84 @@ export function WeChatRead({ cfg, onChanged }: WeChatReadProps): React.ReactElem
   const [error, setError] = useState('');
   const [tip, setTip] = useState('');
   const [backfillGroups, setBackfillGroups] = useState<string[] | null>(null);
-  const [runningId, setRunningId] = useState('');
+  const [read, setRead] = useState<ReadStateView | null>(null);
+  const [lastRun, setLastRun] = useState<{ id: string; from: string; to: string; ids: string[] }>();
+  const [changing, setChanging] = useState(false);
+  const [discovering, setDiscovering] = useState(false);
+  const request = useRef(0);
+  const statusRequest = useRef(0);
+  const fromInput = useRef<HTMLInputElement>(null);
+  const runningId = read?.running && read.trigger === 'backfill' ? read.runId : undefined;
+  const names = useMemo(() => groupLabels(groups), [groups]);
   const [groupError, setGroupError] = useState('');
-  const readable = detect?.available && cfg.privacy.wxRiskAccepted && cfg.privacy.modelNoticeAccepted;
+  const connected = !!detect?.available && cfg.privacy.wxRiskAccepted;
+  const readable = connected && cfg.onboardDone && cfg.privacy.modelNoticeAccepted;
+  const failedIds = retryGroupIds(read, lastRun?.id, lastRun?.ids ?? [], groups);
   const eligible = groups.filter(enabledForTasks);
   const selectedIds = backfillGroupIds(groups, backfillGroups);
   const [backfillFrom, setBackfillFrom] = useState('');
   const [backfillTo, setBackfillTo] = useState('');
 
   const load = useCallback(async () => {
-    setGroupError('');
+    const id = ++request.current;
+    const statusId = ++statusRequest.current;
     try {
       const [g, c, status] = await Promise.all([
         invokeCmd('groups_list', {}),
         invokeCmd('coverage_list', {}),
         invokeCmd('read_state', {}),
       ]);
+      if (id !== request.current) return;
+      setGroupError('');
       setGroups(g);
       setCoverages(c);
-      setRunningId(status.running && status.trigger === 'backfill' ? status.runId ?? '' : '');
+      if (statusId === statusRequest.current) setRead(status);
     } catch (e) {
-      setGroupError(toAppError(e).userMessage);
+      if (id === request.current) setGroupError(toAppError(e).userMessage);
     }
   }, []);
 
   useEffect(() => {
     void load();
-  }, [load, detect]);
+    const refresh = () => void load();
+    const progress = listenEvent(EVT.readProgress, () => {
+      const id = ++statusRequest.current;
+      void invokeCmd('read_state', {}).then(snapshot => {
+        if (id === statusRequest.current) setRead(snapshot);
+      }).catch(() => {
+        if (id === statusRequest.current) void load();
+      });
+    });
+    const done = listenEvent(EVT.readFinished, refresh);
+    window.addEventListener('focus', refresh);
+    return () => {
+      request.current++;
+      statusRequest.current++;
+      progress();
+      done();
+      window.removeEventListener('focus', refresh);
+    };
+  }, [load]);
 
   useEffect(() => {
-    return listenEvent(EVT.readFinished, report => {
-      if (report.runId === runningId) {
-        setTip(report.ok ? '回溯已结束，请核对各群记录。' : report.error?.userMessage ?? '部分群还没读完，请核对各群记录。');
-        setRunningId('');
-      }
-      void load();
-    });
-  }, [load, runningId]);
+    if (!read?.running) return;
+    const timer = window.setInterval(() => void load(), 5000);
+    return () => window.clearInterval(timer);
+  }, [read?.running, load]);
+
+  const discover = async () => {
+    if (!connected || discovering) return;
+    setDiscovering(true);
+    setError('');
+    try {
+      const fresh = await invokeCmd('groups_discover', {});
+      setGroups(fresh);
+      await Promise.all([onChanged(), load()]);
+    } catch (e) {
+      const issue = toAppError(e);
+      setError(issue.userMessage + '。' + issue.nextAction + '。下方保留上次群列表。');
+    } finally { setDiscovering(false); }
+  };
 
   const patchRead = async (read: Partial<ConfigView['read']>) => {
     setError('');
@@ -76,30 +120,36 @@ export function WeChatRead({ cfg, onChanged }: WeChatReadProps): React.ReactElem
 
   const apply = async (selections: GroupSelection[]): Promise<void> => {
     setError('');
+    setChanging(true);
     try {
       const res = await invokeCmd('groups_apply', { selections });
       setGroups(res);
-      await onChanged();
+      await Promise.all([onChanged(), load()]);
     } catch (e) {
       setError(toAppError(e).userMessage);
-    }
+    } finally { setChanging(false); }
   };
 
-  const startBackfill = async (): Promise<void> => {
+  const startBackfill = async (retry = false): Promise<void> => {
     setBusy(true);
     setError('');
     setTip('');
     try {
-      const from = fromLocalInput(backfillFrom);
-      const to = fromLocalInput(backfillTo);
+      const from = retry ? lastRun?.from : fromLocalInput(backfillFrom);
+      const to = retry ? lastRun?.to : fromLocalInput(backfillTo);
+      const ids = retry ? failedIds : selectedIds;
       if (!from || !to || Date.parse(from) >= Date.parse(to)) {
         setTip('请填写起止时间，结束时间要晚于开始时间。');
         return;
       }
-      if (!readable || !selectedIds.length) return;
-      const result = await invokeCmd('read_start', { trigger: 'backfill', from, to, groupIds: selectedIds });
-      setRunningId(result.runId);
-      setTip('回溯已开始，结果会安静进入清单。');
+      if (Date.parse(to) > Date.now()) {
+        setTip('结束时间不能晚于现在，请核对后重试。');
+        return;
+      }
+      if (!readable || !ids.length || read?.running) return;
+      const result = await invokeCmd('read_start', { trigger: 'backfill', from, to, groupIds: ids });
+      setLastRun({id: result.runId, from, to, ids});
+      await load();
     } catch (e) {
       const issue = toAppError(e);
       setTip(issue.userMessage + '。' + issue.nextAction);
@@ -119,7 +169,11 @@ export function WeChatRead({ cfg, onChanged }: WeChatReadProps): React.ReactElem
       {error ? <div className="wp-error">{error}</div> : null}
       <WeChatConnection onDetect={setDetect}/>
       {groupError && <div className="wp-error" role="alert">{groupError} <button type="button" className="wp-btn" onClick={() => void load()}>重新加载群列表</button></div>}
-      {detect?.available && !readable && <p className="wp-card-note">请先在{cfg.onboardDone ? '「隐私与备份」确认外发范围' : '「继续首次设置」完成授权'}，再开启读取。</p>}
+      {detect?.available && !readable && <div className="wp-access-note">
+        <span>{!cfg.onboardDone ? '完成首次设置后才会按计划检查所选群。' :
+          !connected ? '本机读取授权已关闭。' : '群内容外发已关闭，识别暂停。'}</span>
+        <button type="button" className="wp-btn" onClick={onAuthorize}>{cfg.onboardDone ? '核对授权' : '前往首次设置'}</button>
+      </div>}
 
       <div className="wp-card">
         <div className="wp-card-title">读取节奏</div>
@@ -147,18 +201,26 @@ export function WeChatRead({ cfg, onChanged }: WeChatReadProps): React.ReactElem
               onBlur={e => {
                 const minutes = Number(e.target.value);
                 if (Number.isInteger(minutes) && minutes >= 5 && minutes <= 1440) void patchRead({intervalMinutes: minutes});
-                else e.target.value = String(cfg.read.intervalMinutes);
+                else {
+                  e.target.value = String(cfg.read.intervalMinutes);
+                  setError('间隔应为 5 至 1440 分钟的整数，已保留原设置。');
+                }
               }}
             />
             <span className="wp-field-hint">
-              每 {cfg.read.intervalMinutes} 分钟检查一次。微信同步和识别也需要时间，急事请留意微信。
+              {!readable || !eligible.length ? '已保留间隔偏好。需先完成连接、确认授权、完成首次设置并启用群，才能定时检查。' :
+                '计划每 ' + cfg.read.intervalMinutes + ' 分钟检查一次。微信同步和识别也需要时间，急事请留意微信。'}
             </span>
           </label>
         ) : null}
       </div>
 
       <div className="wp-card">
-        <div className="wp-card-title">选群与昵称</div>
+        <div className="wp-settings-row"><div className="wp-card-title">选群与昵称</div>
+          <button type="button" className="wp-btn" disabled={!connected || discovering || changing || read?.running}
+            onClick={() => void discover()}>{discovering ? '正在更新…' : '刷新群列表'}</button>
+        </div>
+        <p className="wp-card-note">勾选后立即生效。同名群请核对尾号，不确定时先不要勾选。暂停后保留已有待办。</p>
         <input
           className="wp-input"
           value={keyword}
@@ -174,16 +236,16 @@ export function WeChatRead({ cfg, onChanged }: WeChatReadProps): React.ReactElem
                 <input
                   type="checkbox"
                   checked={g.selected}
-                  disabled={!g.selected && !readable}
+                  disabled={changing || discovering || (!g.selected && !readable)}
                   onChange={(e) => void apply([{ groupId: g.id, selected: e.target.checked }])}
                 />
-                <span className="wp-group-name">{g.name}</span>
+                <span className="wp-group-name">{names.get(g.id)}</span>
               </label>
               <label className="wp-group-pause">
                 <input
                   type="checkbox"
                   checked={g.paused || g.policy === 'paused'}
-                  disabled={(g.paused || g.policy === 'paused') && !readable}
+                  disabled={changing || discovering || !g.selected || ((g.paused || g.policy === 'paused') && !readable)}
                   onChange={(e) => void apply([{ groupId: g.id, paused: e.target.checked, policy: !e.target.checked && g.policy === 'paused' ? 'all' : g.policy }])}
                 />
                 <span>暂停</span>
@@ -191,8 +253,8 @@ export function WeChatRead({ cfg, onChanged }: WeChatReadProps): React.ReactElem
               <label className="wp-group-policy">
                 <select
                   className="wp-input wp-input--tiny"
-                  aria-label={g.name + " 的读取方式"}
-                  value={g.policy} disabled={!readable || g.paused}
+                  aria-label={names.get(g.id) + " 的读取方式"}
+                  value={g.policy} disabled={changing || discovering || !readable || !g.selected || g.paused}
                   onChange={(e) =>
                     void apply([{ groupId: g.id, policy: e.target.value as GroupView['policy'] }])
                   }
@@ -208,7 +270,7 @@ export function WeChatRead({ cfg, onChanged }: WeChatReadProps): React.ReactElem
                 key={g.myAliases.join('、')}
                 defaultValue={g.myAliases.join('、')}
                 placeholder={UI.myNickname}
-                aria-label={g.name + ' 中我的昵称'}
+                aria-label={names.get(g.id) + ' 中我的昵称'}
                 onBlur={e => {
                   const myAliases = splitAliases(e.target.value);
                   if (myAliases.join('、') !== g.myAliases.join('、')) void apply([{ groupId: g.id, myAliases }]);
@@ -221,28 +283,16 @@ export function WeChatRead({ cfg, onChanged }: WeChatReadProps): React.ReactElem
 
       <div className="wp-card">
         <div className="wp-card-title">各群读取记录</div>
-        <p className="wp-card-note">首末消息时间仅供核对，不能证明期间的聊天都已同步。</p>
-        {coverages.length === 0 ? (
-          <div className="wp-muted">尚无读取记录，无法判断群里是否有待办。</div>
-        ) : (
-          <ul className="wp-cov-list">
-            {coverages.map((c) => (
-              <li key={c.groupId} className="wp-cov-item">
-                <span className="wp-cov-name">{c.groupName}</span>
-                <span className="wp-cov-range">
-                  {c.source === 'playback' ? '回放 · ' : c.source === 'import' ? '导入 · ' : ''}
-                  {c.coveredFrom && c.coveredTo ? formatDateTime(c.coveredFrom) + ' 至 ' + formatDateTime(c.coveredTo) : '时段未确认'}
-                </span>
-                {c.lastError && <span className="wp-cov-gap">{c.lastError.userMessage}。{c.lastError.nextAction}</span>}
-                {c.gaps.map((g, i) => (
-                  <span className="wp-cov-gap" key={i}>
-                    缺 {formatDateOnly(g.from)} 至 {formatDateOnly(g.to)}：{g.reason}
-                  </span>
-                ))}
-              </li>
-            ))}
-          </ul>
-        )}
+        <CoverageList groups={eligible} records={coverages} read={read}
+          onGap={readable && !read?.running ? (group, gap) => {
+            setBackfillGroups([group.id]);
+            setBackfillFrom(toLocalInput(gap.from));
+            const end = Math.min(Date.now(), Math.ceil(Date.parse(gap.to) / 60_000) * 60_000);
+            setBackfillTo(toLocalInput(toIsoLocal(new Date(end))));
+            setTip('已填入一个群的待核实时间，按分钟取整。请核对后开始回溯。');
+            fromInput.current?.focus();
+          } : undefined} />
+        {!!read?.pendingAnalysis && <button type="button" className="wp-btn" onClick={onUsage}>检查密钥与用量</button>}
       </div>
 
       <div className="wp-card">
@@ -255,7 +305,7 @@ export function WeChatRead({ cfg, onChanged }: WeChatReadProps): React.ReactElem
           {eligible.map(group => <label key={group.id}>
             <input type="checkbox" checked={selectedIds.includes(group.id)}
               onChange={e => setBackfillGroups(e.target.checked ? [...selectedIds, group.id] : selectedIds.filter(id => id !== group.id))}/>
-            {group.name}
+            {names.get(group.id)}
           </label>)}
         </fieldset> : <p className="wp-muted">请先选择至少一个启用中的群。</p>}
         <div className="wp-form-row">
@@ -264,7 +314,7 @@ export function WeChatRead({ cfg, onChanged }: WeChatReadProps): React.ReactElem
             <input
               type="datetime-local"
               className="wp-input"
-              value={backfillFrom}
+              ref={fromInput} value={backfillFrom}
               onChange={(e) => setBackfillFrom(e.target.value)}
             />
           </label>
@@ -282,15 +332,25 @@ export function WeChatRead({ cfg, onChanged }: WeChatReadProps): React.ReactElem
           <button type="button" className="wp-btn wp-btn--ghost" onClick={() => { setBackfillFrom(toIsoLocal(daysAgo(3)).slice(0, 16)); setBackfillTo(toIsoLocal(new Date()).slice(0, 16)); }}>
             填入最近 3 天
           </button>
-          <button type="button" className="wp-btn wp-btn--primary" onClick={() => void startBackfill()} disabled={busy || !!runningId || !readable || !selectedIds.length}>
+          <button type="button" className="wp-btn wp-btn--primary" onClick={() => void startBackfill()} disabled={busy || changing || discovering || !!groupError || !read || read.running || !readable || !selectedIds.length}>
             开始回溯
           </button>
+          {!!failedIds.length && <button type="button" className="wp-btn" disabled={busy || changing || discovering || !!groupError || !readable}
+            onClick={() => void startBackfill(true)}>按原时段重试 {failedIds.length} 个失败群</button>}
           {runningId && <button type="button" className="wp-btn" onClick={() => void invokeCmd('read_cancel', {runId: runningId})
             .then(() => {setTip('已请求停止回溯。'); return load();})
             .catch(e => setTip(toAppError(e).userMessage))}>停止回溯</button>}
         </div>
         {!readable && <p className="wp-card-note">连接并确认读取范围后才能回溯。</p>}
+        {read?.running && <p role="status" className="wp-card-note">
+          {runningId ? '正在回溯' : '已有读取任务进行中'} · 已处理 {read.doneGroups} / {read.totalGroups} 个群，关闭设置可以继续。
+        </p>}
         {tip && <div role="status" className="wp-card-note">{tip}</div>}
+        {!tip && !read?.running && lastRun && read?.runId === lastRun.id && <div role="status" className="wp-card-note">
+          {lastRun.ids.every(id => read.perGroup.some(g => g.groupId === id && g.phase === 'done'))
+            ? '本机回溯已结束，请核对各群记录和未核实的时段。'
+            : '本次回溯未全部完成，请核对上方各群记录。'}
+        </div>}
       </div>
     </section>
   );

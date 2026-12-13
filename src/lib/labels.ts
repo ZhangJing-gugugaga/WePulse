@@ -165,7 +165,7 @@ export const BUCKET_LABEL: Record<Bucket, string> = {
   followUp: '需跟进',
   confirm: '待确认',
   earlier: '较早',
-  archived: '已完成',
+  archived: '回看',
 };
 
 /** 来源类型标签（详情与行内标注） */

@@ -274,19 +274,6 @@ export async function cancelRead(deps: ActionDeps, runId: string): Promise<void>
   }
 }
 
-/** 归档今天之前的旧事项 */
-export async function archiveBeforeToday(deps: ActionDeps, beforeLocal: string): Promise<void> {
-  const { dispatch } = deps;
-  try {
-    const res = await invokeCmd('todo_archive_before', { beforeLocal });
-    dispatch({ type: 'dismissArchiveHint' });
-    flash(dispatch, FEEDBACK.archived.replace('{n}', String(res.archived)));
-    await deps.reload();
-  } catch (e) {
-    showError(dispatch, e);
-  }
-}
-
 /** 切换图钉锁定 */
 export async function setPinned(deps: ActionDeps, pinned: boolean): Promise<void> {
   const { dispatch } = deps;

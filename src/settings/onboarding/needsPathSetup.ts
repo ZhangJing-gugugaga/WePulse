@@ -1,14 +1,4 @@
-/**
- * 「是否需要成员手工指定聊天记录存放位置」的纯判定（无 React 依赖，可单测）。
- *
- * 与后端语义严格对齐：
- * - `needPathSetup=true`：完全找不到数据根 / 压根没装微信 → 展示路径配置指引页；
- * - `needPathSetup=false` 且 `available=false`：数据根已找到但里面还没有帐号目录
- *   （`reason.code` 为 `WX_NOT_LOGGED_IN`）→ 引导成员先登录微信，**不要**渲染成「连接失败」；
- * - `needPathSetup=false` 且 `available=true`：正常。
- *
- * 前端不得把所有 `available=false` 一律渲染成「连接失败」。
- */
+/** 本机目录、运行中的客户端、账号身份和可读性各有独立的证据。 */
 
 import type { ErrCode, WxDetect } from '../../ipc/contract';
 
@@ -61,7 +51,29 @@ interface ConnectionStatus {
 }
 
 export function connectionStatus(result: WxDetect): ConnectionStatus {
-  if (result.available) return {
+  if (result.reason?.code === 'WX_SNAPSHOT_FAILED' && result.reason.userMessage === '无法访问微信数据目录') {
+    return {
+      title: result.reason.userMessage,
+      detail: '请检查当前 Windows 用户能否打开该文件夹，或重新选择存储位置，再点「重新检测」。',
+      action: 'retry',
+    };
+  }
+  if (result.installed === false && result.clientRunning !== true) return {
+    title: '未检测到电脑版微信',
+    detail: '已安装的话请先启动并登录，再点「重新检测」。没有安装也可以先用本机清单。',
+    action: 'retry',
+  };
+  if (result.clientRunning === false) return {
+    title: '电脑版微信尚未启动',
+    detail: '打开并登录电脑版微信，等聊天列表出现后点「重新检测」。',
+    action: 'retry',
+  };
+  if ((result.accountCount ?? 0) > 1 && !result.accountVerified) return {
+    title: '找到多个账号目录，无法确认当前账号',
+    detail: '仅凭文件夹无法判断微信登录了哪个账号。WePulse 已停止连接，未读取群消息。请复制诊断信息给管理员，无需删除或移动文件夹。',
+    action: 'diagnose',
+  };
+  if (result.available && result.accountVerified) return {
     title: '已找到微信账号',
     detail: '请核对账号。只读取你选中的群，不会修改微信记录或发送消息。',
     action: 'continue',
@@ -79,7 +91,9 @@ export function connectionStatus(result: WxDetect): ConnectionStatus {
     };
     case 'WX_KEY_UNAVAILABLE': return {
       title: result.storageRoot ? '位置已找到，暂时无法读取' : '当前设备暂时无法读取微信记录',
-      detail: '请复制诊断信息给管理员确认设备支持情况。无需移动聊天记录或更换识别密钥。本机清单可照常使用。',
+      detail: result.accountVerified
+        ? '尚无有效的本机读取授权。请复制诊断信息给管理员核查。已有待办可以照常处理。'
+        : '当前无法核实登录账号和读取权限。请复制诊断信息给管理员核查，无需移动记录或更换识别密钥。',
       action: 'diagnose',
     };
     case 'WX_SCHEMA_UNSUPPORTED':
@@ -93,10 +107,19 @@ export function connectionStatus(result: WxDetect): ConnectionStatus {
       detail: '请保留安全保护，复制诊断信息给管理员核查。本机清单可照常使用。',
       action: 'diagnose',
     };
-    case 'WX_DB_LOCKED':
     case 'WX_SNAPSHOT_FAILED': return {
+        title: '暂时无法检查聊天记录',
+        detail: '请确认本机存储位置可以访问，等待同步后点「重新检测」。仍有问题可复制诊断信息。',
+        action: 'retry',
+      };
+    case 'WX_DB_LOCKED': return {
       title: '微信记录暂时不可用',
       detail: '请等待微信同步完成，再点「重新检测」。若仍无法读取，可复制诊断信息。',
+      action: 'retry',
+    };
+    case 'WX_NO_LOCAL_RECORD': return {
+      title: '还没有找到可用的本机记录',
+      detail: '请确认微信已登录，等待消息同步后点「重新检测」。也可以核对存储位置。',
       action: 'retry',
     };
     default: return {
@@ -105,4 +128,16 @@ export function connectionStatus(result: WxDetect): ConnectionStatus {
       action: 'retry',
     };
   }
+}
+
+/** 始终使用脱敏信息，不能把旧账号目录标成已登录。 */
+export function detectionFacts(result: WxDetect): string[] {
+  const facts: string[] = [];
+  if (result.clientRunning) facts.push('微信运行中');
+  else if (result.installed) facts.push('已检测到微信');
+  if (result.wxVersion) facts.push('版本 ' + result.wxVersion);
+  if (result.storageRoot) facts.push('已找到存储位置');
+  if (result.accountVerified && result.accountMasked) facts.push('已核实账号 ' + result.accountMasked);
+  else if (result.accountCount) facts.push(result.accountCount + ' 个账号目录');
+  return facts;
 }

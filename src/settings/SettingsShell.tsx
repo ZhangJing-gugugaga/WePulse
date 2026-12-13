@@ -5,7 +5,7 @@
  * - 关闭设置窗口不退出进程（由宿主拦截关闭事件，这里不做退出动作）。
  */
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { ConfigView } from '../ipc/contract';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { Activity, Bell, Check, History, KeyRound, ListChecks, MessageCircle, Monitor, ShieldCheck, SlidersHorizontal, UserRound } from 'lucide-react';
@@ -80,23 +80,36 @@ export function SettingsShell({ initialSection }: SettingsShellProps): React.Rea
   const [section, setSection] = useState<SectionId>('wechat');
   const [error, setError] = useState('');
   const [mode, setMode] = useState<'loading' | 'onboard' | 'settings'>('loading');
+  const latestLoad = useRef(0);
 
   const loadCfg = useCallback(async () => {
+    const id = ++latestLoad.current;
     setError('');
     try {
       const res = await invokeCmd('cfg_get', {});
+      if (id !== latestLoad.current) return;
       setCfg(res);
       setMode(current => res.onboardDone || current === 'settings' || (current === 'loading' && (res.localList || !!initialSection)) ? 'settings' : 'onboard');
     } catch (e) {
-      setError(toAppError(e).userMessage);
+      if (id === latestLoad.current) setError(toAppError(e).userMessage);
     }
   }, [initialSection]);
 
+  // 宿主根据当前 URL 判断是否需要跳转，手动切页也要同步路由。
+  useEffect(() => {
+    if (mode === 'loading') return;
+    const url = new URL(window.location.href);
+    if (url.searchParams.get('win') !== 'settings') return;
+    if (mode === 'settings') url.searchParams.set('section', section);
+    else url.searchParams.delete('section');
+    if (url.href !== window.location.href) window.history.replaceState(window.history.state, '', url);
+  }, [section, mode]);
+
   useEffect(() => {
     void loadCfg();
-    const refresh = () => void invokeCmd('cfg_get', {}).then(setCfg).catch(e => setError(toAppError(e).userMessage));
+    const refresh = () => void loadCfg();
     window.addEventListener('focus', refresh);
-    return () => window.removeEventListener('focus', refresh);
+    return () => { latestLoad.current++; window.removeEventListener('focus', refresh); };
   }, [loadCfg]);
 
   useEffect(() => {
@@ -148,7 +161,8 @@ export function SettingsShell({ initialSection }: SettingsShellProps): React.Rea
   }
 
   if (mode === 'onboard') {
-    const step = Math.min(Math.max(cfg.onboardStep, 0), 4);
+    const step = Math.min(Math.max(cfg.onboardStep, 0), 4,
+      !cfg.privacy.wxRiskAccepted ? 1 : !cfg.privacy.modelNoticeAccepted || cfg.advanced.keySource === 'none' ? 2 : 4);
     return (
       <div className="wp-settings wp-settings--onboard">
         <SettingsFeedback onOpen={() => void showList()} />
@@ -181,16 +195,17 @@ export function SettingsShell({ initialSection }: SettingsShellProps): React.Rea
           {step === 1 ? (
             <StepWeChat
               riskAccepted={cfg.privacy.wxRiskAccepted}
-              onAcceptRisk={(accepted) => {
-                void invokeCmd('cfg_patch', { patch: { privacy: { wxRiskAccepted: accepted } } })
-                  .then(setCfg)
-                  .catch((e: unknown) => setError(toAppError(e).userMessage));
+              onAcceptRisk={async (accepted) => {
+                setError('');
+                try {
+                  setCfg(await invokeCmd('cfg_patch', { patch: { privacy: { wxRiskAccepted: accepted } } }));
+                } catch (e) { setError(toAppError(e).userMessage); }
               }}
               onNext={() => void setStep(2)}
               onBack={() => void setStep(0)}
             />
           ) : null}
-          {step === 2 ? <StepKey endpoint={cfg.advanced.baseUrl} onNext={() => {
+          {step === 2 ? <StepKey key={JSON.stringify([cfg.advanced.baseUrl, cfg.advanced.model])} endpoint={cfg.advanced.baseUrl} keySource={cfg.advanced.keySource ?? 'none'} onNext={() => {
             void invokeCmd('cfg_patch', {patch: {privacy: {modelNoticeAccepted: true}, onboardStep: 3}})
               .then(setCfg).catch(e => setError(toAppError(e).userMessage));
           }} onBack={() => void setStep(1)} /> : null}
@@ -199,15 +214,8 @@ export function SettingsShell({ initialSection }: SettingsShellProps): React.Rea
               groups={cfg.groups}
               firstDays={cfg.read.firstDays}
               myAliases={cfg.identity.myAliases}
-              onFirstDaysChange={(days) => {
-                void invokeCmd('cfg_patch', { patch: { read: { firstDays: days } } })
-                  .then(setCfg)
-                  .catch((e: unknown) => setError(toAppError(e).userMessage));
-              }}
-              onNext={(myAliases) => {
-                void invokeCmd('cfg_patch', { patch: { identity: { myAliases }, onboardStep: 4 } })
-                  .then(setCfg)
-                  .catch((e: unknown) => setError(toAppError(e).userMessage));
+              onNext={async (myAliases, firstDays) => {
+                setCfg(await invokeCmd('cfg_patch', { patch: { identity: { myAliases }, read: { firstDays }, onboardStep: 4 } }));
               }}
               onBack={() => void setStep(2)}
             />
@@ -236,7 +244,7 @@ export function SettingsShell({ initialSection }: SettingsShellProps): React.Rea
         </main>
 
         <footer className="wp-onboard-foot">
-          <DiagnosticCopy />
+          {step !== 1 && <DiagnosticCopy />}
           <button type="button" className="wp-btn wp-btn--ghost" onClick={() => setMode('settings')}>所有设置</button>
           <button type="button" className="wp-btn wp-btn--ghost" onClick={() => void showList()}>
             先用本机清单
@@ -279,8 +287,10 @@ export function SettingsShell({ initialSection }: SettingsShellProps): React.Rea
 
       <main className="wp-settings-main" key={section}>
         {error && <div className="wp-error" role="alert">{error}</div>}
-        {section === 'wechat' ? <WeChatRead cfg={cfg} onChanged={loadCfg} /> : null}
-        {section === 'key' ? <KeyUsage cfg={cfg} onChanged={loadCfg} /> : null}
+        {section === 'wechat' ? <WeChatRead cfg={cfg} onChanged={loadCfg}
+          onAuthorize={() => cfg.onboardDone ? setSection('privacy') : setMode('onboard')}
+          onUsage={() => setSection('key')} /> : null}
+        {section === 'key' ? <KeyUsage key={JSON.stringify([cfg.advanced.baseUrl, cfg.advanced.model])} cfg={cfg} onChanged={loadCfg} /> : null}
         {section === 'identity' ? <IdentityRules cfg={cfg} onChanged={loadCfg} /> : null}
         {section === 'reminders' ? <Reminders cfg={cfg} onChanged={loadCfg} /> : null}
         {section === 'display' ? <DesktopDisplay cfg={cfg} onChanged={loadCfg} /> : null}

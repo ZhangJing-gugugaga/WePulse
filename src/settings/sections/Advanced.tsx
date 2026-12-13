@@ -9,6 +9,7 @@ import type { ConfigView } from '../../ipc/contract';
 import { invokeCmd } from '../../ipc/client';
 import { toAppError } from '../../lib/labels';
 import { DiagnosticCopy } from '../../components/DiagnosticCopy';
+import { validServiceAddress } from './serviceSettings';
 
 export interface AdvancedProps {
   cfg: ConfigView;
@@ -41,8 +42,7 @@ export function Advanced({ cfg, onChanged }: AdvancedProps): React.ReactElement 
     setError('');
     setTip('');
     try {
-      const url = URL.canParse(baseUrl.trim()) ? new URL(baseUrl.trim()) : null;
-      if (!url || !['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
+      if (!validServiceAddress(baseUrl)) {
         setError('请填写完整的服务地址，不要在地址中附加账号、密钥或其他参数。');
         return;
       }
@@ -86,13 +86,14 @@ export function Advanced({ cfg, onChanged }: AdvancedProps): React.ReactElement 
         <div className="wp-card-title">识别服务</div>
         <label className="wp-field">
           <span className="wp-field-label">服务地址</span>
-          <input className="wp-input" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} />
+          <input className="wp-input" value={baseUrl} disabled={busy} autoComplete="off" spellCheck={false}
+            onChange={e => { setTip(''); setError(''); setBaseUrl(e.target.value); }} />
         </label>
         <label className="wp-field">
           <span className="wp-field-label">识别服务名称</span>
-          <input className="wp-input" value={model} onChange={(e) => setModel(e.target.value)} />
+          <input className="wp-input" value={model} disabled={busy} onChange={e => { setTip(''); setError(''); setModel(e.target.value); }} />
         </label>
-        {changedAddress && <p className="wp-card-note">切换地址会暂停已确认的群内容外发。请核对收件服务后再保存。</p>}
+        {changedAddress && <p className="wp-card-note">切换地址会暂停群内容外发。重新授权前，请核对新服务是否可以接收你的密钥和群消息。</p>}
         <div className="wp-card-actions">
           <button type="button" className="wp-btn wp-btn--primary" onClick={() => void save()} disabled={busy}>
             保存
@@ -112,7 +113,7 @@ export function Advanced({ cfg, onChanged }: AdvancedProps): React.ReactElement 
             className="wp-input"
             value={fixturePath}
             placeholder="例如 D:\data\sample.json"
-            onChange={(e) => setFixturePath(e.target.value)}
+            onChange={(e) => { setTip(''); setError(''); setFixturePath(e.target.value); }}
           />
         </label>
         <div className="wp-card-actions">

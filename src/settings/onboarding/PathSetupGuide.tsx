@@ -73,24 +73,24 @@ export function PathSetupGuide({ busy, error, onSave, resetError }: Props): Reac
         </div>
       </div>
       <form onSubmit={save}>
-        <label htmlFor="wp-storage"><span>3</span>选择微信显示的文件夹</label>
-        <p id="wp-path-help">路径没显示全？点蓝色路径打开文件夹，按 Alt + D、Ctrl + C 复制完整位置，再粘贴到这里。</p>
+        <label htmlFor="wp-storage"><span>3</span>回到 WePulse，选择同一文件夹并保存检测</label>
+        <p id="wp-path-help">路径没显示全？点蓝色路径打开文件夹，按 <kbd>Alt + D</kbd>、<kbd>Ctrl + C</kbd> 复制完整位置，回到这里粘贴。</p>
         <div className="wp-path-row">
           <input id="wp-storage" className="wp-input" value={path} disabled={busy || picking}
-            autoComplete="off" spellCheck={false} aria-describedby="wp-path-help"
+            autoComplete="off" spellCheck={false} aria-describedby={problem || error ? 'wp-path-help wp-path-problem' : 'wp-path-help'}
             aria-invalid={!!(problem || error)} placeholder={PATH_SETUP.placeholder}
             onChange={e => update(e.target.value)} />
           <button type="button" className="wp-btn" disabled={picking || busy} onClick={() => void pick()}>
             <FolderOpen size={15}/>{PATH_SETUP.pickFolder}
           </button>
-        </div>
-        {(problem || error) && <div className="wp-error" role="alert">{problem || error}</div>}
-        <div className="wp-card-actions">
           <button className="wp-btn wp-btn--primary" disabled={busy || picking}>保存并检测</button>
+        </div>
+        {(problem || error) && <div id="wp-path-problem" className="wp-error" role="alert">{problem || error}</div>}
+        <div className="wp-card-actions">
           <button type="button" className="wp-btn wp-btn--ghost" disabled={busy || picking}
             onClick={() => { update(''); onSave(''); }}>{PATH_SETUP.clear}</button>
+          <span className="wp-card-note">仅在本机保存路径。更换位置不会开启读取。</span>
         </div>
-        <p>只在本机保存位置。选群并确认前，不会开始首次读取。</p>
       </form>
     </div>
   );
