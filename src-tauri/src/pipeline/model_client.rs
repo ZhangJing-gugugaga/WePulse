@@ -10,7 +10,7 @@
 //!
 //! 红线：密钥不出现在日志、诊断、错误 `detail`；日志统一打印 `Bearer [REDACTED_KEY]`。
 
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -421,22 +421,18 @@ impl crate::pipeline::ModelClient for OpenAiCompatClient {
             .to_string();
 
         if !(200..300).contains(&status) {
-            let text = response.text().unwrap_or_default();
+            let text = bounded_response(response).unwrap_or_default();
             return Err(Self::map_status(status, &text));
         }
 
-        let raw = if content_type.contains("text/event-stream") {
+        let raw = if content_type.split(';').next().is_some_and(|mime| mime.trim().eq_ignore_ascii_case("text/event-stream")) {
             collect_sse(response, self.timeout)?
         } else {
             // 服务端可能忽略 stream：整包 `choices[0].message.content`
-            let text = response
-                .text()
-                .map_err(|error| AppError::new(ErrCode::ModelTimeout).detail(error.to_string()))?;
+            let text = bounded_response(response)?;
             let value: serde_json::Value = serde_json::from_str(&text)
                 .map_err(|error| AppError::new(ErrCode::ModelBadOutput).detail(error.to_string()))?;
-            if value.get("error").is_some() {
-                return Err(Self::map_status(status, &text));
-            }
+            check_completion(&value)?;
             value["choices"][0]["message"]["content"]
                 .as_str()
                 .unwrap_or_default()
@@ -457,7 +453,7 @@ impl crate::pipeline::ModelClient for OpenAiCompatClient {
         match self.post(&body, false) {
             Ok(response) => {
                 let status = response.status().as_u16();
-                let text = response.text().unwrap_or_default();
+                let text = bounded_response(response).unwrap_or_default();
                 if !(200..300).contains(&status) {
                     let error = Self::map_status(status, &text);
                     return TestResult::from_error(&error, &self.model);
@@ -480,21 +476,47 @@ impl crate::pipeline::ModelClient for OpenAiCompatClient {
     }
 }
 
-/// 读取 SSE 流，拼接所有 `choices[0].delta.content`。
-///
-/// 规则（设计文档 3.8）：忽略空行与 `:` 注释行；`data:` 后为 `[DONE]` 结束；
-/// 缺字段的增量跳过；累计超时按 `MODEL_TIMEOUT` 处理。
+const MAX_REPLY: u64 = 2 * 1024 * 1024;
+
+fn bounded_response(response: reqwest::blocking::Response) -> AppResult<String> {
+    let mut bytes = Vec::new();
+    response.take(MAX_REPLY + 1).read_to_end(&mut bytes)
+        .map_err(|_| AppError::new(ErrCode::ModelTimeout))?;
+    if bytes.len() as u64 > MAX_REPLY {
+        return Err(AppError::new(ErrCode::ModelBadOutput).detail("识别响应过大"));
+    }
+    String::from_utf8(bytes).map_err(|_| AppError::new(ErrCode::ModelBadOutput))
+}
+
+fn check_completion(value: &serde_json::Value) -> AppResult<()> {
+    let reason = &value["choices"][0]["finish_reason"];
+    if !value["error"].is_null() || !value["choices"].is_array()
+        || (!reason.is_null() && reason.as_str() != Some("stop")) {
+        return Err(AppError::new(ErrCode::ModelBadOutput).detail("识别结果不完整"));
+    }
+    Ok(())
+}
+
+/// 兼容服务可以仅发 [DONE] 或显式 stop。未见结束标记时即使 JSON 完整也保留待分析队列。
 fn collect_sse(response: reqwest::blocking::Response, timeout: Duration) -> AppResult<String> {
     let started = Instant::now();
-    let reader = BufReader::new(response);
+    let mut reader = BufReader::new(response.take(MAX_REPLY + 1));
     let mut collected = String::new();
-    let mut saw_any = false;
+    let mut stopped = false;
+    let mut line = String::new();
+    let mut received = 0;
 
-    for line in reader.lines() {
+    loop {
+        line.clear();
+        let count = reader.read_line(&mut line).map_err(|_| AppError::new(ErrCode::ModelTimeout))?;
+        if count == 0 { break; }
+        received += count as u64;
+        if received > MAX_REPLY {
+            return Err(AppError::new(ErrCode::ModelBadOutput).detail("识别响应过大"));
+        }
         if started.elapsed() > timeout {
             return Err(AppError::new(ErrCode::ModelTimeout).detail("流式响应累计超时"));
         }
-        let line = line.map_err(|error| AppError::new(ErrCode::ModelTimeout).detail(error.to_string()))?;
         let trimmed = line.trim();
         if trimmed.is_empty() || trimmed.starts_with(':') {
             continue;
@@ -504,22 +526,25 @@ fn collect_sse(response: reqwest::blocking::Response, timeout: Duration) -> AppR
         };
         let payload = payload.trim();
         if payload == "[DONE]" {
+            stopped = true;
             break;
         }
-        let Ok(value) = serde_json::from_str::<serde_json::Value>(payload) else {
-            // 单帧解析失败不致命：跳过
-            tracing::debug!("SSE 单帧不是合法 JSON，已跳过");
-            continue;
-        };
+        let value: serde_json::Value = serde_json::from_str(payload)
+            .map_err(|_| AppError::new(ErrCode::ModelBadOutput).detail("流式响应损坏"))?;
+        check_completion(&value)?;
         if let Some(delta) = value["choices"][0]["delta"]["content"].as_str() {
-            if !delta.is_empty() {
-                collected.push_str(delta);
-                saw_any = true;
+            if stopped && !delta.is_empty() {
+                return Err(AppError::new(ErrCode::ModelBadOutput));
             }
+            collected.push_str(delta);
         }
+        stopped |= value["choices"][0]["finish_reason"] == "stop";
     }
 
-    if !saw_any {
+    if !stopped {
+        return Err(AppError::new(ErrCode::ModelBadOutput).detail("流式响应提前中断"));
+    }
+    if collected.is_empty() {
         return Err(AppError::new(ErrCode::ModelBadOutput).detail("流式响应没有任何 content 增量"));
     }
     Ok(collected)

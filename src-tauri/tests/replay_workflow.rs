@@ -171,13 +171,57 @@ fn 跨群转发按相同发送人原文与发送时间判定() {
 #[test]
 fn 长消息后半段的派活不可消失() {
     let mut msg=source();
-    msg.text=format!("{}明天交报价","附录".repeat(225));
+    msg.text=format!("{}明天交报价","附录".repeat(925));
     let context=Context {group_id:msg.group_id.clone(),group_name:"回放".into(),my_aliases:vec![],messages:vec![msg],references:vec![],candidate_todos:vec![]};
     let payload=wepulse_lib::pipeline::context::render_user_payload(&context);
     assert!(payload.contains("明天交报价"));
 }
 
+#[test]
+fn 长消息中部的点名不混用其他段落的时间() {
+    let mut msg = source();
+    msg.text = format!("今天九点开会。{}\n@小寇 明天上午十点前交报价。\n{}后天交预算。",
+        "附件📎".repeat(500), "说明".repeat(800));
+    let ctx = Context {
+        group_id: msg.group_id.clone(), group_name: "回放".into(), my_aliases: rule(&msg).my_aliases,
+        messages: vec![msg.clone()], references: vec![], candidate_todos: vec![],
+    };
+    let payload = wepulse_lib::pipeline::context::render_user_payload(&ctx);
+    let json: serde_json::Value = serde_json::from_str(&payload).unwrap();
+    let text = json["messages"][0]["text"].as_str().unwrap();
+    assert!(text.chars().count() <= 1200 && text.contains("已省略"));
+    assert!(text.starts_with("今天九点") && text.ends_with("后天交预算。"));
+    assert!(text.contains("@小寇 明天上午十点前交报价"));
+
+    let db = Db::in_memory().unwrap();
+    run(&db, "mine", &msg, &MockModel::with_failure(ErrCode::ModelTimeout));
+    let (todos, count) = todo_repo::list(&db, None, true, 10, 0).unwrap();
+    assert_eq!(count, 1);
+    assert!(todos[0].title.contains("交报价"));
+    assert!(todos[0].due_at_local.as_deref().unwrap().starts_with("2026-12-12T10:00"));
+    assert_eq!(queue_repo::pending_count(&db).unwrap(), 1);
+    run(&db, "mine", &msg, &model(vec![item("s:1001", "交报价")]));
+    assert_eq!(todo_repo::list(&db, None, true, 10, 0).unwrap().1, 1);
+    assert_eq!(queue_repo::pending_count(&db).unwrap(), 0);
+}
+
 static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[test]
+fn 同句拆出的无期限事项不继承前一项的截止时间() {
+    let db = Db::in_memory().unwrap();
+    let mut msg = source();
+    msg.text = "明天上午十点前交报价，另整理名单，时间待定".into();
+    let mut second = item("s:1001", "整理名单");
+    second.due_raw = None;
+    run(&db, "mine", &msg, &model(vec![item("s:1001", "交报价"), second]));
+    let (todos, count) = todo_repo::list(&db, None, true, 10, 0).unwrap();
+    assert_eq!(count, 2);
+    let quote = todos.iter().find(|t| t.title == "交报价").unwrap();
+    let names = todos.iter().find(|t| t.title == "整理名单").unwrap();
+    assert!(quote.due_has_clock);
+    assert!(names.due_at_utc.is_none() && names.remind_at_utc.is_none() && names.due_raw.is_none());
+}
 
 /// 可选输出只交给隔离的 Tauri 验收程序。即使无输出参数，也要实际执行全部回放断言。
 #[test]
@@ -579,11 +623,11 @@ fn 八类识别失败留队且重试不复制任务() {
     }
 }
 
-#[test]
-fn 本机回环实查识别请求仅发批内编号并复原回复() {
+fn loopback(respond: impl FnOnce(String) -> (&'static str, String) + Send + 'static)
+    -> (wepulse_lib::pipeline::OpenAiCompatClient, std::thread::JoinHandle<()>) {
     use std::io::{BufRead,BufReader,Read,Write};
     use std::net::TcpListener;
-    use wepulse_lib::pipeline::{OpenAiCompatClient, ModelClient, Credential, KeySource};
+    use wepulse_lib::pipeline::{OpenAiCompatClient, Credential, KeySource};
     let listener=TcpListener::bind(("127.0.0.1",0)).unwrap();
     let url=format!("http://{}/v1",listener.local_addr().unwrap());
     let server=std::thread::spawn(move || {
@@ -610,6 +654,16 @@ fn 本机回环实查识别请求仅发批内编号并复原回复() {
         let mut body=vec![0u8;length];
         reader.read_exact(&mut body).unwrap();
         let body=String::from_utf8(body).unwrap();
+        let (kind, reply) = respond(body);
+        write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",reply.len(),reply).unwrap();
+    });
+    (OpenAiCompatClient::new(url,"synthetic",3000,Credential::new("synthetic-only",KeySource::Env)), server)
+}
+
+#[test]
+fn 本机回环实查识别请求仅发批内编号并复原回复() {
+    use wepulse_lib::pipeline::ModelClient;
+    let (client, server) = loopback(|body| {
         for forbidden in ["private-sender","private-group","private-local","private-task","synthetic-only"] {
             assert!(!body.contains(forbidden));
         }
@@ -622,9 +676,8 @@ fn 本机回环实查识别请求仅发批内编号并复原回复() {
         result.evidence_msg_dedupe_keys=vec!["m1".into()];
         let content=serde_json::json!({"items":[result],"completions":[]}).to_string();
         let reply=serde_json::json!({"choices":[{"message":{"content":content}}]}).to_string();
-        write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",reply.len(),reply).unwrap();
+        ("application/json", reply)
     });
-    let client=OpenAiCompatClient::new(url,"synthetic",3000,Credential::new("synthetic-only",KeySource::Env));
     let mut msg=source();
     msg.sender_id=Some("private-sender".into());
     msg.group_id="private-group".into();
@@ -638,4 +691,37 @@ fn 本机回环实查识别请求仅发批内编号并复原回复() {
     assert_eq!(result.primary_msg_dedupe_key,key);
     assert_eq!(result.evidence_msg_dedupe_keys,vec![key]);
     assert_eq!(result.merge_target_todo_id.as_deref(),Some("private-task"));
+}
+
+#[test]
+fn 流中断或截短时不清队列且完整重试只写一次() {
+    use serde_json::json;
+    let db = Db::in_memory().unwrap();
+    let mut msg = source();
+    msg.text = "请明天交周报".into();
+    let rows = std::slice::from_ref(&msg);
+    message_repo::insert_batch(&db, "mine", rows).unwrap();
+    let content = json!({"items":[item("m1", "交周报")],"completions":[]}).to_string();
+    let chunk = json!({"choices":[{"delta":{"content":content}}]});
+    let first = format!(": comment\r\n\r\ndata: {chunk}\r\n\r\n");
+    let done = "data: [DONE]\n\n";
+    let stop = "data: {\"choices\":[{\"finish_reason\":\"stop\",\"delta\":{}}]}\n\n";
+    let short = json!({"choices":[{"finish_reason":"length","message":{"content":content}}]});
+    for (kind, reply, ok) in [
+        ("text/event-stream", first.clone(), false),
+        ("text/event-stream", format!("{first}data: broken\n\n{done}"), false),
+        ("text/event-stream", format!("{first}{}{done}", stop.replace("stop", "length")), false),
+        ("text/event-stream", format!("{first}data: {{\"error\":{{}}}}\n\n{done}"), false),
+        ("application/json", short.to_string(), false),
+        ("text/event-stream", format!("{first}{stop}"), true),
+        ("text/event-stream", format!("{first}{stop}{done}"), true),
+        ("text/event-stream", format!("{first}{done}"), true),
+    ] {
+        let (client, server) = loopback(move |_| (kind, reply));
+        let outcome = analyze_group(&db, "mine", &client, rows, &rule(&msg), &[], &AnalyzeSettings::default()).unwrap();
+        server.join().unwrap();
+        assert_eq!(outcome.degraded, !ok);
+        assert_eq!(queue_repo::pending_count(&db).unwrap(), i64::from(!ok));
+        assert_eq!(todo_repo::list(&db, None, true, 10, 0).unwrap().1, i64::from(ok));
+    }
 }

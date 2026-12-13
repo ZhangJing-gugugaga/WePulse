@@ -8,12 +8,34 @@ use crate::domain::model::{GroupRule, RawMessage};
 /// 超长文本按此长度折叠（超过则截断后再送模型）。
 pub const LONG_TEXT_LIMIT: usize = 1200;
 
-/// 展示给识别服务的长度受限时同时保留开头和结尾，并标明省略。
-pub fn bounded_text(text: &str) -> String {
+/// 返回第一个完整点名的字节偏移。昵称前缀、邮箱和空昵称均不算点名。
+pub fn mention_start(text: &str, aliases: &[String]) -> Option<usize> {
+    aliases.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).filter_map(|alias| {
+        let tag = format!("@{alias}");
+        let found = text.match_indices(&tag).find(|(start, hit)| {
+            text[..*start].chars().next_back().map_or(true, |c| !c.is_alphanumeric() && c != '_')
+                && text[start + hit.len()..].chars().next().map_or(true, |c| !c.is_alphanumeric() && c != '_')
+        });
+        found.map(|(start, _)| start)
+    }).min()
+}
+
+/// 外发预算包含省略标记。首尾之外保留一处本人点名，片段按原文顺序排列。
+pub fn bounded_text(text: &str, aliases: &[String]) -> String {
     let len = text.chars().count();
     if len <= LONG_TEXT_LIMIT { return text.to_string(); }
     let marker = "…[中间已省略]…";
     let n = (LONG_TEXT_LIMIT - marker.chars().count()) / 2;
+    if let Some(byte) = mention_start(text, aliases) {
+        let pos = text[..byte].chars().count();
+        if pos + 200 > n && pos < len - n + 80 {
+            let edge = 300;
+            let width = LONG_TEXT_LIMIT - edge * 2 - marker.chars().count() * 2;
+            let start = pos.saturating_sub(120).clamp(edge, len - edge - width);
+            let slice = |i, count| text.chars().skip(i).take(count).collect::<String>();
+            return [slice(0, edge), slice(start, width), slice(len - edge, edge)].join(marker);
+        }
+    }
     let head: String = text.chars().take(n).collect();
     let tail: String = text.chars().skip(len - n).collect();
     format!("{head}{marker}{tail}")

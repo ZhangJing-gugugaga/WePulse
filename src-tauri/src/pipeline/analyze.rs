@@ -158,9 +158,7 @@ pub fn analyze_group(
         match verdict {
             prefilter::Verdict::Keep | prefilter::Verdict::KeepTruncated(_) => {
                 queue_repo::enqueue(db, msg_id, &message.group_id, None)?;
-                let mut input = message.clone();
-                if let prefilter::Verdict::KeepTruncated(_) = verdict { input.text = prefilter::bounded_text(&input.text); }
-                kept.push((msg_id, input));
+                kept.push((msg_id, message.clone()));
             }
             prefilter::Verdict::Drop(_reason) => {
                 queue_repo::mark_filtered(db, msg_id, &message.group_id, None)?;
@@ -201,7 +199,11 @@ pub fn analyze_group(
             .map(|(_,message)| message.group_name.clone())
             .unwrap_or_else(|| rule.group_id.clone()),
         my_aliases: rule.my_aliases.clone(),
-        messages: kept.iter().map(|(_, message)| message.clone()).collect(),
+        messages: kept.iter().map(|(_, message)| {
+            let mut input = message.clone();
+            input.text = prefilter::bounded_text(&message.text, &rule.my_aliases);
+            input
+        }).collect(),
         candidate_todos,
     };
 
@@ -251,16 +253,17 @@ pub fn analyze_group(
                     queue_repo::mark_failed(tx, *msg_id, &error.code.as_text())?;
                 }
                 for (_, message) in &kept {
-                    let mentioned = rule.my_aliases.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).any(|alias| {
-                        message.text.match_indices(&format!("@{alias}")).any(|(start, hit)| {
-                            message.text[..start].chars().next_back().map_or(true, |c| !c.is_alphanumeric()) &&
-                            message.text[start+hit.len()..].chars().next().map_or(true, |c| !c.is_alphanumeric() && c != '_')
-                        })
-                    });
-                    if !mentioned || rejected_actions.iter().any(|(key, _)| key == &message.dedupe_key) { continue; }
+                    let Some(start) = prefilter::mention_start(&message.text, &rule.my_aliases) else { continue };
+                    if rejected_actions.iter().any(|(key, _)| key == &message.dedupe_key) { continue; }
                     if ["撤回", "取消", "不用", "已完成", "已经发", "转述", "转发", "他说", "她说"]
                         .iter().any(|phrase| message.text.contains(phrase)) { continue; }
-                    let item = local_item(message, rule);
+                    // 降级时只从点名所在的完整句子取时间，不跨段借用他人的期限。
+                    let boundaries = ['。', '！', '？', '；', ';', '\r', '\n'];
+                    let before = message.text[..start].rsplit(boundaries).next().unwrap_or("");
+                    let after = message.text[start..].split(boundaries).next().unwrap_or("");
+                    let sentence = &message.text[start-before.len()..start+after.len()];
+                    if sentence.matches('@').count() != 1 || sentence.chars().count() > 240 { continue; }
+                    let item = local_item(message, sentence.trim(), rule, settings);
                     if item.due_date.is_none() { continue; }
                     // 降级路径同样要尊重「忽略此类 / 不是我的任务」规则
                     if title_is_ignored(&item.action, &ignored_titles) {
@@ -538,11 +541,8 @@ fn resolve_due(item: &ModelItem, message: &RawMessage, settings: &AnalyzeSetting
         .or_else(|| crate::util::local_date_of(&message.sent_at))
         .unwrap_or_else(|| chrono::Local::now().date_naive());
 
-    let raw = item
-        .due_raw
-        .as_deref()
-        .filter(|value| !value.trim().is_empty())
-        .unwrap_or(&message.text);
+    // 同一条消息可能分派多件事。没有本项时间原词时不能把整段当作期限。
+    let raw = item.due_raw.as_deref().map(str::trim).filter(|value| !value.is_empty())?;
     if let Some(mut parsed) = timeparse::parse(raw, base_date, &settings.clock) {
         // 模型给出的是时段原词时不把默认钟点包装成精确截止。
         if ["今晚","明早","明晚","今早","明天早上","下午","晚上","早上","上午","傍晚"]
@@ -689,19 +689,19 @@ fn apply_due(db: &impl QueryDb, todo_id: &str, due: &ParsedDue, settings: &Analy
 }
 
 /// 本地规则降级：用原文 + 时间解析 + 归属判定生成待办（`modelConfirmed=false`）。
-fn local_item(message: &RawMessage, rule: &GroupRule) -> ModelItem {
+fn local_item(message: &RawMessage, sentence: &str, rule: &GroupRule, settings: &AnalyzeSettings) -> ModelItem {
     let base_date = crate::util::local_date_of(&message.sent_at_utc)
         .unwrap_or_else(|| chrono::Local::now().date_naive());
-    let parsed = timeparse::parse(&message.text, base_date, &timeparse::ClockSettings::default());
+    let parsed = timeparse::parse(sentence, base_date, &settings.clock);
     let decision = attribution::decide(&attribution::AttributionInput {
-        text: &message.text,
+        text: sentence,
         sender_name: message.sender_name.as_deref(),
         my_aliases: &rule.my_aliases,
         is_pat: message.is_pat,
     });
     // 本地兜底没有可验证的本人发送者标识，不能把他人说的“我”当作本人。
     let decision = if matches!(decision, Attribution::MyPromise)
-        || ["我明天", "我今晚", "我今天", "我会", "我负责"].iter().any(|term| message.text.contains(term)) {
+        || ["我明天", "我今晚", "我今天", "我会", "我负责"].iter().any(|term| sentence.contains(term)) {
         Attribution::Confirm
     } else { decision };
     let owner_kind = match decision {
@@ -710,7 +710,7 @@ fn local_item(message: &RawMessage, rule: &GroupRule) -> ModelItem {
         Attribution::Confirm => OwnerKind::Unknown,
     };
     ModelItem {
-        action: truncate_chars(&message.text, 40),
+        action: truncate_chars(sentence, 40),
         owner_kind: owner_kind.as_str().to_string(),
         owner_name: None,
         attribution: match decision {

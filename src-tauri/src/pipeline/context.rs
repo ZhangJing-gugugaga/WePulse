@@ -48,7 +48,7 @@ pub fn render_user_payload(context: &Context) -> String {
                 "senderRef": sender_ref(message.sender_id.as_deref()),
                 "sender": message.sender_name.clone().unwrap_or_else(|| "未知".to_string()),
                 "sentAt": message.sent_at,
-                "text": crate::pipeline::prefilter::bounded_text(&message.text),
+                "text": crate::pipeline::prefilter::bounded_text(&message.text, &context.my_aliases),
                 "quoteKey": message.quote_key.as_ref().filter(|key|context.messages.iter().chain(context.references.iter()).any(|m| &m.dedupe_key==*key)),
                 "isSystem": message.is_system,
                 "isPat": message.is_pat,
