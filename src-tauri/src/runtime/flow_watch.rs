@@ -15,6 +15,8 @@ use tauri::Manager;
 const KEY: &str = "local.flowWatch.v1";
 const OVERLAP: i64 = 10 * 60_000;
 const DAY: i64 = 86_400_000;
+const REVIEW_SLICE: i64 = 2 * 60 * 60_000;
+const REVIEW_INTERVAL: i64 = 2 * 60_000;
 const EXPIRED: &str = "授权信息有变化，请重新核对群聊。";
 
 #[derive(Default)]
@@ -37,6 +39,32 @@ struct Binding {
     last_count: usize,
     added: usize,
     paused: bool,
+    #[serde(default)]
+    review: Review,
+}
+
+/// 从新到旧复查已查过的时间段。服务返回空页不保证微信已同步到此时。
+#[derive(Default, Serialize, Deserialize)]
+struct Review {
+    next_end: Option<i64>,
+    due: i64,
+    recovered: usize,
+}
+
+#[derive(Clone, Copy)]
+struct Window {
+    from: i64,
+    to: i64,
+}
+
+impl Binding {
+    fn review_window(&self, now: i64, live_start: i64) -> Option<Window> {
+        let oldest = self.since.max(now - DAY);
+        if self.review.due > now || live_start <= oldest { return None; }
+        let to = self.review.next_end.filter(|&t| t >= oldest && t < live_start)
+            .unwrap_or(live_start - 1);
+        Some(Window { from: oldest.max(to - REVIEW_SLICE + 1), to })
+    }
 }
 
 #[derive(Serialize, Default)]
@@ -50,6 +78,7 @@ pub struct View {
     through: Option<String>,
     last_count: usize,
     added: usize,
+    recovered: usize,
     paused: bool,
     busy: bool,
     problem: Option<String>,
@@ -68,7 +97,7 @@ fn load(state: &AppState) -> AppResult<Option<Binding>> {
 
 fn view(rt: &Runtime, b: Option<Binding>) -> View {
     let Some(b) = b else { return View::default() };
-    View { alias: Some(b.alias), checked: b.checked, added: b.added, busy: rt.busy,
+    View { alias: Some(b.alias), checked: b.checked, added: b.added, recovered: b.review.recovered, busy: rt.busy,
         paused: b.paused, last_count: b.last_count, problem: rt.problem.clone(),
         through: DateTime::from_timestamp_millis(b.through).map(|v| v.with_timezone(&Local)
             .format("%m-%d %H:%M:%S").to_string()), ..preview(&b.scope) }
@@ -96,15 +125,11 @@ fn task<'a>(text: &'a str, alias: &str) -> Option<&'a str> {
     super::chat_watch::instruction(body).map(|_| text)
 }
 
-fn fetch(state: &AppState, b: &Binding, generation: u64, end: i64) -> AppResult<(Vec<Todo>,usize)> {
-    let token = unlock(&b.protected)?;
-    let live = || lock(state).is_ok_and(|rt| rt.generation == generation) && !state.sched.is_stopped();
-    let reader = Reader::open(b.port, &token, &live)?;
+fn fetch(state: &AppState, b: &Binding, reader: &Reader<'_>, window: Window) -> AppResult<(Vec<Todo>,usize)> {
     let settings = state.analyze_settings();
     let mut todos = Vec::new();
     let mut count = 0;
-    let start = (b.through - OVERLAP).max(b.since);
-    reader.messages(&b.scope, start, end, |msg| {
+    reader.messages(&b.scope, window.from, window.to, |msg| {
         count += 1;
         if !msg.inbound_text() { return Ok(()); }
         let Some(body) = task(&msg.text, &b.alias) else { return Ok(()) };
@@ -120,7 +145,7 @@ fn fetch(state: &AppState, b: &Binding, generation: u64, end: i64) -> AppResult<
         let identity = serde_json::to_vec(&(&b.scope.account, &b.scope.room, msg.id))?;
         todo.id = format!("flow-{}", digest(&identity));
         todo.dedupe_hash = todo.id.clone();
-        if end - msg_time < 5 * 60_000 && Utc::now().timestamp_millis() - msg_time < 5 * 60_000
+        if Utc::now().timestamp_millis() - msg_time < 5 * 60_000
             && ["紧急", "尽快", "马上", "立即"].iter().any(|word| body.contains(word)) {
             todo.urgency = crate::domain::model::Urgency::High;
         }
@@ -128,6 +153,56 @@ fn fetch(state: &AppState, b: &Binding, generation: u64, end: i64) -> AppResult<
         Ok(())
     })?;
     Ok((todos, count))
+}
+
+fn sync_window(state: &AppState, b: &mut Binding, reader: &Reader<'_>,
+    generation: u64, window: Window, reviewing: bool) -> AppResult<()> {
+    let (todos, count) = fetch(state, b, reader, window)?;
+    let rt = lock(state)?;
+    if rt.generation != generation || state.sched.is_stopped() { return Err(invalid(EXPIRED)); }
+    let added = state.db.transaction(|tx| {
+        let mut added = 0;
+        for todo in todos {
+            if todo_repo::get(tx, &todo.id)?.is_some() { continue; }
+            todo_repo::insert(tx, &todo)?;
+            todo_repo::add_event(tx, &todo.id, "created", &serde_json::json!({"by":"weflow"}))?;
+            added += 1;
+        }
+        if reviewing {
+            b.review.next_end = Some(window.from - 1);
+            b.review.due = Utc::now().timestamp_millis() + REVIEW_INTERVAL;
+            b.review.recovered += added;
+        } else {
+            b.through = window.to;
+            b.checked = Some(now_local());
+            b.last_count = count;
+        }
+        b.added += added;
+        if tx.execute("UPDATE setting SET value=?1,updated_at=?2 WHERE key=?3",
+            rusqlite::params![serde_json::to_string(&b)?, now_utc(), KEY])? != 1 {
+            return Err(invalid(EXPIRED));
+        }
+        Ok(added)
+    })?;
+    drop(rt);
+    if added > 0 { emit_todos_changed(state, "createManual"); }
+    Ok(())
+}
+
+fn sync(state: &AppState, b: &mut Binding, generation: u64) -> AppResult<()> {
+    let now = Utc::now().timestamp_millis();
+    if now < b.through { return Err(invalid("系统时间早于上次检查。请核对电脑时间。")); }
+    let token = unlock(&b.protected)?;
+    let live = || lock(state).is_ok_and(|rt| rt.generation == generation) && !state.sched.is_stopped();
+    let reader = Reader::open(b.port, &token, &live)?;
+    let recent = Window { from: (b.through - OVERLAP).max(b.since), to: now.min(b.through + DAY) };
+    // 两个窗口各自原子提交，旧页暂时不可用时也能接收新指派。
+    sync_window(state, b, &reader, generation, recent, false)?;
+    if let Some(older) = b.review_window(now, recent.from) {
+        sync_window(state, b, &reader, generation, older, true)
+            .map_err(|e| invalid(&format!("新消息检查成功，较早时段补查未完成。{}", e.user_message)))?;
+    }
+    Ok(())
 }
 
 fn check(state: &AppState) -> AppResult<View> {
@@ -138,35 +213,12 @@ fn check(state: &AppState) -> AppResult<View> {
         rt.busy = true;
         (b, rt.generation)
     };
-    let end = Utc::now().timestamp_millis().min(b.through + DAY);
-    let result = if end < b.through { Err(invalid("系统时间早于上次检查。请核对电脑时间。")) }
-        else { fetch(state, &b, generation, end) };
+    let result = sync(state, &mut b, generation);
     let mut rt = lock(state)?;
     if rt.generation != generation { return Ok(view(&rt, load(state)?)); }
     rt.busy = false;
-    let result = result.and_then(|(todos, count)| state.db.transaction(|tx| {
-        let mut added = 0;
-        for todo in todos {
-            if todo_repo::get(tx, &todo.id)?.is_some() { continue; }
-            todo_repo::insert(tx, &todo)?;
-            todo_repo::add_event(tx, &todo.id, "created", &serde_json::json!({"by":"weflow"}))?;
-            added += 1;
-        }
-        b.through = end;
-        b.checked = Some(now_local());
-        b.last_count = count;
-        b.added += added;
-        if tx.execute("UPDATE setting SET value=?1,updated_at=?2 WHERE key=?3",
-            rusqlite::params![serde_json::to_string(&b)?, now_utc(), KEY])? != 1 {
-            return Err(invalid(EXPIRED));
-        }
-        Ok(added)
-    }));
     rt.problem = result.as_ref().err().map(|e| e.user_message.clone());
-    let status = view(&rt, load(state)?);
-    drop(rt);
-    if result.is_ok_and(|added| added > 0) { emit_todos_changed(state, "createManual"); }
-    Ok(status)
+    Ok(view(&rt, load(state)?))
 }
 
 pub fn run(state: &AppState, op: &str, port: Option<u16>, token: Option<&str>,
@@ -220,7 +272,7 @@ pub fn run(state: &AppState, op: &str, port: Option<u16>, token: Option<&str>,
             let mut rt = lock(state)?;
             if rt.generation + 1 != generation { return Err(invalid(EXPIRED)); }
             let b = Binding { scope, alias: alias.into(), port, protected, since, through: since,
-                checked: None, last_count: 0, added: 0, paused: false };
+                checked: None, last_count: 0, added: 0, paused: false, review: Review::default() };
             settings_repo::set(&state.db, KEY, &serde_json::to_string(&b)?)?;
             *rt = Runtime { generation, ..Runtime::default() };
             Ok(view(&rt, Some(b)))

@@ -23,6 +23,15 @@ test('运行、目录和旧账号都不是当前登录证据，多账号不会�
   assert.equal(connectionStatus(detect({available:true, accountVerified:true})).action, 'continue');
 });
 
+test('仅有电脑版微信时说明读取缺口并引导手动导入，不要求给管理员发诊断', () => {
+  for (const accountCount of [1,2]) {
+    const status = connectionStatus(detect({clientRunning:true, accountCount}));
+    assert.match(status.detail, /导入或粘贴群消息/);
+    assert.doesNotMatch(status.detail, /管理员/);
+    assert.notEqual(status.action, 'continue');
+  }
+});
+
 test('安装证据、启动、目录及同步错误分别指向对应动作', () => {
   assert.match(connectionStatus(detect({installed:false,clientRunning:false,needPathSetup:true})).title, /未检测/);
   assert.match(connectionStatus(detect({installed:true,clientRunning:false})).title, /尚未启动/);

@@ -12,6 +12,12 @@ const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
+/** 同名的每日任务允许分别保存，日期和钟点均相同的仍需核对。 */
+export function draftKey({title, day, time}: {title:string; day:string; time:string}) {
+  const name = title.trim().replace(/[\s，。！？!?,]/gu,'').toLowerCase();
+  return name ? JSON.stringify([name, day, time]) : '';
+}
+
 function pad2(n: number): string {
   return n < 10 ? `0${n}` : String(n);
 }

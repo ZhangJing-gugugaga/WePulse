@@ -1,7 +1,7 @@
 //! 本机 HTTP 合成回放。用临时端口验证分页、撤权、断线和跨启动恢复。
 use serde_json::{json, Value};
 use std::{io::{BufRead, BufReader, Read, Write}, net::TcpListener,
-    sync::{Arc, atomic::{AtomicUsize, Ordering::SeqCst}}, thread, time::Duration};
+    sync::{Arc, Mutex, atomic::{AtomicUsize, Ordering::SeqCst}}, thread, time::Duration};
 use wepulse_lib::{config::Preset, domain::model::TodoStatus, runtime::flow_watch,
     state::AppState, store::{Db, settings_repo, todo_repo}};
 
@@ -9,6 +9,8 @@ struct Server {
     port: u16,
     mode: Arc<AtomicUsize>,
     calls: Arc<AtomicUsize>,
+    windows: Arc<Mutex<Vec<(i64,i64)>>>,
+    delayed: Arc<Mutex<Option<i64>>>,
 }
 
 impl Drop for Server {
@@ -23,7 +25,10 @@ fn server() -> Server {
     let port = tcp.local_addr().unwrap().port();
     let mode = Arc::new(AtomicUsize::new(0));
     let calls = Arc::new(AtomicUsize::new(0));
-    let server = Server { port, mode: mode.clone(), calls: calls.clone() };
+    let windows = Arc::new(Mutex::new(Vec::new()));
+    let delayed = Arc::new(Mutex::new(None));
+    let server = Server { port, mode: mode.clone(), calls: calls.clone(),
+        windows: windows.clone(), delayed: delayed.clone() };
     thread::spawn(move || {
         for stream in tcp.incoming() {
             let mut stream = stream.unwrap();
@@ -62,12 +67,24 @@ fn server() -> Server {
                 "messages.list" => {
                     assert_eq!(q["conversationId"], "qa-room");
                     let second = q["cursor"] == "next";
+                    let start = q["startTimeUnixMs"].as_i64().unwrap();
+                    let end = q["endTimeUnixMs"].as_i64().unwrap();
+                    windows.lock().unwrap().push((start, end));
                     if second && flag == 2 {continue;}
                     if flag == 8 { thread::sleep(Duration::from_millis(300)); }
                     let row = |id:&str, text:&str| json!({"id":id, "direction":1, "kind":if id=="1" {json!(1)} else {json!("text")},
                         "conversationId":if flag==5 {"other"} else {"qa-room"},
                         "text":text, "sentAtUnixMs":q["endTimeUnixMs"].to_string()});
-                    if q["startTimeUnixMs"] == q["endTimeUnixMs"] {
+                    if let Some(sent) = *delayed.lock().unwrap() {
+                        if (start..=end).contains(&sent) {
+                            if flag == 9 { continue; }
+                            let mut late = row("late", "@甲 紧急 请补交材料");
+                            late["sentAtUnixMs"] = json!(sent.to_string());
+                            json!({"items":[late], "nextCursor":""})
+                        } else {
+                            json!({"items":[], "nextCursor":""})
+                        }
+                    } else if q["startTimeUnixMs"] == q["endTimeUnixMs"] {
                         json!({"items":[],"nextCursor":""})
                     } else if second {
                         json!({"items":[row("1","@甲 请提交"),row("2","请大家明天十点前填写报表"),
@@ -168,4 +185,71 @@ fn disconnect_during_read_discards_pending_data() {
         assert!(read.join().unwrap()["name"].is_null());
     });
     assert_eq!(todo_repo::list(&s.db,None,false,10,0).unwrap().1,0);
+}
+
+#[test]
+fn delayed_message_survives_empty_live_response_and_failed_history_page() {
+    let server = server();
+    let db = Db::in_memory().unwrap();
+    let s = state(db.clone());
+    pair(&s, &server);
+    let key = "local.flowWatch.v1";
+    let mut binding: Value = serde_json::from_str(&settings_repo::get(&db,key).unwrap().unwrap()).unwrap();
+    let now = binding["through"].as_i64().unwrap();
+    let since = now - 90 * 60_000;
+    binding["since"] = json!(since);
+    // 模拟旧版绑定。最近一次成功查询时，上游尚无这条 70 分钟前发送的消息。
+    settings_repo::set(&db,key,&binding.to_string()).unwrap();
+    *server.delayed.lock().unwrap() = Some(now - 70 * 60_000);
+    server.mode.store(9,SeqCst);
+    let failed = call(&s,"check");
+    assert!(failed["problem"].is_string());
+    assert_eq!(failed["added"],0);
+    assert_eq!(todo_repo::list(&db,None,false,10,0).unwrap().1,0);
+    drop(s);
+    server.mode.store(0,SeqCst);
+    let s = state(db.clone());
+    let success = call(&s,"check");
+    assert!(success["problem"].is_null());
+    assert_eq!(success["added"],1);
+    assert_eq!(success["recovered"],1);
+    let (rows,n) = todo_repo::list(&db,None,false,10,0).unwrap();
+    assert_eq!(n,1);
+    assert_eq!(rows[0].urgency.as_str(),"normal");
+    todo_repo::set_status(&db,&rows[0].id,TodoStatus::Done,Some("user")).unwrap();
+    assert_eq!(call(&s,"check")["added"],1);
+    assert_eq!(todo_repo::list(&db,None,false,10,0).unwrap().1,0);
+    let windows = server.windows.lock().unwrap();
+    assert!(windows.iter().all(|&(from,to)| from >= since && from <= to));
+    assert!(windows.iter().any(|&(from,_)| from == since));
+}
+
+#[test]
+fn older_windows_resume_adjacent_after_restart_and_have_separate_progress() {
+    let server = server();
+    let db = Db::in_memory().unwrap();
+    let s = state(db.clone());
+    pair(&s, &server);
+    let key = "local.flowWatch.v1";
+    let get = || serde_json::from_str::<Value>(&settings_repo::get(&db,key).unwrap().unwrap()).unwrap();
+    let mut binding = get();
+    let now = binding["through"].as_i64().unwrap();
+    binding["since"] = json!(now - 3 * 86_400_000);
+    binding.as_object_mut().unwrap().remove("review");
+    settings_repo::set(&db,key,&binding.to_string()).unwrap();
+    *server.delayed.lock().unwrap() = Some(now - 3 * 3_600_000);
+    assert_eq!(call(&s,"check")["recovered"],0);
+    let first_start = server.windows.lock().unwrap().last().unwrap().0;
+    let before = server.windows.lock().unwrap().len();
+    assert_eq!(call(&s,"check")["recovered"],0);
+    assert_eq!(server.windows.lock().unwrap().len(),before+1);
+    let mut pending = get();
+    pending["review"]["due"] = json!(0);
+    settings_repo::set(&db,key,&pending.to_string()).unwrap();
+    drop(s);
+    let s = state(db.clone());
+    assert_eq!(call(&s,"check")["recovered"],1);
+    assert_eq!(server.windows.lock().unwrap().last().unwrap().1,first_start-1);
+    assert!(get()["through"].as_i64().unwrap() >= now);
+    assert!(server.windows.lock().unwrap().iter().all(|&(start,_)|start >= now-86_400_000));
 }

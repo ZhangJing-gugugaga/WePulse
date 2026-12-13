@@ -31,6 +31,57 @@ export function calendarDay(d: Date) {
   return [d.getFullYear(), pad(d.getMonth()+1), pad(d.getDate())].join('-');
 }
 
+// 新版电脑微信的多选文本会把发言人、完整时间和正文放在不同行。
+// 纯文本单独走这一步，结构化文件以来源字段为准，不把正文里的日期当成消息头。
+const stamp = /^(\d{4})(?:年|[./-])(\d{1,2})(?:月|[./-])(\d{1,2})日?\s+(\d{1,2})[:：](\d{2})(?:[:：](\d{2}))?$/;
+const senderStamp = /^(.{1,64}?)\s+(\d{4}(?:年|[./-]).+)$/;
+const attachment = /^\[(?:文件|图片|视频|语音|音乐|位置|链接|名片|转账|红包|收藏|聊天记录|动画表情|表情|小程序|视频通话|语音通话)\]/;
+
+export function suggestPastedTasks(raw: string, fallback: Date) {
+  const lines = raw.replace(/\r\n?/g, '\n').split('\n');
+  const rows: ChatDraft[] = [];
+  const dates = new Set<string>();
+  let reference = fallback;
+  let source = '';
+  let first = 0;
+  let stamped = 0;
+  function flush(end: number) {
+    const body = lines.slice(first, end).join('\n').trim();
+    if (!body || (source && attachment.test(body) && !body.includes('\n'))) return;
+    for (const row of suggestTasks(body, reference)) {
+      rows.push(source ? { ...row, evidence: source + ' · ' + row.evidence } : row);
+    }
+  }
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!.trim();
+    if (!line) continue;
+    const together = senderStamp.exec(line);
+    const inline = together && stamp.exec(together[2]!);
+    const next = !inline && line.length <= 65 && !stamp.test(line)
+      ? stamp.exec(lines[i+1]?.trim() ?? '') : null;
+    const match = inline || next;
+    if (!match) continue;
+    const sender = (inline ? together![1]! : line).replace(/^·/, '').replace(/[:：]$/, '').trim();
+    if (!sender) continue;
+    const [, y, m, d, h, min, sec] = match;
+    const when = new Date(Number(y), Number(m)-1, Number(d), Number(h), Number(min), Number(sec ?? 0));
+    if (Number(y) < 2000 || Number(y) > 2100 || when.getFullYear() !== Number(y) ||
+        when.getMonth()+1 !== Number(m) || when.getDate() !== Number(d) ||
+        when.getHours() !== Number(h) || when.getMinutes() !== Number(min) || Number(sec ?? 0) > 59) {
+      return { rows: [], stamped: 0, days: 0, error: '第 ' + (i + (inline ? 1 : 2)) + ' 行的发言时间无效，请检查日期和钟点。' };
+    }
+    flush(i);
+    reference = when;
+    source = calendarDay(when) + ' ' + pad(when.getHours()) + ':' + min + ' · ' + sender;
+    dates.add(calendarDay(when));
+    stamped++;
+    if (next) i++;
+    first = i + 1;
+  }
+  flush(lines.length);
+  return { rows, stamped, days: dates.size, error: '' };
+}
+
 // Only a suggestion. The reference date is chosen by the user, never the scan time.
 export function suggestTasks(raw: string, reference: Date): ChatDraft[] {
   const drafts: ChatDraft[] = [];
@@ -42,8 +93,13 @@ export function suggestTasks(raw: string, reference: Date): ChatDraft[] {
     if (text.length < 3 || ignore.test(text) || statusLine.test(line.trim()) || header.test(line.trim()) || resolved.test(text)) continue;
     const key = text.replace(/[\s,，。！!]/g,'');
     if (seen.has(key) || (!action.test(text) && !dateCue.test(text))) continue;
-    const match = dateCue.test(text) ? parse(text.slice(0,500), reference, { forwardDate: true }) : [];
+    // chrono-node 对凌晨发出的“明天”可能沿用前一天。明确的相对日以发言日历为准。
+    const input = text.slice(0,500);
+    const dayAfter = /后[天日]/.test(input) && !/大后[天日]/.test(input);
+    const match = dateCue.test(text) ? parse(dayAfter ? input.replace(/后[天日]/g, '明天') : input,
+      reference, { forwardDate: true }) : [];
     const [when] = match;
+    const phrase = when ? input.slice(when.index, when.index + when.text.length) : '';
     let day = '', time = '';
     if (when && match.length === 1 && !when.end && !/(?:上午|下午|晚上)?\d+小时/.test(when.text)) {
       const start = when.start;
@@ -51,20 +107,22 @@ export function suggestTasks(raw: string, reference: Date): ChatDraft[] {
       if (hasTime || start.isCertain('day') || start.isCertain('weekday')) {
         const d = start.date();
         if (Number.isFinite(d.getTime())) {
-          day = calendarDay(d);
+          const delta = /^明[天日早晚]/.test(phrase) ? 1 : /^后[天日]/.test(phrase) ? 2 : /^今[天日早晚]/.test(phrase) ? 0 : null;
+          day = delta === null ? calendarDay(d)
+            : calendarDay(new Date(reference.getFullYear(),reference.getMonth(),reference.getDate()+delta,12));
           if (hasTime) time = pad(d.getHours()) + ':' + pad(d.getMinutes());
         }
       }
     }
-    if (!action.test(text) && (!day || text.replace(when?.text ?? '', '').trim().length < 2)) continue;
+    if (!action.test(text) && (!day || text.replace(phrase, '').trim().length < 2)) continue;
     seen.add(key);
     let title = text.replace(/^([@＠][^\s，,]+[\s，,]+)+/, '').trim() || text;
     if (day && when) {
       // Keep fuzzy periods like “明天下午” unless we can represent them precisely.
-      const fuzzy = !time && /早|晚|上午|中午|下午|傍晚|夜/.test(when.text);
-      const i = title.indexOf(when.text);
+      const fuzzy = !time && /早|晚|上午|中午|下午|傍晚|夜/.test(phrase);
+      const i = title.indexOf(phrase);
       if (!fuzzy && i >= 0 && /^(?:请|麻烦)?(?:在|于)?$/.test(title.slice(0,i))) {
-        const stripped = title.slice(i + when.text.length).replace(/^(?:之前|以前|前)?[，,、\s]*/, '');
+        const stripped = title.slice(i + phrase.length).replace(/^(?:之前|以前|前)?[，,、\s]*/, '');
         if (stripped.length >= 3) title = stripped;
       }
     }

@@ -635,7 +635,7 @@ export interface CommandMap {
     args: { op: 'discover'|'enable'|'status'|'stop'|'pause'|'resume'|'check'; port?: number; token?: string; alias?: string; ticket?: string };
     result: {
       name: string|null; suffix: string|null; ticket: string|null; alias: string|null;
-      checked: string|null; through: string|null; lastCount: number; added: number;
+      checked: string|null; through: string|null; lastCount: number; added: number; recovered: number;
       paused: boolean; busy: boolean; problem: string|null;
     };
   };

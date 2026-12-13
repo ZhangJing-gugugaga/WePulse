@@ -71,9 +71,9 @@ export function FlowConnection(): React.ReactElement {
           <button type="button" className="wp-btn" disabled={busy} onClick={() => void run({ op: 'stop' })}>取消</button>
         </div>
       </> : <>
-        <p>群昵称 {view.alias} · 累计新增 {view.added} 条待办</p>
+        <p>群昵称 {view.alias} · 累计新增 {view.added} 条待办，其中补查找回 {view.recovered} 条</p>
         <p role="status">{view.busy ? '正在补读…' : view.checked
-          ? `已查至 ${view.through}，上次检查读到 ${view.lastCount} 条消息（含重复检查）`
+          ? `已查至 ${view.through}，近期时段读到 ${view.lastCount} 条消息（含重复检查）`
           : '尚未完成首次检查'}</p>
         <div className="wp-card-actions">
           {!view.paused && <button type="button" className="wp-btn wp-btn--primary" disabled={busy || view.busy}
@@ -83,7 +83,7 @@ export function FlowConnection(): React.ReactElement {
           <button type="button" className="wp-btn wp-btn--ghost" disabled={busy}
             onClick={() => void run({ op: 'stop' })}>断开连接</button>
         </div>
-        <p>断开会清除本机凭据，已加入的待办仍保留。要撤销应用权限，请在 WeFlow 中撤销。</p>
+        <p>会分段复查最近 24 小时，不早于开启时间。断开会清除本机凭据，保留已有待办。要撤销应用权限，请在 WeFlow 中撤销。</p>
       </>}
     </>}
     {busy && <p role="status">正在核对本机数据…</p>}

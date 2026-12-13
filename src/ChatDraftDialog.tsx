@@ -2,14 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Check, FileUp, MessageSquareText, X } from 'lucide-react';
 import type { AppError, ChatFileBatch, ChatFileStatus } from './ipc/contract';
 import { invokeCmd } from './ipc/client';
-import { toIsoLocal } from './lib/format';
+import { draftKey as key, toIsoLocal } from './lib/format';
 import type { ChatDraft } from './lib/chatDraft';
 import { useStore } from './state/store';
 import './styles/chatDraft.css';
 
 type Row = ChatDraft & { selected: boolean; saved?: boolean };
 const blank: Row = { title:'', evidence:'', reason:'自行补充', day:'', time:'', selected:false };
-const key = (s:string) => s.trim().replace(/[\s，。！？!?,]/gu,'').toLowerCase();
 
 export function ChatDraftDialog() {
   const [open, setOpen] = useState(false);
@@ -86,12 +85,14 @@ function Editor({ close }: {close: () => void}) {
     setBusy(true);
     setNotice('');
     try {
-      const { suggestTasks, suggestFileTasks } = await import('./lib/chatDraft');
+      const { suggestPastedTasks, suggestFileTasks } = await import('./lib/chatDraft');
       if (batch && batch.reduce((sum,m)=>sum+m.text.length,0)>160000) {
         setNotice('本批文字过长，请按较短时段导出后重试。');
         return;
       }
-      const suggestions = batch ? suggestFileTasks(batch) : suggestTasks(text, new Date(date+'T12:00:00'));
+      const pasted = batch ? null : suggestPastedTasks(text, new Date(date+'T12:00:00'));
+      if (pasted?.error) { setNotice(pasted.error); return; }
+      const suggestions = batch ? suggestFileTasks(batch) : pasted!.rows;
       if (suggestions.length>500) {
         setNotice('一次最多核对 500 件事，请缩短消息范围。');
         return;
@@ -102,12 +103,14 @@ function Editor({ close }: {close: () => void}) {
         const page = await invokeCmd('todo_list', { ...(batch ? {includeDone:true} : {bucket:'mine' as const}), limit:200, offset });
         for (const item of page.items) {
           if (item.id.startsWith('chat-')) names.add('id:' + item.id.slice(5));
-          if (item.bucket==='mine') names.add(key(item.title));
+          if (item.bucket==='mine') names.add(key({ title:item.title,
+            day:item.dueAtLocal?.slice(0,10) ?? '', time:item.dueHasClock ? item.dueAtLocal?.slice(11,16) ?? '' : '' }));
         }
         offset += page.items.length;
         if (!page.items.length || offset >= page.total) break;
       }
       setExisting(names);
+      if (pasted?.stamped) setNotice(`已按 ${pasted.stamped} 条发言的时间整理，涉及 ${pasted.days} 天。请核对原句。`);
       setRows(suggestions.map(row => ({ ...row, selected:false, saved:!!row.chatKey && names.has('id:'+row.chatKey) })));
     } catch {
       setNotice('暂时无法整理。文字还在，请稍后重试。');
@@ -123,9 +126,9 @@ function Editor({ close }: {close: () => void}) {
     if (!rows || !selected.length || busy) return;
     const names = new Set<string>();
     for (const row of selected) {
-      const name = key(row.title);
+      const name = key(row);
       if (!name || names.has(name) || existing.has(name)) {
-        setNotice('请补全标题，已在清单里或重复的事项请改名或取消勾选。');
+        setNotice('请补全标题，同名且截止时间相同的事项请核对或取消勾选。');
         return;
       }
       if (row.day && !/^\d{4}-\d\d-\d\d$/.test(row.day)) { setNotice('请核对截止日期。'); return; }
@@ -143,7 +146,7 @@ function Editor({ close }: {close: () => void}) {
           ...(when ? { dueAtLocal:toIsoLocal(when), dueHasClock:!!row.time } : {}),
         });
         change(rows.indexOf(row), { saved:true, selected:false });
-        setExisting(old => new Set(old).add(key(row.title)));
+        setExisting(old => new Set(old).add(key(row)));
         count++;
       }
       dispatch({ type:'setBanner', banner:{ text:'已添加 ' + count + ' 条到待我处理', tone:'neutral' } });
@@ -199,16 +202,24 @@ function Editor({ close }: {close: () => void}) {
           </section>}
           {!token && !watch?.group && <p>本次只整理所选记录。持续跟踪需要文件带有账号和群标识。</p>}
         </> : <>
-        <p>支持微信分享 ZIP、TXT、ChatLab JSON / JSONL 和群迹 JSON。也可以按天粘贴，原文只在本机整理。</p>
-        <textarea maxLength={16000} aria-label="群消息" placeholder="例如，明天上午十点前发新版报价" disabled={busy} value={text} onChange={e=>setText(e.target.value)}/>
-        <label>发言日期<input type="date" required value={date} disabled={busy} onChange={e=>setDate(e.target.value)} /></label>
-        <p>用来判断“明天”等时间。不会自动读取群聊。</p>
+        <p>在电脑版微信多选消息，复制后粘贴到下方。也支持微信分享 ZIP、TXT、ChatLab JSON / JSONL 和群迹 JSON。</p>
+        <textarea maxLength={16000} aria-label="群消息" placeholder="粘贴群消息，带完整发言时间的记录可以跨天" disabled={busy} value={text}
+          onPaste={event => {
+            const box = event.currentTarget;
+            if (box.value.length - (box.selectionEnd - box.selectionStart) + event.clipboardData.getData('text/plain').replace(/\r\n/g,'\n').length > 16000) {
+              event.preventDefault();
+              setNotice('超过 16000 字，本次未粘贴。请分批复制，避免丢失消息。');
+            }
+          }}
+          onChange={e=>{setText(e.target.value);setNotice('');}}/>
+        <label>默认发言日期<input type="date" required value={date} disabled={busy} onChange={e=>setDate(e.target.value)} /></label>
+        <p>优先按每条消息的发言时间推算“明天”。没有日期的请按天粘贴，只在本机整理。</p>
         </>}
       </> : <>
         <p>{rows.length ? '勾选你要做的事，核对标题和截止时间。只保存勾选的标题与时间。' : '没有找出明确的行动。可以返回修改消息，或手动补一条。'}</p>
         {rows.map((row,i)=><fieldset key={i} disabled={busy || row.saved}>
           <label><input type="checkbox" checked={row.selected || !!row.saved} onChange={e=>change(i,{selected:e.target.checked})}/>
-            {row.saved ? '已添加' : existing.has(key(row.title)) ? '清单已有同名事项' : row.reason}</label>
+            {row.saved ? '已添加' : existing.has(key(row)) ? '清单已有同名同时间事项' : row.reason}</label>
           {row.evidence && <details><summary>核对原句</summary><p>{row.evidence}</p></details>}
           <input aria-label={'标题 '+(i+1)} maxLength={120} placeholder="写下要做的事" value={row.title} onChange={e=>change(i,{title:e.target.value})}/>
           <div><input aria-label={'截止日期 '+(i+1)} type="date" value={row.day} onChange={e=>change(i,{day:e.target.value})}/>

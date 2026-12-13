@@ -142,10 +142,17 @@ export function IslandShell(): React.ReactElement {
         if (!disposed) return api.getCurrentWindow().setFocus();
       }).catch(() => {});
     }
-    void invokeCmd('island_layout', {
-      state: next, anchor, offset, width: size.width, height: size.height, motionOff,
+    const bounds = { state: next, anchor, offset, width: size.width, height: size.height };
+    void invokeCmd('island_layout', { ...bounds, motionOff }).catch(async () => {
+      // 冷启动时宿主可能尚未就绪。仅对当前窗口状态重试，拖动时让位给手势。
+      await new Promise(resolve => window.setTimeout(resolve, 120));
+      if (disposed || draggingRef.current) return;
+      await invokeCmd('island_layout', { ...bounds, motionOff: true });
     }).catch(() => {
-      if (!disposed) dispatch({ type: 'setBanner', banner: { text: '窗口位置未恢复，请从托盘重新打开清单', tone: 'warn' } });
+      // 岛的失败提示不能留到下一次成功展开清单时才出现。
+      if (!disposed && next === 'panel') {
+        dispatch({ type: 'setBanner', banner: { text: '窗口位置未恢复，请从托盘重新打开清单', tone: 'warn' } });
+      }
     }).finally(() => {
       if (shell && !disposed) shell.dataset.morph = 'false';
     });

@@ -70,7 +70,7 @@ export function connectionStatus(result: WxDetect): ConnectionStatus {
   };
   if ((result.accountCount ?? 0) > 1 && !result.accountVerified) return {
     title: '找到多个账号目录，无法确认当前账号',
-    detail: '仅凭文件夹无法判断微信登录了哪个账号。WePulse 已停止连接，未读取群消息。请复制诊断信息给管理员，无需删除或移动文件夹。',
+    detail: '仅凭文件夹无法判断哪个账号正在登录。当前版本无法直接从电脑版微信获取群消息。无需改路径或删除账号目录，可以先导入或粘贴群消息。',
     action: 'diagnose',
   };
   if (result.available && result.accountVerified) return {
@@ -92,8 +92,8 @@ export function connectionStatus(result: WxDetect): ConnectionStatus {
     case 'WX_KEY_UNAVAILABLE': return {
       title: result.storageRoot ? '位置已找到，暂时无法读取' : '当前设备暂时无法读取微信记录',
       detail: result.accountVerified
-        ? '尚无有效的本机读取授权。请复制诊断信息给管理员核查。已有待办可以照常处理。'
-        : '当前无法核实登录账号和读取权限。请复制诊断信息给管理员核查，无需移动记录或更换识别密钥。',
+        ? '尚无有效的本机读取授权。可以先导入或粘贴群消息，已有待办照常提醒。'
+        : '当前版本无法仅凭电脑版微信确认登录账号并读取群消息。无需改路径或更换识别密钥，可以先导入或粘贴群消息。',
       action: 'diagnose',
     };
     case 'WX_SCHEMA_UNSUPPORTED':

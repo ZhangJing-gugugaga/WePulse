@@ -30,7 +30,7 @@ test('每种连接错误提供可执行的恢复指引，不展示诊断详情',
     'WX_KEY_UNAVAILABLE', 'WX_DB_LOCKED', 'WX_SNAPSHOT_FAILED', 'WX_BLOCKED_BY_SECURITY', 'UNKNOWN'];
   for (const code of codes) {
     const hint = connectionStatus(unavailable(code));
-    assert.match(hint.detail, /重新检测|复制诊断信息/);
+    assert.match(hint.detail, code === 'WX_KEY_UNAVAILABLE' ? /导入或粘贴群消息/ : /重新检测|复制诊断信息/);
     assert.doesNotMatch(JSON.stringify(hint), /连接失败|do-not-display|关闭安全/);
   }
 });

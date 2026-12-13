@@ -74,6 +74,8 @@ export function WeChatConnection({ onDetect, onboarding }: Props): React.ReactEl
   const available = state?.action === 'continue';
   const StatusIcon = busy ? LoaderCircle : available ? CheckCircle2 : CircleAlert;
   const diagnose = state?.action === 'diagnose';
+  const offerImport = diagnose && (result?.reason?.code === 'WX_KEY_UNAVAILABLE' || (result?.accountCount ?? 0) > 1);
+  const importMessages = () => window.dispatchEvent(new Event('wepulse:paste-chat'));
   return (
     <div className="wp-card wp-connection" aria-busy={busy}>
       <div className="wp-connection-summary" role="status" data-ready={available || busy}>
@@ -92,8 +94,11 @@ export function WeChatConnection({ onDetect, onboarding }: Props): React.ReactEl
         </div>
       </div>
       <div className="wp-card-actions">
+        {offerImport && !busy && <button type="button" className="wp-btn wp-btn--primary" onClick={importMessages}>
+          <ClipboardPaste size={15}/>导入或粘贴群消息
+        </button>}
         {(diagnose || (onboarding && !available && !busy && state?.action !== 'guide')) &&
-          <DiagnosticCopy variant={diagnose ? 'primary' : 'ghost'} />}
+          <DiagnosticCopy variant={diagnose && !offerImport ? 'primary' : 'ghost'} />}
         <button type="button" className={state?.action === 'retry' || error ? 'wp-btn wp-btn--primary' : 'wp-btn'}
           disabled={busy} onClick={() => void check()}><RefreshCw size={14}/>重新检测</button>
         <button type="button" className="wp-btn wp-btn--ghost" aria-expanded={showGuide} disabled={busy}
@@ -101,14 +106,15 @@ export function WeChatConnection({ onDetect, onboarding }: Props): React.ReactEl
           {showGuide ? '收起图解' : '查看存储位置图解'}<ChevronDown size={14}/>
         </button>
       </div>
+      {offerImport && !busy && <p>仅在本机整理，勾选后加入清单。不会开启自动读取。</p>}
       <FlowConnection />
       {showGuide && <>
         {result?.storageRoot && <p className="wp-storage-current">当前检测位置 <bdi>{result.storageRoot}</bdi></p>}
         <PathSetupGuide busy={busy} onSave={path => void check(path)} error={saveError}
           resetError={() => setSaveError('')}/>
       </>}
-      {(!onboarding || !available) && !busy && <div className="wp-paste-fallback">
-        <button type="button" className="wp-btn wp-btn--ghost" onClick={() => window.dispatchEvent(new Event('wepulse:paste-chat'))}>
+      {(!onboarding || !available) && !offerImport && !busy && <div className="wp-paste-fallback">
+        <button type="button" className="wp-btn wp-btn--ghost" onClick={importMessages}>
           <ClipboardPaste size={15}/>导入或粘贴群消息
         </button>
         <span>仅在本机整理，勾选后加入清单。不会开启自动读取。</span>
