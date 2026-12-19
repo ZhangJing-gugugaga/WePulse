@@ -122,3 +122,5 @@ __pycache__/
 weflow-screen.png
 src-tauri/resources/weflow/
 .codex-briefs/
+demo-video/node_modules/
+demo-video/out/
