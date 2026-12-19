@@ -20,6 +20,7 @@ const SAMPLE_INTERVAL: Duration = Duration::from_millis(120);
 pub struct Snapshot {
     dir: PathBuf,
     databases: Vec<PathBuf>,
+    relative_paths: Vec<String>,
 }
 
 type Stamp = (u64, std::time::SystemTime);
@@ -60,11 +61,21 @@ pub fn take(probe: &WeChatProbe, work_dir: &Path) -> AppResult<Snapshot> {
         if databases.is_empty() {
             return Err(AppError::new(ErrCode::WxNoLocalRecord));
         }
+        let db_root = probe
+            .account_dir
+            .as_ref()
+            .ok_or_else(|| AppError::new(ErrCode::WxNotLoggedIn))?
+            .join("db_storage");
         let before = stamps(&databases)?;
         let dir = work_dir.join("snapshot").join(uuid::Uuid::new_v4().to_string());
         std::fs::create_dir_all(&dir).map_err(snapshot_error)?;
-        let mut taken = Snapshot { dir, databases: Vec::new() };
+        let mut taken = Snapshot { dir, databases: Vec::new(), relative_paths: Vec::new() };
         for (index, source) in databases.iter().enumerate() {
+            let relative = source
+                .strip_prefix(&db_root)
+                .map_err(|_| AppError::new(ErrCode::WxSnapshotFailed))?
+                .to_string_lossy()
+                .replace('\\', "/");
             let name = source.file_name().ok_or_else(|| AppError::new(ErrCode::WxSnapshotFailed))?;
             let target = taken.dir.join(format!("{index}-{}", name.to_string_lossy()));
             std::fs::copy(source, &target).map_err(snapshot_error)?;
@@ -73,6 +84,7 @@ pub fn take(probe: &WeChatProbe, work_dir: &Path) -> AppResult<Snapshot> {
                 std::fs::copy(sidecar(source, "-wal"), sidecar(&target, "-wal")).map_err(snapshot_error)?;
             }
             taken.databases.push(target);
+            taken.relative_paths.push(relative);
         }
         if probe.database_files().map_err(snapshot_error)? != databases || stamps(&databases)? != before {
             continue;
@@ -112,6 +124,120 @@ pub fn readable_files(taken: &Snapshot, cipher: &super::page_cipher::PageCipher)
     }).collect()
 }
 
+/// 用上游群迹兼容的 4.x profile 读取快照。
+///
+/// 关键点是每个数据库使用自己的已授权派生 key，并把已提交 WAL 帧先
+/// 覆盖到明文副本；不能只解密主库后忽略 WAL，否则会回退到旧消息状态。
+pub fn readable_files_with_keys(taken: &Snapshot, work_dir: &Path) -> AppResult<Vec<PathBuf>> {
+    if taken.databases.len() != taken.relative_paths.len() {
+        return Err(AppError::new(ErrCode::WxSnapshotFailed));
+    }
+    taken.databases.iter().zip(&taken.relative_paths).map(|(database, relative)| {
+        let prepared = (|| -> AppResult<PathBuf> {
+            if !looks_encrypted(database)? {
+                quick_check(database)?;
+                return Ok(database.clone());
+            }
+
+            if relative.is_empty() || relative.contains("..") {
+                return Err(AppError::new(ErrCode::WxSnapshotFailed));
+            }
+            let material = super::keysource::resolve_material_for(work_dir, &relative)?;
+            let target = database.with_extension("plain");
+            decrypt_snapshot_with_material(
+                database,
+                &sidecar(database, "-wal"),
+                &material,
+                &target,
+            )?;
+            quick_check(&target)?;
+            Ok(target)
+        })();
+        if let Err(error) = &prepared {
+            tracing::warn!(db = %relative, code = %error.code.as_text(), "快照解密失败");
+            #[cfg(test)]
+            eprintln!("snapshot decrypt failed db={relative} code={:?} detail={:?}", error.code, error.detail);
+        }
+        prepared
+    }).collect()
+}
+
+fn decrypt_snapshot_with_material(
+    source: &Path,
+    wal_path: &Path,
+    material: &[u8],
+    target: &Path,
+) -> AppResult<()> {
+    use std::io::Write;
+
+    let bytes = std::fs::read(source).map_err(snapshot_error)?;
+    if bytes.len() < super::page_cipher::PAGE_SIZE
+        || bytes.len() % super::page_cipher::PAGE_SIZE != 0
+    {
+        return Err(AppError::new(ErrCode::WxSchemaUnsupported));
+    }
+    let first = &bytes[..super::page_cipher::PAGE_SIZE];
+    let cipher = super::page_cipher::PageCipher::from_material(material, first)
+        .ok_or_else(|| AppError::new(ErrCode::WxKeyUnavailable))?;
+
+    let wal_bytes = if stamp(wal_path)?.is_some_and(|(size, _)| size > 0) {
+        Some(std::fs::read(wal_path).map_err(snapshot_error)?)
+    } else {
+        None
+    };
+    let mut overlay = std::collections::BTreeMap::<u32, Vec<u8>>::new();
+    let mut committed_pages = None;
+    if let Some(wal_bytes) = wal_bytes.as_deref() {
+        let parsed = super::wal::parse_with_decoder(
+            wal_bytes,
+            super::page_cipher::PAGE_SIZE,
+            |page, page_number| cipher.decrypt_page_number(page, page_number),
+        ).map_err(|error| {
+            let code = match error {
+                super::wal::DecodeError::DecodeFailed => ErrCode::WxKeyUnavailable,
+                _ => ErrCode::WxSnapshotFailed,
+            };
+            AppError::new(code).detail(format!("wal: {error:?}"))
+        })?;
+        // WAL 头存在但尚未提交任何事务（或只含旧 salt 的残留帧）时，SQLite
+        // 的读取结果是主库本身；不能因此拒绝整个快照。
+        if let Some(commit_pages) = parsed.commit_page_count {
+            for frame in &parsed.frames {
+                let page = cipher
+                    .decrypt_page_number(&frame.page, frame.page_no)
+                    .ok_or_else(|| AppError::new(ErrCode::WxKeyUnavailable))?;
+                overlay.insert(frame.page_no, page);
+            }
+            committed_pages = Some(commit_pages as usize);
+        }
+    }
+
+    let base_pages = bytes.len() / super::page_cipher::PAGE_SIZE;
+    let page_count = committed_pages.unwrap_or(base_pages);
+    if page_count == 0 || overlay.keys().any(|page| *page == 0 || *page as usize > page_count) {
+        return Err(AppError::new(ErrCode::WxSchemaUnsupported));
+    }
+    let mut output = std::fs::File::create(target).map_err(snapshot_error)?;
+    for page_number in 1..=page_count {
+        let page = if let Some(page) = overlay.remove(&(page_number as u32)) {
+            page
+        } else {
+            let start = (page_number - 1) * super::page_cipher::PAGE_SIZE;
+            let end = start + super::page_cipher::PAGE_SIZE;
+            if end > bytes.len() {
+                return Err(AppError::new(ErrCode::WxSnapshotFailed)
+                    .detail(format!("page {page_number}/{page_count} beyond base {base_pages}")));
+            }
+            cipher
+                .decrypt_page_number(&bytes[start..end], page_number as u32)
+                .ok_or_else(|| AppError::new(ErrCode::WxKeyUnavailable))?
+        };
+        output.write_all(&page).map_err(snapshot_error)?;
+    }
+    output.flush().map_err(snapshot_error)?;
+    Ok(())
+}
+
 /// 副本可读性校验（`PRAGMA quick_check`）。
 fn quick_check(path: &Path) -> AppResult<()> {
     let conn = rusqlite::Connection::open_with_flags(
@@ -121,9 +247,9 @@ fn quick_check(path: &Path) -> AppResult<()> {
     .map_err(|_| AppError::new(ErrCode::WxSnapshotFailed))?;
     let result: String = conn
         .query_row("PRAGMA quick_check(1)", [], |row| row.get(0))
-        .map_err(|_| AppError::new(ErrCode::WxSnapshotFailed))?;
+        .map_err(|error| AppError::new(ErrCode::WxSnapshotFailed).detail(error.to_string()))?;
     if result != "ok" {
-        return Err(AppError::new(ErrCode::WxSnapshotFailed));
+        return Err(AppError::new(ErrCode::WxSnapshotFailed).detail(format!("quick_check: {result}")));
     }
     Ok(())
 }
@@ -176,6 +302,7 @@ mod tests {
         for count in [1, 2] {
             let snap = take(&probe, &tmp).unwrap();
             assert_eq!(snap.databases.len(), 1);
+            assert_eq!(snap.relative_paths, ["message/message_0.db"]);
             let reader = rusqlite::Connection::open_with_flags(&snap.databases[0], rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
             let n: i64 = reader.query_row("SELECT count(*) FROM synthetic", [], |row| row.get(0)).unwrap();
             assert_eq!(n, count);
@@ -198,7 +325,7 @@ mod tests {
         let db = dir.join("message_0.db");
         std::fs::write(&db, [0xffu8; 128]).unwrap();
         std::fs::write(sidecar(&db, "-wal"), b"unverified").unwrap();
-        let snap = Snapshot { dir, databases: vec![db.clone()] };
+        let snap = Snapshot { dir: dir.clone(), databases: vec![db.clone()], relative_paths: Vec::new() };
         let cipher = super::super::page_cipher::PageCipher::from_key([0u8; 32]);
         assert_eq!(readable_files(&snap, &cipher).unwrap_err().code, ErrCode::WxSchemaUnsupported);
         assert!(!db.with_extension("plain").exists());
@@ -211,5 +338,27 @@ mod tests {
         let probe = WeChatProbe::default();
         let error = take(&probe, &std::env::temp_dir()).expect_err("应报错");
         assert_eq!(error.code, ErrCode::WxNoLocalRecord);
+    }
+
+    #[test]
+    #[ignore = "读取本机真实微信数据目录；验收时手动运行"]
+    fn live_product_snapshot_readable() {
+        let work = std::path::PathBuf::from(std::env::var("APPDATA").unwrap())
+            .join("com.wepulse.desktop").join("snapshot");
+        let mut probe = super::super::probe::detect_with(Some(std::path::Path::new(
+            r"D:\WeChat_files\Documents",
+        )));
+        let cached = super::super::keysource::load_cached_key_map(&work).expect("缓存密钥");
+        let root = probe.storage_root.clone().expect("微信数据根");
+        probe.account_dir = Some(root.join(&cached.account));
+        probe.account_count = 1;
+        let taken = take(&probe, &work).expect("快照");
+        eprintln!("snapshot dbs={}", taken.databases.len());
+        let files = readable_files_with_keys(&taken, &work);
+        match &files {
+            Ok(files) => eprintln!("plain dbs={}", files.len()),
+            Err(error) => eprintln!("failed code={:?} detail={:?}", error.code, error.detail),
+        }
+        assert!(files.is_ok());
     }
 }

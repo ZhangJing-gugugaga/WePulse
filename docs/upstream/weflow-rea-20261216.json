@@ -1,0 +1,219 @@
+{
+  "date": "2026-12-16",
+  "tag": "v1.6.0",
+  "upstream": "a7eebb3848fd22601bd3b0188103554679a48df2",
+  "samples": {
+    "official": {
+      "desktopEvidence": "ev_87ddcdcae01720b0f0b18457ec6e2c00baaa5f3a358dff5875fd7263bea6a4b4",
+      "desktopScan": "complete-within-scan",
+      "exeSha256": "47ea14037ee4b93bf211d5717b38446e99a0731336b16d12f7de2a85c0e594ce",
+      "exeEvidence": "ev_189358597ba4cd19aa65b3939f86cc7736a86980f722b22fc5fe64346849dfaf",
+      "asarSha256": "bf85e8834418267328e5f3c2221d86524a28863aa9f161855cfbd2173f93720e",
+      "asarInventory": {
+        "parent": "ev_20a3f9e22bc478b5ee31964d41721907c8e60135ab6a8186a53cd4bed1f7d706",
+        "complete": true,
+        "counts": {
+          "nodes": 1275,
+          "occurrences": 1292,
+          "edges": 1291,
+          "integrity_contradictions": 0
+        }
+      },
+      "asarMetadata": {
+        "kind": "official",
+        "version": "1.6.0",
+        "entry": "out/main/index.js",
+        "entryBytes": 513,
+        "mainJs": 3,
+        "mainJsc": 3,
+        "events": [
+          "startup_detail_runtime_catalog",
+          "startup_detail_runtime_clock",
+          "startup_detail_runtime_existing_inventory",
+          "startup_detail_runtime_notice",
+          "startup_detail_runtime_parent",
+          "startup_detail_runtime_probes",
+          "startup_detail_runtime_publish",
+          "startup_detail_runtime_published_inventory",
+          "startup_detail_runtime_staging_inventory",
+          "startup_detail_runtime_staging_members"
+        ]
+      },
+      "runtimeSha256": "56ebdc5c009a5949e4cbc69767d88deb63ee6db13de022e7e4f29677b885da59",
+      "runtimeBits": 64,
+      "runtimeEvidence": "ev_a206e45c542066968f4b7ed043728810c276d2f41f4f6cce09075041fca1f708",
+      "imports": {
+        "status": "complete",
+        "reason": null,
+        "examined_dlls": 7,
+        "imports": 7,
+        "delay_imports": 0
+      }
+    },
+    "local": {
+      "desktopEvidence": "ev_1c1db3de9c9f5f18fb96f54f562685a0f99fe349f664ad21e7881466a89fb967",
+      "desktopScan": "complete-within-scan",
+      "exeSha256": "4bfc8ec6230c43666286d84dfa99f8ad634eb3089ac7aa2fa16db47400c8a297",
+      "exeEvidence": "ev_f1cb2b0ba7a9accb3be1b06c06c94a3a3ee2b2c6d01d8e34931e6f5077d869e7",
+      "asarSha256": "14aee665fa79e9b7b0e029c194f5e455442ded597b768835be039029c32265c3",
+      "asarInventory": {
+        "parent": "ev_3ad9369a7502231e661ba07cf7f81fcf8bb5b77e839f3ff2aafd986149aa3c2e",
+        "complete": true,
+        "counts": {
+          "nodes": 1272,
+          "occurrences": 1289,
+          "edges": 1288,
+          "integrity_contradictions": 0
+        }
+      },
+      "asarMetadata": {
+        "kind": "local",
+        "version": "1.5.0",
+        "entry": "out/main/index.js",
+        "entryBytes": 1075818,
+        "mainJs": 3,
+        "mainJsc": 0,
+        "events": [
+          "startup_detail_runtime_catalog",
+          "startup_detail_runtime_clock",
+          "startup_detail_runtime_existing_inventory",
+          "startup_detail_runtime_parent",
+          "startup_detail_runtime_probes",
+          "startup_detail_runtime_publish",
+          "startup_detail_runtime_published_inventory",
+          "startup_detail_runtime_staging_inventory",
+          "startup_detail_runtime_staging_members"
+        ]
+      },
+      "runtimeSha256": "56ebdc5c009a5949e4cbc69767d88deb63ee6db13de022e7e4f29677b885da59",
+      "runtimeBits": 64,
+      "runtimeEvidence": "ev_e4e652c34317be8882717d7cc15f950b4480014cb02ad938ec3c69b621ddcef6",
+      "imports": {
+        "status": "complete",
+        "reason": null,
+        "examined_dlls": 7,
+        "imports": 7,
+        "delay_imports": 0
+      }
+    },
+    "product": {
+      "desktopEvidence": "ev_b125f9401a0aa070430105b46f8558ff175182beac9436607d763a8126a6a1c8",
+      "desktopScan": "complete-within-scan",
+      "exeSha256": "47ea14037ee4b93bf211d5717b38446e99a0731336b16d12f7de2a85c0e594ce",
+      "exeEvidence": "ev_71229998a030c404eceb7210e73dc881df0d2a5fc92ae5327e2d66ef4072308c",
+      "asarSha256": "bf85e8834418267328e5f3c2221d86524a28863aa9f161855cfbd2173f93720e",
+      "metadataMatchesSample": "official",
+      "runtimeSha256": "56ebdc5c009a5949e4cbc69767d88deb63ee6db13de022e7e4f29677b885da59",
+      "runtimeBits": 64,
+      "runtimeEvidence": "ev_3d0c127a39742ed6934ed637cb36edd5699c3909c6337f5d5c06d326cab700cc",
+      "imports": {
+        "status": "complete",
+        "reason": null,
+        "examined_dlls": 7,
+        "imports": 7,
+        "delay_imports": 0
+      }
+    },
+    "previous": {
+      "desktopEvidence": "ev_77cd9de0daaf5e1f73cc2498db74fa9f5ce65911e2fd8d3f99d3d3d64702d112",
+      "desktopScan": "complete-within-scan",
+      "exeSha256": "130915d19dd10bc884a68b0bd049717003853d3f4f7e88d151efa7707cdee918",
+      "exeEvidence": "ev_492be3829d8b53b3286709a1eb7251d4694de7c18047ae48e7fba1139f435c18",
+      "asarSha256": "c9339e66c355800365fb1e7188f1eb73e2305e442522d591e943e53d3285ec7e",
+      "asarMetadata": {
+        "kind": "previous",
+        "version": "1.5.0",
+        "entry": "out/main/index.js",
+        "entryBytes": 513,
+        "mainJs": 3,
+        "mainJsc": 3,
+        "events": [
+          "startup_detail_runtime_catalog",
+          "startup_detail_runtime_clock",
+          "startup_detail_runtime_existing_inventory",
+          "startup_detail_runtime_parent",
+          "startup_detail_runtime_probes",
+          "startup_detail_runtime_publish",
+          "startup_detail_runtime_published_inventory",
+          "startup_detail_runtime_staging_inventory",
+          "startup_detail_runtime_staging_members"
+        ]
+      },
+      "runtimeSha256": "1e9ae7a4dee2351e0b9b79b51f644002e32c5546a2f882763892faa05b6d79a6",
+      "runtimeBits": 64,
+      "runtimeEvidence": "ev_e742004ea22152d4af9419aa6394f770385939d296a644d70fcbad7b864f1428",
+      "imports": {
+        "status": "complete",
+        "reason": null,
+        "examined_dlls": 8,
+        "imports": 8,
+        "delay_imports": 0
+      }
+    }
+  },
+  "staticDependencies": [
+    {
+      "name": "kernel32.dll",
+      "bits": 64,
+      "coverage": "complete",
+      "requested": 1,
+      "found": 1,
+      "forwarders": 0,
+      "evidence": "ev_d15d099b2d1baa11b9946fc4052c9d8c43499eb3f515b9136fba489e397499cf"
+    },
+    {
+      "name": "msvcp140.dll",
+      "bits": 64,
+      "coverage": "complete",
+      "requested": 1,
+      "found": 1,
+      "forwarders": 0,
+      "evidence": "ev_a39b40a72e8acce988bae3f81c8c221e72bc1481715b08ff4ba4c4fb05a9ce66"
+    },
+    {
+      "name": "msvcp140_atomic_wait.dll",
+      "bits": 64,
+      "coverage": "complete",
+      "requested": 1,
+      "found": 1,
+      "forwarders": 0,
+      "evidence": "ev_d1716566e2595c3baa4ef793cd93229be36eb5e4a919f83aba7c14d77957d84e"
+    },
+    {
+      "name": "vcruntime140.dll",
+      "bits": 64,
+      "coverage": "complete",
+      "requested": 1,
+      "found": 1,
+      "forwarders": 0,
+      "evidence": "ev_287c88d2af39aa53bcdda4931388c2051787ad95b9643462f9d7946f00dcfff9"
+    },
+    {
+      "name": "vcruntime140_1.dll",
+      "bits": 64,
+      "coverage": "complete",
+      "requested": 1,
+      "found": 1,
+      "forwarders": 0,
+      "evidence": "ev_30cb6c58d05a45b01f28fa83c7b7be5fba3ae25a6e8fb259262618cfdf897f80"
+    },
+    {
+      "name": "user32.dll",
+      "bits": 64,
+      "coverage": "complete",
+      "requested": 1,
+      "found": 1,
+      "forwarders": 0,
+      "evidence": "ev_9f225ca22c76e56ca4a66a64ea22d6427fd95a2d16a2d4b23f3c830864d58c9a"
+    },
+    {
+      "name": "gdi32.dll",
+      "bits": 64,
+      "coverage": "complete",
+      "requested": 1,
+      "found": 1,
+      "forwarders": 0,
+      "evidence": "ev_47e51591d3a1fe9a2c8daf196507b0ce17bf227908d79b2e7d2d294e32a82858"
+    }
+  ]
+}

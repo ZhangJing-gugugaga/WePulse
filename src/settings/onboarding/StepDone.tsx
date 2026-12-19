@@ -5,7 +5,7 @@
  */
 
 import React, { useCallback, useEffect, useState } from 'react';
-import type { CoverageView, GroupView, ReadFinishedPayload, ReadStateView, TodoItem } from '../../ipc/contract';
+import type { Bucket, CoverageView, GroupView, ReadFinishedPayload, ReadStateView, TodoItem } from '../../ipc/contract';
 import { invokeCmd } from '../../ipc/client';
 import { listenEvent } from '../../ipc/events';
 import { EVT } from '../../ipc/contract';
@@ -18,7 +18,7 @@ import { InitialReview } from '../../components/InitialReview';
 export interface StepDoneProps {
   firstDays: number;
   groups: GroupView[];
-  onFinish: () => void;
+  onFinish: (bucket?: Bucket) => void;
   onBack: () => void;
 }
 
@@ -40,7 +40,7 @@ export function StepDone({ firstDays, groups, onFinish, onBack }: StepDoneProps)
   const targets = groups.filter(enabledForTasks);
   const names = groupLabels(groups);
   const refreshPreview = useCallback(async () => {
-    const list = await invokeCmd('todo_list', { bucket: 'mine', limit: 100 });
+    const list = await invokeCmd('todo_list', { limit: 500 });
     const groupIds = new Set(groups.filter(enabledForTasks).map(g => g.id));
     setTodos(list.items.filter(t => t.origin !== 'manual' && t.groupId && groupIds.has(t.groupId)));
     setHasMore(list.total > list.items.length);
@@ -205,7 +205,7 @@ export function StepDone({ firstDays, groups, onFinish, onBack }: StepDoneProps)
       <div className="wp-card">
         <div className="wp-card-title">当前群待办（{todos.length} 条）</div>
         {previewError && <p className="wp-error" role="alert">{previewError} 请打开清单查看最新结果。</p>}
-        {hasMore && <p className="wp-card-note">这里只预览「待我处理」前 100 条中属于所选群的事项，更多内容请打开清单查看。</p>}
+        {hasMore && <p className="wp-card-note">这里只预览所选群的前 500 条待办，更多内容请打开清单查看。</p>}
         {todos.length === 0 ? (
           <div className="wp-muted">预览中没有群待办。未同步或待分析的消息仍需核对。</div>
         ) : (
@@ -228,7 +228,11 @@ export function StepDone({ firstDays, groups, onFinish, onBack }: StepDoneProps)
           disabled={starting || !read || !targets.length} onClick={() => void start()}>
           {starting ? '请稍候…' : '开始读取'}
         </button>}
-        {completed && <button type="button" className="wp-btn wp-btn--primary" onClick={onFinish} disabled={starting || !!error || !!runId || read?.running === true}>
+        {completed && <button type="button" className="wp-btn wp-btn--primary" onClick={() => {
+          const order: Bucket[] = ['mine', 'followUp', 'confirm', 'earlier'];
+          const bucket = order.find(b => todos.some(t => t.bucket === b)) ?? 'mine';
+          onFinish(bucket);
+        }} disabled={starting || !!error || !!runId || read?.running === true}>
           打开待办清单
         </button>}
       </div>

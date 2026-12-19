@@ -7,8 +7,10 @@ pub fn try_decompress(input: &[u8]) -> Option<Vec<u8>> {
     zstd::decode_all(input).ok()
 }
 
-/// 解码消息内容：`msg_type==49`（卡片/引用）时尝试 XML 提取。
+/// 解码消息内容：卡片/引用取标题，图片与表情转为占位符。
 ///
+/// WCDB 4.x 的引用回复 `local_type` 是 244813135921 而不是 49，所以按实际
+/// XML 结构识别，不依赖单个版本的类型码。媒体消息不把原始 XML 送进识别链路。
 /// 返回 `(文本, 是否已解码)`。
 pub fn decode_content(raw: &str, msg_type: i64) -> (String, bool) {
     let trimmed = raw.trim();
@@ -19,22 +21,43 @@ pub fn decode_content(raw: &str, msg_type: i64) -> (String, bool) {
         // 压缩体：调用方应先 `try_decompress`
         return ("（压缩消息，未解压）".to_string(), false);
     }
-    if msg_type == 49 && (trimmed.starts_with('<') || trimmed.contains("<msg>")) {
+    if trimmed.starts_with('<') || trimmed.contains("<msg>") {
         if let Some(text) = extract_card_text(trimmed) {
             return (text, true);
         }
+        if trimmed.contains("<img") {
+            return ("[图片]".to_string(), true);
+        }
+        if trimmed.contains("<emoji") {
+            return ("[表情]".to_string(), true);
+        }
+    }
+    if msg_type == 49 && trimmed.contains("<msg>") {
+        // 没有标题的旧版卡片保留原文，由模型判断是否含可执行信息。
+        return (trimmed.to_string(), true);
     }
     (trimmed.to_string(), true)
 }
 
-/// 从 XML 卡片里取 `<title>` 正文（无正则实现）。
-pub fn extract_card_text(xml: &str) -> Option<String> {
-    let start_tag = "<title>";
-    let end_tag = "</title>";
-    let start = xml.find(start_tag)? + start_tag.len();
+/// 剥离 XML `<![CDATA[...]]>` 包装。
+fn strip_cdata(value: &str) -> &str {
+    let trimmed = value.trim();
+    if let Some(rest) = trimmed.strip_prefix("<![CDATA[") {
+        if let Some(inner) = rest.strip_suffix("]]>") {
+            return inner.trim();
+        }
+    }
+    trimmed
+}
+
+/// 从 XML 卡片里取指定标签正文（无正则实现，兼容 `<![CDATA[...]]>`）。
+fn extract_tag_text(xml: &str, tag: &str) -> Option<String> {
+    let start_tag = format!("<{tag}>");
+    let end_tag = format!("</{tag}>");
+    let start = xml.find(&start_tag)? + start_tag.len();
     let rest = &xml[start..];
-    let end = rest.find(end_tag)?;
-    let text = rest[..end].trim();
+    let end = rest.find(&end_tag)?;
+    let text = strip_cdata(&rest[..end]);
     if text.is_empty() {
         None
     } else {
@@ -42,13 +65,49 @@ pub fn extract_card_text(xml: &str) -> Option<String> {
     }
 }
 
+/// 从 XML 卡片里取 `<title>` 正文（无正则实现）。
+pub fn extract_card_text(xml: &str) -> Option<String> {
+    extract_tag_text(xml, "title")
+}
+
 /// 反向读取引用卡片里的 `refer` 文本。
 pub fn extract_quote_text(xml: &str) -> Option<String> {
-    let marker = "<refermsg>";
-    let start = xml.find(marker)? + marker.len();
+    let block = extract_tag_text(xml, "refermsg")?;
+    extract_card_text(&block).or_else(|| extract_tag_text(&block, "content"))
+}
+
+/// 从引用回复 XML 中提取被引用消息的 `svrid`（仅接受纯数字 ID）。
+pub fn extract_quote_server_id(xml: &str) -> Option<String> {
+    let start_tag = "<refermsg>";
+    let end_tag = "</refermsg>";
+    let start = xml.find(start_tag)? + start_tag.len();
     let rest = &xml[start..];
-    let end = rest.find("</refermsg>")?;
-    extract_card_text(&rest[..end])
+    let end = rest.find(end_tag)?;
+    let block = &rest[..end];
+    let id = extract_tag_text(block, "svrid")?;
+    let trimmed = id.trim();
+    if !trimmed.is_empty() && trimmed.bytes().all(|b| b.is_ascii_digit()) {
+        Some(trimmed.to_string())
+    } else {
+        None
+    }
+}
+
+/// 从撤回系统消息 XML（`<revokemsg>`）中提取被撤回消息的服务端 ID。
+pub fn extract_revoke_server_id(xml: &str) -> Option<String> {
+    let start_tag = "<revokemsg>";
+    let end_tag = "</revokemsg>";
+    let start = xml.find(start_tag)? + start_tag.len();
+    let rest = &xml[start..];
+    let end = rest.find(end_tag)?;
+    let block = &rest[..end];
+    let id = extract_tag_text(block, "newmsgid").or_else(|| extract_tag_text(block, "svrid"))?;
+    let trimmed = id.trim();
+    if !trimmed.is_empty() && trimmed.bytes().all(|b| b.is_ascii_digit()) {
+        Some(trimmed.to_string())
+    } else {
+        None
+    }
 }
 
 fn unescape_xml(input: &str) -> String {
@@ -164,8 +223,31 @@ mod tests {
 
     #[test]
     fn 引用卡片可提取() {
-        let xml = r#"<msg><refermsg><title>原话</title></refermsg></msg>"#;
+        let xml = r#"<msg><refermsg><title>原话</title><svrid>88001234</svrid></refermsg></msg>"#;
         assert_eq!(extract_quote_text(xml).as_deref(), Some("原话"));
+        assert_eq!(extract_quote_server_id(xml).as_deref(), Some("88001234"));
+        let cdata = r#"<msg><refermsg><svrid><![CDATA[244813135921]]></svrid><content><![CDATA[明天交报价]]></content></refermsg></msg>"#;
+        assert_eq!(extract_quote_server_id(cdata).as_deref(), Some("244813135921"));
+        assert_eq!(extract_quote_text(cdata).as_deref(), Some("明天交报价"));
+        assert!(extract_quote_server_id(r#"<msg><refermsg><svrid>not-num</svrid></refermsg></msg>"#).is_none());
+    }
+
+    #[test]
+    fn 撤回系统消息可提取目标id() {
+        let xml = r#"<sysmsg type="revokemsg"><revokemsg><session>g@chatroom</session><newmsgid>99005678</newmsgid></revokemsg></sysmsg>"#;
+        assert_eq!(extract_revoke_server_id(xml).as_deref(), Some("99005678"));
+        let cdata = r#"<sysmsg type="revokemsg"><revokemsg><newmsgid><![CDATA[99005679]]></newmsgid></revokemsg></sysmsg>"#;
+        assert_eq!(extract_revoke_server_id(cdata).as_deref(), Some("99005679"));
+        assert!(extract_revoke_server_id("<msg>普通撤回文字</msg>").is_none());
+    }
+
+    #[test]
+    fn 引用回复按标题解码且媒体消息不泄漏原始xml() {
+        let quote = "<msg><appmsg><title>都选k3.1pro就行</title><type>57</type></appmsg></msg>";
+        assert_eq!(decode_content(quote, 244813135921), ("都选k3.1pro就行".to_string(), true));
+        let image = "<?xml version=\"1.0\"?><msg><img aeskey=\"secret\"/></msg>";
+        assert_eq!(decode_content(image, 3), ("[图片]".to_string(), true));
+        assert_eq!(decode_content("<msg><emoji md5=\"x\"/></msg>", 47), ("[表情]".to_string(), true));
     }
 
     #[test]

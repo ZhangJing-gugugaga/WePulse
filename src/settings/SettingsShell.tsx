@@ -6,7 +6,7 @@
  */
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import type { ConfigView } from '../ipc/contract';
+import type { Bucket, ConfigView } from '../ipc/contract';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { Activity, Bell, Check, History, KeyRound, ListChecks, MessageCircle, Monitor, ShieldCheck, SlidersHorizontal, UserRound } from 'lucide-react';
 import { invokeCmd, USE_MOCK } from '../ipc/client';
@@ -136,12 +136,12 @@ export function SettingsShell({ initialSection }: SettingsShellProps): React.Rea
     }
   };
 
-  const showList = async (completed = false) => {
+  const showList = async (completed = false, bucket?: Bucket) => {
     try {
       if (!completed && !cfg?.onboardDone && !cfg?.localList) {
         setCfg(await invokeCmd('cfg_patch', {patch: {localList: true}}));
       }
-      await invokeCmd('island_show_panel', {});
+      await invokeCmd('island_show_panel', bucket ? { bucket } : {});
       setMode('settings');
       if (!USE_MOCK) await getCurrentWindow().hide();
     } catch (e) { setError(toAppError(e).userMessage); }
@@ -225,7 +225,7 @@ export function SettingsShell({ initialSection }: SettingsShellProps): React.Rea
               firstDays={cfg.read.firstDays}
               groups={cfg.groups}
               onBack={() => void setStep(3)}
-              onFinish={() => {
+              onFinish={(bucket) => {
                 void (async () => {
                   try {
                     const res = await invokeCmd('cfg_patch', {
@@ -233,7 +233,7 @@ export function SettingsShell({ initialSection }: SettingsShellProps): React.Rea
                     });
                     setCfg(res);
                     setMode('settings');
-                    await showList(true);
+                    await showList(true, bucket);
                   } catch (e) {
                     setError(toAppError(e).userMessage);
                   }

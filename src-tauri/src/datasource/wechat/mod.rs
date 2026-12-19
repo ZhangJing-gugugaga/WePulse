@@ -6,8 +6,10 @@
 //! - 无数据目录 / 无密钥 / 结构不支持时返回明确错误码，**不 panic、不静默返回空**。
 
 mod client;
+pub(crate) mod copy_source;
 pub mod extract;
 pub mod keysource;
+pub mod memkeys;
 pub mod page_cipher;
 pub mod probe;
 pub mod snapshot;
@@ -29,8 +31,10 @@ pub struct WeChatSource {
 
 impl WeChatSource {
     pub fn new(work_dir: std::path::PathBuf) -> Self {
+        let mut probe = probe::detect();
+        let _ = memkeys::prepare_session(&mut probe, &work_dir);
         Self {
-            probe: probe::detect(),
+            probe,
             work_dir,
         }
     }
@@ -73,7 +77,8 @@ impl WeChatSource {
             );
             return Err(error);
         }
-        keysource::resolve_key(&self.work_dir).map(|_| ())
+        if keysource::has_key_material(&self.work_dir) { Ok(()) }
+        else { Err(AppError::new(ErrCode::WxKeyUnavailable)) }
     }
 
     /// 传入本次检测的证据，避免重复扫描。
@@ -104,21 +109,13 @@ impl MessageSource for WeChatSource {
         if request.group_ids.is_empty() || request.group_ids.iter().any(|id| !id.ends_with("@chatroom")) {
             return Err(AppError::new(ErrCode::InvalidArg));
         }
-        // 1) 取密钥（环境变量 / DPAPI 缓存文件），拿不到就是明确降级
-        let key_bytes = keysource::resolve_key(&self.work_dir)?;
-        if key_bytes.len() != 32 {
-            return Err(AppError::new(ErrCode::WxKeyUnavailable).detail("微信密钥长度异常"));
-        }
-        let mut key = [0u8; 32];
-        key.copy_from_slice(&key_bytes);
-        let cipher = page_cipher::PageCipher::from_key(key);
-
-        // 2) 复制前后核对整组文件是否稳定
+        // 1) 复制前后核对整组文件是否稳定
         let taken = snapshot::take(&self.probe, &self.work_dir)?;
 
-        // 3) 逐库处理：加密库先解密成副本，明文库直接读
+        // 2) 逐库处理：加密库按相对路径取匹配的已授权派生密钥，
+        // 明文库直接读；所有副本在本轮读取结束时由 Snapshot 回收。
         let mut batch = SourceBatch::default();
-        let files = snapshot::readable_files(&taken, &cipher)?;
+        let files = snapshot::readable_files_with_keys(&taken, &self.work_dir)?;
         let contacts = extract::contacts_of(&files)?;
         for path in files {
             let extracted = extract::extract_requested(&path, request, &contacts)?;

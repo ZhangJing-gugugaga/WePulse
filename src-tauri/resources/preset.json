@@ -3,7 +3,7 @@
   "name": "WePulse 团队预置",
   "baseUrl": "https://aiping.cn/api/v1",
   "model": "Hy4-Flash",
-  "timeoutMs": 30000,
+  "timeoutMs": 60000,
   "maxRetries": 2,
   "batchMaxMessages": 12,
   "contextWindowRadius": 4,

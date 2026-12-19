@@ -274,6 +274,7 @@ fn read_with(
                 if !is_finished(&entry.phase) {
                     if local && ensure_active(state, account_id, &entry.group_id).is_ok() {
                         coverage_repo::mark_read_error(&state.db, account_id, &entry.group_id, error.code)?;
+                        record_gap_if_range(&state.db, &entry.group_id, &read_request, error.code);
                     }
                     entry.phase = "failed".to_string();
                     entry.error = Some(error.clone());
@@ -317,7 +318,10 @@ fn read_with(
             records.find_map(|record| record.error.clone())
         };
         if let Some(error) = group_error {
-            if local { coverage_repo::mark_read_error(&state.db, account_id, group_id, error.code)?; }
+            if local {
+                coverage_repo::mark_read_error(&state.db, account_id, group_id, error.code)?;
+                record_gap_if_range(&state.db, group_id, &read_request, error.code);
+            }
             per_group[index] = GroupProgress {
                 group_id: group_id.clone(),
                 group_name: group_name.clone(),
@@ -402,6 +406,7 @@ fn read_with(
                 if error.code == ErrCode::Cancelled { return Err(error); }
                 if local && ensure_active(state, account_id, group_id).is_ok() {
                     coverage_repo::mark_read_error(&state.db, account_id, group_id, error.code)?;
+                    record_gap_if_range(&state.db, group_id, &read_request, error.code);
                 }
                 per_group[index] = GroupProgress {
                     group_id: group_id.clone(),
@@ -432,6 +437,18 @@ fn read_with(
         }
     }
     Ok((inserted_total, gaps, per_group))
+}
+
+/// 失败时记录未完成区间，供后续补读成功时由 `subtract_checked` 自动闭合。
+fn record_gap_if_range(db: &crate::store::Db, group_id: &str, request: &ReadRequest, code: ErrCode) {
+    let (Some(from), Some(to)) = (request.from_for(group_id), request.to_utc.as_deref()) else {
+        return;
+    };
+    if let (Some(f), Some(t)) = (crate::util::parse_iso_utc(from), crate::util::parse_iso_utc(to)) {
+        if f < t {
+            let _ = coverage_repo::add_gap(db, group_id, from, to, &code.as_text());
+        }
+    }
 }
 
 /// 批量改阶段（仍处于未收尾的群）。

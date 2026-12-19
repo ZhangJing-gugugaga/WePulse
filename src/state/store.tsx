@@ -271,12 +271,9 @@ export function StoreProvider({ children, subscribe = true }: StoreProviderProps
       });
     } catch (e) {
       if (ticket !== request.current) return;
+      // 清单自身提供错误与重试。独立横幅在后续加载成功后仍可能滞留。
       dispatch({ type: 'listError', error: e as AppError });
       dispatch({ type: 'setLastError', error: e as AppError });
-      dispatch({
-        type: 'setBanner',
-        banner: { text: (e as AppError).userMessage, nextAction: (e as AppError).nextAction, tone: 'danger' },
-      });
     }
   }, [subscribe]);
 
@@ -331,6 +328,10 @@ export function StoreProvider({ children, subscribe = true }: StoreProviderProps
         dispatch({ type: 'setView', view });
       },
       [EVT.openTodos]: () => {
+        dispatch({ type: 'setIslandState', state: 'panel' });
+      },
+      [EVT.selectBucket]: ({ bucket }) => {
+        dispatch({ type: 'setBucket', bucket });
         dispatch({ type: 'setIslandState', state: 'panel' });
       },
       [EVT.readProgress]: () => {

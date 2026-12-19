@@ -86,6 +86,11 @@ fn server() -> Server {
                         }
                     } else if q["startTimeUnixMs"] == q["endTimeUnixMs"] {
                         json!({"items":[],"nextCursor":""})
+                    } else if matches!(flag,10|11|12) {
+                        let mut message=if second {row("deadline","可以延到中午")} else {row("assignment","@甲，明天上午十点前发新版报价")};
+                        message["senderId"]=json!(if second && flag==12 {"different"} else {"qa-sender"});
+                        message["sentAtUnixMs"]=json!((start+i64::from(second)).to_string());
+                        json!({"items":[message],"nextCursor":if second || flag==10 {""} else {"next"}})
                     } else if second {
                         json!({"items":[row("1","@甲 请提交"),row("2","请大家明天十点前填写报表"),
                             row("3","@乙 请填写"), row("4","@甲 不用提交了")],"nextCursor":if flag==6 {"next"} else {""}})
@@ -252,4 +257,52 @@ fn older_windows_resume_adjacent_after_restart_and_have_separate_progress() {
     assert_eq!(server.windows.lock().unwrap().last().unwrap().1,first_start-1);
     assert!(get()["through"].as_i64().unwrap() >= now);
     assert!(server.windows.lock().unwrap().iter().all(|&(start,_)|start >= now-86_400_000));
+}
+
+#[test]
+fn adjacent_revision_across_pages_is_atomic_and_respects_user_due() {
+    let server = server();
+    for manual in [false, true] {
+        server.mode.store(10,SeqCst);
+        let db = Db::in_memory().unwrap();
+        let s = state(db.clone());
+        let token = format!("wfi_{}", "A".repeat(43));
+        let discover = || serde_json::to_value(flow_watch::run(&s,"discover",Some(server.port),Some(&token),None,None).unwrap()).unwrap();
+        let old = discover();
+        call(&s,"cancel");
+        let enable = |v:&Value| flow_watch::run(&s,"enableWithSources",None,None,Some("甲"),v["ticket"].as_str());
+        assert!(enable(&old).is_err());
+        let binding=serde_json::to_value(enable(&discover()).unwrap()).unwrap();
+        assert_eq!(binding["managed"],false);
+        assert_eq!(binding["keepSources"],true);
+        thread::sleep(Duration::from_millis(15));
+        assert_eq!(call(&s,"check")["added"],1);
+        let id = todo_repo::list(&db,None,false,10,0).unwrap().0.remove(0).id;
+        server.mode.store(12,SeqCst);
+        call(&s,"check");
+        let first=todo_repo::require(&db,&id).unwrap();
+        assert_eq!(first.sources.len(),1);
+        assert!(first.due_at_local.unwrap().contains("T10:00"));
+        if manual {
+            todo_repo::apply_patch(&db,&id,todo_repo::Patch{
+                due_at_utc:Some(None),due_at_local:Some(None),due_has_clock:Some(false),..Default::default()
+            }).unwrap();
+            todo_repo::add_event(&db,&id,"updated",&json!({"by":"user","due":true})).unwrap();
+        }
+        drop(s);
+        let s=state(db.clone());
+        server.mode.store(11,SeqCst);
+        for _ in 0..2 { assert_eq!(call(&s,"check")["added"],1); }
+        let current=todo_repo::require(&db,&id).unwrap();
+        if manual {
+            assert!(current.due_at_local.is_none());
+            assert_eq!(current.sources.len(),1);
+        } else {
+            assert_eq!(current.sources.len(),2);
+            assert!(current.due_at_local.unwrap().contains("T12:00"));
+            assert_eq!(current.sources[1].quote_text.as_deref(),Some("可以延到中午"));
+        }
+        assert_eq!(todo_repo::list(&db,None,false,10,0).unwrap().1,1);
+        assert!(call(&s,"stop")["alias"].is_null());
+    }
 }

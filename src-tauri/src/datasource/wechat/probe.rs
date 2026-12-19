@@ -492,7 +492,7 @@ fn looks_like_account_name(name: &str) -> bool {
 }
 
 /// 扫描目录不能证明登录身份。多个候选一律保留为歧义，不按修改时间选择。
-fn accounts(root: &Path) -> std::io::Result<Vec<PathBuf>> {
+pub(crate) fn accounts(root: &Path) -> std::io::Result<Vec<PathBuf>> {
     let mut found = Vec::new();
     for entry in std::fs::read_dir(root)? {
         let entry = entry?;
@@ -505,6 +505,7 @@ fn accounts(root: &Path) -> std::io::Result<Vec<PathBuf>> {
             found.push(path);
         }
     }
+    found.sort();
     Ok(found)
 }
 

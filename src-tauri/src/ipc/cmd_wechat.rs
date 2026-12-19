@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use tauri::State;
 
 use crate::config::keys;
-use crate::datasource::wechat::{probe, WeChatSource};
+use crate::datasource::wechat::{memkeys, probe, WeChatSource};
 use crate::datasource::MessageSource;
 use crate::error::{AppError, AppResult, ErrCode};
 use crate::ipc::dto::*;
@@ -42,6 +42,13 @@ pub fn saved_storage_root_of(db: &crate::store::db::Db) -> Option<PathBuf> {
 ///
 /// 阻塞活（扫盘 + 读配置），调用方负责放到独立线程。
 pub fn probe_of(state: &AppState) -> probe::WeChatProbe {
+    let mut probe = probe_raw(state);
+    let _ = memkeys::prepare_session(&mut probe, &state.work_dir);
+    probe
+}
+
+/// 只做目录/进程探测，不扫描登录态密钥；供需要看到全部账号目录的 UI 使用。
+fn probe_raw(state: &AppState) -> probe::WeChatProbe {
     let hint = saved_storage_root(state);
     probe::detect_with(hint.as_deref())
 }
@@ -99,7 +106,7 @@ pub fn wx_set_storage_root(state: State<'_, AppState>, path: String) -> Result<(
     let trimmed = path.trim().to_string();
 
     if trimmed.is_empty() {
-        settings_repo::set(&state.db, keys::WX_STORAGE_ROOT, "")?;
+        save_location(state, None, None)?;
         tracing::info!("已清除手动指定的微信数据目录，恢复自动探测");
         return Ok(());
     }
@@ -113,7 +120,9 @@ pub fn wx_set_storage_root(state: State<'_, AppState>, path: String) -> Result<(
     }
     let root = probe::validate_storage_root(&trimmed)
         .map_err(|message| AppError::new(ErrCode::InvalidArg).detail(message))?;
-    settings_repo::set(&state.db, keys::WX_STORAGE_ROOT, &root.display().to_string())?;
+    let path = std::path::Path::new(&trimmed);
+    let chosen = (path.parent() == Some(root.as_path())).then_some(path);
+    save_location(state, Some(&root), chosen)?;
     tracing::info!(source = "userSetting", "已保存用户指定的微信数据目录");
     Ok(())
 }
@@ -352,3 +361,94 @@ mod tests {
         assert!(value.get("storageRoot").is_none(), "空字段应省略");
     }
 }
+// 目录选择只用于核对副本来源。不得由此设置 verified_account_dir 或授予读取权限。
+const DIRECTORY_CHOICE: &str = "local.wxDirectory.v1";
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DirectoryChoice {
+    id: String,
+    label: String,
+    modified: Option<String>,
+    has_storage: bool,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Directories {
+    entries: Vec<DirectoryChoice>,
+    selected: Option<String>,
+    stale: bool,
+}
+
+fn directory_id(path: &std::path::Path) -> AppResult<String> {
+    let meta = std::fs::symlink_metadata(path).map_err(|_| AppError::new(ErrCode::NotFound))?;
+    if !meta.is_dir() || !probe::local_path(path) {
+        return Err(AppError::new(ErrCode::InvalidArg));
+    }
+    let created = meta.created().map_err(|_| AppError::new(ErrCode::NotFound))?;
+    Ok(crate::datasource::chat_file::digest(&serde_json::to_vec(&(path, created))?))
+}
+
+fn save_location(state: &AppState, root: Option<&std::path::Path>, chosen: Option<&std::path::Path>) -> AppResult<()> {
+    let selected = if let Some(path) = chosen {
+        let parent = root.ok_or_else(|| AppError::new(ErrCode::InvalidArg))?;
+        if !probe::accounts(parent).is_ok_and(|list| list.iter().any(|item| item == path)) {
+            return Err(AppError::new(ErrCode::InvalidArg));
+        }
+        directory_id(path)?
+    } else { String::new() };
+    crate::runtime::flow_watch::change_location(state, || settings_repo::set_many(&state.db, &[
+        (keys::WX_STORAGE_ROOT, root.map(|r| r.display().to_string()).unwrap_or_default()),
+        (DIRECTORY_CHOICE, selected),
+    ]))
+}
+
+fn directories(state: &AppState) -> AppResult<Vec<(DirectoryChoice, PathBuf)>> {
+    let Some(root) = probe_raw(state).storage_root else { return Ok(vec![]) };
+    let paths = probe::accounts(&root).map_err(|_| AppError::new(ErrCode::WxSnapshotFailed))?;
+    paths.into_iter().map(|path| {
+        let id = directory_id(&path)?;
+        let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
+        let tail = name.chars().skip(name.chars().count().saturating_sub(4)).collect::<String>();
+        let label = if name.chars().count() > 6 { format!("…{tail}") } else { "已隐藏".into() };
+        let modified = path.metadata().and_then(|m| m.modified()).ok()
+            .map(|at| chrono::DateTime::<chrono::Local>::from(at).format("%Y-%m-%d %H:%M").to_string());
+        let has_storage = path.join("db_storage").symlink_metadata().is_ok_and(|m| m.is_dir());
+        Ok((DirectoryChoice { id, label, modified, has_storage }, path))
+    }).collect()
+}
+
+pub(crate) fn selected_directory(state: &AppState, id: &str) -> AppResult<PathBuf> {
+    if !id.is_empty() && settings_repo::get(&state.db, DIRECTORY_CHOICE)?.as_deref() == Some(id) {
+        if let Some((_, path)) = directories(state)?.into_iter().find(|(d, _)| d.id == id) {
+            return Ok(path);
+        }
+    }
+    Err(crate::datasource::chat_file::invalid("账号目录已变化，请重新检测并选择。"))
+}
+
+fn account_choices(state: &AppState, choice: Option<&str>) -> AppResult<Directories> {
+    let entries: Vec<_> = directories(state)?.into_iter().map(|(entry, _)| entry).collect();
+    let valid = |v: &str| entries.iter().any(|d| d.id == v);
+    if let Some(id) = choice {
+        if !id.is_empty() && !valid(id) {
+            return Err(crate::datasource::chat_file::invalid("账号目录已变化，请重新检测并选择。"));
+        }
+        crate::runtime::flow_watch::change_location(state, || settings_repo::set(&state.db, DIRECTORY_CHOICE, id))?;
+    }
+    let value = settings_repo::get_or(&state.db, DIRECTORY_CHOICE, "")?;
+    let stale = !value.is_empty() && !valid(&value);
+    let selected = valid(&value).then_some(value);
+    Ok(Directories { entries, selected, stale })
+}
+
+#[tauri::command(async)]
+pub fn wx_accounts(window: tauri::WebviewWindow, state: State<'_, AppState>, choice: Option<String>) -> AppResult<Directories> {
+    if window.label() != "settings" { return Err(AppError::new(ErrCode::InvalidArg)); }
+    crate::util::run_blocking(|| account_choices(&state, choice.as_deref()))
+}
+
+#[cfg(test)]
+#[path = "account_copy_tests.rs"]
+mod account_copy_tests;

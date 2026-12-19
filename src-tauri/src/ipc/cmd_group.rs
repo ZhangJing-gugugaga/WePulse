@@ -5,7 +5,7 @@
 
 use tauri::State;
 
-use crate::datasource::wechat::{extract, keysource, page_cipher, snapshot};
+use crate::datasource::wechat::{extract, snapshot};
 use crate::error::{AppError, AppResult, ErrCode};
 use crate::ipc::dto::*;
 use crate::ipc::emit_todos_changed;
@@ -101,17 +101,9 @@ pub fn discover_into_store(state: &AppState) -> AppResult<usize> {
     if !state.account().is_empty() && state.account() != account_id {
         return Err(AppError::new(ErrCode::WxNotLoggedIn).detail("本机帐号已改变，请切回原帐号"));
     }
-    let key_bytes = keysource::resolve_key(&state.work_dir)?;
-    let mut key = [0u8; 32];
-    if key_bytes.len() != 32 {
-        return Err(AppError::new(ErrCode::WxKeyUnavailable).detail("微信密钥长度异常"));
-    }
-    key.copy_from_slice(&key_bytes);
-    let cipher = page_cipher::PageCipher::from_key(key);
-
     let taken = snapshot::take(&probe, &state.work_dir)?;
     let mut discovered: Vec<(String, String, Option<i64>)> = Vec::new();
-    let files = snapshot::readable_files(&taken, &cipher)?;
+    let files = snapshot::readable_files_with_keys(&taken, &state.work_dir)?;
     let contacts = extract::contacts_of(&files)?;
     for plain in files {
         let conn = rusqlite::Connection::open_with_flags(

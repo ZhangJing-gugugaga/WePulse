@@ -1,0 +1,93 @@
+--- a/apps/desktop/src/main/engine-client.ts
++++ b/apps/desktop/src/main/engine-client.ts
+@@ -45,6 +45,8 @@
+ // an Engine that fails still exits and is reported at once.
+ const ENGINE_STARTUP_TIMEOUT_MS = 180_000
+ const LITE_STARTUP_BUDGET_MS = 240_000
++// Give one retry a longer cold start window only after a pre-Hello watch timeout.
++const LITE_SLOW_RETRY_BUDGET_MS = 600_000
+ // Account open/discovery/key-import runs SQLCipher key derivation and busy-wait
+ // inside data-host; give it a real budget so cold disks or WeChat WAL locks
+ // never trigger a 5 s timeout and wedge EngineRequestQueue for 240 s.
+@@ -119,6 +121,7 @@
+   }
+   private decoder = new LengthDelimitedFrameDecoder()
+   private startPromise: Promise<BackendStatus> | null = null
++  private slowWatchRetry = false
+   private startupAbort: AbortController | null = null
+   private runtimeObserver: AbortController | null = null
+   private nextRequestId = 1n
+@@ -139,10 +142,12 @@
+     if (this.startPromise) return this.startPromise
+     if (this.child) return this.status
+     const controller = new AbortController()
++    const slowRetry = this.slowWatchRetry
++    this.slowWatchRetry = false
+     const timer = this.pinnedRuntime ? undefined : setTimeout(
+       () => {
+         if (!this.protectionFailureCode) controller.abort(new Error(LITE_RUNTIME_STARTUP_TIMEOUT))
+-      }, LITE_STARTUP_BUDGET_MS
++      }, slowRetry ? LITE_SLOW_RETRY_BUDGET_MS : LITE_STARTUP_BUDGET_MS
+     )
+     this.startupAbort = controller
+     const startup = observeStartupAttempt(this.diagnosticEvent, ++this.startupAttempt, controller.signal, undefined,
+@@ -159,6 +164,7 @@
+       throw error
+     } finally {
+       clearTimeout(timer)
++      if (slowRetry) this.slowWatchRetry = false
+       if (this.status.state !== 'ready' && !this.protectionFailureCode) controller.abort()
+       if (this.startPromise === operation) {
+         this.startPromise = null
+@@ -411,6 +417,10 @@
+       else if (this.status.state !== 'ready' && !this.child) this.status = { state: 'unavailable', components: [], errorCode: startError.message }
+       if (!child.killed) child.kill()
+     } finally {
++      if (runtime && !startedHello && signal.aborted && signal.reason instanceof Error &&
++          signal.reason.message === LITE_RUNTIME_STARTUP_TIMEOUT && !this.protectionFailureCode) {
++        this.slowWatchRetry = true
++      }
+       startedHello?.('failed', this.status.errorCode)
+       signal.removeEventListener('abort', abortStartup)
+     }
+--- a/apps/desktop/src/main/engine-launch-order.test.ts
++++ b/apps/desktop/src/main/engine-launch-order.test.ts
+@@ -171,6 +171,38 @@
+       assert.equal(client.getStatus().errorCode, 'ENGINE_EXITED')
+     })
+ 
++    await t.test('watch timeout grants exactly one bounded slow retry, still requiring ACK and Hello', async sub => {
++      sub.mock.timers.enable({ apis: ['setTimeout'] })
++      const client = new EngineClient()
++      sub.after(() => client.stop())
++      for (const budget of [240_000, 600_000, 240_000]) {
++        run()
++        const start = client.start()
++        await turn()
++        assert.ok(activeProcess)
++        sub.mock.timers.tick(budget - 1)
++        await turn()
++        assert.equal(activeProcess.killed, false)
++        assert.equal(helloFrames, 0)
++        sub.mock.timers.tick(1)
++        assert.equal((await start).errorCode, LITE_RUNTIME_STARTUP_TIMEOUT)
++        assert.equal(trace.includes('public-ready'), false)
++      }
++      run()
++      const retry = client.start()
++      await turn()
++      sub.mock.timers.tick(300_000)
++      assert.ok(activeProcess)
++      assert.equal(helloFrames, 0)
++      activeProcess.stderr.write(ack)
++      await turn()
++      await turn()
++      assert.equal(helloFrames, 1)
++      assert.equal(trace.includes('public-ready'), false)
++      receiveHello()
++      assert.equal((await retry).state, 'ready')
++    })
++
+     for (const failure of ['denied', 'phase refined denial', 'nonzero exit', 'exit with ACK', 'denial with ACK', 'cancelled', 'timeout'] as const) {
+       await t.test(`${failure} before Hello leaves no ready event`, async sub => {
+         run()

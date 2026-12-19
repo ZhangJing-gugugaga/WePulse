@@ -30,11 +30,11 @@ pub fn sort_key(
     let (Some(due_at), Some(now)) = (parse_iso_utc(due), parse_iso_utc(now_utc)) else {
         return sort::NO_DATE;
     };
-    if due_at < now {
-        return sort::OVERDUE;
-    }
     let due_local_date = base_local_date.or_else(|| Some(due_at.with_timezone(&chrono::Local).date_naive()));
     let today = now.with_timezone(&chrono::Local).date_naive();
+    if (has_clock && due_at < now) || (!has_clock && due_local_date.is_some_and(|date|date < today)) {
+        return sort::OVERDUE;
+    }
     if has_clock && due_local_date == Some(today) {
         return sort::TODAY_CLOCK;
     }
@@ -88,6 +88,18 @@ pub fn is_overdue(due_utc: Option<&str>, status: TodoStatus, now_utc: &str) -> b
     due < now
 }
 
+/// 只有日期时，整天都是有效期。次日本地零点只用于计算过期时长。
+pub fn display_overdue_minutes(due: Option<&str>, has_clock: bool, status: TodoStatus, now: &str) -> Option<i64> {
+    if has_clock { return overdue_minutes(due,status,now); }
+    if !status.is_active() { return None; }
+    let day = crate::util::local_date_of(due?)?;
+    let tomorrow = day.succ_opt()?;
+    let now = parse_iso_utc(now)?;
+    if now.with_timezone(&chrono::Local).date_naive() < tomorrow { return None; }
+    let boundary = parse_iso_utc(&crate::util::compose_local(tomorrow,None)?)?;
+    Some((now - boundary).num_minutes().max(0))
+}
+
 /// 过期分钟数（供 `TodoItem.overdueMinutes`）。
 pub fn overdue_minutes(due_utc: Option<&str>, status: TodoStatus, now_utc: &str) -> Option<i64> {
     if !is_overdue(due_utc, status, now_utc) {
@@ -137,6 +149,18 @@ mod tests {
         assert!(is_overdue(Some(due), TodoStatus::Open, NOW));
         assert_eq!(overdue_minutes(Some(due), TodoStatus::Open, NOW), Some(60));
         assert_eq!(overdue_minutes(Some(due), TodoStatus::Done, NOW), None);
+    }
+
+    #[test]
+    fn 无钟点的当天事项在跨日后才过期() {
+        let day = chrono::NaiveDate::from_ymd_opt(2026,12,14).unwrap();
+        let due = crate::util::compose_local(day,None).unwrap();
+        let now = crate::util::compose_local(day,chrono::NaiveTime::from_hms_opt(22,10,0)).unwrap();
+        let later = crate::util::compose_local(day.succ_opt().unwrap(),chrono::NaiveTime::from_hms_opt(0,20,0)).unwrap();
+        assert_eq!(sort_key(Some(&due),false,&now,None),sort::HAS_DATE);
+        assert_eq!(display_overdue_minutes(Some(&due),false,TodoStatus::Open,&now),None);
+        assert_eq!(display_overdue_minutes(Some(&due),false,TodoStatus::Open,&later),Some(20));
+        assert!(display_overdue_minutes(Some(&due),true,TodoStatus::Open,&now).is_some());
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! Win32 能力：窗口扩展样式、前台全屏判定、坐标钳制、DPAPI。
 //!
-//! 安全边界：只操作本进程窗口与自己的密文，不触碰其它进程窗口、不读其它进程内存。
+//! 安全边界：只操作本进程窗口、内置 WeFlow 子进程的可见性与自己的密文，
+//! 不读取其它进程内存。
 
 use tauri::WebviewWindow;
 use windows::Win32::Foundation::{LocalFree, HLOCAL, HWND, RECT};
@@ -237,6 +238,22 @@ pub fn hide_overlay(window: &WebviewWindow) -> tauri::Result<()> {
             .map_err(|error| tauri::Error::Io(std::io::Error::other(error)))?;
     }
     Ok(())
+}
+
+/// 隐藏指定的内置 WeFlow 进程窗口。只按已由 WePulse 启动并保存的 PID
+/// 匹配顶层窗口，不读取窗口内容或进程内存。
+pub fn hide_process_windows(pid: u32) {
+    use windows::core::BOOL;
+    use windows::Win32::Foundation::LPARAM;
+    use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowThreadProcessId, ShowWindowAsync, SW_HIDE};
+    unsafe extern "system" fn visit(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let target = lparam.0 as u32;
+        let mut owner = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut owner));
+        if owner == target { let _ = ShowWindowAsync(hwnd, SW_HIDE); }
+        BOOL(1)
+    }
+    unsafe { let _ = EnumWindows(Some(visit), LPARAM(pid as isize)); }
 }
 
 /// 前台窗口矩形（物理像素）。取不到返回 `None`。

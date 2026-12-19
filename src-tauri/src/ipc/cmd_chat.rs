@@ -6,7 +6,14 @@ use serde::Serialize;
 pub fn flow_watch(window: tauri::WebviewWindow, state: tauri::State<'_, AppState>,
     op: String, port: Option<u16>, token: Option<String>, alias: Option<String>,
     ticket: Option<String>) -> AppResult<crate::runtime::flow_watch::View> {
-    if window.label() != "settings" { return Err(invalid("请从微信连接设置打开。")); }
+    if window.label() != "settings" && !(window.label() == "island" && op == "status") { return Err(invalid("请从微信连接设置打开。")); }
+    if op=="pickCopy" {
+        let Some(folder)=window.dialog().file().set_parent(&window)
+            .set_title("选择已授权的独立账号副本（含 db_storage）").blocking_pick_folder()
+            else {return crate::runtime::flow_watch::run(&state,"status",None,None,None,None)};
+        let path=folder.into_path().map_err(|_|invalid("请选择本机目录。"))?;
+        return crate::util::run_blocking(|| crate::runtime::flow_watch::discover_copy(&state,ticket.as_deref().unwrap_or(""),path));
+    }
     crate::util::run_blocking(|| crate::runtime::flow_watch::run(&state, &op, port,
         token.as_deref(), alias.as_deref(), ticket.as_deref()))
 }

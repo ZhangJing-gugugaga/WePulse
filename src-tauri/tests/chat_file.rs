@@ -124,3 +124,65 @@ fn 基线隔离与失败重试及重启完成后不复活(){
     assert!(call(&s,"check")["group"].is_null());
     assert_eq!(todo_repo::list(&s.db,None,false,10,0).unwrap().1,1);
 }
+
+#[test]
+fn 报价跨轮改期保留来源和手工修改() {
+    let db = Fixture::file("db");
+    let f = Fixture::file("json");
+    let s = state(Db::open(&db.0).unwrap());
+    f.write(&group("a","g",vec![]));
+    let (_,token) = chat_watch::preview(&s,f.0.clone()).unwrap();
+    chat_watch::run(&s,"enableWithSources",token.as_deref(),Some("甲")).unwrap();
+    let first = message("quote","@甲，明天上午十点前发新版报价");
+    let mut next = message("rev","可以延到中午");
+    next["timestamp"] = json!(1797076850);
+    let write = |v| f.write(&group("a","g",v));
+    write(vec![first.clone()]);
+    assert_eq!(call(&s,"check")["added"],1);
+    let todo = todo_repo::list(&s.db,None,false,10,0).unwrap().0.remove(0);
+    assert_eq!(todo.title,"发新版报价");
+    let day = &todo.due_at_local.as_ref().unwrap()[..10];
+    let id=&todo.id;
+    todo_repo::apply_patch(&s.db,id,todo_repo::Patch {
+        title:Some("发送最终报价"),postpone_until_utc:Some(Some("2030-01-01T02:00:00Z")),..Default::default()
+    }).unwrap();
+    drop(s);
+    let s = state(Db::open(&db.0).unwrap());
+    let mut other=next.clone();
+    other["sender"]=json!("b");
+    write(vec![first.clone(),other]);
+    call(&s,"check");
+    assert_eq!(todo_repo::require(&s.db,id).unwrap().sources.len(),1);
+    write(vec![next.clone(),first.clone()]);
+    s.db.with(|c|{c.execute_batch("CREATE TRIGGER revision_failure BEFORE INSERT ON todo_source BEGIN SELECT RAISE(ABORT,'test'); END;")?;Ok(())}).unwrap();
+    assert!(call(&s,"check")["problem"].is_string());
+    assert!(todo_repo::require(&s.db,id).unwrap().due_at_local.unwrap().contains("T10:00"));
+    s.db.with(|c|{c.execute_batch("DROP TRIGGER revision_failure")?;Ok(())}).unwrap();
+    assert_eq!(call(&s,"check")["added"],1);
+    let revised=todo_repo::require(&s.db,id).unwrap();
+    assert_eq!(revised.title,"发送最终报价");
+    assert_eq!(revised.postpone_until_utc.unwrap(),"2030-01-01T02:00:00Z");
+    assert!(revised.due_at_local.unwrap().starts_with(&format!("{day}T12:00")));
+    assert_eq!(revised.sources.len(),2);
+    assert_eq!(revised.sources[1].quote_text.as_deref(),Some("可以延到中午"));
+    todo_repo::set_status(&s.db,id,TodoStatus::Done,Some("user")).unwrap();
+    write(vec![first,next,message("x","无关内容")]);
+    assert_eq!(call(&s,"check")["added"],1);
+    assert_eq!(todo_repo::require(&s.db,id).unwrap().status,TodoStatus::Done);
+    assert_eq!(todo_repo::events_of(&s.db,id).unwrap().iter().filter(|e|e.0=="reschedule").count(),1);
+}
+
+#[test]
+fn 不得将无群证据或账号不一致的外部记录开启跟踪() {
+    let f=Fixture::file("json");
+    let s=state(Db::in_memory().unwrap());
+    let mut row=json!({"talker":"person","time":"2026-12-12T10:00:00+08:00","sender":"a","type":1,"content":"@甲 请提交"});
+    f.write(&json!([row]).to_string());
+    assert!(chat_watch::preview(&s,f.0.clone()).is_err());
+    row["talker"]=json!("qa@chatroom");
+    f.write(&json!([row]).to_string());
+    assert!(chat_watch::preview(&s,f.0.clone()).unwrap().1.is_none());
+    row["accountId"]=json!("b");
+    f.write(&json!({"accountId":"a","messages":[row]}).to_string());
+    assert!(chat_watch::preview(&s,f.0.clone()).is_err());
+}

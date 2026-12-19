@@ -181,9 +181,14 @@ pub fn island_set_mode(state: State<'_, AppState>, mode: String) -> Result<(), A
 
 /// 展开面板（托盘 / 通知点击）。
 #[tauri::command]
-pub fn island_show_panel(state: State<'_, AppState>) -> Result<(), AppError> {
+pub fn island_show_panel(state: State<'_, AppState>, bucket: Option<String>) -> Result<(), AppError> {
     let inner = state.inner();
     let app = inner.app().ok_or_else(|| AppError::new(ErrCode::Unknown).detail("应用尚未就绪"))?;
+    if let Some(raw) = bucket.as_deref().filter(|value| !value.is_empty()) {
+        let target = crate::domain::model::Bucket::from_str(raw)
+            .ok_or_else(|| AppError::new(ErrCode::InvalidArg).detail("未知的分组"))?;
+        crate::ipc::emit_or_log(&app, crate::ipc::events::SELECT_BUCKET, serde_json::json!({ "bucket": target.as_str() }));
+    }
     crate::ipc::show_panel_from_settings(&app);
     Ok(())
 }

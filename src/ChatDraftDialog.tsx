@@ -63,7 +63,7 @@ function Editor({ close }: {close: () => void}) {
     setBusy(true);
     setNotice('');
     try {
-      const r = await invokeCmd('chat_file', {op, token:token ?? undefined, alias}, op==='pick'?600000:30000);
+      const r = await invokeCmd('chat_file', {op: op === 'enable' ? 'enableWithSources' : op, token:token ?? undefined, alias}, op==='pick'?600000:30000);
       setWatch(r.status);
       if (op==='pick' && r.batch) {
         setPage(Math.max(0,Math.ceil(r.batch.messages.length / size)-1));
@@ -196,7 +196,7 @@ function Editor({ close }: {close: () => void}) {
           </section>
           {token && <section className="wp-file-info">
             <strong>自动收下新指派</strong>
-            <p>需要其他程序持续更新同一文件。只将新增的、以 @你的昵称 开头且含行动词的文字存为本机待办，标题可能含原话。已有记录请分批整理。不会直读微信。</p>
+            <p>需要本机程序持续更新同一文件。只跟踪新增的 @你 指派，尝试合并紧随其后的明确改期。每句依据在本机保留前 500 字，标题和群名随备份导出。已有记录请分批整理。不会直读微信。</p>
             <label>我的群昵称<input maxLength={48} disabled={busy} value={alias} onChange={e=>setAlias(e.target.value)} placeholder="不含 @"/></label>
             <button disabled={busy || !alias.trim()} onClick={()=>operate('enable')}>{watch?.group ? '替换原跟踪文件' : '开启后台跟踪'}</button>
           </section>}

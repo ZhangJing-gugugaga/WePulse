@@ -54,6 +54,18 @@ export const ERR_TEXT: Record<ErrCode, { userMessage: string; nextAction: string
     userMessage: '本机还没有这个群的记录',
     nextAction: '先在电脑版微信里打开该群，等同步后重试',
   },
+  WEFLOW_NOT_READY: {
+    userMessage: '未连上 WeFlow，请确认本机服务已开启',
+    nextAction: '确认本机服务已启动后再核对',
+  },
+  WEFLOW_AUTH_REQUIRED: {
+    userMessage: 'WeFlow 应用凭据无效、已过期或已撤销',
+    nextAction: '请在 WeFlow 中检查应用凭据后重新核对',
+  },
+  WEFLOW_PERMISSION_DENIED: {
+    userMessage: 'WeFlow 授权范围不足',
+    nextAction: '请在 WeFlow 中确认账号、目标群和消息分页权限',
+  },
   MODEL_NO_KEY: {
     userMessage: '还没有填写密钥',
     nextAction: '到「密钥与用量」粘贴密钥并点「测试」',
@@ -151,7 +163,7 @@ export const KEY_SOURCE_TEXT: Record<KeySource, { status: string; hint: string }
   },
   dpapi: {
     status: '已保存',
-    hint: '密钥只保存在这台电脑上。服务地址和默认设置由团队预置，你不需要改。',
+    hint: '密钥只保存在这台电脑上。需要更换地址或名称时，可在上方「识别服务」卡片修改。',
   },
   none: {
     status: '还没有填写密钥',

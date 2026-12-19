@@ -181,7 +181,7 @@ fn 长消息后半段的派活不可消失() {
 fn 长消息中部的点名不混用其他段落的时间() {
     let mut msg = source();
     msg.text = format!("今天九点开会。{}\n@小寇 明天上午十点前交报价。\n{}后天交预算。",
-        "附件📎".repeat(500), "说明".repeat(800));
+        "附件📎".repeat(1200), "说明".repeat(1500));
     let ctx = Context {
         group_id: msg.group_id.clone(), group_name: "回放".into(), my_aliases: rule(&msg).my_aliases,
         messages: vec![msg.clone()], references: vec![], candidate_todos: vec![],
@@ -189,7 +189,10 @@ fn 长消息中部的点名不混用其他段落的时间() {
     let payload = wepulse_lib::pipeline::context::render_user_payload(&ctx);
     let json: serde_json::Value = serde_json::from_str(&payload).unwrap();
     let text = json["messages"][0]["text"].as_str().unwrap();
-    assert!(text.chars().count() <= 1200 && text.contains("已省略"));
+    assert!(
+        text.chars().count() <= wepulse_lib::pipeline::prefilter::LONG_TEXT_LIMIT
+            && text.contains("已省略")
+    );
     assert!(text.starts_with("今天九点") && text.ends_with("后天交预算。"));
     assert!(text.contains("@小寇 明天上午十点前交报价"));
 
@@ -668,6 +671,7 @@ fn 本机回环实查识别请求仅发批内编号并复原回复() {
             assert!(!body.contains(forbidden));
         }
         let envelope:serde_json::Value=serde_json::from_str(&body).unwrap();
+        assert_eq!(envelope["max_tokens"], 8192, "思考模型的输出预算不能只有 1200");
         let payload:serde_json::Value=serde_json::from_str(envelope["messages"][1]["content"].as_str().unwrap()).unwrap();
         assert_eq!(payload["messages"][0]["dedupeKey"],"m1");
         assert_eq!(payload["candidateTodos"][0]["todoId"],"t1");
@@ -691,6 +695,28 @@ fn 本机回环实查识别请求仅发批内编号并复原回复() {
     assert_eq!(result.primary_msg_dedupe_key,key);
     assert_eq!(result.evidence_msg_dedupe_keys,vec![key]);
     assert_eq!(result.merge_target_todo_id.as_deref(),Some("private-task"));
+}
+
+#[test]
+fn 思考内容不进入业务json且正文完整返回() {
+    use wepulse_lib::pipeline::ModelClient;
+    let (client, server) = loopback(|_| {
+        let think1 = serde_json::json!({"choices":[{"delta":{"reasoning_content":"先分析，"},"finish_reason":null}]});
+        let think2 = serde_json::json!({"choices":[{"delta":{"reasoning_content":"{\"items\":[]}"},"finish_reason":null}]});
+        let content = serde_json::json!({"items":[],"completions":[],"notes":null}).to_string();
+        let answer = serde_json::json!({"choices":[{"delta":{"content":content},"finish_reason":null}]});
+        let stop = serde_json::json!({"choices":[{"delta":{},"finish_reason":"stop"}]});
+        (
+            "text/event-stream",
+            format!("data: {think1}\n\ndata: {think2}\n\ndata: {answer}\n\ndata: {stop}\n\ndata: [DONE]\n\n"),
+        )
+    });
+    let mut msg = source();
+    msg.sender_id = None;
+    let ctx = Context { group_id: "g1".into(), group_name: "回放".into(), my_aliases: vec![], messages: vec![msg], references: vec![], candidate_todos: vec![] };
+    let result = client.analyze(&ctx).expect("只返回推理字段的中间事件不能当成最终答案");
+    assert!(result.output.items.is_empty());
+    server.join().unwrap();
 }
 
 #[test]

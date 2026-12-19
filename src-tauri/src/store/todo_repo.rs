@@ -232,7 +232,10 @@ pub fn list_for(db: &Db, account: Option<&str>, bucket: Option<Bucket>, include_
             "SELECT {COLUMNS} FROM todo
              WHERE (?3 IS NULL OR account_id = ?3 OR account_id='local:manual') AND (?1 IS NULL OR bucket = ?1) AND (?1 IS NULL OR status != 'rejected')
                AND (?2 = 1 OR status NOT IN ('done','closed','rejected','archived'))
-             ORDER BY CASE WHEN due_at_utc < strftime('%Y-%m-%dT%H:%M:%SZ','now') AND status NOT IN ('done','closed','archived') THEN 0 ELSE 1 END, sort_key ASC, COALESCE(due_at_utc, '9999') ASC, created_at ASC, id ASC
+             ORDER BY CASE WHEN ((due_has_clock=1 AND julianday(due_at_utc)<julianday('now'))
+                OR (due_has_clock=0 AND date(due_at_utc,'localtime')<date('now','localtime')))
+                AND status NOT IN ('done','closed','archived') THEN 0 ELSE 1 END,
+                CASE WHEN due_has_clock=0 AND sort_key=0 THEN 2 ELSE sort_key END ASC, COALESCE(due_at_utc, '9999') ASC, created_at ASC, id ASC
              LIMIT ?4 OFFSET ?5"
         );
         let mut stmt = conn.prepare(&sql)?;
@@ -319,7 +322,9 @@ pub fn counts_for(db: &Db, account: Option<&str>) -> AppResult<(std::collections
         let overdue: i64 = conn.query_row(
             "SELECT COUNT(*) FROM todo
              WHERE status IN ('open','confirmPending','suspectDone','suspectTransferred')
-               AND (?2 IS NULL OR account_id=?2 OR account_id='local:manual') AND due_at_utc IS NOT NULL AND due_at_utc < ?1",
+               AND (?2 IS NULL OR account_id=?2 OR account_id='local:manual') AND due_at_utc IS NOT NULL
+               AND ((due_has_clock=1 AND julianday(due_at_utc)<julianday(?1))
+                 OR (due_has_clock=0 AND date(due_at_utc,'localtime')<date(?1,'localtime')))",
             rusqlite::params![now,account],
             |row| row.get(0),
         )?;
@@ -716,6 +721,19 @@ mod tests {
             closed_reason: None,
             sources: Vec::new(),
         }
+    }
+
+    #[test]
+    fn 胶囊计数与清单按本地日期判断过期() {
+        let db=Db::in_memory().unwrap();
+        let today=chrono::Local::now().date_naive();
+        for (id,day) in [("today",today),("previous",today.pred_opt().unwrap())] {
+            let mut task=sample(id,Bucket::Mine,TodoStatus::Open,id);
+            task.due_at_utc=Some(crate::util::to_utc_string(&crate::util::compose_local(day,None).unwrap()));
+            insert(&db,&task).unwrap();
+        }
+        assert_eq!(counts(&db).unwrap().1,1);
+        assert_eq!(list(&db,None,false,10,0).unwrap().0[0].id,"previous");
     }
 
     #[test]

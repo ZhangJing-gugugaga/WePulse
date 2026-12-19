@@ -93,7 +93,11 @@ fn 明文库可提取且去重键口径正确() {
     let first = &batch.messages[0];
     assert_eq!(first.dedupe_key, "s:9001", "有 server_id 用 s: 口径");
     assert_eq!(first.sender_id.as_deref(), Some("synthetic_sender"));
-    assert_eq!(first.sender_name, None, "群名与发送人行号相同时不得把群名当作成员身份");
+    assert_eq!(
+        first.sender_name.as_deref(),
+        Some("synthetic_sender"),
+        "群名与发送人行号相同时不得把群名当作成员身份，应回退稳定句柄"
+    );
     assert!(first.text.contains("周报"));
     assert_eq!(first.sent_at_utc, "2026-12-11T10:00:00Z");
 

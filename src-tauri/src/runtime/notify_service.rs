@@ -110,7 +110,7 @@ fn plan_notices(
             todo_id: todo.id.clone(),
             group_id: todo.group_id.clone(),
             title: todo.title.clone(),
-            due_text: todo.due_at_local.clone(),
+            due_text: todo.due_at_local.clone().filter(|_| todo.due_has_clock),
             urgency: todo.urgency,
             channel: match plan.channel {
                 Channel::System => "system".to_string(),
@@ -204,6 +204,17 @@ mod tests {
             closed_reason: None,
             sources: vec![],
         }
+    }
+
+    #[test]
+    fn 没有明确钟点的急事卡不能显示午夜() {
+        let db = Db::in_memory().unwrap();
+        let mut task = todo("urgent", "2026-12-13T16:00:00Z", Urgency::High);
+        task.due_has_clock = false;
+        let config = ReminderConfig { high_urgency_card: true, ..Default::default() };
+        let notices = plan_notices(&db, &[task], &config, "10:00", false, true).unwrap();
+        assert_eq!(notices[0].channel, "island");
+        assert!(notices[0].due_text.is_none());
     }
 
     #[test]

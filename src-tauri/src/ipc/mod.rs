@@ -57,6 +57,8 @@ pub mod events {
     pub const ONBOARD_STEP: &str = "wp://onboard-step";
     /// 托盘「打开待办」：**后端私有信号**（托盘内部用），不在 `EventMap` 里，前端不监听。
     pub const TRAY_OPEN_TODOS: &str = "wp://tray-open-todos";
+    /// 打开清单时同时切到指定分组（首次读取完成后直接落到有结果的页）。
+    pub const SELECT_BUCKET: &str = "wp://select-bucket";
 }
 
 /// 契约测试用的命令名清单（顺序即注册顺序，便于逐条核对）。
@@ -68,6 +70,7 @@ pub const COMMAND_NAMES: &[&str] = &[
     "app_info",
     // 微信连接与密钥
     "wx_detect",
+    "wx_accounts",
     "wx_set_storage_root",
     "key_status",
     "key_test_and_save",

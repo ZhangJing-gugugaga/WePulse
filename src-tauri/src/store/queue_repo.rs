@@ -20,7 +20,8 @@ pub fn enqueue(db: &Db, msg_id: i64, group_id: &str, run_id: Option<&str>) -> Ap
         conn.execute(
             "INSERT INTO candidate(msg_id, group_id, run_id, stage, created_at, updated_at)
              VALUES (?1, ?2, ?3, 'queued', ?4, ?4)
-             ON CONFLICT(msg_id) DO UPDATE SET stage = 'queued', updated_at = excluded.updated_at WHERE stage IN ('queued','failed')",
+             ON CONFLICT(msg_id) DO UPDATE SET stage = 'queued', error_code = NULL,
+                    updated_at = excluded.updated_at WHERE stage IN ('queued','failed')",
             rusqlite::params![msg_id, group_id, run_id, now],
         )?;
         Ok(())
@@ -34,7 +35,8 @@ pub fn mark_filtered(db: &Db, msg_id: i64, group_id: &str, run_id: Option<&str>)
         conn.execute(
             "INSERT INTO candidate(msg_id, group_id, run_id, stage, created_at, updated_at)
              VALUES (?1, ?2, ?3, 'filtered', ?4, ?4)
-             ON CONFLICT(msg_id) DO UPDATE SET stage='filtered', updated_at=excluded.updated_at WHERE stage IN ('queued','failed')",
+             ON CONFLICT(msg_id) DO UPDATE SET stage='filtered', error_code = NULL, attempt = 0,
+                    updated_at=excluded.updated_at WHERE stage IN ('queued','failed')",
             rusqlite::params![msg_id, group_id, run_id, now],
         )?;
         Ok(())
@@ -186,5 +188,34 @@ mod tests {
         mark_analyzed(&db, 1).expect("完成");
         enqueue(&db, 1, "g1", None).expect("重复扫描");
         assert_eq!(pending_count(&db).expect("计数"), 0);
+    }
+
+    #[test]
+    fn 失败后本地过滤会清除旧错误且重放会清错误() {
+        let db = Db::in_memory().expect("建库");
+        enqueue(&db, 1, "g1", None).expect("入队");
+        mark_failed(&db, 1, "MODEL_BAD_OUTPUT").expect("标记失败");
+        enqueue(&db, 1, "g1", None).expect("重放");
+        db.with(|conn| {
+            let (stage, error): (String, Option<String>) = conn.query_row(
+                "SELECT stage, error_code FROM candidate WHERE msg_id=1", [], |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+            assert_eq!(stage, "queued");
+            assert_eq!(error, None);
+            Ok(())
+        }).expect("检查重放");
+        mark_failed(&db, 1, "MODEL_BAD_OUTPUT").expect("再次失败");
+        mark_filtered(&db, 1, "g1", None).expect("过滤");
+        db.with(|conn| {
+            let (stage, error, attempt): (String, Option<String>, i64) = conn.query_row(
+                "SELECT stage, error_code, attempt FROM candidate WHERE msg_id=1", [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )?;
+            assert_eq!(stage, "filtered");
+            assert_eq!(error, None);
+            assert_eq!(attempt, 0);
+            Ok(())
+        }).expect("检查过滤");
+        assert_eq!(pending_error_for(&db, "a", "g1").expect("错误查询"), None);
     }
 }

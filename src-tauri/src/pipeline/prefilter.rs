@@ -5,8 +5,8 @@
 
 use crate::domain::model::{GroupRule, RawMessage};
 
-/// 超长文本按此长度折叠（超过则截断后再送模型）。
-pub const LONG_TEXT_LIMIT: usize = 1200;
+/// 超长文本按此长度折叠（可调默认上限，避免误裁常见长消息）。
+pub const LONG_TEXT_LIMIT: usize = 4000;
 
 /// 返回第一个完整点名的字节偏移。昵称前缀、邮箱和空昵称均不算点名。
 pub fn mention_start(text: &str, aliases: &[String]) -> Option<usize> {
@@ -62,6 +62,10 @@ pub fn judge(message: &RawMessage, rules: &[GroupRule], reject_patterns: &[Strin
     }
     if message.is_system {
         return Verdict::Drop("system_notice");
+    }
+    // 图片、表情即使解出了标题也不是可执行文本，不发给模型。
+    if matches!(message.type_code, 3 | 47) {
+        return Verdict::Drop("non_text");
     }
     if is_noise(&message.text) {
         return Verdict::Drop("noise");
@@ -171,6 +175,15 @@ mod tests {
         let mut system = message("XX 撤回了一条消息");
         system.is_system = true;
         assert_eq!(judge(&system, &[], &[]), Verdict::Drop("system_notice"));
+    }
+
+    #[test]
+    fn 图片和表情不送模型() {
+        for code in [3, 47] {
+            let mut media = message("含可识别文字的占位");
+            media.type_code = code;
+            assert_eq!(judge(&media, &[], &[]), Verdict::Drop("non_text"));
+        }
     }
 
     #[test]

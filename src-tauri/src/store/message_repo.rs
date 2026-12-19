@@ -115,6 +115,20 @@ pub(crate) fn insert_checked(
                 skipped += 1;
             } else {
                 inserted += 1;
+                // 跨批撤回系统消息：is_system + withdraw_at + quote_key 指向被撤回原消息的 dedupe_key。
+                if message.is_system && withdrawn {
+                    if let Some(target_key) = message.quote_key.as_deref() {
+                        if let Some(target_id) = id_in_scope(
+                            tx,
+                            account_id,
+                            &message.group_id,
+                            message.source.as_str(),
+                            target_key,
+                        )? {
+                            withdraw(tx, target_id, message.withdraw_at.as_deref().unwrap_or_default(), &now)?;
+                        }
+                    }
+                }
             }
         }
         Ok((inserted, skipped))
@@ -411,5 +425,23 @@ mod tests {
         let (items, total) = search(&db, "acc", Some("g1"), None, None, Some("周报"), 10, 0).expect("搜索");
         assert_eq!(total, 1);
         assert_eq!(items.len(), 1);
+    }
+
+    #[test]
+    fn 跨批撤回系统消息标记原消息撤回() {
+        let db = Db::in_memory().expect("建库");
+        insert_batch(&db, "acc", &[sample("101", "明天交新版报价")]).expect("首轮写入");
+        let mut revoke = sample("102", "撤回提示");
+        revoke.is_system = true;
+        revoke.quote_key = Some("s:101".to_string());
+        revoke.withdraw_at = Some("2026-12-12T02:05:00Z".to_string());
+        insert_batch(&db, "acc", &[revoke]).expect("撤回批次");
+        let orig = list_by_group(&db, "g1", None, None, 10)
+            .unwrap()
+            .into_iter()
+            .find(|m| m.dedupe_key == "s:101")
+            .unwrap();
+        assert_eq!(orig.withdraw_at.as_deref(), Some("2026-12-12T02:05:00Z"));
+        assert!(orig.text.is_empty(), "被撤回原消息正文应清空");
     }
 }

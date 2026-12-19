@@ -31,6 +31,9 @@ pub fn parse_code(text: &str) -> ErrCode {
         "WX_SCHEMA_UNSUPPORTED" => ErrCode::WxSchemaUnsupported,
         "WX_BLOCKED_BY_SECURITY" => ErrCode::WxBlockedBySecurity,
         "WX_NO_LOCAL_RECORD" => ErrCode::WxNoLocalRecord,
+        "WEFLOW_NOT_READY" => ErrCode::WeflowNotReady,
+        "WEFLOW_AUTH_REQUIRED" => ErrCode::WeflowAuthRequired,
+        "WEFLOW_PERMISSION_DENIED" => ErrCode::WeflowPermissionDenied,
         "MODEL_NO_KEY" => ErrCode::ModelNoKey,
         "MODEL_AUTH" => ErrCode::ModelAuth,
         "MODEL_BALANCE" => ErrCode::ModelBalance,
@@ -122,8 +125,8 @@ impl TodoItemView {
             Some(group_id) => group_repo::get(db, group_id)?.map(|group| group.name),
             None => None,
         };
-        let overdue = crate::domain::todo_rules::overdue_minutes(
-            todo.due_at_utc.as_deref(),
+        let overdue = crate::domain::todo_rules::display_overdue_minutes(
+            todo.due_at_utc.as_deref(), todo.due_has_clock,
             todo.status,
             &now_utc(),
         );

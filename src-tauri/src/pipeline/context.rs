@@ -107,7 +107,7 @@ mod tests {
                 type_full: None,
                 is_system: false,
                 is_pat: false,
-                text: format!("{}请核对报价", "长".repeat(3000)),
+                text: format!("{}请核对报价", "长".repeat(crate::pipeline::prefilter::LONG_TEXT_LIMIT + 1800)),
                 text_decoded: true,
                 quote_key: None,
                 withdraw_at: None,
@@ -123,7 +123,7 @@ mod tests {
         assert!(payload.contains("小寇"));
         assert!(payload.contains("candidateTodos"));
         assert!(payload.contains("请核对报价"));
-        assert!(payload.chars().count() < 1700, "上下文必须紧凑");
+        assert!(payload.chars().count() < crate::pipeline::prefilter::LONG_TEXT_LIMIT + 500, "上下文必须紧凑");
         assert!(!payload.contains("sender_id"));
     }
 

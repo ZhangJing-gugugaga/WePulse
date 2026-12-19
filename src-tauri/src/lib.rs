@@ -90,21 +90,21 @@ pub fn run() {
             let state: tauri::State<'_, AppState> = app.state::<AppState>();
             state.attach(handle.clone());
             let inner = state.inner();
-            // 未恢复用户要求的录屏保护前，保持各窗口隐藏，保留原设置。
-            loop {
-                let retry = match settings_repo::get_bool_or(&inner.db, "display.protect", false) {
-                    Ok(false) => break,
-                    Ok(true) => {
-                        if handle.webview_windows().values().all(|w| w.set_content_protected(true).is_ok()) {
-                            break;
-                        }
-                        platform::win32::retry_protection()
+            // 录屏保护是尽力而为的辅助能力：失败时温和提示，不阻塞启动或隐藏清单。
+            if settings_repo::get_bool_or(&inner.db, "display.protect", false).unwrap_or(false) {
+                let mut failed = false;
+                for window in handle.webview_windows().values() {
+                    if let Err(error) = window.set_content_protected(true) {
+                        failed = true;
+                        tracing::warn!(%error, "录屏保护未能生效，清单仍照常显示");
                     }
-                    Err(_) => platform::win32::retry_startup(),
-                };
-                if !retry {
-                    handle.exit(1);
-                    return Ok(());
+                }
+                if failed {
+                    let _ = platform::notify::toast(
+                        &handle,
+                        "WePulse",
+                        "当前环境未能启用录屏保护，待办清单仍照常显示。",
+                    );
                 }
             }
 
@@ -137,6 +137,7 @@ pub fn run() {
             platform::autostart::startup_preference,
             // 微信连接与密钥
             ipc::cmd_wechat::wx_detect,
+            ipc::cmd_wechat::wx_accounts,
             ipc::cmd_wechat::wx_set_storage_root,
             ipc::cmd_wechat::key_status,
             ipc::cmd_wechat::key_test_and_save,
@@ -208,10 +209,14 @@ pub fn run() {
                     let Some(state) = app.try_state::<AppState>() else { return };
                     state.sched.stop();
                     state.cancel.store(true, Ordering::SeqCst);
+                    runtime::weflow_host::stop(&state);
                     tracing::info!("显式退出：调度已停止");
                 }
             }
             RunEvent::Exit => {
+                if let Some(state) = app.try_state::<AppState>() {
+                    runtime::weflow_host::stop(&state);
+                }
                 tracing::info!("进程退出");
             }
             _ => {}
@@ -238,6 +243,12 @@ fn bootstrap_state(app: &AppHandle) -> error::AppResult<AppState> {
     // 已探测过的帐号直接沿用，避免启动后第一批命令拿不到 accountId
     if let Some(account) = crate::store::account_repo::current(&state.db)? {
         state.set_account(&account.id);
+    }
+    // 进程启动时恢复连接态：已保存的凭据只在测试通过后落盘，环境变量凭据由下一次读取校验。
+    // 否则首次调度前岛会误报「读取未连接」，即使凭据和读取授权都已配置。
+    let startup_conn = if crate::pipeline::model_client::resolve_credential().is_some() { "ok" } else { "noKey" };
+    if let Ok(mut slot) = state.island.lock() {
+        slot.conn = startup_conn.to_string();
     }
     Ok(state)
 }

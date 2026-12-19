@@ -409,7 +409,10 @@ impl crate::pipeline::ModelClient for OpenAiCompatClient {
 
     fn analyze(&self, context: &Context) -> AppResult<crate::pipeline::ModelResult> {
         let batch = ServiceBatch::new(context);
-        let body = self.request_body(&batch.payload, true, 1200);
+        // 带思考的模型（如 Hy4-Flash）先消耗 reasoning_content。1200 会被
+        // 全部用尽且 finish_reason=length、正文为空；输出上限只设上限，
+        // 正常短答不会多计费。
+        let body = self.request_body(&batch.payload, true, ANALYZE_MAX_TOKENS);
         let prompt_chars = batch.payload.chars().count() + Self::system_prompt().chars().count();
         let response = self.post(&body, true)?;
         let status = response.status().as_u16();
@@ -477,6 +480,7 @@ impl crate::pipeline::ModelClient for OpenAiCompatClient {
 }
 
 const MAX_REPLY: u64 = 2 * 1024 * 1024;
+const ANALYZE_MAX_TOKENS: u32 = 8_192;
 
 fn bounded_response(response: reqwest::blocking::Response) -> AppResult<String> {
     let mut bytes = Vec::new();

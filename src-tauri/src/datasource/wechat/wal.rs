@@ -15,9 +15,29 @@ pub const FRAME_COMMIT: u32 = 1;
 #[derive(Debug, Clone)]
 pub struct WalFrame {
     pub page_no: u32,
+    /// SQLite WAL 帧头的数据库页数；非提交帧为 0。
+    pub commit_page_count: u32,
     pub page: Vec<u8>,
     pub commit: bool,
     pub valid_checksum: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DecodeError {
+    IncompleteHeader,
+    UnsupportedHeader,
+    HeaderChecksum,
+    StaleSalt,
+    InvalidPageNumber,
+    ChecksumMismatch,
+    DecodeFailed,
+}
+
+/// 已通过 SQLite WAL 链校验、并截到最后一个提交帧的结果。
+#[derive(Debug, Clone)]
+pub struct ParsedWal {
+    pub frames: Vec<WalFrame>,
+    pub commit_page_count: Option<u32>,
 }
 
 /// 校验和形态（两种历史写法，任一匹配即认为可用）。
@@ -88,6 +108,7 @@ pub fn parse(bytes: &[u8]) -> Vec<WalFrame> {
 
         frames.push(WalFrame {
             page_no,
+            commit_page_count: commit_flag,
             page,
             commit: commit_flag == FRAME_COMMIT,
             valid_checksum: valid,
@@ -96,6 +117,86 @@ pub fn parse(bytes: &[u8]) -> Vec<WalFrame> {
         offset += FRAME_HEADER_SIZE + page_size;
     }
     frames
+}
+
+/// 按群迹 `wal_frames` 的口径校验 WAL。
+///
+/// SQLite/微信变体可能对密文页或解密页做累计校验和，因此第一次帧会
+/// 自动选择校验对象，后续帧必须保持同一形式。返回值只包含最后一个
+/// 提交帧之前的内容；尾部不完整帧会被忽略，但已损坏的完整帧会拒绝。
+pub fn parse_with_decoder<F>(bytes: &[u8], page_size: usize, mut decode: F) -> Result<ParsedWal, DecodeError>
+where
+    F: FnMut(&[u8], u32) -> Option<Vec<u8>>,
+{
+    if bytes.is_empty() { return Ok(ParsedWal { frames: Vec::new(), commit_page_count: None }); }
+    if bytes.len() < WAL_HEADER_SIZE { return Err(DecodeError::IncompleteHeader); }
+    let header = &bytes[..WAL_HEADER_SIZE];
+    let magic = read_u32(header, 0);
+    let version = read_u32(header, 4);
+    let stored_page_size = read_u32(header, 8) as usize;
+    if !matches!(magic, 0x377f0682 | 0x377f0683)
+        || version != 3_007_000
+        || stored_page_size != page_size
+    {
+        return Err(DecodeError::UnsupportedHeader);
+    }
+    let big_endian = magic == 0x377f0683;
+    let header_state = checksum(&header[..24], (0, 0), big_endian);
+    let header_stored = (read_u32(header, 24), read_u32(header, 28));
+    if header_state != header_stored { return Err(DecodeError::HeaderChecksum); }
+    let salts = &header[16..24];
+    let mut state = header_state;
+    let mut form = None;
+    let mut frames = Vec::new();
+    let frame_size = FRAME_HEADER_SIZE + page_size;
+    let mut offset = WAL_HEADER_SIZE;
+    while offset < bytes.len() {
+        if offset + frame_size > bytes.len() { break; }
+        let frame_header = &bytes[offset..offset + FRAME_HEADER_SIZE];
+        let page = &bytes[offset + FRAME_HEADER_SIZE..offset + frame_size];
+        // SQLite WAL 在 checkpoint 后会复用文件：新运行时 salt 改变，旧运行遗留的
+        // 尾部帧不属于当前日志。遇到首个 salt 不匹配的帧即视为日志结束，而不是损坏。
+        if &frame_header[8..16] != salts { break; }
+        let page_no = read_u32(frame_header, 0);
+        let npage = read_u32(frame_header, 4);
+        if page_no == 0 { return Err(DecodeError::InvalidPageNumber); }
+        let seed = checksum(&frame_header[..8], state, big_endian);
+        let stored = (read_u32(frame_header, 16), read_u32(frame_header, 20));
+        let encoded = checksum(page, seed, big_endian);
+        let decoded = if encoded == stored {
+            None
+        } else {
+            Some(decode(page, page_no).ok_or(DecodeError::DecodeFailed)?)
+        };
+        let candidate = if let Some(decoded) = decoded.as_deref() {
+            let checked = checksum(decoded, seed, big_endian);
+            if checked != stored { return Err(DecodeError::ChecksumMismatch); }
+            if form == Some(false) { return Err(DecodeError::ChecksumMismatch); }
+            form = Some(true);
+            checked
+        } else {
+            if form == Some(true) { return Err(DecodeError::ChecksumMismatch); }
+            form = Some(false);
+            encoded
+        };
+        frames.push(WalFrame {
+            page_no,
+            commit_page_count: npage,
+            page: page.to_vec(),
+            commit: npage != 0,
+            valid_checksum: true,
+        });
+        state = candidate;
+        // Keep parsing later complete frames; the caller uses the latest
+        // commit boundary after the chain has been validated.
+        offset += frame_size;
+    }
+    let Some(last_commit) = frames.iter().rposition(|frame| frame.commit) else {
+        return Ok(ParsedWal { frames: Vec::new(), commit_page_count: None });
+    };
+    let commit_page_count = frames[last_commit].commit_page_count;
+    frames.truncate(last_commit + 1);
+    Ok(ParsedWal { frames, commit_page_count: Some(commit_page_count) })
 }
 
 /// 只取「最后一个 commit 帧及之前」的已提交页（按 page_no 去重，后者覆盖前者）。
@@ -186,5 +287,78 @@ mod tests {
     fn 空输入不panic() {
         assert!(parse(&[]).is_empty());
         assert!(committed_pages(&[0u8; 8]).is_empty());
+    }
+
+    #[test]
+    fn 旧salt残留帧视为日志结束() {
+        let page_size = 512usize;
+        let mut header = [0u8; WAL_HEADER_SIZE];
+        header[0..4].copy_from_slice(&0x377f0682u32.to_be_bytes());
+        header[4..8].copy_from_slice(&3_007_000u32.to_be_bytes());
+        header[8..12].copy_from_slice(&(page_size as u32).to_be_bytes());
+        header[16..20].copy_from_slice(&7u32.to_be_bytes());
+        header[20..24].copy_from_slice(&9u32.to_be_bytes());
+        let header_sum = checksum(&header[..24], (0, 0), false);
+        header[24..28].copy_from_slice(&header_sum.0.to_be_bytes());
+        header[28..32].copy_from_slice(&header_sum.1.to_be_bytes());
+        let mut state = header_sum;
+        let mut wal = header.to_vec();
+        for (page_no, commit) in [(1u32, 0u32), (2u32, 2u32), (3u32, 0u32)] {
+            let page = vec![page_no as u8; page_size];
+            let mut frame = [0u8; FRAME_HEADER_SIZE];
+            frame[0..4].copy_from_slice(&page_no.to_be_bytes());
+            frame[4..8].copy_from_slice(&commit.to_be_bytes());
+            frame[8..16].copy_from_slice(&header[16..24]);
+            let seed = checksum(&frame[..8], state, false);
+            let sum = checksum(&page, seed, false);
+            frame[16..20].copy_from_slice(&sum.0.to_be_bytes());
+            frame[20..24].copy_from_slice(&sum.1.to_be_bytes());
+            state = sum;
+            wal.extend_from_slice(&frame);
+            wal.extend_from_slice(&page);
+        }
+        let last_frame = WAL_HEADER_SIZE + 2 * (FRAME_HEADER_SIZE + page_size);
+        wal[last_frame + 8] ^= 0xff;
+        let parsed = parse_with_decoder(&wal, page_size, |_, _| None).expect("旧尾部不应让整个WAL失败");
+        assert_eq!(parsed.commit_page_count, Some(2));
+        assert_eq!(parsed.frames.len(), 2);
+    }
+
+    #[test]
+    fn 微信4x加密页按解密后的内容校验并截到提交边界() {
+        let page_size = 4096usize;
+        let salt = [7u8, 0, 0, 0, 9, 0, 0, 0];
+        let mut header = [0u8; WAL_HEADER_SIZE];
+        header[0..4].copy_from_slice(&0x377f0682u32.to_be_bytes());
+        header[4..8].copy_from_slice(&3_007_000u32.to_be_bytes());
+        header[8..12].copy_from_slice(&(page_size as u32).to_be_bytes());
+        header[16..24].copy_from_slice(&salt);
+        let header_sum = checksum(&header[..24], (0, 0), false);
+        header[24..28].copy_from_slice(&header_sum.0.to_be_bytes());
+        header[28..32].copy_from_slice(&header_sum.1.to_be_bytes());
+
+        let decode = |raw: &[u8], _page_no: u32| Some(raw.iter().map(|byte| byte ^ 0xaa).collect::<Vec<_>>());
+        let mut state = header_sum;
+        let mut wal = header.to_vec();
+        for (page_no, commit) in [(1u32, 0u32), (2u32, 2u32)] {
+            let raw = vec![page_no as u8; page_size];
+            let decoded: Vec<u8> = raw.iter().map(|byte| byte ^ 0xaa).collect();
+            let mut frame = [0u8; FRAME_HEADER_SIZE];
+            frame[0..4].copy_from_slice(&page_no.to_be_bytes());
+            frame[4..8].copy_from_slice(&commit.to_be_bytes());
+            frame[8..16].copy_from_slice(&salt);
+            let seed = checksum(&frame[..8], state, false);
+            let frame_sum = checksum(&decoded, seed, false);
+            frame[16..20].copy_from_slice(&frame_sum.0.to_be_bytes());
+            frame[20..24].copy_from_slice(&frame_sum.1.to_be_bytes());
+            state = frame_sum;
+            wal.extend_from_slice(&frame);
+            wal.extend_from_slice(&raw);
+        }
+
+        let parsed = parse_with_decoder(&wal, page_size, decode).expect("WAL校验");
+        assert_eq!(parsed.commit_page_count, Some(2));
+        assert_eq!(parsed.frames.len(), 2);
+        assert!(parsed.frames.iter().all(|frame| frame.valid_checksum));
     }
 }

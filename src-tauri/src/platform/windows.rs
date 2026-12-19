@@ -610,7 +610,11 @@ pub fn open_note(app: &AppHandle, todo_id: &str) -> AppResult<()> {
     let state = app.state::<crate::state::AppState>();
     let protected = settings_repo::get_bool_or(&state.db, "display.protect", false)?;
     if let Some(window) = app.get_webview_window(&label) {
-        if protected { window.set_content_protected(true)?; }
+        if protected {
+            if let Err(error) = window.set_content_protected(true) {
+                tracing::warn!(%error, "便签录屏保护未能生效，仍照常显示");
+            }
+        }
         win32::show_passive(&window)?;
         return Ok(());
     }
@@ -630,8 +634,7 @@ pub fn open_note(app: &AppHandle, todo_id: &str) -> AppResult<()> {
     enforce_overlay_flags(&window);
     if protected {
         if let Err(error) = window.set_content_protected(true) {
-            let _ = window.destroy();
-            return Err(error.into());
+            tracing::warn!(%error, "便签录屏保护未能生效，仍照常显示");
         }
     }
     let mut bounds = current_bounds(&window)?;

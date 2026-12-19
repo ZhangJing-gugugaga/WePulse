@@ -305,6 +305,17 @@ export function TodoDetail({
         ) : null}
 
         </>}
+        {manual && detail.actionText && <section className="wp-detail-section">
+          <h3 className="wp-detail-h3">{detail.sources.length ? '群内原话' : '备注'}</h3>
+          <div className="wp-muted selectable">{detail.actionText}</div>
+          {!!detail.sources.length && <ul className="wp-source-list">
+            {detail.sources.map(s => <li key={s.msgDedupeKey} className="wp-source">
+              <span className="wp-source-role">{ROLE_LABEL[s.role] ?? s.role}</span>
+              <span className="wp-source-text selectable">{s.quoteText ?? '备份不包含原话'}</span>
+              {s.sentAtUtc && <span className="wp-source-time">{formatDateTime(s.sentAtUtc)}</span>}
+            </li>)}
+          </ul>}
+        </section>}
         {!manual && <>
         <section className="wp-detail-section">
           <h3 className="wp-detail-h3">群内原话</h3>

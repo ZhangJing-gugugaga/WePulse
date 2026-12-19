@@ -33,18 +33,9 @@ fn snapshot(db: &Db) -> AppResult<Backup> {
     db.transaction(|tx| {
         let mut tables = std::collections::BTreeMap::new();
         for &(table, fields) in TABLES {
-            // 旧版本会把原文存入 action_text，降级时还会把前 40 字作为标题。
-            // 保持 v1 的列顺序，导出前就剔除这些副本。手记和群任务分开处理。
+            // 保持 v1 列顺序：排除聊天原文副本（非手工 action_text/due_raw）与密钥，保留用户可读的待办标题。
             let projection = fields.split(',').map(|field| match (table, field) {
                 ("todo", "action_text") => "CASE WHEN origin='manual' AND group_id IS NULL THEN action_text END",
-                ("todo", "title") => "CASE WHEN origin='manual' AND group_id IS NULL THEN title
-                    WHEN (model_confirmed=0 AND origin!='rebuilt')
-                      OR (length(action_text)>0 AND (instr(title,action_text)>0 OR instr(action_text,title)>0))
-                      OR EXISTS (SELECT 1 FROM todo_source s JOIN msg m ON m.id=s.msg_id
-                        WHERE s.todo_id=todo.id AND length(m.text)>0 AND (instr(title,m.text)>0 OR instr(m.text,title)>0))
-                      OR EXISTS (SELECT 1 FROM todo_source s WHERE s.todo_id=todo.id
-                         AND length(s.quote_text)>0 AND (instr(title,s.quote_text)>0 OR instr(s.quote_text,title)>0))
-                    THEN '群待办（请核对标题）' ELSE title END",
                 ("todo", "due_raw") => "CASE WHEN origin='manual' AND group_id IS NULL THEN due_raw END",
                 _ => field,
             }).collect::<Vec<_>>().join(",");
@@ -132,13 +123,13 @@ pub fn backup_transfer(window: tauri::WebviewWindow, state: tauri::State<'_, App
 mod tests {
     use super::*;
     #[test]
-    fn 群原文与降级标题不进入备份且保留手记() {
+    fn 群原文不进入备份且保留待办标题与手记() {
         let db = Db::in_memory().unwrap();
         db.with(|conn| {
             for (id,origin,group,title,note,confirmed) in [
                 ("a","assigned",Some("g"),"核对报价","private-automatic",1),
-                ("b","myPromise",Some("g"),"private-fallback","private-fallback extra",0),
-                ("c","rebuilt",Some("g"),"private-rebuilt","private-rebuilt",0),
+                ("b","myPromise",Some("g"),"回传合同扫描件","private-fallback extra",0),
+                ("c","rebuilt",Some("g"),"确认交期","private-rebuilt",0),
                 ("d","manual",None,"个人清单","保留笔记",0),
             ] {
                 conn.execute("INSERT INTO todo(id,account_id,group_id,title,action_text,origin,owner_kind,status,bucket,dedupe_hash,model_confirmed,created_at,updated_at,last_action_at)
@@ -150,7 +141,7 @@ mod tests {
         let data = snapshot(&db).unwrap();
         let text = serde_json::to_string(&data).unwrap();
         assert!(!text.contains("private-"));
-        assert!(text.contains("核对报价") && text.contains("保留笔记"));
+        assert!(text.contains("核对报价") && text.contains("回传合同扫描件") && text.contains("确认交期") && text.contains("保留笔记"));
         let dest = Db::in_memory().unwrap();
         assert_eq!(restore(&dest, data).unwrap(), 4);
         assert!(crate::store::todo_repo::require(&dest,"a").unwrap().action_text.is_none());

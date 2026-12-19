@@ -45,7 +45,7 @@ export function WeChatConnection({ onDetect, onboarding }: Props): React.ReactEl
         if (id !== request.current) return;
         setNotice(path ? '位置已保存在本机' : '已恢复自动查找');
       }
-      const next = await invokeCmd('wx_detect', {});
+      const next = await invokeCmd('wx_detect', {}, 180_000);
       if (id !== request.current) return;
       setResult(next);
       setShowGuide(connectionStatus(next).action === 'guide');
@@ -107,7 +107,7 @@ export function WeChatConnection({ onDetect, onboarding }: Props): React.ReactEl
         </button>
       </div>
       {offerImport && !busy && <p>仅在本机整理，勾选后加入清单。不会开启自动读取。</p>}
-      <FlowConnection />
+      <FlowConnection detected={result} />
       {showGuide && <>
         {result?.storageRoot && <p className="wp-storage-current">当前检测位置 <bdi>{result.storageRoot}</bdi></p>}
         <PathSetupGuide busy={busy} onSave={path => void check(path)} error={saveError}

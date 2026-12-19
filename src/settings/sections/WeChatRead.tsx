@@ -99,7 +99,7 @@ export function WeChatRead({ cfg, onChanged, onAuthorize, onUsage }: WeChatReadP
     setDiscovering(true);
     setError('');
     try {
-      const fresh = await invokeCmd('groups_discover', {});
+      const fresh = await invokeCmd('groups_discover', {}, 180_000);
       setGroups(fresh);
       await Promise.all([onChanged(), load()]);
     } catch (e) {

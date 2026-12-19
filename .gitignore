@@ -111,3 +111,14 @@ coverage/
 .nyc_output/
 playwright-report/
 test-results/
+
+# ---------- 隐私截图、真实验收记录与临时调试产物 ----------
+docs/acceptance/
+docs/ACCEPTANCE-20261216-REAL-MODEL.md
+__pycache__/
+*.pyc
+.codex_b*.txt
+.tmp-screen.ps1
+weflow-screen.png
+src-tauri/resources/weflow/
+.codex-briefs/

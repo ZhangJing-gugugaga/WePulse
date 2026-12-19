@@ -723,10 +723,35 @@ pub fn todo_canned_text(
             let group = todo.group_id.as_deref().ok_or_else(|| AppError::new(ErrCode::InvalidArg))?;
             crate::store::group_repo::name_of(&state.db, group)?
         }
-        "urge" => match due.as_deref() {
-            Some(due) => format!("「{}」原计划 {}，方便同步一下最新进度吗？", todo.title, due),
-            None => format!("「{}」这条想确认下最新进度，方便时回一下，谢谢。", todo.title),
-        },
+        "urge" => {
+            let quote = todo_repo::sources_of(&state.db, &id)
+                .ok()
+                .and_then(|sources| {
+                    sources
+                        .iter()
+                        .find(|s| s.role == SourceRole::Primary)
+                        .or_else(|| sources.first())
+                        .and_then(|s| s.quote_text.as_deref())
+                        .map(|raw| {
+                            let one_line: String = raw
+                                .split_whitespace()
+                                .collect::<Vec<_>>()
+                                .join(" ");
+                            crate::util::truncate_chars(&one_line, 60)
+                        })
+                        .filter(|s| !s.is_empty())
+                });
+            match (due.as_deref(), quote.as_deref()) {
+                (Some(due), Some(q)) => {
+                    format!("「{}」原计划 {}，之前原话提到「{}」，方便同步一下最新进度吗？", todo.title, due, q)
+                }
+                (Some(due), None) => format!("「{}」原计划 {}，方便同步一下最新进度吗？", todo.title, due),
+                (None, Some(q)) => {
+                    format!("「{}」之前原话提到「{}」，方便时同步一下最新进度，谢谢。", todo.title, q)
+                }
+                (None, None) => format!("「{}」这条想确认下最新进度，方便时回一下，谢谢。", todo.title),
+            }
+        }
         other => {
             return Err(AppError::new(ErrCode::InvalidArg).detail(format!("未知的话术类型：{other}")))
         }

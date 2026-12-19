@@ -125,7 +125,7 @@ export function DesktopDisplay({ cfg, onChanged }: DesktopDisplayProps): React.R
           <input type="checkbox" checked={d.protect ?? false} onChange={e => void patch({protect: e.target.checked})} />
           <span>请求 Windows 隐藏截图和录屏中的清单、便签与设置</span>
         </label>
-        <p className="wp-card-note">保护效果取决于系统和采集方式，系统通知可能仍然可见。共享敏感内容前，请先测试，或暂停提醒、切到仅托盘并关闭便签和设置。</p>
+        <p className="wp-card-note">保护效果取决于系统和采集方式；若当前环境未能生效，清单仍照常显示并温和提示，不会锁死界面。共享敏感内容前请留意屏幕预览。</p>
         <p className="wp-card-note">
           全屏看视频或放映时会自动让位隐藏；普通窗口最大化时保持可见。
         </p>

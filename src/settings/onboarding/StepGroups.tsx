@@ -43,7 +43,8 @@ export function StepGroups({
     setBusy(true);
     setError('');
     try {
-      const res = await invokeCmd('groups_discover', {});
+      // 首次发现要在真机内存里定位密钥并逐库解密，发行构建也可能超过 15 秒。
+      const res = await invokeCmd('groups_discover', {}, 180_000);
       if (id !== request.current) return;
       setSaved(res);
       setVerified(true);

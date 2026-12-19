@@ -202,7 +202,7 @@ export function PrivacyBackup({ cfg, onChanged }: PrivacyBackupProps): React.Rea
 
       <div className="wp-card">
         <div className="wp-card-title">备份与恢复</div>
-        <p className="wp-card-note">备份未加密，可能包含任务标题、手记、群名、昵称和纠偏规则。旧版备份还可能包含群消息原文。请将新旧文件都作为敏感资料妥善保管。</p>
+        <p className="wp-card-note">备份文件未加密，保留待办标题、手记、群名、昵称和纠偏规则；排除聊天原文与密钥。请妥善保管导出文件。</p>
         <div className="wp-card-actions">
           <button type="button" className="wp-btn wp-btn--ghost" disabled={busy} onClick={() => void transfer(false)}>
             导出备份

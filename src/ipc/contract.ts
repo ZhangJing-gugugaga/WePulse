@@ -30,6 +30,9 @@ export type ErrCode =
   | 'WX_SCHEMA_UNSUPPORTED'
   | 'WX_BLOCKED_BY_SECURITY'
   | 'WX_NO_LOCAL_RECORD'
+  | 'WEFLOW_NOT_READY'
+  | 'WEFLOW_AUTH_REQUIRED'
+  | 'WEFLOW_PERMISSION_DENIED'
   | 'MODEL_NO_KEY'
   | 'MODEL_AUTH'
   | 'MODEL_BALANCE'
@@ -580,6 +583,7 @@ export interface EventMap {
   'wp://settings-opened': null;
   'wp://settings-changed': null;
   'wp://tray-open-todos': object;
+  'wp://select-bucket': { bucket: Bucket };
   'wp://onboard-step': OnboardStepPayload;
 }
 
@@ -598,6 +602,7 @@ export const EVT = {
   settingsOpened: 'wp://settings-opened',
   settingsChanged: 'wp://settings-changed',
   openTodos: 'wp://tray-open-todos',
+  selectBucket: 'wp://select-bucket',
   onboardStep: 'wp://onboard-step',
 } as const satisfies Record<string, EventName>;
 
@@ -631,16 +636,26 @@ export interface ChatFileBatch {
 }
 
 export interface CommandMap {
-  flow_watch: {
-    args: { op: 'discover'|'enable'|'status'|'stop'|'pause'|'resume'|'check'; port?: number; token?: string; alias?: string; ticket?: string };
+  wx_accounts: {
+    args: { choice?: string };
     result: {
+      entries: { id: string; label: string; modified: string|null; hasStorage: boolean }[];
+      selected: string|null; stale: boolean;
+    };
+  };
+  flow_watch: {
+    args: { op: 'pickCopy'|'enableCopy'|'enableCopyHistory'|'open'|'discover'|'discoverManaged'|'enable'|'enableWithSources'|'cancel'|'status'|'stop'|'pause'|'resume'|'check'; port?: number; token?: string; alias?: string; ticket?: string };
+    result: {
+      copy: boolean; groups: { ticket: string; name: string; suffix: string }[];
+      managed: boolean; keepSources: boolean;
+      host: 'starting'|'timeout'|'failed'|'exited'|'ready'|'unknown'|null;
       name: string|null; suffix: string|null; ticket: string|null; alias: string|null;
       checked: string|null; through: string|null; lastCount: number; added: number; recovered: number;
       paused: boolean; busy: boolean; problem: string|null;
     };
   };
   chat_file: {
-    args: { op: 'pick'|'enable'|'stop'|'check'|'status'; token?: string; alias?: string };
+    args: { op: 'pick'|'enable'|'enableWithSources'|'stop'|'check'|'status'; token?: string; alias?: string };
     result: { status: ChatFileStatus; batch: ChatFileBatch | null; token: string | null };
   };
   // 配置与信息
@@ -761,7 +776,7 @@ export interface CommandMap {
   island_layout: { args: IslandLayoutArgs; result: void };
   island_set_pinned: { args: { pinned: boolean }; result: void };
   island_set_mode: { args: { mode: DisplayMode }; result: void };
-  island_show_panel: { args: Record<string, never>; result: void };
+  island_show_panel: { args: { bucket?: Bucket }; result: void };
   island_hide: { args: Record<string, never>; result: void };
   note_open: { args: { todoId: string }; result: void };
   note_close: { args: { todoId: string }; result: void };
@@ -785,6 +800,7 @@ export const CMD = {
   cfgPatch: 'cfg_patch',
   appInfo: 'app_info',
   wxDetect: 'wx_detect',
+  wxAccounts: 'wx_accounts',
   wxSetStorageRoot: 'wx_set_storage_root',
   keyStatus: 'key_status',
   keyTestAndSave: 'key_test_and_save',

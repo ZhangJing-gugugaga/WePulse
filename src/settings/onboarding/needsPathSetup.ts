@@ -1,6 +1,18 @@
 /** 本机目录、运行中的客户端、账号身份和可读性各有独立的证据。 */
 
-import type { ErrCode, WxDetect } from '../../ipc/contract';
+import type { CommandResult, ErrCode, WxDetect } from '../../ipc/contract';
+
+export function hostMessage(host: CommandResult<'flow_watch'>['host'] | undefined): string {
+  switch (host) {
+    case 'starting': return '内置 WeFlow 正在启动，请等待连接服务就绪。';
+    case 'timeout': return '内置 WeFlow 启动超时。若授权窗口显示「重试启动连接服务」，请在该窗口重试。此时无需填写应用凭据。';
+    case 'failed': return '内置连接服务启动失败，请在 WeFlow 授权窗口查看错误提示。';
+    case 'exited': return '内置 WeFlow 已退出，请重新打开授权窗口。';
+    case 'ready': return '内置连接服务已就绪。请在 WeFlow 核对账号并开启 HTTP 接入，再核对单群授权。';
+    case 'unknown': return '已打开内置 WeFlow，暂时无法确认连接服务状态。';
+    default: return '';
+  }
+}
 
 /** 是否展示「告诉我们聊天记录放在哪」的路径配置指引页 */
 export function needsPathSetup(detect: WxDetect | null | undefined): boolean {
@@ -70,7 +82,7 @@ export function connectionStatus(result: WxDetect): ConnectionStatus {
   };
   if ((result.accountCount ?? 0) > 1 && !result.accountVerified) return {
     title: '找到多个账号目录，无法确认当前账号',
-    detail: '仅凭文件夹无法判断哪个账号正在登录。当前版本无法直接从电脑版微信获取群消息。无需改路径或删除账号目录，可以先导入或粘贴群消息。',
+    detail: '目录不能证明当前登录身份。可单独连接已授权的副本或 WeFlow，也可导入或粘贴群消息。',
     action: 'diagnose',
   };
   if (result.available && result.accountVerified) return {

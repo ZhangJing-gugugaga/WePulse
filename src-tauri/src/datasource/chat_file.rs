@@ -22,6 +22,10 @@ pub struct Message {
     pub sent: String,
     pub text: String,
     pub id: String,
+    #[serde(skip)]
+    pub sender_key: String,
+    #[serde(skip)]
+    pub sent_ms: i64,
 }
 
 #[derive(Default, Serialize)]
@@ -65,7 +69,7 @@ fn transcript(raw: &str, zipped: bool) -> AppResult<Batch> {
         if !(2000..=2100).contains(&date.year()) { return Err(malformed()); }
         if body.is_empty() || ["images/","videos/","files/","voices/","emojis/"].iter().any(|p| body.starts_with(p))
             || matches!(body, "[图片]"|"[语音]"|"[表情]"|"[视频]") { batch.skipped+=1; continue; }
-        batch.messages.push(Message {sender:m[1].into(),sent:date.format("%Y-%m-%d %H:%M").to_string(),text:body.into(),id:String::new()});
+        batch.messages.push(Message {sender:m[1].into(),sent:date.format("%Y-%m-%d %H:%M").to_string(),text:body.into(),id:String::new(), sender_key:String::new(), sent_ms:0});
     }
     Ok(batch)
 }
@@ -77,6 +81,14 @@ fn json_batch(raw: &str, lines: bool) -> AppResult<Batch> {
     let mut input = raw.lines().filter(|s|!s.trim().is_empty());
     let mut root = parse(if lines { input.next().ok_or_else(malformed)? } else { raw })?;
     if lines && root["_type"] != "header" { return Err(malformed()); }
+    // Chatlog returns a JSON array of Message objects, while TraceMemo's
+    // local API wraps the same idea in {"messages": [...]}. These are wire
+    // format adapters only; no upstream reader or sending capability is
+    // embedded in WePulse.
+    if !lines && (root.is_array() || (root["messages"].is_array()
+        && root.get("metadata").is_none() && root.get("meta").is_none())) {
+        return external_json_batch(&root);
+    }
     let legacy = !lines && root.get("metadata").is_some() && root.get("meta").is_none();
     let (account, group) = if legacy {
         let meta=&root["metadata"];
@@ -110,12 +122,13 @@ fn json_batch(raw: &str, lines: bool) -> AppResult<Batch> {
         if !(2000..=2100).contains(&at.year()) {return Err(malformed());}
         let text=body.as_str().ok_or_else(malformed)?.trim();
         if text.is_empty() {batch.skipped+=1;return Ok(());}
+        let sender_key=who.clone();
         let sender=sender.unwrap_or_else(||who.clone());
         let fingerprint=if id.is_empty() { serde_json::json!([who,at.timestamp_millis(),text]) }
             else { serde_json::json!([id]) };
         let key=digest(fingerprint.to_string().as_bytes());
         if !id.is_empty() && !seen.insert(key.clone()) {batch.skipped+=1;return Ok(());}
-        batch.messages.push(Message {id:key,sender,text:text.into(),sent:at.format("%Y-%m-%d %H:%M").to_string()});
+        batch.messages.push(Message {id:key,sender,sender_key,sent_ms:at.timestamp_millis(),text:text.into(),sent:at.format("%Y-%m-%d %H:%M").to_string()});
         if batch.messages.len()>20000 {return Err(invalid("请按时段导出，每份最多 2 万条文字消息。"));}
         Ok(())
     };
@@ -130,6 +143,84 @@ fn json_batch(raw: &str, lines: bool) -> AppResult<Batch> {
         }
     } else {
         for item in root["messages"].as_array_mut().ok_or_else(malformed)?.drain(..) {add(item)?;}
+    }
+    Ok(batch)
+}
+
+/// Convert a single-group Chatlog or TraceMemo JSON response into the common
+/// import shape. Only text messages from one group are accepted.
+fn external_json_batch(root: &Value) -> AppResult<Batch> {
+    let rows = root.as_array().or_else(|| root["messages"].as_array()).ok_or_else(malformed)?;
+    let mut batch = Batch::default();
+    let mut group: Option<(String, String)> = None;
+    let account = root["accountId"].as_str().or_else(|| root["account_id"].as_str())
+        .map(str::trim).filter(|value| !value.is_empty());
+    let mut seen = HashSet::new();
+
+    for item in rows {
+        let trace_memo = item.get("messageRef").is_some()
+            || item.get("conversationId").is_some()
+            || item.get("messageType").is_some();
+        let is_group = if trace_memo {
+            matches!(item["conversationType"].as_str(), Some("group"|"chatroom")) ||
+                (item.get("conversationType").is_none() && item["conversationId"].as_str().is_some_and(|v|v.ends_with("@chatroom")))
+        } else {
+            item["isChatRoom"] == true || (item.get("isChatRoom").is_none() && item["talker"].as_str().is_some_and(|v|v.ends_with("@chatroom")))
+        };
+        if !is_group { return Err(malformed()); }
+        if let Some(owner) = item.get("accountId").or_else(|| item.get("account_id")) {
+            if owner.as_str().map(str::trim) != account || account.is_none() { return Err(malformed()); }
+        }
+
+        let group_id = if trace_memo { item["conversationId"].as_str() } else { item["talker"].as_str() }
+            .map(str::trim).filter(|value| !value.is_empty()).ok_or_else(malformed)?;
+        let group_name = if trace_memo {
+            item["conversationName"].as_str().or_else(|| item["conversationNickname"].as_str())
+        } else { item["talkerName"].as_str() }.unwrap_or(group_id).trim();
+        if group_name.is_empty() { return Err(malformed()); }
+        if let Some((existing_id, _)) = &group {
+            if existing_id != group_id { return Err(invalid("请一次只导入一个群的 Chatlog 或 TraceMemo JSON。")); }
+        } else { group = Some((group_id.to_owned(), group_name.to_owned())); }
+
+        let type_is_text = if trace_memo {
+            item["messageType"].as_str().is_none_or(|kind| kind == "text")
+        } else { item["type"].as_i64().is_none_or(|kind| kind == 1) };
+        let text = item["text"].as_str().or_else(|| item["content"].as_str())
+            .map(str::trim).filter(|value| !value.is_empty());
+        if !type_is_text || text.is_none() { batch.skipped += 1; continue; }
+
+        let sent = if let Some(timestamp) = item["timestamp"].as_i64() {
+            let millis = if timestamp.abs() < 100_000_000_000 { timestamp.saturating_mul(1000) } else { timestamp };
+            DateTime::<chrono::Utc>::from_timestamp_millis(millis)
+                .map(|value| value.with_timezone(&Local)).ok_or_else(malformed)?
+        } else {
+            let value = item["time"].as_str().ok_or_else(malformed)?;
+            DateTime::parse_from_rfc3339(value).map_err(|_| malformed())?.with_timezone(&Local)
+        };
+        if !(2000..=2100).contains(&sent.year()) { return Err(malformed()); }
+
+        let sender_id = item["senderId"].as_str().or_else(|| item["sender"].as_str()).unwrap_or("").trim();
+        let sender_name = if trace_memo {
+            item["sender"].as_str().or_else(|| item["senderName"].as_str())
+        } else { item["senderName"].as_str().or_else(|| item["sender"].as_str()) }
+            .map(str::trim).filter(|value| !value.is_empty()).unwrap_or(sender_id);
+        let stable_id = if trace_memo {
+            item["messageRef"].as_str().or_else(|| item["messageId"].as_str()).unwrap_or("").to_owned()
+        } else { item["seq"].as_i64().map(|value| value.to_string()).unwrap_or_default() };
+        let fingerprint = if stable_id.is_empty() {
+            serde_json::json!([sender_id, sent.timestamp_millis(), text.unwrap_or("")])
+        } else { serde_json::json!([stable_id]) };
+        let key = digest(fingerprint.to_string().as_bytes());
+        if !seen.insert(key.clone()) { batch.skipped += 1; continue; }
+        batch.messages.push(Message { sender_key: sender_id.to_owned(), sent_ms: sent.timestamp_millis(), sender: sender_name.to_owned(), sent: sent.format("%Y-%m-%d %H:%M").to_string(), text: text.unwrap_or_default().to_owned(), id: key });
+        if batch.messages.len() > 20_000 { return Err(invalid("请按时段导出，每份最多 2 万条文字消息。")); }
+    }
+
+    let Some((group_id, group_name)) = group else { return Err(malformed()); };
+    if batch.messages.is_empty() { return Err(invalid("没有可导入的群文字消息。")); }
+    batch.group = group_name;
+    if let Some(account) = account {
+        batch.scope = Some(digest(&serde_json::to_vec(&(account, group_id)).map_err(|_| malformed())?));
     }
     Ok(batch)
 }
@@ -183,7 +274,7 @@ pub fn changed(path:&Path,previous:Option<&str>) -> AppResult<Option<Batch>> {
         "zip"|"txt"=>transcript(text,ext=="zip")?,
         _=>json_batch(text,ext=="jsonl")?,
     };
-    batch.messages.sort_by(|a,b|a.sent.cmp(&b.sent));
+    batch.messages.sort_by(|a,b|a.sent_ms.cmp(&b.sent_ms).then_with(||a.sent.cmp(&b.sent)));
     for (i,m) in batch.messages.iter_mut().enumerate() {
         m.id=match &batch.scope {
             Some(scope)=>digest(format!("{scope}:{}",m.id).as_bytes()),
@@ -192,4 +283,48 @@ pub fn changed(path:&Path,previous:Option<&str>) -> AppResult<Option<Batch>> {
     }
     batch.hash=hash;
     Ok(Some(batch))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::json_batch;
+
+    #[test]
+    fn chatlog_json_is_normalized_to_one_group_and_text_only() {
+        let raw = r#"[
+          {"seq":1700000001000,"time":"2026-12-12T10:00:00+08:00","talker":"room@chatroom","talkerName":"项目群","isChatRoom":true,"sender":"wxid_a","senderName":"张三","type":1,"content":"明天上午十点前把周报发群里"},
+          {"seq":1700000002000,"time":"2026-12-12T10:01:00+08:00","talker":"room@chatroom","talkerName":"项目群","isChatRoom":true,"sender":"wxid_a","senderName":"张三","type":3,"content":"图片"}
+        ]"#;
+        let batch = json_batch(raw, false).expect("chatlog JSON");
+        assert_eq!(batch.group, "项目群");
+        assert_eq!(batch.messages.len(), 1);
+        assert_eq!(batch.skipped, 1);
+        assert_eq!(batch.messages[0].sender, "张三");
+        assert!(batch.scope.is_none());
+    }
+
+    #[test]
+    fn tracememo_json_uses_message_ref_for_deduplication() {
+        let raw = r#"{
+          "accountId":"test-account",
+          "messages": [
+            {"messageRef":"m-1","conversationId":"room@chatroom","conversationName":"项目群","conversationType":"group","timestamp":1797033600000,"senderId":"wxid_a","sender":"张三","messageType":"text","text":"请在今天 18:00 前提交周报"},
+            {"messageRef":"m-1","conversationId":"room@chatroom","conversationName":"项目群","conversationType":"group","timestamp":1797033600000,"senderId":"wxid_a","sender":"张三","messageType":"text","text":"请在今天 18:00 前提交周报"},
+            {"messageRef":"m-2","conversationId":"room@chatroom","conversationName":"项目群","conversationType":"group","timestamp":1797033660000,"senderId":"wxid_a","sender":"张三","messageType":"image","text":"图片"}
+          ]
+        }"#;
+        let batch = json_batch(raw, false).expect("TraceMemo JSON");
+        assert_eq!(batch.messages.len(), 1);
+        assert_eq!(batch.skipped, 2);
+        assert!(batch.scope.is_some());
+    }
+
+    #[test]
+    fn external_json_rejects_multiple_groups() {
+        let raw = r#"[
+          {"seq":1,"time":"2026-12-12T10:00:00+08:00","talker":"a@chatroom","talkerName":"甲群","isChatRoom":true,"sender":"a","type":1,"content":"事项一"},
+          {"seq":2,"time":"2026-12-12T10:01:00+08:00","talker":"b@chatroom","talkerName":"乙群","isChatRoom":true,"sender":"b","type":1,"content":"事项二"}
+        ]"#;
+        assert!(json_batch(raw, false).is_err());
+    }
 }
