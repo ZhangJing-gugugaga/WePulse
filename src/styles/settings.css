@@ -1391,6 +1391,7 @@
 }
 .wp-settings .wp-nav-item--active svg { color: var(--wp-tone-ok); }
 .wp-access-note {
+  width: 100%; max-width: 100%;
   font-size: 13px; color: var(--wp-text-1); padding: 11px 14px; margin: 0 0 16px;
   border-radius: 11px;
   border: 1px solid color-mix(in srgb, var(--wp-tone-warn) 42%, transparent);
