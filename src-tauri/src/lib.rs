@@ -52,7 +52,7 @@ pub fn run() {
         .plugin(
             tauri_plugin_window_state::Builder::default()
                 // 清单和岛共用一个 HWND，分别记忆布局，不能恢复动画中间矩形。
-                .with_denylist(&[platform::windows::ISLAND_LABEL])
+                .with_denylist(&[platform::windows::ISLAND_LABEL, platform::windows::PANEL_LABEL])
                 .with_state_flags(
                     tauri_plugin_window_state::StateFlags::all()
                         & !tauri_plugin_window_state::StateFlags::VISIBLE,
@@ -63,9 +63,12 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .on_window_event(|window, event| {
-            if window.label() == platform::windows::SETTINGS_LABEL {
+            if matches!(window.label(), platform::windows::SETTINGS_LABEL | platform::windows::PANEL_LABEL) {
                 if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();
+                    if window.label() == platform::windows::PANEL_LABEL {
+                        platform::windows::PANEL_OPEN.store(false, std::sync::atomic::Ordering::SeqCst);
+                    }
                     let _ = window.hide();
                 }
             }
@@ -119,6 +122,9 @@ pub fn run() {
                 cache.pinned = settings_repo::get_bool_or(&inner.db, keys::ISLAND_PINNED, false).unwrap_or(false);
             }
             ipc::apply_saved_layout_instant(inner);
+            if let Err(error) = platform::windows::prepare_panel(&handle) {
+                tracing::warn!(%error, "清单位置将在打开时重试");
+            }
             for id in todo_repo::pinned_ids(&inner.db, &inner.account()).unwrap_or_default() {
                 let _ = platform::windows::open_note(&handle, &id);
             }
@@ -320,7 +326,7 @@ fn start_scheduler(app: &AppHandle) {
 /// 扫一遍到点提醒：系统 Toast 与岛内卡片按设计文档 2.5 分流，且去重。
 fn scan_notices(app: &AppHandle, state: &AppState) {
     let card_available = || state.island.lock().is_ok_and(|cache| {
-        !cache.tray_only && cache.state != platform::windows::IslandState::Panel
+        !cache.tray_only
     }) && app
         .get_webview_window(platform::windows::ISLAND_LABEL)
         .and_then(|window| window.is_visible().ok())

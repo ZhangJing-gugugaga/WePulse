@@ -1,3 +1,4 @@
+import { ArticlesView } from '../components/ArticlesView';
 /**
  * 设置外壳：首次引导（五步）与日常设置（六个分组 + 单独的高级设置 + 本地历史）。
  *
@@ -77,6 +78,7 @@ function SettingsFeedback({ onOpen }: { onOpen: () => void }) {
 
 export function SettingsShell({ initialSection }: SettingsShellProps): React.ReactElement {
   const [cfg, setCfg] = useState<ConfigView | null>(null);
+  const [articles, setArticles] = useState(false);
   const [section, setSection] = useState<SectionId>('wechat');
   const [error, setError] = useState('');
   const [mode, setMode] = useState<'loading' | 'onboard' | 'settings'>('loading');
@@ -261,6 +263,7 @@ export function SettingsShell({ initialSection }: SettingsShellProps): React.Rea
         <div className="wp-settings-brand"><Activity size={20}/> WePulse</div>
         {!cfg.onboardDone && <button className="wp-nav-item wp-nav-resume" onClick={() => setMode('onboard')}>继续首次设置</button>}
         <button className="wp-nav-item wp-open-list" onClick={() => void showList(!!cfg.onboardDone)}><ListChecks size={16}/>打开待办清单</button>
+        <div className="wp-nav-divider" role="separator" />
         {SECTIONS.map((s) => (
           <button
             key={s.id}
@@ -298,8 +301,11 @@ export function SettingsShell({ initialSection }: SettingsShellProps): React.Rea
         {section === 'history' ? (
           <section className="wp-section">
             <h2 className="wp-section-title">本地历史</h2>
-            <p className="wp-card-note">按群和时间浏览原话。发现漏掉的事，可以直接补建为待办。</p>
-            <MessageBrowser groups={cfg.groups} />
+            <div className="wp-switch" role="group" aria-label="历史类型">
+              <button aria-pressed={!articles} onClick={() => setArticles(false)}>消息记录</button>
+              <button aria-pressed={articles} onClick={() => setArticles(true)}>公众号文章</button>
+            </div>
+            {articles ? <ArticlesView /> : <MessageBrowser groups={cfg.groups} />}
           </section>
         ) : null}
         {section === 'advanced' ? <Advanced cfg={cfg} onChanged={loadCfg} /> : null}

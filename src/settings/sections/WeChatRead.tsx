@@ -1,3 +1,6 @@
+import { AlertTriangle } from 'lucide-react';
+import { ChatFilters } from '../../components/ChatFilters';
+import { chatKind, filterChats, type ChatFilter } from '../../lib/conversations';
 /**
  * 设置 · 微信与读取：检测、选群、昵称、回溯、覆盖。
  */
@@ -104,7 +107,7 @@ export function WeChatRead({ cfg, onChanged, onAuthorize, onUsage }: WeChatReadP
       await Promise.all([onChanged(), load()]);
     } catch (e) {
       const issue = toAppError(e);
-      setError(issue.userMessage + '。' + issue.nextAction + '。下方保留上次群列表。');
+      setError(issue.userMessage + '。' + issue.nextAction + '。下方保留上次会话列表。');
     } finally { setDiscovering(false); }
   };
 
@@ -158,9 +161,8 @@ export function WeChatRead({ cfg, onChanged, onAuthorize, onUsage }: WeChatReadP
     }
   };
 
-  const filtered = groups.filter((g) =>
-    keyword.trim() ? g.name.toLowerCase().includes(keyword.trim().toLowerCase()) : true,
-  );
+  const [filter, setFilter] = useState<ChatFilter>('all');
+  const filtered = filterChats(groups, filter, keyword);
 
   return (
     <section className="wp-section">
@@ -168,10 +170,13 @@ export function WeChatRead({ cfg, onChanged, onAuthorize, onUsage }: WeChatReadP
 
       {error ? <div className="wp-error">{error}</div> : null}
       <WeChatConnection onDetect={setDetect}/>
-      {groupError && <div className="wp-error" role="alert">{groupError} <button type="button" className="wp-btn" onClick={() => void load()}>重新加载群列表</button></div>}
-      {detect?.available && !readable && <div className="wp-access-note">
-        <span>{!cfg.onboardDone ? '完成首次设置后才会按计划检查所选群。' :
-          !connected ? '本机读取授权已关闭。' : '群内容外发已关闭，识别暂停。'}</span>
+      {groupError && <div className="wp-error" role="alert">{groupError} <button type="button" className="wp-btn" onClick={() => void load()}>重新加载会话列表</button></div>}
+      {detect?.available && !readable && <div className="wp-access-note" role="status">
+        <span className="wp-access-note-msg">
+          <AlertTriangle size={15} aria-hidden="true" />
+          <span>{!cfg.onboardDone ? '完成首次设置后才会按计划检查所选会话。' :
+            !connected ? '本机读取授权已关闭。' : '会话内容外发已关闭，识别暂停。'}</span>
+        </span>
         <button type="button" className="wp-btn" onClick={onAuthorize}>{cfg.onboardDone ? '核对授权' : '前往首次设置'}</button>
       </div>}
 
@@ -190,25 +195,29 @@ export function WeChatRead({ cfg, onChanged, onAuthorize, onUsage }: WeChatReadP
         </label>
         {cfg.read.mode === 'scheduled' ? (
           <label className="wp-field">
-            <span className="wp-field-label">间隔（分钟）</span>
-            <input
-              className="wp-input"
-              type="number"
-              min={5}
-              max={1440}
-              key={cfg.read.intervalMinutes}
-              defaultValue={cfg.read.intervalMinutes}
-              onBlur={e => {
-                const minutes = Number(e.target.value);
-                if (Number.isInteger(minutes) && minutes >= 5 && minutes <= 1440) void patchRead({intervalMinutes: minutes});
-                else {
-                  e.target.value = String(cfg.read.intervalMinutes);
-                  setError('间隔应为 5 至 1440 分钟的整数，已保留原设置。');
-                }
-              }}
-            />
+            <span className="wp-field-label">检查间隔</span>
+            <span className="wp-interval-row">
+              <input
+                className="wp-input wp-interval-input"
+                type="number"
+                min={5}
+                max={1440}
+                aria-label="间隔（分钟）"
+                key={cfg.read.intervalMinutes}
+                defaultValue={cfg.read.intervalMinutes}
+                onBlur={e => {
+                  const minutes = Number(e.target.value);
+                  if (Number.isInteger(minutes) && minutes >= 5 && minutes <= 1440) void patchRead({intervalMinutes: minutes});
+                  else {
+                    e.target.value = String(cfg.read.intervalMinutes);
+                    setError('间隔应为 5 至 1440 分钟的整数，已保留原设置。');
+                  }
+                }}
+              />
+              <span className="wp-interval-unit">分钟</span>
+            </span>
             <span className="wp-field-hint">
-              {!readable || !eligible.length ? '已保留间隔偏好。需先完成连接、确认授权、完成首次设置并启用群，才能定时检查。' :
+              {!readable || !eligible.length ? '已保留间隔偏好。需先完成连接、确认授权、完成首次设置并启用会话，才能定时检查。' :
                 '计划每 ' + cfg.read.intervalMinutes + ' 分钟检查一次。微信同步和识别也需要时间，急事请留意微信。'}
             </span>
           </label>
@@ -216,19 +225,20 @@ export function WeChatRead({ cfg, onChanged, onAuthorize, onUsage }: WeChatReadP
       </div>
 
       <div className="wp-card">
-        <div className="wp-settings-row"><div className="wp-card-title">选群与昵称</div>
+        <div className="wp-settings-row"><div className="wp-card-title">群聊、私聊与昵称</div>
           <button type="button" className="wp-btn" disabled={!connected || discovering || changing || read?.running}
-            onClick={() => void discover()}>{discovering ? '正在更新…' : '刷新群列表'}</button>
+            onClick={() => void discover()}>{discovering ? '正在更新…' : '刷新会话列表'}</button>
         </div>
-        <p className="wp-card-note">勾选后立即生效。同名群请核对尾号，不确定时先不要勾选。暂停或取消勾选后，保留已有待办，停止该群的读取和提醒。</p>
+        <p className="wp-card-note">勾选后立即生效。同名群请核对尾号，不确定时先不要勾选。暂停或取消勾选后，保留已有待办，停止该会话的读取和提醒。</p>
         <input
           className="wp-input"
           value={keyword}
-          placeholder={UI.searchGroupPlaceholder}
+          placeholder="搜索群聊或私聊"
           onChange={(e) => setKeyword(e.target.value)}
-          aria-label={UI.searchGroupPlaceholder}
+          aria-label="搜索群聊或私聊"
         />
-        {filtered.length === 0 && <p className="wp-muted">{keyword ? '没有匹配的群，请换个关键词。' : '暂无可选群。连接微信后，继续首次设置以获取群列表。'}</p>}
+        {filtered.length === 0 && <p className="wp-muted">{keyword ? '没有匹配的会话，请换个关键词。' : '暂无可选会话。连接微信后，继续首次设置以获取会话列表。'}</p>}
+        <ChatFilters value={filter} onChange={setFilter} />
         <ul className="wp-group-list">
           {filtered.map((g) => (
             <li key={g.id} className="wp-group-item">
@@ -239,6 +249,7 @@ export function WeChatRead({ cfg, onChanged, onAuthorize, onUsage }: WeChatReadP
                   disabled={changing || discovering || (!g.selected && !readable)}
                   onChange={(e) => void apply([{ groupId: g.id, selected: e.target.checked }])}
                 />
+                <small className="wp-kind">{chatKind(g) === 'private' ? '私聊' : '群聊'}</small>
                 <span className="wp-group-name">{names.get(g.id)}</span>
               </label>
               <label className="wp-group-pause">
@@ -282,14 +293,14 @@ export function WeChatRead({ cfg, onChanged, onAuthorize, onUsage }: WeChatReadP
       </div>
 
       <div className="wp-card">
-        <div className="wp-card-title">各群读取记录</div>
+        <div className="wp-card-title">各会话读取记录</div>
         <CoverageList groups={eligible} records={coverages} read={read}
           onGap={readable && !read?.running ? (group, gap) => {
             setBackfillGroups([group.id]);
             setBackfillFrom(toLocalInput(gap.from));
             const end = Math.min(Date.now(), Math.ceil(Date.parse(gap.to) / 60_000) * 60_000);
             setBackfillTo(toLocalInput(toIsoLocal(new Date(end))));
-            setTip('已填入一个群的待核实时间，按分钟取整。请核对后开始回溯。');
+            setTip('已填入一个会话的待核实时间，按分钟取整。请核对后开始回溯。');
             fromInput.current?.focus();
           } : undefined} />
         {!!read?.pendingAnalysis && <button type="button" className="wp-btn" onClick={onUsage}>检查密钥与用量</button>}
@@ -297,17 +308,17 @@ export function WeChatRead({ cfg, onChanged, onAuthorize, onUsage }: WeChatReadP
 
       <div className="wp-card">
         <div className="wp-card-title">手动回溯</div>
-        <p className="wp-card-note">指定群和起止时间，把遗漏的事找出来。已有的待办照常使用。</p>
+        <p className="wp-card-note">指定会话和起止时间，把遗漏的事找出来。已有的待办照常使用。</p>
         {eligible.length ? <fieldset className="wp-backfill-groups">
-          <legend>检查范围 · {selectedIds.length} 个群</legend>
+          <legend>检查范围 · {selectedIds.length} 个会话</legend>
           <label><input type="checkbox" checked={selectedIds.length === eligible.length}
-            onChange={e => setBackfillGroups(e.target.checked ? null : [])}/>全部启用群</label>
+            onChange={e => setBackfillGroups(e.target.checked ? null : [])}/>全部启用会话</label>
           {eligible.map(group => <label key={group.id}>
             <input type="checkbox" checked={selectedIds.includes(group.id)}
               onChange={e => setBackfillGroups(e.target.checked ? [...selectedIds, group.id] : selectedIds.filter(id => id !== group.id))}/>
             {names.get(group.id)}
           </label>)}
-        </fieldset> : <p className="wp-muted">请先选择至少一个启用中的群。</p>}
+        </fieldset> : <p className="wp-muted">请先选择至少一个启用中的会话。</p>}
         <div className="wp-form-row">
           <label className="wp-field">
             <span className="wp-field-label">从</span>
@@ -336,20 +347,20 @@ export function WeChatRead({ cfg, onChanged, onAuthorize, onUsage }: WeChatReadP
             开始回溯
           </button>
           {!!failedIds.length && <button type="button" className="wp-btn" disabled={busy || changing || discovering || !!groupError || !readable}
-            onClick={() => void startBackfill(true)}>按原时段重试 {failedIds.length} 个失败群</button>}
+            onClick={() => void startBackfill(true)}>按原时段重试 {failedIds.length} 个失败会话</button>}
           {runningId && <button type="button" className="wp-btn" onClick={() => void invokeCmd('read_cancel', {runId: runningId})
             .then(() => {setTip('已请求停止回溯。'); return load();})
             .catch(e => setTip(toAppError(e).userMessage))}>停止回溯</button>}
         </div>
         {!readable && <p className="wp-card-note">连接并确认读取范围后才能回溯。</p>}
         {read?.running && <p role="status" className="wp-card-note">
-          {runningId ? '正在回溯' : '已有读取任务进行中'} · 已处理 {read.doneGroups} / {read.totalGroups} 个群，关闭设置可以继续。
+          {runningId ? '正在回溯' : '已有读取任务进行中'} · 已处理 {read.doneGroups} / {read.totalGroups} 个会话，关闭设置可以继续。
         </p>}
         {tip && <div role="status" className="wp-card-note">{tip}</div>}
         {!tip && !read?.running && lastRun && read?.runId === lastRun.id && <div role="status" className="wp-card-note">
           {lastRun.ids.every(id => read.perGroup.some(g => g.groupId === id && g.phase === 'done'))
-            ? '本机回溯已结束，请核对各群记录和未核实的时段。'
-            : '本次回溯未全部完成，请核对上方各群记录。'}
+            ? '本机回溯已结束，请核对各会话记录和未核实的时段。'
+            : '本次回溯未全部完成，请核对上方各会话记录。'}
         </div>}
       </div>
     </section>

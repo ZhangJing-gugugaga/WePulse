@@ -15,8 +15,9 @@
       {
         "label": "island",
         "title": "WePulse",
-        "width": 380,
-        "height": 48,
+        "url": "index.html?win=island",
+        "width": 260,
+        "height": 42,
         "minWidth": 6,
         "minHeight": 6,
         "resizable": false,
@@ -32,6 +33,28 @@
         "focus": false,
         "visible": false,
         "contentProtected": false
+      },
+      {
+        "label": "panel",
+        "title": "WePulse 待办",
+        "width": 380,
+        "height": 480,
+        "minWidth": 320,
+        "minHeight": 280,
+        "resizable": true,
+        "maximizable": false,
+        "minimizable": false,
+        "closable": false,
+        "decorations": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "shadow": false,
+        "center": false,
+        "focus": false,
+        "visible": false,
+        "contentProtected": false,
+        "url": "index.html?win=panel"
       },
       {
         "label": "settings",
@@ -56,7 +79,34 @@
     ],
     "security": {
       "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: asset: http://asset.localhost; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; base-uri 'self'; form-action 'none'",
-      "capabilities": ["default"]
+      "capabilities": [
+        "default",
+        {
+          "identifier": "panel",
+          "windows": [
+            "panel"
+          ],
+          "permissions": [
+            "core:default",
+            "core:window:allow-set-size",
+            "core:window:allow-set-position",
+            "core:window:allow-set-always-on-top",
+            "core:window:allow-show",
+            "core:window:allow-set-focus",
+            "core:window:allow-hide",
+            "core:window:allow-start-dragging",
+            "core:window:allow-current-monitor",
+            "core:window:allow-primary-monitor",
+            "core:window:allow-available-monitors",
+            "core:window:allow-scale-factor",
+            "core:webview:allow-create-webview-window",
+            "notification:default",
+            "window-state:default",
+            "dialog:allow-open",
+            "clipboard-manager:allow-write-text"
+          ]
+        }
+      ]
     }
   },
   "bundle": {

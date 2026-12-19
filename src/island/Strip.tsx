@@ -11,8 +11,6 @@ import type { Tone } from '../ipc/contract';
 export interface StripProps {
   tone: Tone;
   anchor: 'top' | 'left' | 'right' | 'bottom';
-  onPointerEnter: () => void;
-  onPointerLeave: () => void;
   onClick: () => void;
   onDragStart?: (e: React.PointerEvent<HTMLDivElement>) => void;
 }
@@ -20,8 +18,6 @@ export interface StripProps {
 export function Strip({
   tone,
   anchor,
-  onPointerEnter,
-  onPointerLeave,
   onClick,
   onDragStart,
 }: StripProps): React.ReactElement {
@@ -31,8 +27,6 @@ export function Strip({
       role="button"
       tabIndex={0}
       aria-label="WePulse 待办入口，悬停展开"
-      onPointerEnter={onPointerEnter}
-      onPointerLeave={onPointerLeave}
       onClick={onClick}
       onPointerDown={onDragStart}
       onKeyDown={(e) => {

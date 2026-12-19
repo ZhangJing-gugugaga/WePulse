@@ -1,3 +1,4 @@
+import { LinkedArticle } from './ArticlesView';
 /**
  * 任务详情（留在面板内）：行动、时效、来源、判定依据、原话与变化、纠偏动作。
  *
@@ -194,6 +195,7 @@ export function TodoDetail({
 
         {!edit && <>
         {/* 主操作区 */}
+        <LinkedArticle detail={detail}/>
         <div className="wp-detail-actions">
           {!isDone ? (
             <button type="button" className="wp-btn wp-btn--primary" onClick={() => onComplete(detail.id)}>

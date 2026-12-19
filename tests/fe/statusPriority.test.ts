@@ -121,7 +121,7 @@ test('细条只在有异常或过期时透出状态色', () => {
 
 test('清单与岛各自拥有默认尺寸', () => {
   assert.deepEqual(ISLAND_SIZES.strip, { width: 120, height: 6 });
-  assert.deepEqual(ISLAND_SIZES.capsule, { width: 218, height: 36 });
-  assert.deepEqual(ISLAND_SIZES.panel, { width: 380, height: 440 });
+  assert.deepEqual(ISLAND_SIZES.capsule, { width: 260, height: 42 });
+  assert.deepEqual(ISLAND_SIZES.panel, { width: 380, height: 480 });
   assert.deepEqual(ISLAND_SIZES.toast, { width: 340, height: 112 });
 });

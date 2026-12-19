@@ -1,5 +1,5 @@
 /**
- * 底部快速新增：输入 + 回车保存。草稿由 store 持有，主动收起后仍保留。
+ * 按需快速新增：输入 + 回车保存。草稿由 store 持有，主动收起后仍保留。
  */
 
 import React, { useRef, useState } from 'react';
@@ -10,15 +10,12 @@ export interface QuickAddProps {
   draft: string;
   onDraftChange: (value: string) => void;
   onSubmit: (title: string) => Promise<boolean>;
-  /** 点击输入框时请求窗口取得焦点（No-Activate 窗口只有这里允许取焦点） */
-  onRequestFocus?: () => void;
 }
 
 export function QuickAdd({
   draft,
   onDraftChange,
   onSubmit,
-  onRequestFocus,
 }: QuickAddProps): React.ReactElement {
   const inputRef = useRef<HTMLInputElement | null>(null);
 
@@ -49,7 +46,6 @@ export function QuickAdd({
         placeholder={UI.quickAddPlaceholder}
         aria-label={UI.quickAddPlaceholder}
         onChange={(e) => onDraftChange(e.target.value)}
-        onPointerDown={() => onRequestFocus?.()}
         onKeyDown={(e) => {
           if (e.nativeEvent.isComposing || e.keyCode === 229) e.stopPropagation();
           if (e.key === 'Enter' && e.repeat) e.preventDefault();

@@ -3,7 +3,7 @@
  *
  * 分工（与后端对齐）：
  * - 后端：`island_layout` 收到 `dragX` / `dragY` 后，用自己的屏幕几何换算成屏幕绝对坐标，
- *   做「最近边 + 32 DIP 死区」判定并算出偏移；松手时
+ *   做「最近边 + 48 DIP 吸附区」判定并算出偏移；松手时
  *   位置跟随桌面刷新缓出，清单自由停靠、`reduceMotion` 时直接落位。
  * - 前端：**只上报指针在岛窗口内的 CSS 坐标**，不自己算 anchor / offset，
  *   也不要用 `cfg_patch` 回写 `display.anchor/offset`
@@ -38,4 +38,9 @@ export interface DragPoint {
 /** 从指针事件取出要上报的坐标 */
 export function toDragPoint(clientX: number, clientY: number): DragPoint {
   return { dragX: Math.round(clientX), dragY: Math.round(clientY) };
+}
+
+export const SNAP_ZONE_DIP = 48;
+export function outsideSnapZone(edgeDistances: number[], scale = 1): boolean {
+  return Math.min(...edgeDistances) > SNAP_ZONE_DIP * scale;
 }

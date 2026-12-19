@@ -47,8 +47,6 @@ export interface EditDraft {
 }
 
 export interface AppState {
-  /** 界面当前所处的态（前端权威，驱动 island_layout） */
-  islandState: IslandState;
   /** 后端给的 IslandView（计数、连接态、优先级） */
   view: IslandView | null;
   todos: TodoItem[];
@@ -73,6 +71,7 @@ export interface AppState {
   pinned: boolean;
   /** 临时通知卡 */
   toast: { todoId: string; groupId?: string; title: string; dueText?: string } | null;
+  toastQueue: NonNullable<AppState['toast']>[];
   /** 首次读取后的旧事项是否已归档过 */
   archiveHintVisible: boolean;
   /** 加载中标记 */
@@ -82,7 +81,6 @@ export interface AppState {
 }
 
 const INITIAL: AppState = {
-  islandState: 'strip',
   view: null,
   todos: [],
   preview: [],
@@ -99,6 +97,7 @@ const INITIAL: AppState = {
   editDrafts: {},
   pinned: false,
   toast: null,
+  toastQueue: [],
   /** 首次读取后展示「归档今天之前的」提示；用户关闭或归档后置 false */
   archiveHintVisible: true,
   loading: false,
@@ -110,7 +109,6 @@ const INITIAL: AppState = {
 // ---------------------------------------------------------------------------
 
 export type Action =
-  | { type: 'setIslandState'; state: IslandState }
   | { type: 'setView'; view: IslandView }
   | { type: 'listError'; error: AppError }
   | { type: 'setTodos'; preview: TodoItem[]; items: TodoItem[]; counts: Record<Bucket, number>; overdueCount: number }
@@ -129,6 +127,7 @@ export type Action =
   | { type: 'setEditDraft'; id: string; draft: EditDraft | null }
   | { type: 'quickSaved'; submitted: string; bucket: Bucket }
   | { type: 'setPinned'; pinned: boolean }
+  | { type: 'clearToasts' }
   | { type: 'setToast'; toast: AppState['toast'] }
   | { type: 'dismissArchiveHint' }
   | { type: 'setLoading'; loading: boolean }
@@ -136,8 +135,6 @@ export type Action =
 
 function reducer(state: AppState, action: Action): AppState {
   switch (action.type) {
-    case 'setIslandState':
-      return state.islandState === action.state ? state : { ...state, islandState: action.state };
     case 'setView':
       return { ...state, view: action.view };
     case 'listError':
@@ -201,8 +198,17 @@ function reducer(state: AppState, action: Action): AppState {
     }
     case 'setPinned':
       return { ...state, pinned: action.pinned };
-    case 'setToast':
-      return { ...state, toast: action.toast };
+    case 'setToast': {
+      if (!action.toast) {
+        const [toast = null, ...toastQueue] = state.toastQueue;
+        return { ...state, toast, toastQueue };
+      }
+      if (!state.toast) return { ...state, toast: action.toast };
+      if (state.toast.todoId === action.toast.todoId || state.toastQueue.some(t => t.todoId === action.toast?.todoId)) return state;
+      return { ...state, toastQueue: [...state.toastQueue, action.toast] };
+    }
+    case 'clearToasts':
+      return { ...state, toast: null, toastQueue: [] };
     case 'dismissArchiveHint':
       return { ...state, archiveHintVisible: false };
     case 'setLoading':
@@ -300,7 +306,9 @@ export function StoreProvider({ children, subscribe = true }: StoreProviderProps
     const un: Unlisten = listenAll({
       [EVT.todosChanged]: ({ reason }) => {
         const card = stateRef.current.toast;
-        if (card?.groupId && (reason === 'scope' || reason === 'groupRemoved')) {
+        if (stateRef.current.toastQueue.length && (reason === 'scope' || reason === 'groupRemoved')) {
+          dispatch({ type: 'clearToasts' });
+        } else if (card?.groupId && (reason === 'scope' || reason === 'groupRemoved')) {
           const clear = () => {
             if (stateRef.current.toast === card) dispatch({ type: 'setToast', toast: null });
           };
@@ -328,13 +336,17 @@ export function StoreProvider({ children, subscribe = true }: StoreProviderProps
         dispatch({ type: 'setView', view });
       },
       [EVT.openTodos]: () => {
-        dispatch({ type: 'setIslandState', state: 'panel' });
+        if (document.documentElement.dataset.win === 'panel') void invokeCmd('island_show_panel', {});
       },
       [EVT.selectBucket]: ({ bucket }) => {
-        dispatch({ type: 'setBucket', bucket });
-        dispatch({ type: 'setIslandState', state: 'panel' });
+        if (document.documentElement.dataset.win === 'panel') dispatch({ type: 'setBucket', bucket });
       },
-      [EVT.readProgress]: () => {
+      [EVT.readProgress]: (progress) => {
+        const current = stateRef.current.read;
+        if (current?.running && current.runId === progress.runId) {
+          dispatch({ type: 'setRead', read: { ...current, ...progress } });
+          return;
+        }
         void invokeCmd('read_state', {}).then((r) => dispatch({ type: 'setRead', read: r })).catch(() => {
           /* 读取状态拿不到时不影响清单 */
         });
@@ -347,7 +359,7 @@ export function StoreProvider({ children, subscribe = true }: StoreProviderProps
         });
       },
       [EVT.toast]: (p) => {
-        dispatch({ type: 'setToast', toast: p });
+        if (document.documentElement.dataset.win === 'island') dispatch({ type: 'setToast', toast: p });
       },
       [EVT.connChanged]: () => {
         void invokeCmd('island_state', {}).then((v) => dispatch({ type: 'setView', view: v })).catch(() => {

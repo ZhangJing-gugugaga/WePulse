@@ -1,3 +1,5 @@
+import { articleSamples, listArticles } from './articleSamples';
+import { outsideSnapZone } from '../island/dragAnchor';
 /**
  * `VITE_USE_MOCK=1` 时的内存实现。**契约与真实后端完全同构**（同一份 `contract.ts`）。
  *
@@ -255,6 +257,9 @@ let lastTestResult: TestResult | undefined = undefined;
 let customStorageRoot: string | undefined = undefined;
 let notifyPaused = false;
 let notifyUntil: string | undefined = undefined;
+let articles = articleSamples(new Date().toISOString());
+let detached = false;
+let panelVisible = false;
 let forcedIslandState: IslandState | null = null;
 let firstReadDone = false;
 
@@ -810,9 +815,18 @@ function loadPersistedCfg(): void {
 
 function reset(clearPersisted = false): void {
   scenario = readScenario();
-  groups = buildGroups();
+  groups = buildGroups().map(group => ({ ...group, kind: 'group' }));
+  groups.push({ id: 'demo_lin', name: '林晓 · 设计', kind: 'private', selected: false,
+    paused: false, policy: 'all', myAliases: [] });
+  articles = articleSamples(nowIso());
+  detached = scenario === 'detached';
+  panelVisible = scenario === 'panel' || scenario === 'articles';
   messages = buildMessages();
   todos = buildTodos();
+  todos.unshift(makeTodo({ id: 't-private', groupId: 'demo_lin', groupName: '林晓',
+    conversationType: 'private', title: '把评审原型发给林晓', origin: 'myPromise', ownerKind: 'me',
+    dueHasClock: true, dueAtLocal: localIso(shiftDays(new Date(), 0, 18, 0)),
+    createdAt: nowIso(), lastActionAt: nowIso() }));
   if (scenario === 'empty') {
     // 空清单场景：用于验证「细条 → 悬停 200ms → 胶囊 → 点击 → 面板」
     todos = [];
@@ -831,6 +845,7 @@ function reset(clearPersisted = false): void {
   currentRunId = null;
   readState = { running: false, totalGroups: 0, doneGroups: 0, perGroup: [], pendingAnalysis: 0 };
   cfg = defaultCfg(groups);
+  if (['panel', 'articles', 'toast', 'detached'].includes(scenario)) cfg.onboardDone = true;
   if (clearPersisted) {
     try {
       localStorage?.removeItem(CFG_KEY);
@@ -1053,6 +1068,10 @@ function startRead(args: CommandArgs<'read_start'>): { runId: string } {
         const entry = readState.perGroup[gi];
         if (!entry) return;
         entry.phase = phase;
+        entry.totalMessages = 1200;
+        entry.analyzedMessages = phase === 'done' ? 1200 : phase === 'analyze' ? 800 : 0;
+        entry.totalBatches = 3;
+        entry.currentBatch = phase === 'done' ? 3 : phase === 'analyze' ? 2 : 0;
         if (phase === 'persist') {
           entry.inserted = 3;
           entry.skipped = 1;
@@ -1264,6 +1283,12 @@ function emitFor(t: MockTodo, reason: string): void {
 }
 
 let loginStartup = false;
+function findArticle(url: string) {
+  const item = articles.find(a => a.url === url);
+  if (!item) throw makeAppError('NOT_FOUND');
+  return item;
+}
+
 const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K> | Promise<CommandResult<K>> } = {
   startup_preference: ({ enabled }) => {
     if (enabled !== undefined) loginStartup = enabled;
@@ -1923,40 +1948,44 @@ const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K>
     return rest;
   },
 
-  island_state: () => islandViewOf(),
+  articles_list: args => listArticles(articles, args),
+  article_get: ({ url }) => findArticle(url),
+  article_summarize: ({ url }) => {
+    const article = findArticle(url);
+    if (article.fetchStatus !== 'blocked') {
+      article.summary ??= { oneLiner: article.digest || article.title, keyPoints: [article.title], actionItems: [], tags: [] };
+      article.fetchStatus = 'summarized';
+      article.summarizedAt = nowIso();
+    }
+    emit('wp://articles-changed', { reason: 'summarize', count: 1 });
+    return { ...article };
+  },
+  article_add_todo: args => {
+    const a = findArticle(args.url);
+    const t = makeTodo({ id: nextId('t'), title: args.title, origin: 'manual', ownerKind: 'me',
+      groupId: a.groupId ?? undefined, groupName: a.groupName ?? undefined,
+      dueAtLocal: args.dueAtLocal, dueHasClock: args.dueHasClock ?? false,
+      createdAt: nowIso(), lastActionAt: nowIso(),
+      events: [{ kind: 'created', at: nowIso(), payload: { url: a.url } }] });
+    todos.unshift(t);
+    emitFor(t, 'article');
+    return toDetail(decorate(t, new Date()));
+  },
+  open_external_url: ({ url }) => {
+    if (!url.startsWith('https://mp.weixin.qq.com/')) throw makeAppError('INVALID_ARG');
+    window.open(url, '_blank', 'noopener,noreferrer');
+  },
+  island_state: () => ({ ...islandViewOf(), detached, panelVisible }),
 
   island_layout: (args) => {
-    // 拖动坐标：模拟后端的「最近边 + 32 DIP 死区」权威判定。
-    // 真机上后端用自己的屏幕几何换算；mock 里用窗口自身尺寸近似即可（仅供浏览器验证）。
-    let nextAnchor = args.anchor ?? cfg.display.anchor;
-    let nextOffset = args.offset ?? cfg.display.offset;
-    if (args.state !== 'panel' && typeof args.dragX === 'number' && typeof args.dragY === 'number') {
-      const w = Math.max(1, window.innerWidth);
-      const h = Math.max(1, window.innerHeight);
-      const dist = { top: args.dragY, bottom: h - args.dragY, left: args.dragX, right: w - args.dragX };
-      const order = ['top', 'bottom', 'left', 'right'] as const;
-      let best: (typeof order)[number] = 'top';
-      let bestDist = dist.top;
-      order.forEach((edge) => {
-        if (dist[edge] < bestDist) {
-          best = edge;
-          bestDist = dist[edge];
-        }
-      });
-      const current = cfg.display.anchor;
-      // 32 DIP 死区：候选边要比当前边近至少 32 才换边
-      const gain = dist[current] - dist[best];
-      nextAnchor = best === current || gain >= 32 ? best : current;
-      nextOffset =
-        nextAnchor === 'top' || nextAnchor === 'bottom'
-          ? Math.round(args.dragX - w / 2)
-          : Math.round(args.dragY - h / 2);
-      // commit 时把权威锚点 / 偏移落库
-      if (args.commit === true) {
-        cfg.display = { ...cfg.display, anchor: nextAnchor, offset: nextOffset };
-      }
+    if (args.state === 'panel') return;
+    forcedIslandState = args.state;
+    if (args.dock) detached = false;
+    else if (args.detached != null) detached = args.detached;
+    if (args.commit && args.dragX != null && args.dragY != null) {
+      detached = outsideSnapZone([args.dragX, args.dragY, innerWidth - args.dragX, innerHeight - args.dragY]);
     }
-
+    const nextAnchor = args.anchor ?? cfg.display.anchor;
     layoutLog.push({
       state: args.state,
       anchor: nextAnchor,
@@ -1980,16 +2009,20 @@ const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K>
     return undefined;
   },
 
-  island_show_panel: () => {
-    forcedIslandState = 'panel';
+  island_show_panel: ({ bucket, view }) => {
+    panelVisible = true;
+    if (bucket) emit('wp://select-bucket', { bucket });
+    emit('wp://select-view', { view: view ?? 'todos' });
+    if (document.documentElement.dataset.win === 'island') {
+      window.open('?win=panel&mock=' + (view ?? 'panel'), 'wepulse-panel', 'width=380,height=480');
+    }
     emitIslandView();
-    return undefined;
   },
 
   island_hide: () => {
-    forcedIslandState = null;
+    panelVisible = false;
     emitIslandView();
-    return undefined;
+    window.close();
   },
 
   note_open: (args) => {

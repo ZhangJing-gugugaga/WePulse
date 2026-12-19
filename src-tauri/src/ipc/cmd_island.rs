@@ -2,6 +2,7 @@
 //! `island_set_mode` / `island_show_panel` / `island_hide` / `note_open` / `note_close` / `settings_open`。
 
 use tauri::{Manager, State};
+use std::sync::atomic::Ordering;
 
 use crate::config::keys;
 use crate::error::{AppError, AppResult, ErrCode};
@@ -15,13 +16,18 @@ use crate::store::{settings_repo, todo_repo};
 #[tauri::command]
 pub fn island_state(
     state: State<'_, AppState>,
-) -> Result<crate::domain::model::IslandView, AppError> {
+) -> Result<serde_json::Value, AppError> {
     // 前端每次事件后都会回查这份快照，用 debug 级记录执行线程（默认不打印）
     tracing::debug!(
         thread = std::thread::current().name().unwrap_or("unnamed"),
         "island_state 被调用"
     );
-    Ok(state.inner().island_view())
+    let mut view = serde_json::to_value(state.inner().island_view())?;
+    view["detached"] = windows::DETACHED.load(Ordering::SeqCst).into();
+    view["panelVisible"] = state.inner().app()
+        .and_then(|app| app.get_webview_window(windows::PANEL_LABEL))
+        .is_some_and(|w| w.is_visible().unwrap_or(false)).into();
+    Ok(view)
 }
 
 /// 拖动期间传入最初的抓取点，松手时按系统光标位置计算最终锚点。
@@ -38,6 +44,8 @@ pub fn island_layout(
     commit: Option<bool>,
     resize_edge: Option<String>,
     motion_off: Option<bool>,
+    detached: Option<bool>,
+    dock: Option<bool>,
 ) -> Result<(), AppError> {
     let inner = app_state.inner();
     let target = state.unwrap_or_else(|| {
@@ -57,31 +65,38 @@ pub fn island_layout(
             if !x.is_finite() || !y.is_finite() || x.abs() > 32768. || y.abs() > 32768. {
                 return Err(AppError::new(ErrCode::InvalidArg).detail("无效的抓取位置"));
             }
-            if inner.island.lock().is_ok_and(|slot| slot.state == IslandState::Panel) {
-                inner.bump_island_seq();
-                windows::edit_list_bounds(&app, (x, y), resize_edge.as_deref(), requested_size, commit.unwrap_or(false))?;
-            }
+            return windows::edit_list_bounds(&app, (x, y), resize_edge.as_deref(), requested_size, commit.unwrap_or(false));
+        }
+        let app = inner.app().ok_or_else(|| AppError::new(ErrCode::Unknown))?;
+        return windows::apply_panel_layout(&app, true);
+    }
+    let token = inner.bump_island_seq();
+    // 拖动帧无需查询数据库，松手后才解析与保存锚点。
+    if commit != Some(true) && dock != Some(true) {
+        if let Some(grab) = drag_x.zip(drag_y).filter(|(x, y)| x.is_finite() && y.is_finite()) {
+            let app = inner.app().ok_or_else(|| AppError::new(ErrCode::Unknown))?;
+            windows::drag(&app, Some(grab), false)?;
             return Ok(());
         }
     }
-    let token = inner.bump_island_seq();
     let (saved_anchor, saved_offset, reduce_motion) = settings_repo::island_layout(&inner.db)?;
     let anchor_text = anchor.unwrap_or(saved_anchor);
     let mut anchor_value = Anchor::parse(&anchor_text)
         .ok_or_else(|| AppError::new(ErrCode::InvalidArg).detail(format!("未知锚点：{anchor_text}")))?;
     let mut offset_dip = offset.unwrap_or(saved_offset);
 
-    // 拖动落点权威解析：屏幕绝对坐标 + 死区（纯函数已在 windows.rs 单测）
-    let drag_point = match (drag_x, drag_y) {
-        (Some(x), Some(y)) if x.is_finite() && y.is_finite() => Some((x, y)),
-        _ => None,
-    };
-    if let (Some(grab), Some(app)) = (drag_point, inner.app()) {
-        let Some((edge, distance)) = windows::drag(&app, anchor_value, grab, commit.unwrap_or(false))? else {
+    let drag_point = drag_x.zip(drag_y).filter(|(x, y)| x.is_finite() && y.is_finite());
+    let docking = dock.unwrap_or(false);
+    if docking || drag_point.is_some() {
+        let app = inner.app().ok_or_else(|| AppError::new(ErrCode::Unknown))?;
+        let grab = if docking { None } else { drag_point };
+        let Some((edge, distance)) = windows::drag(&app, grab, commit.unwrap_or(false))? else {
             return Ok(());
         };
         anchor_value = edge;
         offset_dip = distance;
+    } else if let Some(floating) = detached {
+        windows::DETACHED.store(floating, Ordering::SeqCst);
     }
 
     if let Ok(mut slot) = inner.island.lock() {
@@ -94,7 +109,7 @@ pub fn island_layout(
         .app()
         .ok_or_else(|| AppError::new(ErrCode::Unknown).detail("应用尚未就绪"))?;
     // 只在松手时保存落点，下一次操作打断吸附动画时仍能取到新位置。
-    if drag_point.is_some() && commit.unwrap_or(false) {
+    if docking || (drag_point.is_some() && commit.unwrap_or(false)) {
         persist_island_placement(inner, anchor_value, offset_dip)?;
     }
     // 桌面合成同步在工作线程上执行，避免阻塞窗口主线程。
@@ -181,30 +196,31 @@ pub fn island_set_mode(state: State<'_, AppState>, mode: String) -> Result<(), A
 
 /// 展开面板（托盘 / 通知点击）。
 #[tauri::command]
-pub fn island_show_panel(state: State<'_, AppState>, bucket: Option<String>) -> Result<(), AppError> {
+pub fn island_show_panel(state: State<'_, AppState>, bucket: Option<String>, view: Option<String>) -> Result<(), AppError> {
     let inner = state.inner();
     let app = inner.app().ok_or_else(|| AppError::new(ErrCode::Unknown).detail("应用尚未就绪"))?;
+    let view = view.as_deref().unwrap_or("todos");
+    if !matches!(view, "todos" | "articles") {
+        return Err(AppError::new(ErrCode::InvalidArg).detail("未知清单视图"));
+    }
     if let Some(raw) = bucket.as_deref().filter(|value| !value.is_empty()) {
         let target = crate::domain::model::Bucket::from_str(raw)
             .ok_or_else(|| AppError::new(ErrCode::InvalidArg).detail("未知的分组"))?;
         crate::ipc::emit_or_log(&app, crate::ipc::events::SELECT_BUCKET, serde_json::json!({ "bucket": target.as_str() }));
     }
-    crate::ipc::show_panel_from_settings(&app);
+    windows::apply_panel_layout(&app, true)?;
+    crate::ipc::emit_or_log(&app, "wp://select-view", serde_json::json!({ "view": view }));
     Ok(())
 }
 
-/// 隐藏岛。
+/// 仅隐藏清单，灵动岛继续接收提醒。
 #[tauri::command]
 pub fn island_hide(state: State<'_, AppState>) -> Result<(), AppError> {
-    let inner = state.inner();
-    if let Ok(mut slot) = inner.island.lock() {
-        slot.state = IslandState::Strip;
+    let app = state.inner().app().ok_or_else(|| AppError::new(ErrCode::Unknown))?;
+    windows::PANEL_OPEN.store(false, Ordering::SeqCst);
+    if let Some(panel) = app.get_webview_window(windows::PANEL_LABEL) {
+        panel.hide()?;
     }
-    let app = inner
-        .app()
-        .ok_or_else(|| AppError::new(ErrCode::Unknown).detail("应用尚未就绪"))?;
-    windows::hide_island(&app)?;
-    emit_island_view(inner);
     Ok(())
 }
 

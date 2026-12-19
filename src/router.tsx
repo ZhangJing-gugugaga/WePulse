@@ -1,5 +1,5 @@
 /**
- * 四态路由：`?win=island|settings|note`。
+ * 四态路由：`?win=island|panel|settings|note`。
  *
  * - island：灵动岛（T04）
  * - settings：设置与首次引导（T05）
@@ -13,17 +13,20 @@
 import React, { useEffect, useState } from 'react';
 import { ChatDraftDialog } from './ChatDraftDialog';
 import { StoreProvider } from './state/store';
+import { USE_MOCK } from './ipc/client';
+import { PanelWindow } from './island/PanelWindow';
 import { IslandShell } from './island/IslandShell';
 import { SettingsShell } from './settings/SettingsShell';
 import { NoteApp } from './note/NoteApp';
 
-export type WinKind = 'island' | 'settings' | 'note' | 'history';
+export type WinKind = 'island' | 'panel' | 'settings' | 'note' | 'history';
 
 export function readWinKind(): WinKind {
   if (typeof window === 'undefined') return 'island';
   const params = new URLSearchParams(window.location.search);
   const win = params.get('win');
-  if (win === 'settings' || win === 'note' || win === 'history') return win;
+  if (USE_MOCK && ['panel', 'articles'].includes(params.get('mock') ?? '') && !win) return 'panel';
+  if (win === 'panel' || win === 'settings' || win === 'note' || win === 'history') return win;
   return 'island';
 }
 
@@ -33,7 +36,8 @@ export function readQuery(key: string): string | null {
 }
 
 async function loadStyles(win: WinKind): Promise<void> {
-  if (win === 'island') {
+  document.documentElement.dataset.win = win;
+  if (win === 'island' || win === 'panel') {
     await import('./styles/island.css');
     return;
   }
@@ -77,8 +81,7 @@ export function AppRouter(): React.ReactElement | null {
   }
   return (
     <StoreProvider>
-      <IslandShell />
-      <ChatDraftDialog />
+      {win === 'panel' ? <><PanelWindow /><ChatDraftDialog /></> : <IslandShell />}
     </StoreProvider>
   );
 }

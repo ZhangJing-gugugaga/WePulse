@@ -1,3 +1,5 @@
+import { ChatFilters } from '../../components/ChatFilters';
+import { chatKind, filterChats, type ChatFilter } from '../../lib/conversations';
 /**
  * 引导第 4 步：选群、确认本人昵称、选择首次读取范围（默认最近 3 天）。
  */
@@ -49,7 +51,7 @@ export function StepGroups({
       setSaved(res);
       setVerified(true);
     } catch (e) {
-      if (id === request.current) setError(toAppError(e).userMessage + '。请返回连接微信，重新检测后再选群。');
+      if (id === request.current) setError(toAppError(e).userMessage + '。请返回连接微信，重新检测后再选择会话。');
     } finally {
       if (id === request.current) setBusy(false);
     }
@@ -60,11 +62,8 @@ export function StepGroups({
     return () => { request.current++; };
   }, [refresh]);
 
-  const filtered = useMemo(() => {
-    const kw = keyword.trim().toLowerCase();
-    if (!kw) return list;
-    return list.filter((g) => g.name.toLowerCase().includes(kw));
-  }, [list, keyword]);
+  const [filter, setFilter] = useState<ChatFilter>('all');
+  const filtered = filterChats(list, filter, keyword);
 
   const editGroup = (groupId: string, change: Omit<GroupSelection, 'groupId'>) => {
     setError('');
@@ -89,7 +88,7 @@ export function StepGroups({
 
   return (
     <div className="wp-step wp-step-groups">
-      <h2 className="wp-step-title">选群并确认昵称</h2>
+      <h2 className="wp-step-title">选择群聊或私聊，确认昵称</h2>
       <p className="wp-step-desc">
         确认范围后才保存勾选和昵称。同名群请核对人数和尾号，无法区分时先不要勾选。
       </p>
@@ -100,16 +99,17 @@ export function StepGroups({
         <input
           className="wp-input"
           value={keyword}
-          placeholder={UI.searchGroupPlaceholder}
+          placeholder="搜索群聊或私聊"
           onChange={(e) => setKeyword(e.target.value)}
-          aria-label={UI.searchGroupPlaceholder}
+          aria-label="搜索群聊或私聊"
         />
         <button type="button" className="wp-btn wp-btn--ghost" onClick={() => void refresh()} disabled={busy}>
-          重新读取群列表
+          重新读取会话列表
         </button>
       </div>
 
-      <ul className="wp-group-list">
+      <ChatFilters value={filter} onChange={setFilter} />
+        <ul className="wp-group-list">
         {verified && filtered.map((g) => (
           <li key={g.id} className="wp-group-item">
             <label className="wp-group-main">
@@ -118,7 +118,8 @@ export function StepGroups({
                 checked={g.selected} disabled={busy}
                 onChange={e => editGroup(g.id, { selected: e.target.checked })}
               />
-              <span className="wp-group-name">{names.get(g.id)}</span>
+              <small className="wp-kind">{chatKind(g) === 'private' ? '私聊' : '群聊'}</small>
+                <span className="wp-group-name">{names.get(g.id)}</span>
               {g.memberCount ? <span className="wp-group-count">{g.memberCount} 人</span> : null}
             </label>
             <label className="wp-group-pause">
@@ -130,7 +131,7 @@ export function StepGroups({
               <span>暂停</span>
             </label>
             {enabledForTasks(g) && (
-              <input className="wp-input wp-input--tiny wp-group-alias" placeholder="群昵称（可选）"
+              <input className="wp-input wp-input--tiny wp-group-alias" placeholder="昵称（可选）"
                 aria-label={names.get(g.id) + ' 中我的昵称'} disabled={busy}
                 value={aliasByGroup.get(g.id) ?? g.myAliases.join('、')}
                 onChange={e => {
@@ -149,8 +150,8 @@ export function StepGroups({
         ))}
       </ul>
 
-      {busy ? <p className="wp-muted" role="status">正在更新群列表…</p> : verified && !filtered.length && (
-        <p className="wp-muted">{keyword ? '没有匹配的群，请换个关键词。' : '暂未找到可选群。请确认登录账号，等待微信同步后重新读取群列表。'}</p>
+      {busy ? <p className="wp-muted" role="status">正在更新会话列表…</p> : verified && !filtered.length && (
+        <p className="wp-muted">{keyword ? '没有匹配的会话，请换个关键词。' : '暂未找到可选会话。请确认登录账号，等待微信同步后重新读取会话列表。'}</p>
       )}
 
       <label className="wp-field">
@@ -181,7 +182,7 @@ export function StepGroups({
           上一步
         </button>
         <button type="button" className="wp-btn wp-btn--primary" onClick={() => void submit()} disabled={!verified || busy || selectedCount === 0}>
-          确认范围（{verified ? selectedCount : 0} 个群）
+          确认范围（{verified ? selectedCount : 0} 个会话）
         </button>
       </div>
     </div>

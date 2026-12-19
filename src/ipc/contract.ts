@@ -87,7 +87,50 @@ export interface TodoSource {
   sentAtUtc?: IsoUtc;
 }
 
+
+export type ArticleFetchStatus =
+  | 'pending'
+  | 'fetched'
+  | 'summarized'
+  | 'blocked'
+  | 'deleted'
+  | 'failed';
+
+export interface ArticleSummaryContent {
+  oneLiner: string;
+  keyPoints: string[];
+  actionItems: string[];
+  tags: string[];
+}
+
+export interface ArticleView {
+  url: string;
+  groupId: string | null;
+  groupName: string | null;
+  msgId: number | null;
+  title: string;
+  officialName: string | null;
+  author: string | null;
+  publishedAt: string | null;
+  digest: string | null;
+  summary: ArticleSummaryContent | null;
+  fetchStatus: ArticleFetchStatus;
+  errorNote: string | null;
+  fetchedAt: string | null;
+  summarizedAt: string | null;
+  createdAt: string;
+}
+
+export interface ArticleListResult {
+  items: ArticleView[];
+  total: number;
+}
+
+export type ConversationType = 'group' | 'private';
+export type PanelView = 'todos' | 'articles';
+
 export interface TodoItem {
+  conversationType?: ConversationType;
   id: Uuid;
   groupId?: string;
   groupName?: string;
@@ -169,6 +212,7 @@ export interface CoverageGap {
 }
 
 export interface CoverageView {
+  conversationType?: ConversationType;
   groupId: string;
   groupName: string;
   source: 'builtin' | 'import' | 'playback';
@@ -180,6 +224,7 @@ export interface CoverageView {
 }
 
 export interface GroupView {
+  kind?: ConversationType;
   id: string;
   name: string;
   memberCount?: number;
@@ -360,6 +405,12 @@ export type GroupPhase =
   | 'failed';
 
 export interface GroupProgress {
+  analyzedMessages?: number;
+  totalMessages?: number;
+  currentBatch?: number;
+  totalBatches?: number;
+  articlesFound?: number;
+  conversationType?: ConversationType;
   groupId: string;
   groupName: string;
   phase: GroupPhase;
@@ -389,6 +440,12 @@ export interface ReadFinishedPayload {
 }
 
 export interface ReadProgressPayload {
+  analyzedMessages?: number;
+  totalMessages?: number;
+  currentBatch?: number;
+  totalBatches?: number;
+  articlesFound?: number;
+  conversationType?: ConversationType;
   runId: string;
   perGroup: GroupProgress[];
   doneGroups: number;
@@ -400,6 +457,7 @@ export interface ReadProgressPayload {
 // ---------------------------------------------------------------------------
 
 export interface MsgItem {
+  conversationType?: ConversationType;
   id: number;
   groupId: string;
   senderName?: string;
@@ -438,6 +496,8 @@ export interface TopPriority {
 }
 
 export interface IslandView {
+  detached?: boolean;
+  panelVisible?: boolean;
   state: IslandState;
   anchor: Anchor;
   pendingCount: number;
@@ -455,11 +515,13 @@ export interface IslandView {
 /**
  * `island_layout` 入参。
  *
- * 贴边锚点与偏移的**权威判定在后端**（最近边 + 32 DIP 死区 + 平滑移动）。
+ * 贴边锚点与偏移的**权威判定在后端**（最近边 + 48 DIP 吸附区 + 平滑移动）。
  * 前端拖动时只上报指针在岛窗口内的坐标，不自己算 anchor / offset，
  * 也不要用 `cfg_patch` 回写 `display.anchor/offset`（会用窗口相对坐标覆盖后端的权威值）。
  */
 export interface IslandLayoutArgs {
+  detached?: boolean;
+  dock?: boolean;
   /** 缩放时距被拖边的横纵间隙由 dragX / dragY 传入。 */
   resizeEdge?: 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w' | 'nw';
   /** Windows 减少动画优先于应用动画设置。 */
@@ -569,6 +631,8 @@ export interface OnboardStepPayload {
  * 清单内点标题进详情走 `IslandShell` 直接调用本地 `openDetail`，不经过事件。
  */
 export interface EventMap {
+  'wp://select-view': { view: PanelView };
+  'wp://articles-changed': { reason: string; count?: number };
   'wp://todos-changed': TodosChangedPayload;
   'wp://island-view': IslandView;
   'wp://read-progress': ReadProgressPayload;
@@ -599,6 +663,8 @@ export const EVT = {
   settingsOpened: 'wp://settings-opened',
   settingsChanged: 'wp://settings-changed',
   openTodos: 'wp://tray-open-todos',
+  selectView: 'wp://select-view',
+  articlesChanged: 'wp://articles-changed',
   selectBucket: 'wp://select-bucket',
   onboardStep: 'wp://onboard-step',
 } as const satisfies Record<string, EventName>;
@@ -751,11 +817,16 @@ export interface CommandMap {
   msg_get: { args: { id: number }; result: MsgDetail };
 
   // 灵动岛与窗口
+  articles_list: { args: { groupId?: string; status?: ArticleFetchStatus; keyword?: string; limit?: number; offset?: number }; result: ArticleListResult };
+  article_get: { args: { url: string }; result: ArticleView };
+  article_summarize: { args: { url: string; force?: boolean }; result: ArticleView };
+  article_add_todo: { args: { url: string; title: string; dueAtLocal?: string; dueHasClock?: boolean }; result: TodoDetail };
+  open_external_url: { args: { url: string }; result: void };
   island_state: { args: Record<string, never>; result: IslandView };
   island_layout: { args: IslandLayoutArgs; result: void };
   island_set_pinned: { args: { pinned: boolean }; result: void };
   island_set_mode: { args: { mode: DisplayMode }; result: void };
-  island_show_panel: { args: { bucket?: Bucket }; result: void };
+  island_show_panel: { args: { bucket?: Bucket; view?: PanelView }; result: void };
   island_hide: { args: Record<string, never>; result: void };
   note_open: { args: { todoId: string }; result: void };
   note_close: { args: { todoId: string }; result: void };
@@ -818,6 +889,11 @@ export const CMD = {
   msgSearch: 'msg_search',
   msgGet: 'msg_get',
   islandState: 'island_state',
+  articlesList: 'articles_list',
+  articleGet: 'article_get',
+  articleSummarize: 'article_summarize',
+  articleAddTodo: 'article_add_todo',
+  openExternalUrl: 'open_external_url',
   islandLayout: 'island_layout',
   islandSetPinned: 'island_set_pinned',
   islandSetMode: 'island_set_mode',
