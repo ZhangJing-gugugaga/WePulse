@@ -23,8 +23,15 @@ use crate::util::{to_local_string, to_utc_string};
 /// 没有群表（例如联系人库）时返回空批次而不是报错，由调用方跨库汇总。
 pub fn extract_database(plain: &Path, _probe: &WeChatProbe) -> AppResult<SourceBatch> {
     // 只供明文夹具使用。生产读取接口不接受空白名单。
-    extract_inner(plain, &ReadRequest::new(Vec::new()), &Vec::new())
+    extract_inner(
+        plain,
+        &ReadRequest::new(Vec::new()),
+        &contacts_of(&[plain.into()])?,
+        None,
+    )
 }
+
+pub(crate) const SELF_MARKER: &str = "\0wcdb:is_sender";
 
 pub type Contacts = Vec<(i64, (String, String))>;
 
@@ -38,13 +45,21 @@ pub fn contacts_of(files: &[std::path::PathBuf]) -> AppResult<Contacts> {
 }
 
 pub fn extract_requested(plain: &Path, request: &ReadRequest, contacts: &Contacts) -> AppResult<SourceBatch> {
-    if request.group_ids.is_empty() || request.group_ids.iter().any(|id| !id.ends_with("@chatroom")) {
+    if request.group_ids.is_empty() || contacts.is_empty() {
         return Err(AppError::new(ErrCode::InvalidArg));
     }
-    extract_inner(plain, request, contacts)
+    extract_inner(plain, request, contacts, None)
 }
 
-fn extract_inner(plain: &Path, request: &ReadRequest, contacts: &Contacts) -> AppResult<SourceBatch> {
+pub(crate) type PageSink<'a> =
+    dyn FnMut(&[RawMessage], &std::collections::HashMap<String, String>) -> AppResult<()> + 'a;
+
+pub(crate) fn extract_inner(
+    plain: &Path,
+    request: &ReadRequest,
+    contacts: &Contacts,
+    mut sink: Option<&mut PageSink<'_>>,
+) -> AppResult<SourceBatch> {
     let conn = Connection::open_with_flags(plain, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(|_| AppError::new(ErrCode::WxSnapshotFailed))?;
 
@@ -72,7 +87,14 @@ fn extract_inner(plain: &Path, request: &ReadRequest, contacts: &Contacts) -> Ap
         let shard = stem.split_once('-').filter(|(i, _)| i.bytes().all(|b| b.is_ascii_digit()))
             .map_or(stem, |(_, name)| name);
         let messages = read_group_messages_with_names(
-            &conn, &table, &group_id, &group_name, request, shard, &display_names,
+            &conn,
+            &table,
+            &group_id,
+            &group_name,
+            request,
+            shard,
+            &display_names,
+            &mut sink,
         )?;
         let read_to = messages.iter().map(|message| message.sent_at_utc.clone()).max();
         batch.per_group.push(GroupBatch {
@@ -100,7 +122,7 @@ pub fn filter_request(batch: &mut SourceBatch, request: &ReadRequest) {
 
 /// 群发现：`Msg_<md5(username)>` + `contact` 名称映射。
 pub fn discover_groups(conn: &Connection) -> AppResult<Vec<(String, String, String)>> {
-    groups_with_contacts(conn, &Vec::new())
+    groups_with_contacts(conn, &contact_map(conn)?)
 }
 
 pub fn groups_with_contacts(conn: &Connection, external: &Contacts) -> AppResult<Vec<(String, String, String)>> {
@@ -110,9 +132,8 @@ pub fn groups_with_contacts(conn: &Connection, external: &Contacts) -> AppResult
     if tables.is_empty() {
         return Err(AppError::new(ErrCode::WxNoLocalRecord).detail("库里没有 Msg_ 开头的群表"));
     }
-    let local = contact_map(conn)?;
-    let names: std::collections::HashMap<_, _> = external.iter().chain(&local)
-        .filter(|(_, (username, _))| username.ends_with("@chatroom"))
+    let names: std::collections::HashMap<_, _> = external
+        .iter()
         .map(|(_, pair)| (format!("Msg_{:x}", md5::Md5::digest(pair.0.as_bytes())), pair))
         .collect();
     let mut out = Vec::new();
@@ -135,15 +156,26 @@ fn contact_map(conn: &Connection) -> AppResult<Contacts> {
     } else {
         return Err(AppError::new(ErrCode::WxSchemaUnsupported));
     };
-    let has_remark = columns.contains(&"remark".to_string());
-    let has_nick = columns.contains(&"nick_name".to_string());
-    let name_expr = match (has_remark, has_nick) {
-        // 微信里大多数群没有设置备注，此时显示群昵称而不是 @chatroom 原始 ID。
-        (true, true) => format!("COALESCE(NULLIF(remark,''), NULLIF(nick_name,''), {username_col})"),
-        (true, false) => format!("COALESCE(NULLIF(remark,''), {username_col})"),
-        (false, true) => format!("COALESCE(NULLIF(nick_name,''), {username_col})"),
-        (false, false) => username_col.to_string(),
+    let has = |key: &str| columns.iter().any(|c| c == key);
+    let mut names: Vec<_> = ["remark", "nick_name", "alias"]
+        .into_iter()
+        .filter(|n| has(n))
+        .map(|n| format!("NULLIF({n},'')"))
+        .collect();
+    names.push(username_col.into());
+    let name_expr = if names.len() == 1 {
+        username_col.into()
+    } else {
+        format!("COALESCE({})", names.join(","))
     };
+    let flag = |col: &str, default: i64| {
+        if has(col) {
+            format!("coalesce({col},{default})")
+        } else {
+            default.to_string()
+        }
+    };
+    let (deleted, verified, local) = (flag("delete_flag", 0), flag("verify_flag", 0), flag("local_type", 1));
     let id_col = if columns.contains(&"local_id".to_string()) {
         "local_id"
     } else {
@@ -153,7 +185,12 @@ fn contact_map(conn: &Connection) -> AppResult<Contacts> {
     let sql = format!(
         "SELECT {id_col}, {username_col}, {name_expr}
          FROM contact
-         WHERE {username_col} IS NOT NULL AND {username_col} != ''"
+         WHERE {username_col} IS NOT NULL AND {username_col} != '' AND {deleted} != 1
+           AND (substr({username_col},-9)='@chatroom' OR (
+               ({verified} & 8)=0 AND ({local} & 1)=1
+               AND lower({username_col}) NOT GLOB 'gh_*'
+               AND {username_col} NOT LIKE '%@im.chatroom'
+               AND lower({username_col}) NOT IN ('filehelper','weixin','fmessage','newsapp','medianote','floatbottle','qmessage','tmessage','qqmail','notifymessage','brandsessionholder','brandservicesessionholder','mphelper')))"
     );
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map([], |row| {
@@ -183,6 +220,7 @@ fn read_group_messages(
         request,
         shard,
         &std::collections::HashMap::new(),
+        &mut None,
     )
 }
 
@@ -194,6 +232,7 @@ fn read_group_messages_with_names(
     request: &ReadRequest,
     shard: &str,
     display_names: &std::collections::HashMap<String, String>,
+    sink: &mut Option<&mut PageSink<'_>>,
 ) -> AppResult<Vec<RawMessage>> {
     let columns = columns_of(conn, table)?;
     let required = ["local_id", "create_time", "message_content"];
@@ -217,12 +256,26 @@ fn read_group_messages_with_names(
 
     let sql = format!(
         "SELECT local_id, create_time, message_content,
-                {server_id}, {type_code}, {compress}, {identity}
+                {server_id}, {type_code}, {compress}, {identity}, {is_sender}
          FROM {table}
          WHERE (?1 IS NULL OR create_time >= ?1) AND (?2 IS NULL OR create_time <= ?2)
-         ORDER BY create_time ASC, local_id ASC",
-        server_id = if has_server_id { "CAST(server_id AS TEXT)" } else { "NULL" },
-        identity = if has_identity { "(SELECT user_name FROM Name2Id WHERE rowid = real_sender_id)" } else { "NULL" },
+         AND (create_time,local_id) > (?3,?4)
+         ORDER BY create_time ASC, local_id ASC LIMIT 500",
+        is_sender = if columns.iter().any(|c| c == "is_sender") {
+            "coalesce(is_sender,0)"
+        } else {
+            "0"
+        },
+        server_id = if has_server_id {
+            "CAST(server_id AS TEXT)"
+        } else {
+            "NULL"
+        },
+        identity = if has_identity {
+            "(SELECT user_name FROM Name2Id WHERE rowid = real_sender_id)"
+        } else {
+            "NULL"
+        },
         type_code = if has_type { "local_type" } else { "1" },
         compress = if has_compress { "compress_content" } else { "NULL" },
     );
@@ -234,101 +287,160 @@ fn read_group_messages_with_names(
     let to_ts = request.to_utc.as_deref().map(parse).transpose()?.map(|time| time.timestamp());
 
     let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map(rusqlite::params![from_ts, to_ts], |row| {
-        let local_id: i64 = row.get(0)?;
-        let create_time: i64 = row.get(1)?;
-        // 真机 WCDB 把 message_content 存为 BLOB；夹具与旧库里也可能是 TEXT。
-        let content = match row.get_ref(2)? {
-            ValueRef::Text(bytes) | ValueRef::Blob(bytes) => bytes.to_vec(),
-            ValueRef::Null => Vec::new(),
-            other => return Err(rusqlite::Error::InvalidColumnType(2, "message_content".into(), other.data_type())),
-        };
-        let server_id: Option<String> = row.get(3)?;
-        let type_code: i64 = row.get(4)?;
-        let compressed = match row.get_ref(5)? {
-            ValueRef::Text(bytes) | ValueRef::Blob(bytes) => Some(bytes.to_vec()),
-            ValueRef::Null => None,
-            other => return Err(rusqlite::Error::InvalidColumnType(5, "compress_content".into(), other.data_type())),
-        };
-        let identity: Option<String> = row.get(6)?;
-        Ok((local_id, create_time, content, server_id, type_code, compressed, identity))
-    })?;
-
     let mut out = Vec::new();
-    let mut revokes: Vec<(String, String)> = Vec::new();
-    for row in rows {
-        let (local_id, create_time, content, server_id, type_code, compressed, identity) =
-            row.map_err(|error| AppError::new(ErrCode::WxSchemaUnsupported)
-                .detail(format!("读取群消息表 {table} 的行失败：{error}")))?;
+    let mut cursor = (i64::MIN, i64::MIN);
+    let mut revokes = std::collections::HashMap::new();
+    loop {
+        let mut digests = std::collections::HashMap::new();
+        let start = out.len();
+        let rows = stmt.query_map(rusqlite::params![from_ts, to_ts, cursor.0, cursor.1], |row| {
+            let local_id: i64 = row.get(0)?;
+            let create_time: i64 = row.get(1)?;
+            // 真机 WCDB 把 message_content 存为 BLOB；夹具与旧库里也可能是 TEXT。
+            let content = match row.get_ref(2)? {
+                ValueRef::Text(bytes) | ValueRef::Blob(bytes) => bytes.to_vec(),
+                ValueRef::Null => Vec::new(),
+                other => {
+                    return Err(rusqlite::Error::InvalidColumnType(
+                        2,
+                        "message_content".into(),
+                        other.data_type(),
+                    ))
+                }
+            };
+            let server_id: Option<String> = row.get(3)?;
+            let type_code: i64 = row.get(4)?;
+            let compressed = match row.get_ref(5)? {
+                ValueRef::Text(bytes) | ValueRef::Blob(bytes) => Some(bytes.to_vec()),
+                ValueRef::Null => None,
+                other => {
+                    return Err(rusqlite::Error::InvalidColumnType(
+                        5,
+                        "compress_content".into(),
+                        other.data_type(),
+                    ))
+                }
+            };
+            let identity: Option<String> = row.get(6)?;
+            Ok((
+                local_id,
+                create_time,
+                content,
+                server_id,
+                type_code,
+                compressed,
+                identity,
+                row.get::<_, bool>(7)?,
+            ))
+        })?;
 
-        // 真机有两种压缩落点：独立的 compress_content，或 message_content 自身的 zstd 帧。
-        let raw_text = decode_stored_content(&content, compressed.as_deref());
-        let stripped = strip_group_sender_prefix(&raw_text, identity.as_deref());
-        let quote_key = text::extract_quote_server_id(stripped).map(|id| format!("s:{id}"));
-        let revoked_id = text::extract_revoke_server_id(stripped);
-        let (body, decoded) = text::decode_content(stripped, type_code);
+        for row in rows {
+            let (local_id, create_time, content, server_id, raw_type, compressed, identity, is_sender) = row
+                .map_err(|error| {
+                    AppError::new(ErrCode::WxSchemaUnsupported)
+                        .detail(format!("读取群消息表 {table} 的行失败：{error}"))
+                })?;
 
-        // 群目录不能证明成员昵称，只采用分片中对应的稳定身份。
-        let sent = chrono::DateTime::from_timestamp(create_time, 0)
-            .ok_or_else(|| AppError::new(ErrCode::WxSchemaUnsupported))?.to_rfc3339();
-        let sent_at_local = to_local_string(&sent);
-        let sent_at_utc = to_utc_string(&sent);
-        // 保留第一分片的历史键，其他分片同一行号需单独区分。
-        let local_key = if shard == "message_0" {
-            format!("{table}#{local_id}")
-        } else {
-            format!("{shard}:{table}#{local_id}")
-        };
-        let sender_id = identity.filter(|id| !id.trim().is_empty() && !id.ends_with("@chatroom"));
-        // 显示名取联系人表的备注/昵称；联系人缺失时保留稳定句柄，便于回微信核对。
-        let sender_name = sender_id
-            .as_deref()
-            .map(|id| display_names.get(id.trim()).cloned().unwrap_or_else(|| id.trim().to_string()));
-        let is_revoke = revoked_id.is_some();
-        let (msg_quote_key, msg_withdraw_at) = if let Some(ref target_id) = revoked_id {
-            revokes.push((target_id.clone(), sent_at_utc.clone()));
-            (Some(format!("s:{target_id}")), Some(sent_at_utc.clone()))
-        } else {
-            (quote_key, None)
-        };
-        let mut raw = RawMessage {
-            server_id: server_id.clone(),
-            group_id: group_id.to_string(),
-            group_name: group_name.to_string(),
-            sent_at: sent_at_local,
-            sent_at_utc,
-            sender_id,
-            sender_name,
-            type_code,
-            type_full: None,
-            is_system: type_code == 10_000 || type_code == 10_002 || is_revoke,
-            is_pat: false,
-            text: body,
-            text_decoded: decoded,
-            quote_key: msg_quote_key,
-            withdraw_at: msg_withdraw_at,
-            dedupe_key: String::new(),
-            source: SourceKind::Builtin,
-            local_key: Some(local_key),
-        };
-        raw.normalize_times();
-        raw.dedupe_key = RawMessage::build_dedupe_key(
-            raw.server_id.as_deref(),
-            SourceKind::Builtin,
-            &raw.group_id,
-            raw.local_key.as_deref(),
-        );
-        out.push(raw);
+            cursor = (create_time, local_id);
+            let type_code = raw_type & 0xffff_ffff;
+            // 真机有两种压缩落点：独立的 compress_content，或 message_content 自身的 zstd 帧。
+            let raw_text = decode_stored_content(&content, compressed.as_deref());
+            let stripped = if group_id.ends_with("@chatroom") {
+                strip_group_sender_prefix(&raw_text, identity.as_deref())
+            } else {
+                &raw_text
+            };
+            let quote_key = text::extract_quote_server_id(stripped).map(|id| format!("s:{id}"));
+            let revoked_id = text::extract_revoke_server_id(stripped);
+            let (body, decoded) = text::decode_content(stripped, raw_type);
+
+            // 群目录不能证明成员昵称，只采用分片中对应的稳定身份。
+            let sent = chrono::DateTime::from_timestamp(create_time, 0)
+                .ok_or_else(|| AppError::new(ErrCode::WxSchemaUnsupported))?
+                .to_rfc3339();
+            let sent_at_local = to_local_string(&sent);
+            let sent_at_utc = to_utc_string(&sent);
+            // 保留第一分片的历史键，其他分片同一行号需单独区分。
+            let local_key = if shard == "message_0" {
+                format!("{table}#{local_id}")
+            } else {
+                format!("{shard}:{table}#{local_id}")
+            };
+            let sender_id = identity.filter(|id| !id.trim().is_empty() && !id.ends_with("@chatroom"));
+            // 显示名取联系人表的备注/昵称；联系人缺失时保留稳定句柄，便于回微信核对。
+            let sender_name = sender_id.as_deref().map(|id| {
+                display_names
+                    .get(id.trim())
+                    .cloned()
+                    .unwrap_or_else(|| id.trim().to_string())
+            });
+            let is_revoke = revoked_id.is_some();
+            let (msg_quote_key, msg_withdraw_at) = if let Some(ref target_id) = revoked_id {
+                revokes.insert(target_id.clone(), sent_at_utc.clone());
+                (Some(format!("s:{target_id}")), Some(sent_at_utc.clone()))
+            } else {
+                (quote_key, None)
+            };
+            let mut raw = RawMessage {
+                server_id: server_id.clone(),
+                group_id: group_id.to_string(),
+                group_name: group_name.to_string(),
+                sent_at: sent_at_local,
+                sent_at_utc,
+                sender_id: if is_sender { Some(SELF_MARKER.into()) } else { sender_id },
+                sender_name,
+                type_code,
+                type_full: Some(raw_type),
+                is_system: type_code == 10_000 || type_code == 10_002 || is_revoke,
+                is_pat: matches!(type_code, 10000 | 10002)
+                    && (stripped.contains("<pat") || stripped.contains("拍了拍")),
+                text: body,
+                text_decoded: decoded,
+                quote_key: msg_quote_key,
+                withdraw_at: msg_withdraw_at,
+                dedupe_key: String::new(),
+                source: SourceKind::Builtin,
+                local_key: Some(local_key),
+            };
+            raw.normalize_times();
+            raw.dedupe_key = RawMessage::build_dedupe_key(
+                raw.server_id.as_deref(),
+                SourceKind::Builtin,
+                &raw.group_id,
+                raw.local_key.as_deref(),
+            );
+            if raw.text.starts_with("[文章]") {
+                if let Some(d) = text::extract_tag_text(stripped, "des") {
+                    digests.insert(raw.dedupe_key.clone(), d);
+                }
+            }
+            out.push(raw);
+        }
+        let count = out.len() - start;
+        if let Some(save) = sink {
+            mark_revoked(&mut out, &revokes);
+            if count > 0 {
+                save(&out, &digests)?;
+            }
+            out.clear();
+            revokes.clear();
+        }
+        if count < 500 {
+            break;
+        }
     }
-    // 同批撤回：直接标记被撤回原消息，避免其进入识别或展示。
-    for (target_id, stamp) in revokes {
-        for message in &mut out {
-            if !message.is_system && message.server_id.as_deref() == Some(target_id.as_str()) {
-                message.withdraw_at = Some(stamp.clone());
+    mark_revoked(&mut out, &revokes);
+    Ok(out)
+}
+
+fn mark_revoked(messages: &mut [RawMessage], revokes: &std::collections::HashMap<String, String>) {
+    for message in messages {
+        if !message.is_system {
+            if let Some(t) = message.server_id.as_ref().and_then(|id| revokes.get(id)) {
+                message.withdraw_at = Some(t.clone());
             }
         }
     }
-    Ok(out)
 }
 
 /// 解码 WCDB 消息正文：优先解压独立压缩列，其次识别正文列里的 zstd 帧。
@@ -522,8 +634,14 @@ mod tests {
         let mut names = std::collections::HashMap::new();
         names.insert("Lsl-lai".to_string(), "星橙 帅来哥".to_string());
         let rows = read_group_messages_with_names(
-            &conn, "Msg_x", "g1@chatroom", "测试群",
-            &ReadRequest::new(vec!["g1@chatroom".into()]), "message_0", &names,
+            &conn,
+            "Msg_x",
+            "g1@chatroom",
+            "测试群",
+            &ReadRequest::new(vec!["g1@chatroom".into()]),
+            "message_0",
+            &names,
+            &mut None,
         )
         .expect("应能读取");
         assert_eq!(rows[0].sender_id.as_deref(), Some("Lsl-lai"));
@@ -572,7 +690,7 @@ mod tests {
     }
 
     #[test]
-    fn 空授权和私聊不能触发全量读取() {
+    fn 空授权和无联系人记录的私聊不能触发全量读取() {
         for ids in [Vec::new(), vec!["friend".into()]] {
             let err = extract_requested(Path::new("not-opened"), &ReadRequest::new(ids), &vec![]).unwrap_err();
             assert_eq!(err.code, ErrCode::InvalidArg);
@@ -635,4 +753,31 @@ mod tests {
         assert_eq!(rows[2].quote_key.as_deref(), Some("s:5001"));
         assert!(rows[2].withdraw_at.is_some());
     }
+}
+
+#[cfg(test)]
+#[test]
+fn private_contacts_and_paging() {
+    let c = Connection::open_in_memory().unwrap();
+    c.execute_batch("CREATE TABLE contact(user_name,alias,local_type,delete_flag,verify_flag);
+ INSERT INTO contact VALUES ('peer','朋友',1,0,0),('a@chatroom','群',2,0,0),('gh_bad','',1,0,0),('filehelper','',1,0,0),('gone','',1,1,0),('biz','',1,0,8),('stranger','',2,0,0);
+ CREATE TABLE Msg_test(local_id,create_time,message_content,local_type,is_sender);
+ WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<501)
+ INSERT INTO Msg_test SELECT i,1234,'peer:'||char(10)||'正文',1,1 FROM n;
+ INSERT INTO Msg_test VALUES(502,1234,'拍了拍',10000,0),(503,1234,'x',8589934592049,0)").unwrap();
+    assert_eq!(contact_map(&c).unwrap().len(), 2);
+    let m = read_group_messages(
+        &c,
+        "Msg_test",
+        "peer",
+        "朋友",
+        &ReadRequest::new(vec!["peer".into()]),
+        "test",
+    )
+    .unwrap();
+    assert_eq!(m.len(), 503);
+    assert_eq!(m[0].text, "peer:\n正文");
+    assert!(m[501].is_pat);
+    assert_eq!(m[502].type_code, 49);
+    assert_eq!(m[502].type_full, Some(8589934592049));
 }

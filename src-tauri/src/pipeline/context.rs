@@ -31,7 +31,8 @@ pub const SYSTEM_PROMPT: &str = r#"你是待办抽取器。只输出 JSON，不�
 9) 相对日期以每句 sentAt 为准。改期用 reschedule，转给他人用 transfer_out。只把明确完成或取消放入 completions，收到不代表完成。
 10) 可选字段无值时用 null，数组无值时用 []。被省略的段落不得猜测。
 11) references 只解释指代。所有输出中的消息键只能来自 messages，不能用前文新建、改期、结项。
-12) senderRef 仅在本批有效，self 是唯一确认为本人的发言者，昵称相同不代表同一人。"#;
+12) senderRef 在本轮会话有效，self 是唯一确认为本人的发言者，昵称相同不代表同一人。
+13) private 是与 peerName 的一对一私聊，无需 @。对方直接请求（明天发我、帮我看下）为 assigned，本人承诺（我晚上改好给你）为 myPromise。"#;
 
 fn sender_ref(value: Option<&str>) -> Option<&str> {
     value.filter(|id| *id == "self" || id.strip_prefix("member").is_some_and(|n| n.parse::<u16>().is_ok()))
@@ -74,6 +75,8 @@ pub fn render_user_payload(context: &Context) -> String {
         .collect();
 
     json!({
+        "conversationType": crate::domain::model::conversation_type(&context.group_id),
+        "peerName": (!context.group_id.ends_with("@chatroom")).then_some(&context.group_name),
         "groupName": context.group_name,
         "myAliases": context.my_aliases,
         "messages": messages,

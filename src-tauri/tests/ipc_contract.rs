@@ -15,9 +15,14 @@ use wepulse_lib::ipc::COMMAND_NAMES;
 
 #[test]
 fn 命令名清单与前端契约一致() {
-    assert_eq!(COMMAND_NAMES.len(), 56, "命令数量必须与 contract.ts 一致");
+    assert_eq!(COMMAND_NAMES.len(), 61, "命令数量必须与 contract.ts 一致");
 
     for required in [
+        "articles_list",
+        "article_get",
+        "article_summarize",
+        "article_add_todo",
+        "open_external_url",
         "chat_file",
         "rules_list",
         "key_test_and_save",
@@ -230,6 +235,7 @@ fn 规则列表项与前端字段逐条对齐() {
 #[test]
 fn 待办列表项字段与前端对齐() {
     let item = TodoItemView {
+        conversation_type: None,
         id: "t1".to_string(),
         group_id: None,
         group_name: None,
@@ -355,4 +361,33 @@ fn 密钥只报来源且全链路脱敏() {
         "keySource 只能是三态之一：{source_text}"
     );
     assert!(diag.contains(source_text), "诊断里应报出密钥来源：{diag}");
+}
+
+#[test]
+fn wave2_contract() {
+    use wepulse_lib::ipc::dto::{ArticleView, GroupView};
+    for (id, kind) in [("g@chatroom", "group"), ("peer", "private")] {
+        let g: GroupView = serde_json::from_value(
+            json!({"id":id,"name":"测试","selected":false,"paused":false,"policy":"all","myAliases":[]}),
+        )
+        .unwrap();
+        assert_eq!(serde_json::to_value(g).unwrap()["kind"], kind);
+        let progress = wepulse_lib::runtime::read_service::GroupProgress::queued(id, "测试");
+        let value = serde_json::to_value(progress).unwrap();
+        assert_eq!(value["conversationType"], kind);
+        for key in [
+            "analyzedMessages",
+            "totalMessages",
+            "currentBatch",
+            "totalBatches",
+            "articlesFound",
+        ] {
+            assert_eq!(value[key], 0);
+        }
+    }
+    let row = json!({"url":"https://mp.weixin.qq.com/s/a","groupId":null,"groupName":null,"msgId":1,"title":"标题","officialName":null,"author":null,"publishedAt":null,"digest":null,"summary":{"oneLiner":"内容","keyPoints":[],"actionItems":[],"tags":[]},"fetchStatus":"summarized","errorNote":null,"fetchedAt":null,"summarizedAt":null,"createdAt":"2026-12-20"});
+    assert_eq!(
+        serde_json::to_value(serde_json::from_value::<ArticleView>(row.clone()).unwrap()).unwrap(),
+        row
+    );
 }

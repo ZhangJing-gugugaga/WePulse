@@ -5,7 +5,7 @@
 use rusqlite::Connection;
 
 /// 当前迁移版本。
-pub const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 2;
 
 /// 执行迁移（幂等）。
 pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
@@ -133,6 +133,36 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
            id TEXT PRIMARY KEY, created_at TEXT NOT NULL, payload TEXT NOT NULL);",
     )?;
 
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS article_summary (
+        url TEXT PRIMARY KEY, account_id TEXT NOT NULL, group_id TEXT, msg_id INTEGER,
+        title TEXT NOT NULL, official_name TEXT, author TEXT, published_at TEXT,
+        digest TEXT, content_excerpt TEXT, summary_json TEXT,
+        fetch_status TEXT NOT NULL DEFAULT 'pending', error_note TEXT, fetched_at TEXT,
+        summarized_at TEXT, created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_article_account_time ON article_summary(account_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_revoke_target ON msg(account_id, group_id, source, quote_msg_key)
+        WHERE is_system=1 AND withdraw_at IS NOT NULL;
+    CREATE TRIGGER IF NOT EXISTS msg_late_revoked AFTER INSERT ON msg
+        WHEN NEW.is_system=0 AND NEW.withdraw_at IS NULL AND EXISTS (
+            SELECT 1 FROM msg WHERE account_id=NEW.account_id AND group_id=NEW.group_id
+            AND source=NEW.source AND quote_msg_key=NEW.dedupe_key AND is_system=1 AND withdraw_at IS NOT NULL)
+        BEGIN
+            UPDATE msg SET text='',withdraw_at=(SELECT max(withdraw_at) FROM msg
+                WHERE account_id=NEW.account_id AND group_id=NEW.group_id AND source=NEW.source
+                AND quote_msg_key=NEW.dedupe_key AND is_system=1 AND withdraw_at IS NOT NULL)
+                WHERE id=NEW.id;
+        END;
+    CREATE INDEX IF NOT EXISTS idx_article_status ON article_summary(fetch_status);
+    CREATE TRIGGER IF NOT EXISTS article_message_deleted AFTER DELETE ON msg BEGIN
+        DELETE FROM article_summary WHERE account_id=OLD.account_id AND msg_id=OLD.id;
+    END;
+    CREATE TRIGGER IF NOT EXISTS article_message_withdrawn AFTER UPDATE OF withdraw_at ON msg
+    WHEN NEW.withdraw_at IS NOT NULL AND NEW.withdraw_at!='' BEGIN
+        DELETE FROM article_summary WHERE account_id=NEW.account_id AND msg_id=NEW.id;
+    END;",
+    )?;
     let current: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
     if current < SCHEMA_VERSION {
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
@@ -142,7 +172,7 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
 
 /// 表数量（测试断言用：16 张业务表 + sqlite 内部表不计）。
 pub fn business_table_count(conn: &Connection) -> rusqlite::Result<i64> {
-    const TABLES: [&str; 16] = [
+    const TABLES: [&str; 17] = [
         "meta",
         "setting",
         "account",
@@ -156,6 +186,7 @@ pub fn business_table_count(conn: &Connection) -> rusqlite::Result<i64> {
         "todo_source",
         "todo_event",
         "reject_rule",
+        "article_summary",
         "analysis_batch",
         "usage_counter",
         "notify_log",
@@ -169,7 +200,7 @@ pub fn business_table_count(conn: &Connection) -> rusqlite::Result<i64> {
         )?;
         count += found;
     }
-    // diag_snapshot 是第 17 张，单独算进总数
+    // diag_snapshot 是第 18 张，单独算进总数
     let diag: i64 = conn.query_row(
         "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='diag_snapshot'",
         [],
@@ -187,7 +218,7 @@ mod tests {
         let conn = Connection::open_in_memory().expect("内存库");
         migrate(&conn).expect("第一次迁移");
         migrate(&conn).expect("第二次迁移（幂等）");
-        assert_eq!(business_table_count(&conn).expect("统计表数"), 17);
+        assert_eq!(business_table_count(&conn).expect("统计表数"), 18);
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .expect("读版本");

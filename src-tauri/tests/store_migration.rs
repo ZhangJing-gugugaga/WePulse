@@ -1,6 +1,6 @@
 //! 存储迁移与关键约束的集成测试。
 //!
-//! 覆盖：迁移幂等、17 张业务表齐全、覆盖游标纪律（失败不前移）、去重双体系。
+//! 覆盖：迁移幂等、18 张业务表齐全、覆盖游标纪律（失败不前移）、去重双体系。
 
 use wepulse_lib::domain::model::{OwnerKind, RawMessage, SourceKind};
 use wepulse_lib::store::{coverage_repo, db::Db, message_repo, schema, todo_repo};
@@ -14,7 +14,7 @@ fn 迁移可重复执行且表齐全() {
         schema::migrate(conn)?;
         schema::migrate(conn)?;
         let tables = schema::business_table_count(conn)?;
-        assert_eq!(tables, 17, "业务表应为 17 张");
+        assert_eq!(tables, 18, "业务表应为 18 张");
         Ok(())
     })
     .expect("迁移");

@@ -77,6 +77,8 @@ impl From<&TodoSource> for TodoSourceView {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TodoItemView {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation_type: Option<String>,
     pub id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub group_id: Option<String>,
@@ -129,6 +131,10 @@ impl TodoItemView {
         );
         Ok(Self {
             id: todo.id,
+            conversation_type: todo
+                .group_id
+                .as_deref()
+                .map(|id| crate::domain::model::conversation_type(id).into()),
             group_id: todo.group_id,
             group_name,
             title: todo.title,
@@ -232,6 +238,8 @@ pub struct TodoUpdatePatch {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MsgItemView {
+    #[serde(default)]
+    pub conversation_type: Option<String>,
     pub id: i64,
     pub group_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -320,7 +328,7 @@ pub struct CoverageGapView {
 }
 
 /// 覆盖视图。
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CoverageView {
     pub group_id: String,
@@ -338,7 +346,7 @@ pub struct CoverageView {
 }
 
 /// 群视图。
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GroupView {
     pub id: String,
@@ -933,5 +941,92 @@ mod tests {
         assert!(text.contains("\"createdAt\""));
         assert!(!text.contains("revokedAt"), "None 字段应被跳过");
         assert!(!text.to_lowercase().contains("api_key"));
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ArticleSummaryContent {
+    pub one_liner: String,
+    pub key_points: Vec<String>,
+    pub action_items: Vec<String>,
+    pub tags: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ArticleView {
+    pub url: String,
+    pub group_id: Option<String>,
+    pub group_name: Option<String>,
+    pub msg_id: Option<i64>,
+    pub title: String,
+    pub official_name: Option<String>,
+    pub author: Option<String>,
+    pub published_at: Option<String>,
+    pub digest: Option<String>,
+    pub summary: Option<ArticleSummaryContent>,
+    pub fetch_status: String,
+    pub error_note: Option<String>,
+    pub fetched_at: Option<String>,
+    pub summarized_at: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ArticleListResult {
+    pub items: Vec<ArticleView>,
+    pub total: i64,
+}
+
+// 同一 ID 同时用于配置快照和列表，序列化时派生类型，避免两个入口不一致。
+impl Serialize for GroupView {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut map = serializer.serialize_map(None)?;
+        map.serialize_entry("kind", &crate::domain::model::conversation_type(&self.id))?;
+        map.serialize_entry("id", &self.id)?;
+        map.serialize_entry("name", &self.name)?;
+        if let Some(v) = &self.member_count {
+            map.serialize_entry("memberCount", v)?;
+        }
+        map.serialize_entry("selected", &self.selected)?;
+        map.serialize_entry("paused", &self.paused)?;
+        map.serialize_entry("policy", &self.policy)?;
+        map.serialize_entry("myAliases", &self.my_aliases)?;
+        if let Some(v) = &self.coverage {
+            map.serialize_entry("coverage", v)?;
+        }
+        map.end()
+    }
+}
+
+// 同一 ID 同时用于配置快照和列表，序列化时派生类型，避免两个入口不一致。
+impl Serialize for CoverageView {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut map = serializer.serialize_map(None)?;
+        map.serialize_entry(
+            "conversationType",
+            &crate::domain::model::conversation_type(&self.group_id),
+        )?;
+        map.serialize_entry("groupId", &self.group_id)?;
+        map.serialize_entry("groupName", &self.group_name)?;
+        map.serialize_entry("source", &self.source)?;
+        if let Some(v) = &self.covered_from {
+            map.serialize_entry("coveredFrom", v)?;
+        }
+        if let Some(v) = &self.covered_to {
+            map.serialize_entry("coveredTo", v)?;
+        }
+        if let Some(v) = &self.last_ok_at {
+            map.serialize_entry("lastOkAt", v)?;
+        }
+        if let Some(v) = &self.last_error {
+            map.serialize_entry("lastError", v)?;
+        }
+        map.serialize_entry("gaps", &self.gaps)?;
+        map.end()
     }
 }

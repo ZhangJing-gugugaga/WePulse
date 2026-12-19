@@ -64,7 +64,7 @@ pub fn judge(message: &RawMessage, rules: &[GroupRule], reject_patterns: &[Strin
         return Verdict::Drop("system_notice");
     }
     // 图片、表情即使解出了标题也不是可执行文本，不发给模型。
-    if matches!(message.type_code, 3 | 47) {
+    if matches!(message.type_code, 3 | 34 | 42 | 43 | 47) {
         return Verdict::Drop("non_text");
     }
     if is_noise(&message.text) {
@@ -112,7 +112,12 @@ pub fn is_noise(text: &str) -> bool {
         return true;
     }
     // 微信占位消息：[图片] / [表情] / [语音] 之类
-    if trimmed.starts_with('[') && trimmed.ends_with(']') && trimmed.chars().count() <= 10 {
+    if trimmed.starts_with('[')
+        && trimmed.ends_with(']')
+        && !["http", "提交", "明天", "帮我", "交付", "请", "截止", "发我", "@"]
+            .iter()
+            .any(|w| trimmed.contains(w))
+    {
         return true;
     }
     // 没有任何中日韩文字或字母数字 → 纯表情/标点
@@ -209,5 +214,23 @@ mod tests {
             judge(&message(&long), &[], &[]),
             Verdict::KeepTruncated(LONG_TEXT_LIMIT)
         );
+    }
+}
+
+pub fn private_task(m: &RawMessage, mine: bool) -> bool {
+    if m.group_id.ends_with("@chatroom") || m.group_name.trim().is_empty() {
+        return false;
+    }
+    let s = m.text.trim();
+    if mine {
+        s.starts_with('我')
+            && ["改好", "给你", "发你", "我会", "我负责", "我来", "我今晚", "我明天"]
+                .iter()
+                .any(|word| s.contains(word))
+    } else {
+        !s.starts_with('我')
+            && ["帮我", "发我", "给我发", "麻烦你", "请你", "麻烦发"]
+                .iter()
+                .any(|word| s.contains(word))
     }
 }

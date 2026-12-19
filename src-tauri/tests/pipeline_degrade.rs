@@ -189,8 +189,9 @@ fn 输出不可用时降级而不是丢消息() {
         &[],
         &AnalyzeSettings::default(),
     )
-    .expect_err("不合规输出必须报错，不能静默写入");
-    assert_eq!(error.code, ErrCode::ModelBadOutput);
+    .expect("校验错误按本地规则降级");
+    assert!(error.degraded);
+    assert_eq!(error.failure, Some(ErrCode::ModelBadOutput));
     assert!(
         queue_repo::pending_count(&db).expect("队列") >= 1,
         "消息必须留在待分析队列，不能丢"
@@ -227,5 +228,41 @@ fn 降级只接受明确提到本人且含时间() {
         let outcome = wepulse_lib::pipeline::analyze::analyze_group(&db, "acc", &mock, &[msg], &rule(), &[], &AnalyzeSettings::default()).unwrap();
         assert_eq!(outcome.created, 0, "{text}");
         assert_eq!(queue_repo::pending_count(&db).unwrap(), 1);
+    }
+}
+
+#[test]
+fn private_promise_keeps_mine_for_bare_id_and_alias() {
+    for sender in ["wxid_abc", "小寇"] {
+        let db = Db::in_memory().unwrap();
+        let mut m = message("1", "我晚上改好给你");
+        m.sender_id = Some(sender.into());
+        let account = "wxid_abc_1234";
+        message_repo::insert_batch(&db, account, &[m.clone()]).unwrap();
+        let mut output = model_output("改好报告", "s:1");
+        output.items[0].attribution = "myPromise".into();
+        output.items[0].due_raw = None;
+        let model = MockModel::new(vec![output]);
+        analyze::analyze_group(&db, account, &model, &[m], &rule(), &[], &AnalyzeSettings::default()).unwrap();
+        let (items, n) = todo_repo::list(&db, None, true, 10, 0).unwrap();
+        assert_eq!(n, 1);
+        assert_eq!(items[0].bucket, wepulse_lib::domain::model::Bucket::Mine);
+    }
+}
+
+#[test]
+fn private_fallback_needs_no_mention() {
+    for (sender, text) in [("peer", "帮我看下报告"), ("acc", "我晚上改好给你")] {
+        let db = Db::in_memory().unwrap();
+        let mut m = message("1", text);
+        m.sender_id = Some(sender.into());
+        message_repo::insert_batch(&db, "acc", &[m.clone()]).unwrap();
+        let model = MockModel::with_failure(ErrCode::ModelTimeout);
+        let result =
+            analyze::analyze_group(&db, "acc", &model, &[m], &rule(), &[], &AnalyzeSettings::default()).unwrap();
+        assert_eq!(result.created, 1);
+        assert!(result.degraded);
+        let (items, _) = todo_repo::list(&db, None, true, 10, 0).unwrap();
+        assert_eq!(items[0].bucket, wepulse_lib::domain::model::Bucket::Mine);
     }
 }

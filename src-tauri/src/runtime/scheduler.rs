@@ -90,8 +90,8 @@ impl Scheduler {
         std::thread::Builder::new()
             .name("wepulse-scheduler".to_string())
             .spawn(move || {
-                // 开机静默 60s 再开始定时（设计文档 6.1）
-                wait_with_stop(&inner, Duration::from_secs(60));
+                let delay = crate::config::Preset::load().map_or(60, |p| p.read.boot_delay_seconds.max(0) as u64);
+                wait_with_stop(&inner, Duration::from_secs(delay));
                 loop {
                     if inner.stop.load(Ordering::SeqCst) {
                         break;

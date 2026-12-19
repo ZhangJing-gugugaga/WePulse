@@ -323,7 +323,8 @@ fn 分库读取按授权与时间筛选并覆盖五千条之后() {
     let conn = Connection::open(&path).unwrap();
     conn.execute_batch(&format!("DROP TABLE contact;
         CREATE TABLE {other}(irrelevant TEXT);
-        CREATE TABLE {direct}(irrelevant TEXT);
+        CREATE TABLE {direct}(local_id INTEGER PRIMARY KEY,create_time INTEGER,message_content TEXT);
+        INSERT INTO {direct} VALUES(1,1234,'friend:'||char(10)||'明天发我');
         CREATE TABLE Msg_unresolved(irrelevant TEXT);
         WITH RECURSIVE ids(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM ids WHERE n<5001)
         INSERT INTO {table}(local_id,create_time,message_content,local_type)
@@ -336,7 +337,10 @@ fn 分库读取按授权与时间筛选并覆盖五千条之后() {
     drop(conn);
     let contacts = extract::contacts_of(&[contact]).unwrap();
     let discovered = extract::groups_with_contacts(&Connection::open(&path).unwrap(), &contacts).unwrap();
-    assert_eq!(discovered.len(), 2);
+    assert_eq!(discovered.len(), 3);
+    let peer = extract::extract_requested(&path, &ReadRequest::new(vec!["friend".into()]), &contacts).unwrap();
+    assert_eq!(peer.messages.len(), 1);
+    assert_eq!(peer.messages[0].text, "friend:\n明天发我");
     let mut request = ReadRequest::new(vec![id]);
     request.from_utc = Some("2026-12-12T00:00:00Z".into());
     let all = extract::extract_requested(&path, &request, &contacts).unwrap();

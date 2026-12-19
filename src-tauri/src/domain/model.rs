@@ -655,3 +655,11 @@ impl Default for IslandView {
         }
     }
 }
+
+pub fn conversation_type(id: &str) -> &'static str {
+    if id.ends_with("@chatroom") {
+        "group"
+    } else {
+        "private"
+    }
+}

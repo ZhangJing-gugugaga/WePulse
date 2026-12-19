@@ -29,6 +29,18 @@ pub const EVENT_USAGE_CHANGED: &str = "wp://usage-changed";
 #[derive(Debug, Clone, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GroupProgress {
+    #[serde(default)]
+    pub analyzed_messages: usize,
+    #[serde(default)]
+    pub total_messages: usize,
+    #[serde(default)]
+    pub current_batch: usize,
+    #[serde(default)]
+    pub total_batches: usize,
+    #[serde(default)]
+    pub articles_found: usize,
+    #[serde(default)]
+    pub conversation_type: String,
     pub group_id: String,
     pub group_name: String,
     pub phase: String,
@@ -46,6 +58,12 @@ impl GroupProgress {
         Self {
             group_id: group_id.to_string(),
             group_name: group_name.to_string(),
+            analyzed_messages: 0,
+            total_messages: 0,
+            current_batch: 0,
+            total_batches: 0,
+            articles_found: 0,
+            conversation_type: crate::domain::model::conversation_type(group_id).into(),
             phase: "queued".to_string(),
             read_to: None,
             inserted: 0,
@@ -89,6 +107,12 @@ pub struct ReadRunReport {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReadProgressPayload {
+    pub analyzed_messages: usize,
+    pub total_messages: usize,
+    pub current_batch: usize,
+    pub total_batches: usize,
+    pub articles_found: usize,
+    pub conversation_type: String,
     pub run_id: String,
     pub per_group: Vec<GroupProgress>,
     pub done_groups: i64,
@@ -145,20 +169,30 @@ pub fn run_once(state: &AppState, request: ReadRunRequest) -> AppResult<ReadRunR
     coverage_repo::start_run(&state.db, &run_id, Some(&account_id), &request.trigger, &request.group_ids)?;
 
     let report = if playback {
-        read_with(state, &account_id, &crate::datasource::playback::PlaybackSource::new(), &targets, &run_id, &request)
+        read_with(
+            state,
+            &account_id,
+            &crate::datasource::playback::PlaybackSource::new(),
+            None,
+            &targets,
+            &run_id,
+            &request,
+        )
     } else {
         let probe = crate::ipc::cmd_wechat::probe_of(state);
         if probe.account_dir.as_deref().and_then(|dir| dir.file_name()).and_then(|id| id.to_str()) != Some(account_id.as_str()) {
             Err(AppError::new(ErrCode::WxNotLoggedIn).detail("请确认登录的是设置时的帐号"))
         } else {
             let source = wechat::WeChatSource::with_probe(probe, state.work_dir.clone());
-            read_with(state, &account_id, &source, &targets, &run_id, &request)
+            read_with(state, &account_id, &source, Some(&source), &targets, &run_id, &request)
         }
     };
 
     match report {
         Ok((inserted, gaps, per_group)) => {
-            let ok = per_group.iter().all(|group| group.phase == "done");
+            let ok = per_group
+                .iter()
+                .all(|group| group.phase == "done" && group.error.is_none());
             finish_run(state, &run_id, ok, inserted, gaps);
             coverage_repo::finish_run(
                 &state.db,
@@ -220,6 +254,7 @@ fn read_with(
     state: &AppState,
     account_id: &str,
     source: &dyn MessageSource,
+    builtin: Option<&wechat::WeChatSource>,
     targets: &[(String, String)],
     run_id: &str,
     request: &ReadRunRequest,
@@ -267,7 +302,39 @@ fn read_with(
     // 取整批（快照/解密/提取都发生在数据源内部）
     set_all_phase(&mut per_group, "snapshot");
     record_progress(state, run_id, &per_group, total, true);
-    let batch = match source.read(&read_request) {
+    let client = GuardedModel {
+        state,
+        account_id,
+        playback: source.kind() == SourceKind::Playback,
+        allow_references: !matches!(request.trigger.as_str(), "initial" | "backfill")
+            && request.from_utc.is_none()
+            && request.to_utc.is_none(),
+        blocked: std::sync::Mutex::new(None),
+    };
+
+    let mut stats = std::collections::HashMap::<String, (usize, usize, usize, Option<String>)>::new();
+    let silent = matches!(request.trigger.as_str(), "initial" | "backfill");
+    let result = if let Some(wx) = builtin {
+        wx.read_pages(
+            &read_request,
+            Some(&mut |page, digests| {
+                let id = &page[0].group_id;
+                let (added, ignored, found) =
+                    message_repo::insert_checked(&state.db, account_id, page, silent, digests, |c| {
+                        client.check_group(c, id, false)
+                    })?;
+                let entry = stats.entry(id.clone()).or_default();
+                entry.0 += added;
+                entry.1 += ignored;
+                entry.2 += found;
+                entry.3 = entry.3.take().max(page.last().map(|m| m.sent_at_utc.clone()));
+                Ok(())
+            }),
+        )
+    } else {
+        source.read(&read_request)
+    };
+    let mut batch = match result {
         Ok(batch) => batch,
         Err(error) => {
             for entry in per_group.iter_mut() {
@@ -289,11 +356,6 @@ fn read_with(
 
     let mut inserted_total = 0i64;
     let analyze_settings = state.analyze_settings();
-
-    let client = GuardedModel { state, account_id, playback: source.kind() == SourceKind::Playback,
-        allow_references: !matches!(request.trigger.as_str(), "initial" | "backfill")
-            && request.from_utc.is_none() && request.to_utc.is_none(),
-        blocked: std::sync::Mutex::new(None) };
 
     for (index, (group_id, group_name)) in targets.iter().enumerate() {
         ensure_active(state, account_id, group_id)?;
@@ -330,6 +392,7 @@ fn read_with(
                 inserted: 0,
                 skipped: 0,
                 error: Some(error),
+                ..per_group[index].clone()
             };
             record_progress(state, run_id, &per_group, total, false);
             continue;
@@ -338,11 +401,25 @@ fn read_with(
         per_group[index].phase = "persist".to_string();
         record_progress(state, run_id, &per_group, total, false);
 
-        let (inserted, skipped) = message_repo::insert_checked(
-            &state.db, account_id, &group_messages,
-            matches!(request.trigger.as_str(), "initial" | "backfill"),
-            |conn| client.check_group(conn, group_id, false),
-        )?;
+        let (inserted, skipped, found, read_to) = if builtin.is_some() {
+            stats.remove(group_id).unwrap_or_default()
+        } else {
+            let (added, ignored, found) = message_repo::insert_checked(
+                &state.db,
+                account_id,
+                &group_messages,
+                silent,
+                &Default::default(),
+                |conn| client.check_group(conn, group_id, false),
+            )?;
+            (
+                added,
+                ignored,
+                found,
+                group_messages.iter().map(|m| m.sent_at_utc.clone()).max(),
+            )
+        };
+        per_group[index].articles_found = found;
         inserted_total += inserted as i64;
 
         per_group[index].phase = "analyze".to_string();
@@ -355,30 +432,108 @@ fn read_with(
             .ok_or_else(|| AppError::new(ErrCode::Cancelled))?;
         let start_row = if request.trigger == "initial" {
             Some(crate::store::first_read::watermark(&state.db)?)
-        } else { None };
-        let mut pending = message_repo::awaiting_analysis(&state.db, account_id, group_id, group_name, source.kind().as_str())?;
-        if matches!(request.trigger.as_str(), "initial" | "backfill") || request.from_utc.is_some() || request.to_utc.is_some() {
-            pending.retain(|m| crate::util::parse_iso_utc(&m.sent_at_utc)
-                .is_some_and(|t| from.map_or(true, |v| t >= v) && to.map_or(true, |v| t <= v)));
-        }
+        } else {
+            None
+        };
         let outcome: AppResult<()> = (|| {
-            for chunk in pending.chunks(state.preset.batch_max_messages.clamp(1, 100)) {
+            let limited = silent || request.from_utc.is_some() || request.to_utc.is_some();
+            let page = |after: &(String, i64)| {
+                message_repo::pending_page(
+                    &state.db,
+                    account_id,
+                    group_id,
+                    group_name,
+                    source.kind().as_str(),
+                    (&after.0, after.1),
+                    if limited { read_request.from_for(group_id) } else { None },
+                    if limited { read_request.to_utc.as_deref() } else { None },
+                )
+            };
+            let mut speakers = Default::default();
+            let mut cursor = Default::default();
+            let preset = &state.preset;
+            let mut sizes = Vec::new();
+            loop {
                 ensure_active(state, account_id, group_id)?;
-                let reject_rules = crate::store::rule_repo::active_for(&state.db, account_id)?;
-                analyze::analyze_group(&state.db, account_id, &client, chunk, &rule, &reject_rules, &analyze_settings)?;
+                let (rows, next) = page(&cursor)?;
+                per_group[index].total_messages += rows.len();
+                sizes.push(chunk_sizes(
+                    &rows,
+                    &rule,
+                    preset.batch_max_messages,
+                    preset.batch_max_chars,
+                ));
+                cursor = next;
+                if rows.len() < 500 {
+                    break;
+                }
+            }
+            per_group[index].total_batches = sizes.iter().map(Vec::len).sum();
+            cursor = Default::default();
+            for lengths in sizes {
+                let (rows, next) = page(&cursor)?;
+                cursor = next;
+                let mut offset = 0;
+                for wave in lengths.chunks(preset.max_concurrency.clamp(1, 4)) {
+                    let mut work = Vec::new();
+                    for &len in wave {
+                        ensure_active(state, account_id, group_id)?;
+                        let chunk = rows
+                            .get(offset..offset + len)
+                            .ok_or_else(|| AppError::new(ErrCode::Cancelled))?;
+                        offset += len;
+                        let reject = crate::store::rule_repo::active_for(&state.db, account_id)?;
+                        let task = analyze::prepare(
+                            &state.db,
+                            account_id,
+                            &client,
+                            chunk,
+                            &rule,
+                            &reject,
+                            &analyze_settings,
+                            &mut speakers,
+                            preset.max_retries,
+                            preset.batch_max_chars,
+                        )?;
+                        work.push((chunk, task));
+                    }
+                    std::thread::scope(|scope| -> AppResult<()> {
+                        let handles: Vec<_> = work
+                            .into_iter()
+                            .map(|(chunk, task)| (chunk, scope.spawn(move || task.execute())))
+                            .collect();
+                        for (chunk, handle) in handles {
+                            let commit = handle.join().map_err(|_| AppError::new(ErrCode::Unknown))??;
+                            let result = commit()?;
+                            if let (Some(code), Some((start, mut end))) = (result.failure, result.failed_range) {
+                                if start == end {
+                                    if let Some(t) = crate::util::parse_iso_utc(&start) {
+                                        end = (t + chrono::Duration::seconds(1)).to_rfc3339();
+                                    }
+                                }
+                                batch.gaps.push(crate::domain::model::Gap {
+                                    group_id: group_id.clone(),
+                                    from_utc: start,
+                                    to_utc: end,
+                                    reason: code.as_text().into(),
+                                });
+                            }
+                            per_group[index].current_batch += 1;
+                            per_group[index].analyzed_messages += chunk.len();
+                            record_progress(state, run_id, &per_group, total, false);
+                        }
+                        Ok(())
+                    })?;
+                }
+                // 仅本页创建的待办需要首读标记。逐页记账，不在内存中保留整轮消息。
+                if let Some(start_row) = start_row {
+                    crate::store::first_read::record(&state.db, account_id, group_id, run_id, start_row, &rows)?;
+                }
             }
             ensure_active(state, account_id, group_id)
         })();
-
-        let read_to = group_messages
-            .iter()
-            .map(|message| message.sent_at_utc.clone())
-            .max();
         match outcome {
             Ok(()) => {
-                if let Some(start_row) = start_row {
-                    crate::store::first_read::record(&state.db, account_id, group_id, run_id, start_row, &group_messages)?;
-                }
                 // 只有「消息全部落库 + 分析入队成功」才前移游标
                 if local {
                     let end = read_request.to_utc.as_deref().ok_or_else(|| AppError::new(ErrCode::InvalidArg))?;
@@ -397,6 +552,7 @@ fn read_with(
                     skipped: skipped as i64,
                     error: crate::store::queue_repo::pending_error_for(&state.db, account_id, group_id)?
                         .map(AppError::new),
+                    ..per_group[index].clone()
                 };
                 if let Some(app) = state.app() {
                     usage::emit_usage(&app, state)?;
@@ -416,11 +572,41 @@ fn read_with(
                     inserted: inserted as i64,
                     skipped: skipped as i64,
                     error: Some(error),
+                    ..per_group[index].clone()
                 };
             }
         }
 
         record_progress(state, run_id, &per_group, total, false);
+    }
+    let found = per_group.iter().map(|g| g.articles_found).sum::<usize>();
+    if found > 0 {
+        crate::ipc::cmd_article::changed(state, "discovered", found);
+    }
+    if builtin.is_some()
+        && !matches!(state.key_source(), crate::pipeline::KeySource::None)
+        && settings_repo::get_bool_or(&state.db, keys::NOTICE_MODEL, false)?
+        && client.blocked.lock().is_ok_and(|slot| slot.is_none())
+    {
+        let pending = crate::store::article_repo::pending_for_account(&state.db, account_id, 8)?;
+        for (i, a) in pending.iter().enumerate() {
+            if state.cancel.load(std::sync::atomic::Ordering::SeqCst) {
+                break;
+            }
+            if i > 0 {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+            }
+            let result = crate::pipeline::article::summarize(state, account_id, &a.url, false);
+            crate::ipc::cmd_article::changed(state, "auto", 1);
+            if result.is_err_and(|e| {
+                matches!(
+                    e.code,
+                    ErrCode::Cancelled | ErrCode::ModelAuth | ErrCode::ModelBalance | ErrCode::QuotaLocalCap
+                )
+            }) {
+                break;
+            }
+        }
     }
     // 收尾强制刷一次，保证快照与事件都停在最终状态
     record_progress(state, run_id, &per_group, total, true);
@@ -460,7 +646,7 @@ fn set_all_phase(per_group: &mut [GroupProgress], phase: &str) {
     }
 }
 
-fn ensure_active(state: &AppState, account: &str, group: &str) -> AppResult<()> {
+pub(crate) fn ensure_active(state: &AppState, account: &str, group: &str) -> AppResult<()> {
     if !isolated_playback(state) && !settings_repo::get_bool_or(&state.db, keys::NOTICE_WX, false)? {
         return Err(AppError::new(ErrCode::Cancelled));
     }
@@ -533,7 +719,14 @@ impl ModelClient for GuardedModel<'_> {
             return Err(AppError::new(ErrCode::Cancelled));
         }
         if let Err(error) = &result {
-            if let Ok(mut blocked) = self.blocked.lock() { *blocked = Some(error.code); }
+            if matches!(
+                error.code,
+                ErrCode::ModelAuth | ErrCode::ModelBalance | ErrCode::QuotaLocalCap | ErrCode::Cancelled
+            ) {
+                if let Ok(mut blocked) = self.blocked.lock() {
+                    *blocked = Some(error.code);
+                }
+            }
             match error.code {
                 ErrCode::ModelBalance => crate::ipc::set_conn(state, "balance"),
                 ErrCode::ModelNoKey | ErrCode::ModelAuth => crate::ipc::set_conn(state, "noKey"),
@@ -634,9 +827,19 @@ pub fn record_progress(
     let Some(app) = state.app() else {
         return;
     };
+    let active = per_group
+        .iter()
+        .find(|g| g.phase == "analyze")
+        .or_else(|| per_group.iter().rev().find(|g| is_finished(&g.phase)));
     let _ = app.emit(
         EVENT_READ_PROGRESS,
         ReadProgressPayload {
+            analyzed_messages: active.map(|p| p.analyzed_messages.clone()).unwrap_or_default(),
+            total_messages: active.map(|p| p.total_messages.clone()).unwrap_or_default(),
+            current_batch: active.map(|p| p.current_batch.clone()).unwrap_or_default(),
+            total_batches: active.map(|p| p.total_batches.clone()).unwrap_or_default(),
+            articles_found: active.map(|p| p.articles_found.clone()).unwrap_or_default(),
+            conversation_type: active.map(|p| p.conversation_type.clone()).unwrap_or_default(),
             run_id: run_id.to_string(),
             per_group: per_group.to_vec(),
             done_groups,
@@ -664,4 +867,59 @@ pub fn cancel(state: &AppState, run_id: &str) -> AppResult<()> {
 /// 有 `&AppState` 时优先用 ipc 版本（载荷更完整）。
 pub fn emit_todos_changed(app: &AppHandle, reason: &str) {
     let _ = app.emit(EVENT_TODOS_CHANGED, serde_json::json!({"reason": reason}));
+}
+
+pub(crate) fn chunk_sizes(
+    rows: &[crate::domain::model::RawMessage],
+    rule: &crate::domain::model::GroupRule,
+    count: usize,
+    budget: usize,
+) -> Vec<usize> {
+    use crate::pipeline::prefilter;
+    let mut parts = Vec::new();
+    let mut start = 0;
+    let mut kept = 0;
+    let mut chars = 0;
+    for (i, m) in rows.iter().enumerate() {
+        if matches!(
+            prefilter::judge(m, std::slice::from_ref(rule), &[]),
+            prefilter::Verdict::Drop(_)
+        ) {
+            continue;
+        }
+        let mut bounded = m.clone();
+        bounded.text = prefilter::bounded_text(&m.text, &rule.my_aliases);
+        let cost = serde_json::to_string(&bounded).map_or(budget, |s| s.chars().count());
+        if kept > 0 && (kept >= count.clamp(1, 100) || chars + cost + 256 > budget) {
+            parts.push(i - start);
+            start = i;
+            kept = 0;
+            chars = 0;
+        }
+        kept += 1;
+        chars += cost;
+    }
+    if start < rows.len() {
+        parts.push(rows.len() - start);
+    }
+    parts
+}
+
+/// 仅供无桌面宿主的内存回放测试，复用正式的入库、授权检查和分析流程。
+#[doc(hidden)]
+pub fn replay_in_memory(
+    state: &AppState,
+    source: &dyn MessageSource,
+    request: &ReadRunRequest,
+) -> AppResult<(i64, i64, Vec<GroupProgress>)> {
+    if state.db.path() != std::path::Path::new(":memory:") || state.app().is_some() {
+        return Err(AppError::new(ErrCode::InvalidArg));
+    }
+    let account = state.account();
+    let targets = group_repo::selected_for(&state.db, &account)?
+        .into_iter()
+        .filter(|g| request.group_ids.is_empty() || request.group_ids.contains(&g.id))
+        .map(|g| (g.id, g.name))
+        .collect::<Vec<_>>();
+    read_with(state, &account, source, None, &targets, &request.run_id, request)
 }

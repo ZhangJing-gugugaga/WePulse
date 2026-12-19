@@ -44,6 +44,8 @@ pub struct AnalyzeOutcome {
     pub merged: i64,
     pub completed: i64,
     pub degraded: bool,
+    pub failure: Option<crate::error::ErrCode>,
+    pub failed_range: Option<(String, String)>,
     pub kept: i64,
 }
 
@@ -88,9 +90,58 @@ pub fn analyze_group(
     reject_rules: &[RejectRule],
     settings: &AnalyzeSettings,
 ) -> AppResult<AnalyzeOutcome> {
+    let commit = prepare(
+        db,
+        account_id,
+        client,
+        messages,
+        rule,
+        reject_rules,
+        settings,
+        &mut Default::default(),
+        0,
+        usize::MAX,
+    )?
+    .execute()?;
+    commit()
+}
+
+type Commit<'a> = Box<dyn FnOnce() -> AppResult<AnalyzeOutcome> + Send + 'a>;
+pub(crate) struct Work<'a>(Box<dyn FnOnce() -> AppResult<Commit<'a>> + Send + 'a>);
+impl<'a> Work<'a> {
+    pub fn execute(self) -> AppResult<Commit<'a>> {
+        (self.0)()
+    }
+}
+fn empty<'a>() -> Work<'a> {
+    Work(Box::new(|| Ok(Box::new(|| Ok(AnalyzeOutcome::default())))))
+}
+
+fn is_self(account: &str, id: &str, aliases: &[String]) -> bool {
+    !id.trim().is_empty()
+        && (id == account
+            || id == crate::datasource::wechat::extract::SELF_MARKER
+            || aliases.iter().any(|a| a.trim() == id)
+            || account.rsplit_once('_').is_some_and(|(base, suffix)| {
+                base == id && suffix.len() == 4 && suffix.bytes().all(|b| b.is_ascii_alphanumeric())
+            }))
+}
+
+pub(crate) fn prepare<'a>(
+    db: &'a Db,
+    account_id: &'a str,
+    client: &'a dyn ModelClient,
+    messages: &[RawMessage],
+    rule: &'a GroupRule,
+    reject_rules: &[RejectRule],
+    settings: &'a AnalyzeSettings,
+    people: &mut std::collections::HashMap<String, String>,
+    retries: u32,
+    char_limit: usize,
+) -> AppResult<Work<'a>> {
     let mut outcome = AnalyzeOutcome::default();
     if messages.is_empty() {
-        return Ok(outcome);
+        return Ok(empty());
     }
 
     // 1) 本地预筛 + 入队（保留 msg_id 供失败重放）
@@ -167,7 +218,7 @@ pub fn analyze_group(
     }
     outcome.kept = kept.len() as i64;
     if kept.is_empty() {
-        return Ok(outcome);
+        return Ok(empty());
     }
 
     // 2) 最小上下文
@@ -208,100 +259,183 @@ pub fn analyze_group(
     };
 
     // 只把本批可区分的发言者序号交给识别服务。昵称相同不能证明本人。
-    let mut people = std::collections::HashMap::new();
+
     for message in context.messages.iter_mut().chain(context.references.iter_mut()) {
         let next = people.len() + 1;
         message.sender_id = message.sender_id.take().filter(|id| !id.trim().is_empty()).map(|id| {
-            if id == account_id { "self".to_string() }
-            else { people.entry(id).or_insert_with(||format!("member{next}")).clone() }
+            if is_self(account_id, &id, &rule.my_aliases) {
+                "self".to_string()
+            } else {
+                people.entry(id).or_insert_with(|| format!("member{next}")).clone()
+            }
         });
     }
-    let scope = ValidateScope {
+    let mut scope = ValidateScope {
         message_keys: kept.iter().map(|(_, message)| message.dedupe_key.clone()).collect::<HashSet<_>>(),
         todo_ids,
     };
-    let result = match client.analyze(&context) {
-        Ok(reply) => match validate::validate(&reply.output, &scope) {
-            Ok(cleaned) => Ok(cleaned),
-            Err(error) => {
-                db.transaction(|tx| {
-                    client.check_commit(tx, &context, false)?;
-                    for (id, _) in &kept {
-                        queue_repo::mark_failed(tx, *id, &error.code.as_text())?;
-                    }
-                    Ok(())
-                })?;
-                return Err(error);
-            }
-        },
-        Err(error) => Err(error),
-    };
-    // 网络调用期间不持有数据库锁。提交时复查权限，在同一事务中写入任务、依据和队列。
-    db.transaction(|tx| {
-        client.check_commit(tx, &context, result.is_ok())?;
-        for (id, message) in &kept {
-            if message_repo::id_in_scope(tx, account_id, &message.group_id, message.source.as_str(),
-                &message.dedupe_key)? != Some(*id) {
-                return Err(AppError::new(crate::error::ErrCode::Cancelled));
-            }
+    while super::context::render_user_payload(&context).chars().count() > char_limit {
+        if context.references.pop().is_some() || context.candidate_todos.pop().is_some() {
+            continue;
         }
-        let cleaned = match result {
-            Ok(output) => output,
-            Err(error) if error.code == crate::error::ErrCode::Cancelled => return Err(error),
-            Err(error) => {
-                for (msg_id, _) in &kept {
-                    queue_repo::mark_failed(tx, *msg_id, &error.code.as_text())?;
-                }
-                for (_, message) in &kept {
-                    let Some(start) = prefilter::mention_start(&message.text, &rule.my_aliases) else { continue };
-                    if rejected_actions.iter().any(|(key, _)| key == &message.dedupe_key) { continue; }
-                    if ["撤回", "取消", "不用", "已完成", "已经发", "转述", "转发", "他说", "她说"]
-                        .iter().any(|phrase| message.text.contains(phrase)) { continue; }
-                    // 降级时只从点名所在的完整句子取时间，不跨段借用他人的期限。
-                    let boundaries = ['。', '！', '？', '；', ';', '\r', '\n'];
-                    let before = message.text[..start].rsplit(boundaries).next().unwrap_or("");
-                    let after = message.text[start..].split(boundaries).next().unwrap_or("");
-                    let sentence = &message.text[start-before.len()..start+after.len()];
-                    if sentence.matches('@').count() != 1 || sentence.chars().count() > 240 { continue; }
-                    let item = local_item(message, sentence.trim(), rule, settings);
-                    if item.due_date.is_none() { continue; }
-                    // 降级路径同样要尊重「忽略此类 / 不是我的任务」规则
-                    if title_is_ignored(&item.action, &ignored_titles) {
-                        continue;
-                    }
-                    commit_item(tx, account_id, &item, message, None, settings, &mut outcome, false)?;
-                }
-                outcome.degraded = true;
-                tracing::warn!(
-                    code = ?error.code,
-                    "识别失败，已按本地规则降级并保留待分析队列"
-                );
-                return Ok(outcome);
-            }
+        let Some(longest) = context.messages.iter_mut().max_by_key(|m| m.text.len()) else {
+            break;
         };
-
-        let mut cleaned = suppress_ignored_titles(cleaned, &ignored_titles);
-        cleaned.items.retain(|item| !rejected_actions.contains(&(item.primary_msg_dedupe_key.clone(), normalize_title(&item.action))));
-        cleaned.items.retain_mut(|item| {
-            if matches!(item.merge_hint.as_str(), "complete" | "transfer_out") { return true; }
-            if item.attribution == "myPromise" {
-                let mine = context.messages.iter().find(|m|m.dedupe_key==item.primary_msg_dedupe_key)
-                    .and_then(|m|m.sender_id.as_deref()) == Some("self");
-                if !mine {
-                    item.attribution = "confirm".into();
-                    item.owner_kind = "unknown".into();
-                    item.urgency = "normal".into();
-                    item.merge_target_todo_id = None;
+        let n = longest.text.chars().count();
+        if n <= 1 {
+            return Err(AppError::new(crate::error::ErrCode::InvalidArg).detail("批次字符预算不足"));
+        }
+        longest.text = longest.text.chars().take(n / 2).collect();
+    }
+    scope
+        .todo_ids
+        .retain(|id| context.candidate_todos.iter().any(|(key, _)| key == id));
+    let batch_id = uuid::Uuid::new_v4().to_string();
+    let ids: Vec<_> = kept.iter().map(|(id, _)| *id).collect();
+    Ok(Work(Box::new(move || {
+        let mut attempt = 0;
+        let result = loop {
+            let response = client.analyze(&context);
+            let (input, output) = response.as_ref().map(tokens_of).unwrap_or_default();
+            let result = response.and_then(|reply| validate::validate(&reply.output, &scope));
+            let error = result.as_ref().err().map(|e| e.code.as_text());
+            queue_repo::record_batch(
+                db,
+                &batch_id,
+                &rule.group_id,
+                &batch_id,
+                &ids,
+                if result.is_ok() { "ok" } else { "failed" },
+                &client.model_name(),
+                error.as_deref(),
+                input,
+                output,
+            )?;
+            if let Err(e) = &result {
+                if let Some(delay) = super::model_client::retry_delay(e, attempt, retries) {
+                    std::thread::sleep(delay);
+                    attempt += 1;
+                    continue;
                 }
             }
-            item.owner_kind != "other" || matches!(item.attribution.as_str(), "followUp" | "confirm")
-        });
-        commit_output(tx, account_id, &cleaned, &kept, rule, settings, &mut outcome)?;
-        for (msg_id, _) in &kept {
-            queue_repo::mark_analyzed(tx, *msg_id)?;
-        }
-        Ok(outcome)
-    })
+            break result;
+        };
+        Ok(Box::new(move || {
+            // 网络调用期间不持有数据库锁。提交时复查权限，在同一事务中写入任务、依据和队列。
+            db.transaction(|tx| {
+                client.check_commit(tx, &context, result.is_ok())?;
+                for (id, message) in &kept {
+                    if message_repo::id_in_scope(
+                        tx,
+                        account_id,
+                        &message.group_id,
+                        message.source.as_str(),
+                        &message.dedupe_key,
+                    )? != Some(*id)
+                    {
+                        return Err(AppError::new(crate::error::ErrCode::Cancelled));
+                    }
+                }
+                let cleaned = match result {
+                    Ok(output) => output,
+                    Err(error) if error.code == crate::error::ErrCode::Cancelled => return Err(error),
+                    Err(error) => {
+                        for (msg_id, _) in &kept {
+                            queue_repo::mark_failed(tx, *msg_id, &error.code.as_text())?;
+                        }
+                        for (_, message) in &kept {
+                            let mine = message
+                                .sender_id
+                                .as_deref()
+                                .is_some_and(|id| is_self(account_id, id, &rule.my_aliases));
+                            let direct = prefilter::private_task(message, mine);
+                            let Some(start) =
+                                prefilter::mention_start(&message.text, &rule.my_aliases).or(direct.then_some(0))
+                            else {
+                                continue;
+                            };
+                            if rejected_actions.iter().any(|(key, _)| key == &message.dedupe_key) {
+                                continue;
+                            }
+                            if [
+                                "撤回",
+                                "取消",
+                                "不用",
+                                "已完成",
+                                "已经发",
+                                "转述",
+                                "转发",
+                                "他说",
+                                "她说",
+                            ]
+                            .iter()
+                            .any(|phrase| message.text.contains(phrase))
+                            {
+                                continue;
+                            }
+                            // 降级时只从点名所在的完整句子取时间，不跨段借用他人的期限。
+                            let boundaries = ['。', '！', '？', '；', ';', '\r', '\n'];
+                            let before = message.text[..start].rsplit(boundaries).next().unwrap_or("");
+                            let after = message.text[start..].split(boundaries).next().unwrap_or("");
+                            let sentence = &message.text[start - before.len()..start + after.len()];
+                            if (!direct && sentence.matches('@').count() != 1) || sentence.chars().count() > 240 {
+                                continue;
+                            }
+                            let item = local_item(message, sentence.trim(), rule, settings, direct, mine);
+                            if !direct && item.due_date.is_none() {
+                                continue;
+                            }
+                            // 降级路径同样要尊重「忽略此类 / 不是我的任务」规则
+                            if title_is_ignored(&item.action, &ignored_titles) {
+                                continue;
+                            }
+                            commit_item(tx, account_id, &item, message, None, settings, &mut outcome, false)?;
+                        }
+                        outcome.degraded = true;
+                        outcome.failure = Some(error.code);
+                        let times = kept.iter().map(|(_, m)| &m.sent_at_utc);
+                        outcome.failed_range = times.clone().min().cloned().zip(times.max().cloned());
+                        tracing::warn!(
+                            code = ?error.code,
+                            "识别失败，已按本地规则降级并保留待分析队列"
+                        );
+                        return Ok(outcome);
+                    }
+                };
+
+                let mut cleaned = suppress_ignored_titles(cleaned, &ignored_titles);
+                cleaned.items.retain(|item| {
+                    !rejected_actions
+                        .contains(&(item.primary_msg_dedupe_key.clone(), normalize_title(&item.action)))
+                });
+                cleaned.items.retain_mut(|item| {
+                    if matches!(item.merge_hint.as_str(), "complete" | "transfer_out") {
+                        return true;
+                    }
+                    if item.attribution == "myPromise" {
+                        let mine = context
+                            .messages
+                            .iter()
+                            .find(|m| m.dedupe_key == item.primary_msg_dedupe_key)
+                            .and_then(|m| m.sender_id.as_deref())
+                            == Some("self");
+                        if !mine {
+                            item.attribution = "confirm".into();
+                            item.owner_kind = "unknown".into();
+                            item.urgency = "normal".into();
+                            item.merge_target_todo_id = None;
+                        }
+                    }
+                    item.owner_kind != "other" || matches!(item.attribution.as_str(), "followUp" | "confirm")
+                });
+                commit_output(tx, account_id, &cleaned, &kept, rule, settings, &mut outcome)?;
+                for (msg_id, _) in &kept {
+                    queue_repo::mark_analyzed(tx, *msg_id)?;
+                }
+                Ok(outcome)
+            })
+        }))
+    })))
 }
 
 /// 候选待办（供模型引用，最多 5 条）。
@@ -689,9 +823,16 @@ fn apply_due(db: &impl QueryDb, todo_id: &str, due: &ParsedDue, settings: &Analy
 }
 
 /// 本地规则降级：用原文 + 时间解析 + 归属判定生成待办（`modelConfirmed=false`）。
-fn local_item(message: &RawMessage, sentence: &str, rule: &GroupRule, settings: &AnalyzeSettings) -> ModelItem {
-    let base_date = crate::util::local_date_of(&message.sent_at_utc)
-        .unwrap_or_else(|| chrono::Local::now().date_naive());
+fn local_item(
+    message: &RawMessage,
+    sentence: &str,
+    rule: &GroupRule,
+    settings: &AnalyzeSettings,
+    direct: bool,
+    mine: bool,
+) -> ModelItem {
+    let base_date =
+        crate::util::local_date_of(&message.sent_at_utc).unwrap_or_else(|| chrono::Local::now().date_naive());
     let parsed = timeparse::parse(sentence, base_date, &settings.clock);
     let decision = attribution::decide(&attribution::AttributionInput {
         text: sentence,
@@ -700,8 +841,17 @@ fn local_item(message: &RawMessage, sentence: &str, rule: &GroupRule, settings: 
         is_pat: message.is_pat,
     });
     // 本地兜底没有可验证的本人发送者标识，不能把他人说的“我”当作本人。
-    let decision = if matches!(decision, Attribution::MyPromise)
-        || ["我明天", "我今晚", "我今天", "我会", "我负责"].iter().any(|term| sentence.contains(term)) {
+    let decision = if direct {
+        if mine {
+            Attribution::MyPromise
+        } else {
+            Attribution::Assigned
+        }
+    } else if matches!(decision, Attribution::MyPromise)
+        || ["我明天", "我今晚", "我今天", "我会", "我负责"]
+            .iter()
+            .any(|term| sentence.contains(term))
+    {
         Attribution::Confirm
     } else { decision };
     let owner_kind = match decision {
@@ -786,6 +936,19 @@ mod tests {
             policy: "all".to_string(),
             my_aliases: vec!["小寇".to_string()],
         }
+    }
+
+    #[test]
+    fn count_and_char_budget() {
+        let batch = vec![message("1", &"文".repeat(1000)); 5];
+        assert_eq!(
+            crate::runtime::read_service::chunk_sizes(&batch, &rule(), 2, 12000),
+            vec![2, 2, 1]
+        );
+        assert_eq!(
+            crate::runtime::read_service::chunk_sizes(&batch, &rule(), 40, 1800),
+            vec![1; 5]
+        );
     }
 
     fn seed(db: &Db, items: &[RawMessage]) {

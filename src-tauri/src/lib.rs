@@ -153,6 +153,11 @@ pub fn run() {
             ipc::cmd_read::coverage_list,
             ipc::cmd_read::import_fixture,
             ipc::cmd_backup::backup_transfer,
+            ipc::cmd_article::articles_list,
+            ipc::cmd_article::article_get,
+            ipc::cmd_article::article_summarize,
+            ipc::cmd_article::article_add_todo,
+            ipc::cmd_article::open_external_url,
             ipc::cmd_chat::chat_file,
             // 待办
             ipc::cmd_todo::todo_list,

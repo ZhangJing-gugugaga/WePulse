@@ -5,7 +5,9 @@
   "model": "Hy4-Flash",
   "timeoutMs": 60000,
   "maxRetries": 2,
-  "batchMaxMessages": 12,
+  "batchMaxMessages": 40,
+  "batchMaxChars": 12000,
+  "maxConcurrency": 3,
   "contextWindowRadius": 4,
   "pricing": {
     "currency": "CNY",
