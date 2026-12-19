@@ -81,7 +81,7 @@ export function NoteApp({ todoId }: NoteAppProps): React.ReactElement {
 
   if (error) {
     return (
-      <div className="wp-note wp-note--error">
+      <div className="wp-note wp-glass-note wp-note--error">
         <div className="wp-note-title">{error.userMessage}</div>
         <div className="wp-note-sub">{error.nextAction}</div>
         <button type="button" className="wp-btn wp-btn--primary wp-btn--tiny" onClick={() => void load()}>重试</button>
@@ -93,7 +93,7 @@ export function NoteApp({ todoId }: NoteAppProps): React.ReactElement {
   }
 
   if (!detail) {
-    return <div className="wp-note">正在打开…</div>;
+    return <div className="wp-note wp-glass-note">正在打开…</div>;
   }
 
   const dueText = formatDue(detail.dueAtLocal, detail.dueHasClock);
@@ -101,7 +101,7 @@ export function NoteApp({ todoId }: NoteAppProps): React.ReactElement {
 
   const overdueText = isDone ? '' : formatOverdue(detail.overdueMinutes);
   return (
-    <div className="wp-note" data-tauri-drag-region>
+    <div className="wp-note wp-glass-note" data-tauri-drag-region>
       <div className="wp-note-head" data-tauri-drag-region>
         <span className="wp-note-group" data-tauri-drag-region><Pin size={13}/>{detail.groupName ?? '手工待办'}</span>
         <button

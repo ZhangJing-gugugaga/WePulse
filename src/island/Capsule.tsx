@@ -18,11 +18,8 @@ export interface CapsuleProps {
   preview: TodoItem[];
   anchor: 'top' | 'left' | 'right' | 'bottom';
   onClick: () => void;
-  onPointerEnter: () => void;
-  onPointerLeave: () => void;
+  onInteract: () => void;
   onDragStart?: (e: React.PointerEvent<HTMLDivElement>) => void;
-  /** 引导未完成时的可跳过入口（点击打开设置窗口，不触发胶囊展开） */
-  onboardEntry?: { text: string; onClick: () => void };
 }
 
 export function Capsule({
@@ -30,10 +27,8 @@ export function Capsule({
   preview,
   anchor,
   onClick,
-  onPointerEnter,
-  onPointerLeave,
+  onInteract,
   onDragStart,
-  onboardEntry,
 }: CapsuleProps): React.ReactElement {
   const [index, setIndex] = useState(0);
   const [previewing, setPreviewing] = useState(false);
@@ -58,6 +53,7 @@ export function Capsule({
   const tone = showPreview ? (current.overdueMinutes ? 'danger' : current.urgency === 'high' ? 'warn' : 'neutral') : top.tone;
 
   const step = (delta: number): void => {
+    onInteract();
     if (preview.length === 0) return;
     if (!previewing) { setIndex(delta > 0 ? 0 : preview.length - 1); setPreviewing(true); return; }
     setIndex((prev) => {
@@ -75,12 +71,12 @@ export function Capsule({
       tabIndex={0}
       aria-label={`${UI.appName}：${text}。点击展开清单`}
       onClick={onClick}
-      onPointerEnter={() => { setInside(true); onPointerEnter(); }}
+      onPointerEnter={() => { setInside(true); }}
       onPointerLeave={() => {
         setInside(false);
         setIndex(0);
         setPreviewing(false);
-        onPointerLeave();
+
       }}
       onPointerDown={onDragStart}
       onPointerCancel={() => { setInside(false); setPreviewing(false); }}
@@ -106,19 +102,6 @@ export function Capsule({
         <span>{showPreview ? current.title : text}</span>
         {showPreview && <small>{due && `${due} · `}{index + 1} / {preview.length}</small>}
       </span>
-      {onboardEntry && !preview.length ? (
-        <button
-          type="button"
-          className="wp-capsule-entry"
-          onClick={(e) => {
-            e.stopPropagation();
-            onboardEntry.onClick();
-          }}
-          onPointerDown={(e) => e.stopPropagation()}
-        >
-          {onboardEntry.text}
-        </button>
-      ) : null}
       {preview.length > 1 && showPreview ? (
         <span className="wp-capsule-arrows" onClick={(e) => e.stopPropagation()}>
           <button

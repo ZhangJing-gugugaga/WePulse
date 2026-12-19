@@ -38,9 +38,46 @@ pub enum Win32Error {
     /// 取不到窗口句柄（窗口尚未创建或已销毁）。
     #[error("取不到窗口句柄：{0}")]
     Window(#[from] tauri::Error),
+    #[error("系统未启用窗口模糊")]
+    Glass,
     /// DPAPI 调用失败（只报原因，不含明文）。
     #[error("DPAPI 调用失败：{0}")]
     Dpapi(String),
+}
+
+/// user32 已由窗口宿主加载。未公开的 WCA 接口只能在运行时探测。
+pub fn apply_glass(window: &WebviewWindow, dark: bool) -> Result<(), Win32Error> {
+    use std::ffi::c_void;
+    use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWINDOWATTRIBUTE};
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetModuleHandleW(name: *const u16) -> *mut c_void;
+        fn GetProcAddress(module: *mut c_void, name: *const u8) -> *const c_void;
+    }
+    #[repr(C)]
+    struct Accent { state: u32, flags: u32, color: u32, animation: u32 }
+    #[repr(C)]
+    struct Attribute { kind: u32, data: *const Accent, size: usize }
+    type SetComposition = unsafe extern "system" fn(HWND, *const Attribute) -> i32;
+    let hwnd = window.hwnd()?;
+    // SAFETY: 函数指针只在符号存在时调用，两个 C 结构在同步调用期间有效。
+    unsafe {
+        let round = 2u32;
+        let _ = DwmSetWindowAttribute(hwnd, DWMWINDOWATTRIBUTE(33),
+            (&round as *const u32).cast(), 4);
+        let module = GetModuleHandleW(windows::core::w!("user32.dll").as_ptr());
+        if module.is_null() { return Err(Win32Error::Glass); }
+        let ptr = GetProcAddress(module, b"SetWindowCompositionAttribute\0".as_ptr());
+        if ptr.is_null() { return Err(Win32Error::Glass); }
+        let set: SetComposition = std::mem::transmute(ptr);
+        for state in [4, 3] {
+            let accent = Accent { state, flags: 2, animation: 0,
+                color: if dark { 0xB8181A10 } else { 0xB8F5F7F2 } };
+            let attr = Attribute { kind: 19, data: &accent, size: std::mem::size_of::<Accent>() };
+            if set(hwnd, &attr) != 0 { return Ok(()); }
+        }
+    }
+    Err(Win32Error::Glass)
 }
 
 /// 屏幕/窗口矩形（物理像素）。
@@ -131,20 +168,26 @@ impl Drop for Departure {
 
 /// 单次提交窗口位置和大小。避免先放大后移动时遮住其他应用。
 pub fn layout_frame(window: &WebviewWindow, r: Rect, diameter: i32, resized: bool) -> tauri::Result<()> {
-    use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, DeleteObject, SetWindowRgn};
     use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER};
     let hwnd = window.hwnd()?;
     unsafe {
         SetWindowPos(hwnd, None, r.left, r.top, r.width, r.height, SWP_NOZORDER | SWP_NOACTIVATE)
             .map_err(|e| tauri::Error::Io(std::io::Error::other(e)))?;
-        if resized {
-            // Win32 只在 SetWindowRgn 成功后接管 HRGN。裁去透明圆角，避免拦截背景点击。
-            let d = diameter.min(r.width).min(r.height);
-            let region = CreateRoundRectRgn(0, 0, r.width + 1, r.height + 1, d, d);
-            if !region.is_invalid() && SetWindowRgn(hwnd, Some(region), true) == 0 {
-                let _ = DeleteObject(region.into());
-                let _ = SetWindowRgn(hwnd, None, true);
-            }
+    }
+    if resized { round_region(window, r.width, r.height, diameter)?; }
+    Ok(())
+}
+
+/// Win32 只在 SetWindowRgn 成功后接管 HRGN。窗口原生调整大小时也要同步裁剪。
+pub fn round_region(window: &WebviewWindow, width: i32, height: i32, diameter: i32) -> tauri::Result<()> {
+    use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, DeleteObject, SetWindowRgn};
+    let hwnd = window.hwnd()?;
+    let d = diameter.min(width).min(height);
+    unsafe {
+        let region = CreateRoundRectRgn(0, 0, width + 1, height + 1, d, d);
+        if !region.is_invalid() && SetWindowRgn(hwnd, Some(region), true) == 0 {
+            let _ = DeleteObject(region.into());
+            let _ = SetWindowRgn(hwnd, None, true);
         }
     }
     Ok(())

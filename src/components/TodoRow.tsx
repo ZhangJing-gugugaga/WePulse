@@ -51,6 +51,7 @@ export function TodoRow({
     window.addEventListener('blur', close);
     return () => { node.close(); window.removeEventListener('blur', close); };
   }, [at]);
+  const [checking, setChecking] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
 
   const dueText = formatDue(item.dueAtLocal, item.dueHasClock);
@@ -63,6 +64,7 @@ export function TodoRow({
 
   const rowClass = [
     'wp-row',
+    checking ? 'wp-row--checking' : '',
     selected ? 'wp-row--selected' : '',
     overdueText ? 'wp-row--overdue' : '',
     !isDone && item.urgency === 'high' ? 'wp-row--urgent' : '',
@@ -98,12 +100,18 @@ export function TodoRow({
     >
       <button
         type="button"
-        className={`wp-check ${item.status === 'done' ? 'wp-check--on' : isDone ? 'wp-check--reopen' : ''}`}
+        className={`wp-check ${checking || item.status === 'done' ? 'wp-check--on' : isDone ? 'wp-check--reopen' : ''}`}
         aria-label={isDone ? '重新打开' : '标记完成'}
         title={isDone ? '重新打开' : '标记完成'}
         onClick={(e) => {
           e.stopPropagation();
-          onComplete(item.id);
+          if (checking) return;
+          if (isDone || matchMedia('(prefers-reduced-motion: reduce)').matches) return onComplete(item.id);
+          setChecking(true);
+          window.setTimeout(() => {
+            onComplete(item.id);
+            setChecking(false);
+          }, 190);
         }}
       >
         <span className="wp-check-box" aria-hidden="true">
@@ -141,12 +149,8 @@ export function TodoRow({
         </div>
 
         <div className="wp-row-meta">
-          {overdueText ? <span className="wp-tag wp-tag--danger">{overdueText}</span> : null}
-          {!overdueText && dueText ? <span className="wp-tag wp-tag--time">{dueText}</span> : null}
-          {!overdueText && !dueText && item.origin !== 'manual' ? (
-            <span className="wp-tag wp-tag--muted">{item.dueRaw ?? UI.timeUnknown}</span>
-          ) : null}
-          {originLabel && item.origin !== 'manual' ? <span className="wp-tag wp-tag--origin">{originLabel}</span> : null}
+          {item.conversationType === 'private' && <span className="wp-kind">私</span>}
+          {item.origin === 'myPromise' && <span className="wp-row-group">· {originLabel}</span>}
           {statusLabel && item.status !== 'open' ? (
             <span className="wp-tag wp-tag--status">{statusLabel}</span>
           ) : null}
@@ -200,8 +204,16 @@ export function TodoRow({
         ) : null}
       </div>
 
+      {(overdueText || dueText) && <span className="wp-due" title={accessibleTime}>
+        {overdueText ? overdueText.replace('已过期 ', '逾期').replace(' 小时', 'h').replace(' 分钟', 'm').replace(' 天', '天')
+          : dueText.replace('今天 ', '')}
+      </span>}
       {!isDone ? (
         <div className="wp-row-side" onClick={(e) => e.stopPropagation()}>
+          <button className="wp-icon-btn" title={item.pinnedNote ? '收回便签' : '钉成便签'}
+            onClick={() => onPin(item.id, !item.pinnedNote)}>
+            {item.pinnedNote ? <PinOff size={15}/> : <Pin size={15}/>}
+          </button>
           <button
             type="button"
             className="wp-icon-btn"

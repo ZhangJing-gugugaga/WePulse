@@ -3,7 +3,12 @@
  */
 
 import React from 'react';
-import { Search, Minimize2, MessageSquareText, Settings2, X, RefreshCw, Link2, Check, AlertCircle } from 'lucide-react';
+import { ArticlesView } from '../components/ArticlesView';
+import { EVT } from '../ipc/contract';
+import { USE_MOCK } from '../ipc/client';
+import { listenEvent } from '../ipc/events';
+import { nextTool, type PanelTool } from './panelTools';
+import { Search, Newspaper, Plus, Settings2, X, RefreshCw, AlertCircle } from 'lucide-react';
 import type { Bucket, CoverageView, ReadStateView, TodoDetail as TodoDetailDto, TodoItem } from '../ipc/contract';
 import { UI } from '../lib/labels';
 import type { AppState, UndoEntry } from '../state/store';
@@ -51,14 +56,9 @@ export interface PanelProps {
   onCancelRead: (runId: string) => void;
   onDismissUndo: () => void;
   onOpenSettings: () => void;
-  onRequestFocus: () => void;
   /** 引导未完成时的可跳过入口（不传则不展示） */
   onboardEntry?: {
-    title: string;
-    action: string;
     dismiss: string;
-    /** 刚刚自动打开过设置窗口时的一次性说明 */
-    opened?: string;
     onOpen: () => void;
     onDismiss: () => void;
   };
@@ -80,82 +80,75 @@ export function Panel(props: PanelProps): React.ReactElement {
   const detailOpen = state.detail.kind === 'ready' || state.detail.kind === 'loading' || state.detail.kind === 'error';
   const read: ReadStateView | null = state.read;
   const coverageIssues = props.localOnly ? [] : props.coverages.filter(c => c.lastError || c.gaps.length || !c.coveredTo);
-  const needsSetup = props.localOnly || (state.view && state.view.conn !== 'ok');
+  const [tool, setTool] = React.useState<PanelTool>(() =>
+    USE_MOCK && new URLSearchParams(location.search).get('mock') === 'articles' ? 'articles' : null);
+  const { onCloseDetail, onCollapse } = props;
+  const select = React.useCallback((target: PanelTool, shortcut = false) => {
+    const next = nextTool(tool, target, shortcut);
+    if (detailOpen) onCloseDetail();
+    setTool(next);
+    onSearch(next === 'search' ? search ?? '' : null);
+    if (shortcut) document.querySelector<HTMLInputElement>('.wp-find input,.wp-quickadd input')?.select();
+  }, [tool, detailOpen, onCloseDetail, onSearch, search]);
+  const selectRef = React.useRef(select);
+  selectRef.current = select;
+  React.useEffect(() => listenEvent(EVT.selectView, ({ view }) =>
+    selectRef.current(view === 'articles' ? 'articles' : null, true)), []);
+  React.useEffect(() => {
+    function key(e: KeyboardEvent) {
+      if (e.defaultPrevented || e.isComposing || e.repeat || document.querySelector('dialog[open]')) return;
+      if (e.ctrlKey && ['f', 'n'].includes(e.key.toLowerCase())) {
+        e.preventDefault();
+        select(e.key.toLowerCase() === 'f' ? 'search' : 'add', true);
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        if (detailOpen) onCloseDetail();
+        else if (tool) select(null);
+        else onCollapse();
+      }
+    }
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, [detailOpen, tool, select, onCloseDetail, onCollapse]);
 
   return (
     <div className="wp-panel" role="dialog" aria-label={`${UI.appName} 待办清单`}>
       <header className="wp-panel-head">
         <div className="wp-title-grip" onPointerDown={props.onDragStart} title="拖动清单">
-          <span className="wp-ribbon" aria-hidden="true"><Check size={15} strokeWidth={3} /></span>
-          <span className="wp-title-label">待办</span>
-          {props.localOnly ? <span className="wp-local">{state.view?.paused ? '提醒已暂停' : '本机清单'}</span> : state.view ? (
-            <ConnLamp conn={state.view.conn} reading={state.view.reading}
-              paused={state.view.paused} modelPending={state.view.modelPending} />
-          ) : null}
+          {state.view && !props.localOnly ? <ConnLamp conn={state.view.conn} reading={state.view.reading}
+            paused={state.view.paused} modelPending={state.view.modelPending} /> : <span className="wp-lamp wp-lamp--neutral" />}
+          <span className="wp-title-label">{tool === 'articles' ? '公众号文章' : '待办'}</span>
         </div>
         <div className="wp-panel-head-right">
-          {!detailOpen && <button type="button" className="wp-icon-btn" aria-label="筛选待办"
-            title="筛选待办 (Ctrl+F)" aria-expanded={search != null}
-            onClick={() => onSearch(search == null ? '' : null)}><Search size={16}/></button>}
-          {!detailOpen && <button type="button" className="wp-icon-btn wp-organize"
-            title="从群消息整理" aria-label="从群消息整理"
-            onClick={() => window.dispatchEvent(new Event('wepulse:paste-chat'))}>
-            <MessageSquareText size={17} />{props.localOnly && <span>整理群消息</span>}
-          </button>}
-          <button type="button" className="wp-icon-btn" aria-label={UI.settings}
-            title={UI.settings} onClick={props.onOpenSettings}>
-            <Settings2 size={17} />
-          </button>
-          <button type="button" className="wp-icon-btn" onClick={props.onCollapse} title="收起清单" aria-label="收起清单">
-            <Minimize2 size={16} />
-          </button>
+          <button className="wp-icon-btn" title="新增待办 (Ctrl+N)" aria-label="新增待办" aria-expanded={tool === 'add'}
+            onClick={() => select('add')}><Plus size={18}/></button>
+          <button className="wp-icon-btn" title="筛选待办 (Ctrl+F)" aria-label="筛选待办" aria-expanded={tool === 'search'}
+            onClick={() => select('search')}><Search size={16}/></button>
+          <button className="wp-icon-btn" title={tool === 'articles' ? '返回待办' : '公众号文章'} aria-label="公众号文章"
+            aria-expanded={tool === 'articles'} onClick={() => select('articles')}><Newspaper size={16}/></button>
+          <button className="wp-icon-btn" title="立即读取" aria-label="立即读取" disabled={read?.running}
+            onClick={props.onReadNow}><RefreshCw className={read?.running ? 'wp-spin' : ''} size={16}/></button>
+          <button className="wp-icon-btn" title={UI.settings} aria-label={UI.settings} onClick={props.onOpenSettings}><Settings2 size={17}/></button>
+          <button className="wp-icon-btn" title="收起清单" aria-label="收起清单" onClick={onCollapse}><X size={17}/></button>
         </div>
       </header>
 
       <div className="wp-notices">
-        {/* 首次引导入口：显眼但可跳过 */}
-        {props.onboardEntry && !detailOpen && state.bucket === "mine" && !state.todos.length ? (
-          <div className="wp-onboard-entry" role="status">
-            <div className="wp-onboard-entry-main">
-              <div className="wp-onboard-entry-title">从微信群发现待办</div>
-              <button
-                type="button"
-                className="wp-btn wp-btn--primary wp-onboard-entry-btn"
-                onClick={props.onboardEntry.onOpen}
-              >
-                {props.onboardEntry.action}
-              </button>
-            </div>
-            <button
-              type="button"
-              className="wp-icon-btn wp-icon-btn--tiny"
-              onClick={props.onboardEntry.onDismiss}
-              aria-label={props.onboardEntry.dismiss}
-              title={props.onboardEntry.dismiss}
-            >
-              <X size={14} />
-            </button>
+        {state.banner ? <div className={`wp-banner wp-banner--${state.banner.tone}`} role="status"
+          title={[state.banner.text, state.banner.nextAction].filter(Boolean).join(' ')}>{state.banner.text}</div>
+        : read?.running ? <ReadProgress read={read} onCancel={props.onCancelRead}/>
+        : !detailOpen && tool !== 'articles' && (props.onboardEntry && !state.todos.length ?
+          <div className="wp-onboard-entry">
+            <button onClick={props.onboardEntry.onOpen}>选择群聊或私聊，自动整理待办</button>
+            <button aria-label={props.onboardEntry.dismiss} onClick={props.onboardEntry.onDismiss}><X size={13}/></button>
           </div>
-        ) : null}
-
-        {/* 一次性提示 */}
-        {state.banner ? (
-          <div className={`wp-banner wp-banner--${state.banner.tone}`} role="status">
-            <span>{state.banner.text}</span>
-            {state.banner.nextAction ? <span className="wp-banner-next">{state.banner.nextAction}</span> : null}
-          </div>
-        ) : null}
-
-        <ReadProgress read={read} onCancel={props.onCancelRead} />
-
-        {coverageIssues.length > 0 && !detailOpen && !read?.running &&
-          <button type="button" className="wp-coverage-alert" onClick={props.onOpenSettings}>
-            <AlertCircle size={14} />{coverageIssues.length} 个群尚未查完，查看设置
-          </button>}
+        : coverageIssues.length > 0 && <button className="wp-coverage-alert" onClick={props.onOpenSettings}>
+          <AlertCircle size={14}/>{coverageIssues.length} 个会话尚未查完 · 查看设置
+        </button>)}
       </div>
 
       {/* 主体：详情或清单 */}
-      {detailOpen ? (
+      {tool === 'articles' ? <div className="wp-panel-body"><ArticlesView /></div> : detailOpen ? (
         <div className="wp-panel-body">
           {state.detail.kind === 'loading' ? (
             <div className="wp-muted wp-loading">正在打开…</div>
@@ -189,12 +182,18 @@ export function Panel(props: PanelProps): React.ReactElement {
       ) : (
         <>
           <GroupTabs active={state.bucket} counts={state.counts} onChange={props.onBucketChange} />
+          {tool === 'add' && <QuickAdd draft={state.draft} onDraftChange={props.onDraftChange}
+            onSubmit={async title => {
+              const saved = await props.onQuickAdd(title);
+              if (saved) setTool(current => current === 'add' ? null : current);
+              return saved;
+            }} />}
           {search != null && <div className="wp-find">
             <Search size={15} />
-            <input autoFocus aria-label="筛选当前分组" placeholder="搜索标题、群名或负责人"
+            <input autoFocus aria-label="筛选当前分组" placeholder="搜索标题、会话或负责人"
               value={search} onChange={e => onSearch(e.currentTarget.value)} maxLength={120} />
             <span role="status">{rows.length} 条</span>
-            <button className="wp-icon-btn" aria-label="关闭筛选" onClick={() => onSearch(null)}><X size={15}/></button>
+            <button className="wp-icon-btn" aria-label="关闭筛选" onClick={() => select(null)}><X size={15}/></button>
           </div>}
           <div className="wp-panel-body">
             {state.bucket === 'mine' && !query && <InitialReview />}
@@ -210,7 +209,7 @@ export function Panel(props: PanelProps): React.ReactElement {
               </div>
             ) : query && !rows.length ? (
               <div className="wp-loading">当前分组没有匹配项
-                <button className="wp-btn wp-btn--ghost" onClick={() => onSearch(null)}>清除筛选</button>
+                <button className="wp-btn wp-btn--ghost" onClick={() => select(null)}>清除筛选</button>
               </div>
             ) : state.todos.length === 0 ? (
               <EmptyState
@@ -245,24 +244,6 @@ export function Panel(props: PanelProps): React.ReactElement {
 
       <UndoBar undo={state.undo} onUndo={props.onUndo} onDismiss={props.onDismissUndo} />
 
-      {/* 底部固定 */}
-      {!detailOpen && <footer className="wp-panel-foot">
-        <QuickAdd
-          draft={state.draft}
-          onDraftChange={props.onDraftChange}
-          onSubmit={props.onQuickAdd}
-          onRequestFocus={props.onRequestFocus}
-        />
-        <button
-          type="button"
-          className="wp-btn wp-btn--ghost wp-btn--tiny"
-          onClick={needsSetup ? props.onOpenSettings : props.onReadNow}
-          disabled={read?.running === true}
-        >
-          {needsSetup ? <Link2 size={15} /> : <RefreshCw size={14} />}
-          {props.localOnly ? '连接微信' : needsSetup ? '检查设置' : read?.running ? UI.reading : UI.readNow}
-        </button>
-      </footer>}
     </div>
   );
 }

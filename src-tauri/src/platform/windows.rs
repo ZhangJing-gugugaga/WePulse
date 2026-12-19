@@ -1,4 +1,4 @@
-//! 同一预建窗口承载岛与清单，布局独立保存，过渡中间矩形不写入设置。
+//! 岛与清单各自使用预建窗口，布局独立保存，过渡中间矩形不写入设置。
 mod geometry;
 use self::geometry::{ListBounds, Transition};
 use crate::{config::keys, store::settings_repo};
@@ -11,6 +11,10 @@ use crate::error::{AppError, AppResult, ErrCode};
 use crate::platform::win32::{self, Rect};
 
 /// 灵动岛窗口标签。
+pub const PANEL_LABEL: &str = "panel";
+pub const SNAP_ZONE_DIP: f64 = 48.0;
+pub static DETACHED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub static PANEL_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub const ISLAND_LABEL: &str = "island";
 /// 设置窗口标签。
 pub const SETTINGS_LABEL: &str = "settings";
@@ -95,10 +99,11 @@ pub const STRIP: Size = Size {
     height: 6.0,
 };
 pub const CAPSULE: Size = Size {
-    width: 218.0,
-    height: 36.0,
+    width: 260.0,
+    height: 42.0,
 };
 pub const PANEL_WIDTH: f64 = 380.0;
+// 旧版 ListBounds 的默认高度。独立窗口首次打开使用 480 DIP。
 pub const PANEL_HEIGHT: f64 = 440.0;
 pub const TOAST: Size = Size {
     width: 340.0,
@@ -264,23 +269,46 @@ fn work_rect(monitor: &tauri::Monitor) -> Rect {
 }
 
 /// 拖动中保持按下位置与光标的相对距离，松手才向最近边吸附。
-pub fn drag(app: &AppHandle, current: Anchor, grab: (f64, f64), commit: bool) -> AppResult<Option<(Anchor, f64)>> {
+fn closest_edge(r: Rect, area: Rect) -> (Anchor, i32) {
+    [(Anchor::Top, r.top - area.top), (Anchor::Bottom, area.bottom() - r.bottom()),
+     (Anchor::Left, r.left - area.left), (Anchor::Right, area.right() - r.right())]
+        .into_iter().min_by_key(|(_, distance)| *distance).unwrap_or((Anchor::Top, 0))
+}
+
+fn outside_zone(distance: i32, scale: f64) -> bool {
+    distance as f64 > SNAP_ZONE_DIP * scale
+}
+
+/// None 抓取点表示从悬浮位置主动归边，不依赖此刻的鼠标位置。
+pub fn drag(app: &AppHandle, grab: Option<(f64, f64)>, commit: bool) -> AppResult<Option<(Anchor, f64)>> {
     let Some(window) = app.get_webview_window(ISLAND_LABEL) else { return Ok(None) };
-    let cursor = window.cursor_position()?;
-    let Some(monitor) = window.monitor_from_point(cursor.x, cursor.y)? else { return Ok(None) };
+    let mut r = current_bounds(&window)?;
+    let monitor = if let Some((gx, gy)) = grab {
+        let cursor = window.cursor_position()?;
+        let Some(m) = window.monitor_from_point(cursor.x, cursor.y)? else { return Ok(None) };
+        r.left = cursor.x as i32 - (gx * m.scale_factor()).round() as i32;
+        r.top = cursor.y as i32 - (gy * m.scale_factor()).round() as i32;
+        if !commit {
+            window.set_position(PhysicalPosition::new(r.left, r.top))?;
+            return Ok(None);
+        }
+        m
+    } else if let Some(m) = window.current_monitor()?.or(window.primary_monitor()?) {
+        m
+    } else { return Ok(None) };
     let area = work_rect(&monitor);
     let scale = monitor.scale_factor();
-    let size = window.outer_size()?;
-    let x = cursor.x as i32 - (grab.0 * scale).round() as i32;
-    let y = cursor.y as i32 - (grab.1 * scale).round() as i32;
-    if !commit {
-        window.set_position(PhysicalPosition::new(x, y))?;
+    (r.left, r.top) = win32::clamp_position(r.left, r.top, r.width, r.height, area);
+    let (anchor, distance) = closest_edge(r, area);
+    if grab.is_some() && outside_zone(distance, scale) {
+        window.set_position(PhysicalPosition::new(r.left, r.top))?;
+        DETACHED.store(true, Ordering::SeqCst);
         return Ok(None);
     }
     settings_repo::set(&app.state::<crate::state::AppState>().db, keys::ISLAND_SCREEN,
         monitor.name().map(String::as_str).unwrap_or(""))?;
-    let anchor = decide_anchor(current, (cursor.x as i32, cursor.y as i32), area, (ANCHOR_SWITCH_MARGIN_DIP * scale) as i32);
-    let center = (x + size.width as i32 / 2, y + size.height as i32 / 2);
+    DETACHED.store(false, Ordering::SeqCst);
+    let center = (r.left + r.width / 2, r.top + r.height / 2);
     Ok(Some((anchor, drag_offset_dip(anchor, center, area, scale))))
 }
 
@@ -294,7 +322,7 @@ fn current_bounds(window: &WebviewWindow) -> AppResult<Rect> {
 pub fn edit_list_bounds(
     app: &AppHandle, grab: (f64, f64), edge: Option<&str>, initial: Option<Size>, commit: bool,
 ) -> AppResult<()> {
-    let Some(window) = app.get_webview_window(ISLAND_LABEL) else { return Ok(()) };
+    let Some(window) = app.get_webview_window(PANEL_LABEL) else { return Ok(()) };
     let cursor = window.cursor_position()?;
     let monitor = if edge.is_some() { window.current_monitor()? }
         else { window.monitor_from_point(cursor.x, cursor.y)? };
@@ -344,7 +372,7 @@ fn animate_layout(
     let start = std::time::Instant::now();
     let changed = current.width != target.width || current.height != target.height;
     let duration_ms = if !changed {
-        130.
+        360.
     } else if current.height.max(target.height) < 150 {
         145.
     } else {
@@ -391,7 +419,7 @@ pub fn enforce_overlay_flags(window: &WebviewWindow) {
     if let Err(error) = win32::set_tool_window(window) {
         tracing::warn!(%error, "设置工具窗口样式失败");
     }
-    if let Err(error) = win32::set_no_activate(window) {
+    if let Err(error) = win32::set_passive(window, window.label() != PANEL_LABEL) {
         tracing::warn!(%error, "设置 No-Activate 失败");
     }
 }
@@ -399,11 +427,65 @@ pub fn enforce_overlay_flags(window: &WebviewWindow) {
 fn saved_list_bounds(state: &crate::state::AppState) -> AppResult<ListBounds> {
     Ok(settings_repo::get(&state.db, keys::LIST_BOUNDS)?
         .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default())
+        .unwrap_or_else(|| ListBounds::save(String::new(),
+            Rect::new(18, 18, PANEL_WIDTH as i32, 480), Rect::new(0, 0, 380, 480), 1.)))
+}
+
+pub fn prepare_panel(app: &AppHandle) -> AppResult<()> {
+    if let Some(panel) = app.get_webview_window(PANEL_LABEL) {
+        let window = panel.clone();
+        panel.on_window_event(move |event| match event {
+            tauri::WindowEvent::Resized(size) if size.width > 0 && size.height > 0 => {
+                let diameter = (36. * window.scale_factor().unwrap_or(1.)).round() as i32;
+                let _ = win32::round_region(&window, size.width as i32, size.height as i32, diameter);
+            }
+            tauri::WindowEvent::ThemeChanged(theme) => {
+                let _ = win32::apply_glass(&window, *theme == tauri::Theme::Dark);
+            }
+            _ => {}
+        });
+    }
+    apply_panel_layout(app, false)
+}
+
+pub fn apply_panel_layout(app: &AppHandle, show: bool) -> AppResult<()> {
+    let window = app.get_webview_window(PANEL_LABEL).ok_or_else(|| AppError::new(ErrCode::NotFound))?;
+    let bounds = saved_list_bounds(&app.state::<crate::state::AppState>())?;
+    let Some(monitor) = window.available_monitors()?.into_iter()
+        .find(|m| m.name() == Some(&bounds.screen)).or(window.primary_monitor()?) else { return Ok(()) };
+    let scale = monitor.scale_factor();
+    enforce_overlay_flags(&window);
+    win32::layout_frame(&window, bounds.restore(work_rect(&monitor), scale), (36. * scale).round() as i32, true)?;
+    let _ = win32::apply_glass(&window, window.theme().ok() == Some(tauri::Theme::Dark));
+    if !show && !PANEL_OPEN.load(Ordering::SeqCst) {
+        window.hide()?;
+    }
+    if show {
+        PANEL_OPEN.store(true, Ordering::SeqCst);
+        if !fullscreen(&monitor) {
+            window.show()?;
+            window.set_focus()?;
+        }
+    }
+    Ok(())
 }
 
 /// 启动、断屏和主动切换共用同一位置解析。新请求推进序号后旧动画立即让位。
 pub fn apply_layout_watched(
+    app: &AppHandle,
+    state: &str,
+    anchor: &str,
+    custom: Option<Size>,
+    offset_dip: Option<f64>,
+    reduce_motion: bool,
+    watch: Option<&AtomicU64>,
+    token: u64,
+) -> AppResult<()> {
+    if state == "panel" { return apply_panel_layout(app, true); }
+    apply_island_layout(app, state, anchor, custom, offset_dip, reduce_motion, watch, token)
+}
+
+pub fn apply_island_layout(
     app: &AppHandle,
     state: &str,
     anchor: &str,
@@ -422,25 +504,19 @@ pub fn apply_layout_watched(
 
     let managed = app.state::<crate::state::AppState>();
     let tray_only = managed.island.lock().map(|cache| cache.tray_only).unwrap_or(false);
-    if tray_only && state != "panel" {
+    if tray_only {
         win32::hide_overlay(&window)?;
         return Ok(());
     }
-    let list = state == "panel";
-    let bounds = if list {
-        saved_list_bounds(&managed)?
-    } else { ListBounds::default() };
-    let screen = if list { bounds.screen.clone() }
-        else { settings_repo::get_or(&managed.db, keys::ISLAND_SCREEN, "")? };
-    let monitor = window.available_monitors()?.into_iter()
-        .find(|m| m.name().is_some_and(|name| name == &screen))
-        .or(window.primary_monitor()?);
+    let detached = DETACHED.load(Ordering::SeqCst);
+    let monitor = if detached { window.current_monitor()? } else {
+        let screen = settings_repo::get_or(&managed.db, keys::ISLAND_SCREEN, "")?;
+        window.available_monitors()?.into_iter().find(|m| m.name() == Some(&screen))
+    }.or(window.primary_monitor()?);
     let Some(monitor) = monitor else { return Ok(()) };
     let scale = monitor.scale_factor();
     let area = work_rect(&monitor);
-    let target = if list {
-        bounds.restore(area, scale)
-    } else {
+    let target = {
         let size = if state == "strip" && matches!(anchor, "left" | "right") {
             Size { width: STRIP.height, height: STRIP.width }
         } else { size_for(state, area.height as f64 / scale, custom) };
@@ -448,19 +524,25 @@ pub fn apply_layout_watched(
         let h = ((size.height * scale).round() as i32).min(area.height);
         let offset = (offset_dip.unwrap_or(DEFAULT_OFFSET_DIP) * scale).round() as i32;
         let gap = (EDGE_GAP_DIP * scale).round() as i32;
-        let (x, y) = compute_position(anchor, area, w, h, offset, gap);
+        let (x, y) = if detached {
+            let r = current_bounds(&window)?;
+            win32::clamp_position(r.left + (r.width - w)/2, r.top + (r.height - h)/2, w, h, area)
+        } else { compute_position(anchor, area, w, h, offset, gap) };
         Rect::new(x, y, w, h)
     };
 
     let visible = window.is_visible()?;
     let same_screen = window.current_monitor()?.is_some_and(|m| m.position() == monitor.position());
     let direct = reduce_motion || !visible || watch.is_none();
-    let transition = Transition::between(current_bounds(&window)?, target, scale, same_screen, direct);
-    let diameter = if state == "panel" || state == "toast" { 36. } else { 50. };
+    let transition = match Transition::between(current_bounds(&window)?, target, scale, same_screen, direct) {
+        Transition::Relay if same_screen => Transition::Glide,
+        other => other,
+    };
+    let diameter = if state == "toast" { 36. } else { 50. };
     if watch.is_some_and(|counter| counter.load(Ordering::SeqCst) != token) { return Ok(()); }
-    let _ = win32::set_passive(&window, !list);
+    let _ = win32::set_passive(&window, true);
     if state == "toast" && app.webview_windows().iter().any(|(label, note)| {
-        label.starts_with("note-") && current_bounds(note).is_ok_and(|rect| win32::intersects(target, rect))
+        (label == PANEL_LABEL || label.starts_with("note-")) && current_bounds(note).is_ok_and(|rect| win32::intersects(target, rect))
     }) {
         if let Err(error) = win32::raise_passive(&window) {
             tracing::warn!(%error, "提醒卡可能被便签挡住");
@@ -469,7 +551,7 @@ pub fn apply_layout_watched(
     animate_layout(&window, target, scale, transition, (diameter * scale).round() as i32, watch, token)?;
     if watch.is_some_and(|counter| counter.load(Ordering::SeqCst) != token) { return Ok(()); }
     if !visible && !fullscreen(&monitor) {
-        if list { window.show()?; } else { win32::show_passive(&window)?; }
+        win32::show_passive(&window)?;
     }
     Ok(())
 }
@@ -510,9 +592,16 @@ pub fn watch_windows(app: &AppHandle, watch: &mut DesktopWatch) {
     let topology_changed = watch.topology_changed(app);
     if topology_changed { crate::ipc::apply_saved_layout_instant(&state); }
     let hidden = &mut watch.hidden;
-    let tray = state.island.lock().map(|cache| cache.tray_only && cache.state != IslandState::Panel).unwrap_or(true);
+    let tray = state.island.lock().map(|cache| cache.tray_only).unwrap_or(true);
     for (label, window) in app.webview_windows() {
-        if label != ISLAND_LABEL && !label.starts_with("note-") { continue; }
+        if label == PANEL_LABEL {
+            if topology_changed { let _ = apply_panel_layout(app, false); }
+            if !PANEL_OPEN.load(Ordering::SeqCst) {
+                hidden.remove(&label);
+                continue;
+            }
+        }
+        if label != ISLAND_LABEL && label != PANEL_LABEL && !label.starts_with("note-") { continue; }
         if label == ISLAND_LABEL && tray {
             hidden.remove(&label);
             if window.is_visible().unwrap_or(false) { let _ = win32::hide_overlay(&window); }
@@ -632,6 +721,7 @@ pub fn open_note(app: &AppHandle, todo_id: &str) -> AppResult<()> {
         .visible(false)
         .build()?;
     enforce_overlay_flags(&window);
+    let _ = win32::apply_glass(&window, window.theme().ok() == Some(tauri::Theme::Dark));
     if protected {
         if let Err(error) = window.set_content_protected(true) {
             tracing::warn!(%error, "便签录屏保护未能生效，仍照常显示");
@@ -644,7 +734,7 @@ pub fn open_note(app: &AppHandle, todo_id: &str) -> AppResult<()> {
             .filter(|(name, w)| (name == ISLAND_LABEL || name.starts_with("note-")) && w.is_visible().unwrap_or(false))
             .filter_map(|(_, w)| current_bounds(&w).ok()).collect();
         // 重启时岛已显示，清单尚未打开。为它预留上次使用的工作区。
-        if !state.island.lock().is_ok_and(|s| s.state == IslandState::Panel) {
+        {
             let list = saved_list_bounds(&state)?;
             if let Some(screen) = window.available_monitors()?.into_iter()
                 .find(|m| m.name() == Some(&list.screen))
@@ -657,7 +747,7 @@ pub fn open_note(app: &AppHandle, todo_id: &str) -> AppResult<()> {
         }
         bounds = geometry::place_note(bounds, area, &occupied, monitor.scale_factor());
     }
-    win32::layout_frame(&window, bounds, (34. * window.scale_factor()?).round() as i32, true)?;
+    win32::layout_frame(&window, bounds, (36. * window.scale_factor()?).round() as i32, true)?;
     win32::show_passive(&window)?;
     Ok(())
 }
@@ -684,7 +774,7 @@ pub fn show_island_window(app: &AppHandle) -> AppResult<()> {
     Ok(())
 }
 
-/// 隐藏岛（`island_hide`）。
+/// 切换为仅托盘时隐藏岛。
 pub fn hide_island(app: &AppHandle) -> AppResult<()> {
     let window = app
         .get_webview_window(ISLAND_LABEL)
@@ -708,6 +798,18 @@ mod tests {
         assert!(win32::intersects(card, note));
         let button = Rect::new(796, 116, 1, 1);
         assert!(win32::intersects(card, button) && win32::intersects(note, button));
+    }
+
+    #[test]
+    fn snap_zone_uses_window_edges_and_monitor_scale() {
+        let area = Rect::new(-1920, 0, 1920, 1080);
+        let (edge, distance) = closest_edge(Rect::new(-320, 400, 260, 42), area);
+        assert_eq!(edge, Anchor::Right);
+        assert_eq!(distance, 60);
+        assert!(!outside_zone(distance, 1.25));
+        assert!(outside_zone(distance + 1, 1.25));
+        assert!(!outside_zone(48, 1.0));
+        assert!(outside_zone(49, 1.0));
     }
 
     #[test]

@@ -30,14 +30,17 @@
 .wp-msg .wp-history-linked { color: var(--wp-tone-ok); font-size: 12px; gap: 2px; }
 
 /* 便签与历史卡片精修 */
-.wp-note {
-  border-top: 3px solid var(--wp-accent);
-  border-radius: 14px;
-  box-shadow: var(--wp-shadow-panel), 0 0 0 1px var(--wp-hairline-strong);
-  background:
-    radial-gradient(220px 110px at 0% 0%, color-mix(in srgb, var(--wp-accent) 10%, transparent), transparent 72%),
-    var(--wp-surface-2);
+.wp-note.wp-glass-note {
+  border: 1px solid var(--wp-glass-border);
+  border-radius: 18px;
+  background: var(--wp-glass);
+  backdrop-filter: var(--wp-blur);
+  box-shadow: var(--wp-glass-shadow);
+  padding: 13px 15px;
+  gap: 8px;
+  min-height: 128px;
 }
+.wp-note.wp-glass-note .wp-note-actions { padding-top: 6px; }
 
 .wp-note .wp-note-title {
   font-size: 15.5px;

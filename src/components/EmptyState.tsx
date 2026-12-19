@@ -1,7 +1,6 @@
 import React from 'react';
 import type { Bucket, CoverageView, IslandView } from '../ipc/contract';
 import { Archive, CalendarCheck2, CircleHelp, CloudOff, ListPlus, MessagesSquare, Timer } from 'lucide-react';
-import { formatDateTime } from '../lib/format';
 import { CONN_TEXT } from '../lib/labels';
 
 export interface EmptyStateProps {
@@ -14,7 +13,7 @@ export interface EmptyStateProps {
 }
 
 const empty = {
-  mine: [ListPlus, '记下第一件事', '在下方输入，按回车保存'],
+  mine: [ListPlus, '记下第一件事', '点右上角 + 新增，或在设置中选择群聊和私聊'],
   followUp: [MessagesSquare, '暂无需要跟进的事', '等同事答复或交付的事项会列在这里'],
   confirm: [CircleHelp, '暂无待确认的事', '归属不确定的任务会留给你判断'],
   earlier: [Timer, '还没有较早的事项', '七天未处理且没有期限的事项会移到这里'],
@@ -27,7 +26,7 @@ export function EmptyState({ coverages, bucket, view, localOnly, onOpenSettings,
   const error = view && view.conn !== 'ok' ? CONN_TEXT[view.conn] : '';
   const pending = view?.modelPending ?? 0;
   const remote = !localOnly && bucket === 'mine';
-  const problem = error || (issues.length ? `${issues.length} 个群还没查完` : pending ? `${pending} 条消息待分析` : '');
+  const problem = error || (issues.length ? `${issues.length} 个会话还没查完` : pending ? `${pending} 条消息待分析` : '');
   const Mark = !remote ? Icon : problem ? CloudOff : coverages.length ? CalendarCheck2 : Timer;
   return (
     <div className="wp-empty">
@@ -38,13 +37,7 @@ export function EmptyState({ coverages, bucket, view, localOnly, onOpenSettings,
       {!remote && <div className="wp-empty-sub">{hint}</div>}
       {remote && error && <button type="button" className="wp-btn wp-btn--tiny" onClick={onOpenSettings}>打开设置查看处理步骤</button>}
       {remote && !error && !coverages.length && !pending &&
-        <button type="button" className="wp-btn wp-btn--tiny" onClick={onReadNow} disabled={view?.reading}>读取已选群</button>}
-      {remote && coverages.map(c => (
-        <div key={c.groupId} className="wp-empty-sub">
-          {c.groupName} · {c.lastError?.userMessage || (c.coveredTo ? '记录到 ' + formatDateTime(c.coveredTo) : '尚未检查')}
-          {c.gaps.map((g, i) => <div key={i} className="wp-empty-gap">待核对 {formatDateTime(g.from)} 至 {formatDateTime(g.to)}</div>)}
-        </div>
-      ))}
+        <button type="button" className="wp-btn wp-btn--tiny" onClick={onReadNow} disabled={view?.reading}>读取所选会话</button>}
     </div>
   );
 }
