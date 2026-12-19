@@ -19,23 +19,6 @@ def digest(path):
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
-def weflow_payload(resources):
-    release = json.loads((ROOT / "scripts/weflow-windows.json").read_text(encoding="utf-8"))
-    expected = release["files"]
-    metadata = {".gitignore", "README.md", "WEFLOW-NOTICE.txt"}
-    actual = {p.relative_to(resources).as_posix() for p in resources.rglob("*") if p.is_file()}
-    if not expected or actual != set(expected) | metadata:
-        raise ValueError("Unexpected or missing WeFlow package files")
-    result = {}
-    for name in sorted(actual):
-        path = resources / name
-        value = digest(path)
-        if name in expected and value != expected[name]:
-            raise ValueError(f"Not the pinned WeFlow {release['version']} file: {name}")
-        result[str(Path("weflow") / name)] = value
-    return result
-
-
 def block_hashes(f, end):
     start = f.tell()
     is_lzma = f.read(5) == b"\x5d\0\0\x80\0"
@@ -125,7 +108,6 @@ def verify(path):
         "THIRD-PARTY-NOTICES.md": digest(ROOT / "THIRD-PARTY-NOTICES.md"),
         "WebView2 x64": RUNTIME,
     }
-    required.update(weflow_payload(TAURI / "resources/weflow"))
     for label, expected in required.items():
         if expected not in blocks:
             raise ValueError(f"Missing or changed payload: {label}")

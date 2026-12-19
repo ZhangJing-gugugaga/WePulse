@@ -15,18 +15,16 @@ use wepulse_lib::ipc::COMMAND_NAMES;
 
 #[test]
 fn 命令名清单与前端契约一致() {
-    assert_eq!(COMMAND_NAMES.len(), 58, "命令数量必须与 contract.ts 一致");
+    assert_eq!(COMMAND_NAMES.len(), 56, "命令数量必须与 contract.ts 一致");
 
     for required in [
         "chat_file",
-        "flow_watch",
         "rules_list",
         "key_test_and_save",
         "island_layout",
         "todo_rebuild_from_message",
         "diag_text",
         "wx_set_storage_root",
-        "wx_accounts",
     ] {
         assert!(
             COMMAND_NAMES.contains(&required),

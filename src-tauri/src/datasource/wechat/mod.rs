@@ -6,7 +6,6 @@
 //! - 无数据目录 / 无密钥 / 结构不支持时返回明确错误码，**不 panic、不静默返回空**。
 
 mod client;
-pub(crate) mod copy_source;
 pub mod extract;
 pub mod keysource;
 pub mod memkeys;

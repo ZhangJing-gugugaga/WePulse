@@ -18,9 +18,6 @@ pub enum ErrCode {
     WxSchemaUnsupported,
     WxBlockedBySecurity,
     WxNoLocalRecord,
-    WeflowNotReady,
-    WeflowAuthRequired,
-    WeflowPermissionDenied,
     ModelNoKey,
     ModelAuth,
     ModelBalance,
@@ -57,9 +54,6 @@ impl ErrCode {
             Self::WxSchemaUnsupported => "这个微信版本的数据结构暂不支持",
             Self::WxBlockedBySecurity => "读取被系统安全软件拦截",
             Self::WxNoLocalRecord => "本机还没有这个群的记录",
-            Self::WeflowNotReady => "未连上 WeFlow，请确认本机服务已开启",
-            Self::WeflowAuthRequired => "WeFlow 应用凭据无效、已过期或已撤销",
-            Self::WeflowPermissionDenied => "WeFlow 授权范围不足",
             Self::ModelNoKey => "还没有填写密钥",
             Self::ModelAuth => "密钥不对",
             Self::ModelBalance => "API 余额不足，请充值后重试",
@@ -86,9 +80,6 @@ impl ErrCode {
             Self::WxSchemaUnsupported => "复制诊断信息发给管理员",
             Self::WxBlockedBySecurity => "复制诊断信息发给管理员（手工待办不受影响）",
             Self::WxNoLocalRecord => "先在电脑版微信里打开该群，等同步后重试",
-            Self::WeflowNotReady => "确认本机服务已启动后再核对",
-            Self::WeflowAuthRequired => "请在 WeFlow 中检查应用凭据后重新核对",
-            Self::WeflowPermissionDenied => "请在 WeFlow 中确认账号、目标群和消息分页权限",
             Self::ModelNoKey => "到「密钥与用量」粘贴密钥并点「测试」",
             Self::ModelAuth => "重新复制密钥后再试",
             Self::ModelBalance => "充值后点「重试待分析」",
@@ -108,7 +99,7 @@ impl ErrCode {
     pub fn retryable(self) -> bool {
         matches!(
             self,
-            Self::ModelRateLimit | Self::ModelTimeout | Self::WxDbLocked | Self::WeflowNotReady
+            Self::ModelRateLimit | Self::ModelTimeout | Self::WxDbLocked
         )
     }
 }

@@ -12,7 +12,6 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "mock": "vite --port 5173 --mode mock",
-    "prepare:weflow": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/prepare-weflow.ps1",
     "tauri": "tauri",
     "app:dev": "npm run build && tauri dev",
     "app:build": "npm run build && tauri build --bundles nsis",

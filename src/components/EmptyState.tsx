@@ -1,12 +1,11 @@
 import React from 'react';
-import type { CommandResult, Bucket, CoverageView, IslandView } from '../ipc/contract';
+import type { Bucket, CoverageView, IslandView } from '../ipc/contract';
 import { Archive, CalendarCheck2, CircleHelp, CloudOff, ListPlus, MessagesSquare, Timer } from 'lucide-react';
 import { formatDateTime } from '../lib/format';
 import { CONN_TEXT } from '../lib/labels';
 
 export interface EmptyStateProps {
   coverages: CoverageView[];
-  sync?: CommandResult<'flow_watch'> | null;
   bucket: Bucket;
   view: IslandView | null;
   localOnly: boolean;
@@ -22,15 +21,8 @@ const empty = {
   archived: [Archive, '还没有可回看的事项', '完成、关闭或归档后，可以在这里重新打开'],
 } as const;
 
-export function EmptyState({ sync, coverages, bucket, view, localOnly, onOpenSettings, onReadNow }: EmptyStateProps): React.ReactElement {
+export function EmptyState({ coverages, bucket, view, localOnly, onOpenSettings, onReadNow }: EmptyStateProps): React.ReactElement {
   const [Icon, title, hint] = empty[bucket];
-  if (sync && bucket === 'mine') {
-    return <div className="wp-empty">
-      <div className="wp-empty-title">当前清单暂无待办</div>
-      <div className="wp-empty-sub">{sync.name} · {sync.paused ? '已暂停' : sync.problem || (sync.checked ? '查询至 ' + sync.through : '尚未完成首次检查')}</div>
-      <div className="wp-empty-sub">{sync.copy ? '只检查本机副本，副本停止更新时无法收到新消息' : '查询进度不代表微信已同步完整'}</div>
-    </div>;
-  }
   const issues = coverages.filter(c => c.gaps.length || c.lastError || !c.coveredTo);
   const error = view && view.conn !== 'ok' ? CONN_TEXT[view.conn] : '';
   const pending = view?.modelPending ?? 0;

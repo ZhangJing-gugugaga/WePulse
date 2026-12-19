@@ -4,8 +4,7 @@
 
 import React from 'react';
 import { Search, Minimize2, MessageSquareText, Settings2, X, RefreshCw, Link2, Check, AlertCircle } from 'lucide-react';
-import { invokeCmd } from '../ipc/client';
-import type { CommandResult, Bucket, CoverageView, ReadStateView, TodoDetail as TodoDetailDto, TodoItem } from '../ipc/contract';
+import type { Bucket, CoverageView, ReadStateView, TodoDetail as TodoDetailDto, TodoItem } from '../ipc/contract';
 import { UI } from '../lib/labels';
 import type { AppState, UndoEntry } from '../state/store';
 import { InitialReview } from '../components/InitialReview';
@@ -71,23 +70,6 @@ export function Panel(props: PanelProps): React.ReactElement {
   const rows = React.useMemo(() => query ? state.todos.filter(todo =>
     [todo.title, todo.groupName, todo.ownerName].some(text =>
       text?.normalize('NFKC').toLocaleLowerCase().includes(query))) : state.todos, [query, state.todos]);
-  const [flow, setFlow] = React.useState<CommandResult<'flow_watch'> | null>(null);
-  React.useEffect(() => {
-    if (!props.localOnly) return;
-    let active = true;
-    let timer: number;
-    const refresh = async () => {
-      const result = await invokeCmd('flow_watch', { op: 'status' }).catch(() => null);
-      if (!active) return;
-      setFlow(result?.alias ? result : null);
-      timer = window.setTimeout(refresh, 5000);
-    };
-    void refresh();
-    return () => { active = false; window.clearTimeout(timer); };
-  }, [props.localOnly]);
-  const sync = props.localOnly && flow?.alias ? flow : null;
-  const syncLabel = sync?.paused ? '同步已暂停' : sync?.problem ? '同步异常'
-    : sync?.busy ? '正在查群' : sync?.checked ? '已查 ' + sync.through?.slice(-8, -3) : '等待首查';
   const [slow, setSlow] = React.useState(false);
   React.useEffect(() => {
     setSlow(false);
@@ -106,7 +88,7 @@ export function Panel(props: PanelProps): React.ReactElement {
         <div className="wp-title-grip" onPointerDown={props.onDragStart} title="拖动清单">
           <span className="wp-ribbon" aria-hidden="true"><Check size={15} strokeWidth={3} /></span>
           <span className="wp-title-label">待办</span>
-          {props.localOnly ? <span className="wp-local">{state.view?.paused ? '提醒已暂停' : sync?.copy ? '跟踪副本' : sync ? '单群同步' : '本机清单'}</span> : state.view ? (
+          {props.localOnly ? <span className="wp-local">{state.view?.paused ? '提醒已暂停' : '本机清单'}</span> : state.view ? (
             <ConnLamp conn={state.view.conn} reading={state.view.reading}
               paused={state.view.paused} modelPending={state.view.modelPending} />
           ) : null}
@@ -132,7 +114,7 @@ export function Panel(props: PanelProps): React.ReactElement {
 
       <div className="wp-notices">
         {/* 首次引导入口：显眼但可跳过 */}
-        {!sync && props.onboardEntry && !detailOpen && state.bucket === "mine" && !state.todos.length ? (
+        {props.onboardEntry && !detailOpen && state.bucket === "mine" && !state.todos.length ? (
           <div className="wp-onboard-entry" role="status">
             <div className="wp-onboard-entry-main">
               <div className="wp-onboard-entry-title">从微信群发现待办</div>
@@ -234,7 +216,6 @@ export function Panel(props: PanelProps): React.ReactElement {
               <EmptyState
                 bucket={state.bucket}
                 localOnly={props.localOnly}
-                sync={sync}
                 view={state.view}
                 coverages={props.coverages}
                 onReadNow={props.onReadNow}
@@ -275,12 +256,11 @@ export function Panel(props: PanelProps): React.ReactElement {
         <button
           type="button"
           className="wp-btn wp-btn--ghost wp-btn--tiny"
-          title={sync ? (sync.problem || (sync.checked ? '上次查询至 ' + sync.through : syncLabel)) + ' · 查看单群同步设置' : undefined}
-          onClick={sync ? () => void invokeCmd('settings_open', {section:'wechat'}).catch(props.onOpenSettings) : needsSetup ? props.onOpenSettings : props.onReadNow}
+          onClick={needsSetup ? props.onOpenSettings : props.onReadNow}
           disabled={read?.running === true}
         >
           {needsSetup ? <Link2 size={15} /> : <RefreshCw size={14} />}
-          {sync ? syncLabel : props.localOnly ? '连接微信' : needsSetup ? '检查设置' : read?.running ? UI.reading : UI.readNow}
+          {props.localOnly ? '连接微信' : needsSetup ? '检查设置' : read?.running ? UI.reading : UI.readNow}
         </button>
       </footer>}
     </div>

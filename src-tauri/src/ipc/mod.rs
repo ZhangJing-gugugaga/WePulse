@@ -70,7 +70,6 @@ pub const COMMAND_NAMES: &[&str] = &[
     "app_info",
     // 微信连接与密钥
     "wx_detect",
-    "wx_accounts",
     "wx_set_storage_root",
     "key_status",
     "key_test_and_save",
@@ -89,7 +88,6 @@ pub const COMMAND_NAMES: &[&str] = &[
     "import_fixture",
     "backup_transfer",
     "chat_file",
-    "flow_watch",
     // 待办
     "todo_list",
     "todo_get",

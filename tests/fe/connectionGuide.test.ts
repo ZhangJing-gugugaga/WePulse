@@ -1,19 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { hostMessage, connectionStatus, localPath, storageFailure, storagePathError } from '../../src/settings/onboarding/needsPathSetup.ts';
+import { connectionStatus, localPath, storageFailure, storagePathError } from '../../src/settings/onboarding/needsPathSetup.ts';
 import { backfillGroupIds, splitAliases } from '../../src/settings/onboarding/groupRules.ts';
 import type { ErrCode, GroupView, WxDetect } from '../../src/ipc/contract.ts';
-
-test('内置服务启动、重试和单群授权分开显示', () => {
-  assert.equal(hostMessage(null), '');
-  assert.match(hostMessage('unknown'), /无法确认/);
-  assert.match(hostMessage('starting'), /正在启动/);
-  assert.match(hostMessage('timeout'), /重试启动连接服务/);
-  assert.match(hostMessage('exited'), /重新打开/);
-  assert.match(hostMessage('failed'), /错误提示/);
-  assert.match(hostMessage('ready'), /核对账号.*核对单群授权/);
-  assert.doesNotMatch(hostMessage('ready'), /已连接微信|已授权|已同步/);
-});
 
 function unavailable(code: ErrCode, extra: Partial<WxDetect> = {}): WxDetect {
   return {

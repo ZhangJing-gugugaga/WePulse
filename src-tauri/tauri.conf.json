@@ -70,13 +70,12 @@
     ],
     "resources": {
       "resources/preset.json":"resources/preset.json",
-      "resources/weflow":"weflow",
       "../THIRD-PARTY-NOTICES.md":"THIRD-PARTY-NOTICES.md"
     },
     "copyright": "WePulse",
     "category": "Productivity",
     "shortDescription": "桌面待办浮层",
-    "longDescription": "在 Windows 桌面记录和提醒待办。内置 WeFlow Lite 作为可选的单群授权读取服务。",
+    "longDescription": "在 Windows 桌面记录和提醒待办，支持只读整理微信群消息和本机清单。",
     "windows": {
       "webviewInstallMode": { "type": "offlineInstaller", "silent": true },
       "nsis": {

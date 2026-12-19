@@ -125,7 +125,6 @@ pub fn run() {
             start_desktop_watch(&handle);
             start_scheduler(&handle);
             runtime::chat_watch::start(&handle);
-            runtime::flow_watch::start(&handle);
             tracing::info!(version = env!("CARGO_PKG_VERSION"), "WePulse 启动完成");
             Ok(())
         })
@@ -137,7 +136,6 @@ pub fn run() {
             platform::autostart::startup_preference,
             // 微信连接与密钥
             ipc::cmd_wechat::wx_detect,
-            ipc::cmd_wechat::wx_accounts,
             ipc::cmd_wechat::wx_set_storage_root,
             ipc::cmd_wechat::key_status,
             ipc::cmd_wechat::key_test_and_save,
@@ -156,7 +154,6 @@ pub fn run() {
             ipc::cmd_read::import_fixture,
             ipc::cmd_backup::backup_transfer,
             ipc::cmd_chat::chat_file,
-            ipc::cmd_chat::flow_watch,
             // 待办
             ipc::cmd_todo::todo_list,
             ipc::cmd_todo::todo_get,
@@ -209,14 +206,10 @@ pub fn run() {
                     let Some(state) = app.try_state::<AppState>() else { return };
                     state.sched.stop();
                     state.cancel.store(true, Ordering::SeqCst);
-                    runtime::weflow_host::stop(&state);
                     tracing::info!("显式退出：调度已停止");
                 }
             }
             RunEvent::Exit => {
-                if let Some(state) = app.try_state::<AppState>() {
-                    runtime::weflow_host::stop(&state);
-                }
                 tracing::info!("进程退出");
             }
             _ => {}

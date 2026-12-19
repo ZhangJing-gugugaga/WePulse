@@ -54,18 +54,6 @@ export const ERR_TEXT: Record<ErrCode, { userMessage: string; nextAction: string
     userMessage: '本机还没有这个群的记录',
     nextAction: '先在电脑版微信里打开该群，等同步后重试',
   },
-  WEFLOW_NOT_READY: {
-    userMessage: '未连上 WeFlow，请确认本机服务已开启',
-    nextAction: '确认本机服务已启动后再核对',
-  },
-  WEFLOW_AUTH_REQUIRED: {
-    userMessage: 'WeFlow 应用凭据无效、已过期或已撤销',
-    nextAction: '请在 WeFlow 中检查应用凭据后重新核对',
-  },
-  WEFLOW_PERMISSION_DENIED: {
-    userMessage: 'WeFlow 授权范围不足',
-    nextAction: '请在 WeFlow 中确认账号、目标群和消息分页权限',
-  },
   MODEL_NO_KEY: {
     userMessage: '还没有填写密钥',
     nextAction: '到「密钥与用量」粘贴密钥并点「测试」',

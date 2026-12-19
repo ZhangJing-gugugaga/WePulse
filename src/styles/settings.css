@@ -673,13 +673,6 @@
 
 /* 微信存储位置图解。示意图采用微信设置页自己的浅色表面。 */
 .wp-connection { container-type:inline-size; }
-.wp-flow { margin-top:14px; padding:12px 0; border-block:1px solid var(--wp-hairline-strong); overflow-wrap:anywhere; }
-.wp-flow summary { cursor:pointer; font-size:14px; font-weight:600; }
-.wp-flow summary span { color:var(--wp-text-2); font-size:12px; font-weight:400; margin-left:6px; }
-.wp-flow .wp-field { margin:10px 0 0; min-width:0; font-size:13px; }
-.wp-flow-fields { display:grid; grid-template-columns:minmax(0,1fr) 94px; gap:10px; }
-.wp-flow .wp-input { width:100%; box-sizing:border-box; }
-.wp-flow p[role=alert] { color:var(--wp-tone-danger); }
 .wp-connection-summary { display:flex; gap:12px; align-items:flex-start; }
 .wp-connection-summary > svg { color:var(--wp-tone-ok); flex:none; margin-top:1px; }
 .wp-connection-summary h3 { font-size:16px; font-weight:600; }
@@ -1130,13 +1123,6 @@
   color:var(--wp-text-1);
 }
 .wp-settings-feedback .wp-btn,.wp-settings-feedback svg { color:var(--wp-tone-ok); flex:none; }
-
-.wp-accounts { margin:14px 0 8px; padding:0; border:0; min-width:0; }
-.wp-accounts legend { padding:0; font-size:14px; font-weight:600; }
-.wp-accounts label { display:flex; gap:10px; align-items:center; padding:9px 11px; margin-top:7px; cursor:pointer; border-radius:9px; border:1px solid var(--wp-hairline-strong); }
-.wp-accounts label:has(input:checked) { background:var(--wp-accent-soft); border-color:var(--wp-accent); }
-.wp-accounts small { display:block; font-size:12px; color:var(--wp-text-2); margin-top:2px; }
-.wp-copy-history { display:flex; gap:7px; align-items:center; font-size:13px; margin:12px 0; }
 
 /* ---------------------------------------------------------------- 视觉精修层 */
 
