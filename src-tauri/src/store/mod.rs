@@ -2,6 +2,7 @@
 //!
 //! 依赖方向：`ipc` / `runtime` / `pipeline` → `store`；`store` 只依赖 `domain::model` 与 `error`。
 
+pub mod article_repo;
 pub mod account_repo;
 pub mod coverage_repo;
 pub mod db;

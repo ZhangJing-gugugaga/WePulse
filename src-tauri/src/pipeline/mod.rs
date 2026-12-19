@@ -7,6 +7,7 @@
 //! `MockModel` 只作为测试夹具（**不是产品默认路径**）。
 
 pub mod analyze;
+pub mod article;
 pub mod context;
 pub mod model_client;
 pub mod prefilter;
@@ -49,6 +50,16 @@ impl ModelResult {
 pub trait ModelClient: Send + Sync {
     /// 模型名（诊断与 `TestResult.model` 用）。
     fn model_name(&self) -> String;
+    fn summarize_article(
+        &self,
+        _title: &str,
+        _official_name: &str,
+        _digest: &str,
+        _body: &str,
+        _source_context: &str,
+    ) -> AppResult<crate::ipc::dto::ArticleSummaryContent> {
+        Err(crate::error::AppError::new(crate::error::ErrCode::InvalidArg).detail("当前模型不支持文章摘要"))
+    }
 
     /// 分析一段最小上下文。
     fn analyze(&self, context: &Context) -> AppResult<ModelResult>;

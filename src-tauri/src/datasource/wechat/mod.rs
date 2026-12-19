@@ -104,8 +104,18 @@ impl MessageSource for WeChatSource {
     }
 
     fn read(&self, request: &ReadRequest) -> AppResult<SourceBatch> {
+        self.read_pages(request, None)
+    }
+}
+
+impl WeChatSource {
+    pub(crate) fn read_pages(
+        &self,
+        request: &ReadRequest,
+        mut sink: Option<&mut extract::PageSink<'_>>,
+    ) -> AppResult<SourceBatch> {
         self.check_access()?;
-        if request.group_ids.is_empty() || request.group_ids.iter().any(|id| !id.ends_with("@chatroom")) {
+        if request.group_ids.is_empty() {
             return Err(AppError::new(ErrCode::InvalidArg));
         }
         // 1) 复制前后核对整组文件是否稳定
@@ -117,7 +127,7 @@ impl MessageSource for WeChatSource {
         let files = snapshot::readable_files_with_keys(&taken, &self.work_dir)?;
         let contacts = extract::contacts_of(&files)?;
         for path in files {
-            let extracted = extract::extract_requested(&path, request, &contacts)?;
+            let extracted = extract::extract_inner(&path, request, &contacts, sink.as_deref_mut())?;
             batch.messages.extend(extracted.messages);
             batch.per_group.extend(extracted.per_group);
         }

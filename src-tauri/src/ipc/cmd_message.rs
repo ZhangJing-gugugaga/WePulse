@@ -11,6 +11,7 @@ use crate::store::{message_repo, todo_repo};
 fn to_item(row: &message_repo::MsgRow, has_todo: bool) -> MsgItemView {
     MsgItemView {
         id: row.id,
+        conversation_type: Some(crate::domain::model::conversation_type(&row.group_id).into()),
         group_id: row.group_id.clone(),
         sender_name: row.sender_name.clone(),
         sent_at_local: crate::util::to_local_string(&row.sent_at),

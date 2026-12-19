@@ -4,7 +4,12 @@
 
 /// 解压消息体（`zstd`），失败时原样返回并标记未解码。
 pub fn try_decompress(input: &[u8]) -> Option<Vec<u8>> {
-    zstd::decode_all(input).ok()
+    use std::io::Read;
+    let mut decoder = zstd::Decoder::new(input).ok()?;
+    decoder.window_log_max(23).ok()?;
+    let mut out = Vec::new();
+    decoder.take(2 * 1024 * 1024).read_to_end(&mut out).ok()?;
+    Some(out)
 }
 
 /// 解码消息内容：卡片/引用取标题，图片与表情转为占位符。
@@ -13,30 +18,95 @@ pub fn try_decompress(input: &[u8]) -> Option<Vec<u8>> {
 /// XML 结构识别，不依赖单个版本的类型码。媒体消息不把原始 XML 送进识别链路。
 /// 返回 `(文本, 是否已解码)`。
 pub fn decode_content(raw: &str, msg_type: i64) -> (String, bool) {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return ("（无法解析的消息）".to_string(), false);
-    }
-    if trimmed.starts_with("PK") || trimmed.starts_with('\u{1f}') {
-        // 压缩体：调用方应先 `try_decompress`
-        return ("（压缩消息，未解压）".to_string(), false);
-    }
-    if trimmed.starts_with('<') || trimmed.contains("<msg>") {
-        if let Some(text) = extract_card_text(trimmed) {
-            return (text, true);
+    let x = raw.trim();
+    let tag = |name| {
+        extract_tag_text(x, name)
+            .unwrap_or_default()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let attr = |name: &str| {
+        let tail = x.split_once(&format!("{name}="))?.1;
+        let quote = tail.chars().next().filter(|c| matches!(c, '\'' | '"'))?;
+        Some(unescape_xml(tail[1..].split_once(quote)?.0))
+    };
+    let kind = msg_type & 0xffff_ffff;
+    let body = match kind {
+        3 => "[图片]".into(),
+        34 => attr("voicelength")
+            .and_then(|v| v.parse::<u64>().ok())
+            .map_or("[语音]".into(), |ms| {
+                format!("[语音 {}s]", ms.div_euclid(1000).max(1))
+            }),
+        42 => "[名片]".into(),
+        43 => "[视频]".into(),
+        47 => "[表情]".into(),
+        48 => format!(
+            "[位置] {}",
+            attr("label")
+                .filter(|s| !s.is_empty())
+                .or_else(|| attr("poiname"))
+                .unwrap_or_default()
+        ),
+        10000 | 10002 if x.contains("<pat") || x.contains("拍了拍") => "[拍了拍]".into(),
+        10000 | 10002 if x.starts_with('<') => "[系统消息]".into(),
+        _ if kind == 49 || x.contains("<appmsg") || x.contains("<msg>") && x.contains("<title>") => {
+            let sub = match msg_type >> 32 {
+                0 => tag("type").parse().unwrap_or(0),
+                n => n,
+            };
+            let title = tag("title");
+            let url = tag("url");
+            match sub {
+                2000 => "[转账]".into(),
+                2001 => "[红包]".into(),
+                6 => {
+                    let ext = tag("fileext");
+                    let suffix = if !ext.is_empty() && !title.ends_with(&format!(".{ext}")) {
+                        format!(".{ext}")
+                    } else {
+                        String::new()
+                    };
+                    let size = tag("totallen")
+                        .parse::<u64>()
+                        .map(|v| format!(" ({v} B)"))
+                        .unwrap_or_default();
+                    format!("[文件] {title}{suffix}{size}")
+                }
+                19 => {
+                    let record = extract_tag_text(x, "recorditem").unwrap_or_default();
+                    let mut lines = Vec::new();
+                    for part in record.split("</datadesc>").take(20) {
+                        if let Some((head, desc)) = part.split_once("<datadesc>") {
+                            let name = extract_tag_text(head, "sourcename").unwrap_or_default();
+                            lines.push(format!("{name}：{}", strip_cdata(desc)));
+                        }
+                    }
+                    format!("[聊天记录] {}", if lines.is_empty() { title } else { lines.join("\n") })
+                        .chars()
+                        .take(1500)
+                        .collect()
+                }
+                57 => match extract_quote_text(x).filter(|s| !s.contains('<')) {
+                    Some(q) => format!("{title}\n[引用] {}", q.chars().take(160).collect::<String>()),
+                    None => title,
+                },
+                _ if sub == 5 || url.starts_with("https://mp.weixin.qq.com/") => {
+                    format!("[文章] {title} — {} {url}", tag("sourcedisplayname"))
+                }
+                _ if !title.is_empty() => title,
+                _ => "[分享]".into(),
+            }
         }
-        if trimmed.contains("<img") {
-            return ("[图片]".to_string(), true);
+        _ if x.starts_with('<') && x.contains("<img") => "[图片]".into(),
+        _ if x.starts_with('<') && x.contains("<emoji") => "[表情]".into(),
+        _ if x.is_empty() || x.starts_with("PK") || x.starts_with('\u{1f}') => {
+            return ("（无法解析的消息）".into(), false)
         }
-        if trimmed.contains("<emoji") {
-            return ("[表情]".to_string(), true);
-        }
-    }
-    if msg_type == 49 && trimmed.contains("<msg>") {
-        // 没有标题的旧版卡片保留原文，由模型判断是否含可执行信息。
-        return (trimmed.to_string(), true);
-    }
-    (trimmed.to_string(), true)
+        _ => x.into(),
+    };
+    (body.trim().into(), true)
 }
 
 /// 剥离 XML `<![CDATA[...]]>` 包装。
@@ -51,7 +121,7 @@ fn strip_cdata(value: &str) -> &str {
 }
 
 /// 从 XML 卡片里取指定标签正文（无正则实现，兼容 `<![CDATA[...]]>`）。
-fn extract_tag_text(xml: &str, tag: &str) -> Option<String> {
+pub(crate) fn extract_tag_text(xml: &str, tag: &str) -> Option<String> {
     let start_tag = format!("<{tag}>");
     let end_tag = format!("</{tag}>");
     let start = xml.find(&start_tag)? + start_tag.len();
@@ -287,4 +357,96 @@ mod tests {
         assert!(out.contains("[REDACTED_KEY]"));
         assert!(out.ends_with("，请重填"), "中文逗号要保留：{out}");
     }
+}
+
+#[cfg(test)]
+mod mixed_tests {
+    use super::*;
+    #[test]
+    fn mixed_cards() {
+        assert_eq!(decode_content(r#"<voicemsg voicelength="2400"/>"#, 34).0, "[语音 2s]");
+        assert_eq!(decode_content("x", 43).0, "[视频]");
+        assert_eq!(decode_content(r#"<location label="长沙"/>"#, 48).0, "[位置] 长沙");
+        assert_eq!(
+            decode_content("<title>a.pdf</title><totallen>12</totallen>", (6 << 32) | 49).0,
+            "[文件] a.pdf (12 B)"
+        );
+        assert!(decode_content(
+            "<recorditem><sourcename>A</sourcename><datadesc>任务</datadesc></recorditem>",
+            (19 << 32) | 49
+        )
+        .0
+        .contains("A：任务"));
+        assert!(decode_content(
+            "<title>好</title><refermsg><content>原话</content></refermsg>",
+            (57 << 32) | 49
+        )
+        .0
+        .contains("原话"));
+        assert_eq!(decode_content("x", (2000 << 32) | 49).0, "[转账]");
+        let bytes = zstd::encode_all(&vec![1; 3 * 1024 * 1024][..], 1).unwrap();
+        assert!(try_decompress(&bytes).is_none_or(|b| b.len() <= 2 * 1024 * 1024));
+    }
+}
+
+use crate::error::{AppError, AppResult, ErrCode};
+use regex::Regex;
+use reqwest::Url;
+use std::sync::LazyLock;
+pub(crate) fn valid(u: &Url) -> bool {
+    u.scheme() == "https"
+        && u.host_str() == Some("mp.weixin.qq.com")
+        && u.port().is_none()
+        && u.username().is_empty()
+        && u.password().is_none()
+}
+pub fn allowed(s: &str) -> AppResult<Url> {
+    Url::parse(s)
+        .ok()
+        .filter(|u| valid(u) && !s.contains(['\\', '\r', '\n', '\t']))
+        .ok_or_else(|| AppError::new(ErrCode::InvalidArg).detail("只允许微信公众号 HTTPS 链接"))
+}
+pub fn links(text: &str) -> Vec<String> {
+    static URL: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"https://mp\.weixin\.qq\.com(?::443)?/s[A-Za-z0-9./?_%=+&~#-]*"#).unwrap());
+    URL.find_iter(text)
+        .filter_map(|m| {
+            let mut u = allowed(m.as_str().trim_end_matches('.')).ok()?;
+            let short = u.path().strip_prefix("/s/").is_some_and(|id| {
+                !id.is_empty()
+                    && id
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+            });
+            if !short && u.path() != "/s" {
+                return None;
+            }
+            let mut pairs: Vec<_> = u
+                .query_pairs()
+                .filter(|(k, _)| {
+                    !matches!(
+                        k.as_ref(),
+                        "chksm" | "scene" | "mpshare" | "srcid" | "from" | "isappinstalled" | "poc_token"
+                    ) && !k.starts_with("sharer_shareinfo")
+                })
+                .map(|(k, v)| (k.into_owned(), v.into_owned()))
+                .collect();
+            if !short && pairs.is_empty() {
+                return None;
+            }
+            pairs.sort_by_key(|(k, _)| match k.as_str() {
+                "__biz" => 0,
+                "mid" => 1,
+                "idx" => 2,
+                "sn" => 3,
+                _ => 4,
+            });
+            u.set_fragment(None);
+            u.set_query(None);
+            if !pairs.is_empty() {
+                u.query_pairs_mut().extend_pairs(pairs);
+            }
+            Some(u.to_string())
+        })
+        .collect()
 }

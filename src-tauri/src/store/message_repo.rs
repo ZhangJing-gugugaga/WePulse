@@ -16,6 +16,7 @@ pub struct MsgRow {
     pub sender_id: Option<String>,
     pub sender_name: Option<String>,
     pub type_code: i64,
+    pub type_full: Option<i64>,
     pub is_system: bool,
     pub is_pat: bool,
     pub text: String,
@@ -27,7 +28,7 @@ pub struct MsgRow {
 
 const COLUMNS: &str = "id, group_id, dedupe_key, sent_at, sent_at_utc, sender_id, sender_name, \
                        type_code, is_system, is_pat, text, text_decoded, quote_msg_key, \
-                       withdraw_at, source";
+                       withdraw_at, source, type_full";
 
 fn map_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<MsgRow> {
     Ok(MsgRow {
@@ -46,6 +47,7 @@ fn map_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<MsgRow> {
         quote_key: row.get(12)?,
         withdraw_at: row.get(13)?,
         source: row.get(14)?,
+        type_full: row.get(15)?,
     })
 }
 
@@ -60,20 +62,22 @@ pub(crate) fn silent_import(db: &impl QueryDb, account: &str, key: &str) -> AppR
 
 /// 批量幂等写入，返回 `(inserted, skipped)`。
 pub fn insert_batch(db: &Db, account_id: &str, messages: &[RawMessage]) -> AppResult<(usize, usize)> {
-    insert_checked(db, account_id, messages, false, |_| Ok(()))
+    insert_checked(db, account_id, messages, false, &Default::default(), |_| Ok(())).map(|(i, s, _)| (i, s))
 }
 
 /// 快照返回时可能已撤销授权，校验与消息写入必须共用同一事务。
 pub(crate) fn insert_checked(
     db: &Db, account_id: &str, messages: &[RawMessage],
     silent: bool,
+    digests: &std::collections::HashMap<String, String>,
     check: impl FnOnce(&rusqlite::Connection) -> AppResult<()>,
-) -> AppResult<(usize, usize)> {
+) -> AppResult<(usize, usize, usize)> {
     db.transaction(|tx| {
         check(tx)?;
         let now = now_utc();
         let mut inserted = 0usize;
         let mut skipped = 0usize;
+        let mut articles = 0;
         for message in messages {
             let withdrawn = crate::domain::merge::is_withdrawn(message.withdraw_at.as_deref());
             let changed = tx.execute(
@@ -92,7 +96,13 @@ pub(crate) fn insert_checked(
                     message.local_key,
                     message.sent_at,
                     message.sent_at_utc,
-                    message.sender_id,
+                    message.sender_id.as_deref().map(|id| {
+                        if id == crate::datasource::wechat::extract::SELF_MARKER {
+                            account_id
+                        } else {
+                            id
+                        }
+                    }),
                     message.sender_name,
                     message.type_code,
                     message.type_full,
@@ -115,6 +125,28 @@ pub(crate) fn insert_checked(
                 skipped += 1;
             } else {
                 inserted += 1;
+                let msg_id = tx.last_insert_rowid();
+                if !withdrawn && !message.is_system && message.text.contains("mp.weixin.qq.com")
+                    && tx.query_row("SELECT withdraw_at IS NULL FROM msg WHERE id=?1", [msg_id], |r| r.get::<_,bool>(0))? {
+                    let (title, official) = message
+                        .text
+                        .strip_prefix("[文章] ")
+                        .and_then(|s| s.split_once(" — "))
+                        .map(|(t, rest)| (t, rest.split("https://").next().unwrap_or("").trim()))
+                        .unwrap_or_default();
+                    for url in crate::datasource::wechat::text::links(&message.text) {
+                        articles += usize::from(super::article_repo::upsert_discovered(
+                            tx,
+                            account_id,
+                            &message.group_id,
+                            msg_id,
+                            &url,
+                            title,
+                            official,
+                            digests.get(&message.dedupe_key).map_or("", String::as_str),
+                        )?);
+                    }
+                }
                 // 跨批撤回系统消息：is_system + withdraw_at + quote_key 指向被撤回原消息的 dedupe_key。
                 if message.is_system && withdrawn {
                     if let Some(target_key) = message.quote_key.as_deref() {
@@ -131,7 +163,7 @@ pub(crate) fn insert_checked(
                 }
             }
         }
-        Ok((inserted, skipped))
+        Ok((inserted, skipped, articles))
     })
 }
 
@@ -341,7 +373,7 @@ pub fn to_raw(row: &MsgRow) -> RawMessage {
         sender_id: row.sender_id.clone(),
         sender_name: row.sender_name.clone(),
         type_code: row.type_code,
-        type_full: None,
+        type_full: row.type_full,
         is_system: row.is_system,
         is_pat: row.is_pat,
         text: row.text.clone(),
@@ -360,19 +392,44 @@ pub fn require(db: &Db, account: &str, id: i64) -> AppResult<MsgRow> {
 }
 
 /// 按消息时间恢复未完成的批次，已经过滤、完成或移除的消息不再发给模型。
-pub fn awaiting_analysis(db: &Db, account: &str, group: &str, name: &str, source: &str) -> AppResult<Vec<RawMessage>> {
-    db.with(|conn| {
-        let mut stmt = conn.prepare(&format!(
-            "SELECT {COLUMNS} FROM msg WHERE account_id=?1 AND group_id=?2 AND source=?3
-             AND NOT EXISTS (SELECT 1 FROM candidate c WHERE c.msg_id=msg.id AND c.stage NOT IN ('queued','failed'))
-             ORDER BY sent_at_utc, id"))?;
-        let rows = stmt.query_map([account, group, source], map_row)?;
-        rows.map(|row| {
-            let mut msg = to_raw(&row?);
-            msg.group_name = name.to_string();
-            Ok(msg)
-        }).collect()
-    })
+pub fn awaiting_analysis(
+    db: &Db,
+    account: &str,
+    group: &str,
+    name: &str,
+    source: &str,
+) -> AppResult<Vec<RawMessage>> {
+    Ok(pending_page(db, account, group, name, source, ("", 0), None, None)?.0)
+}
+
+pub(crate) fn pending_page(
+    db: &Db,
+    account: &str,
+    group: &str,
+    name: &str,
+    source: &str,
+    after: (&str, i64),
+    from: Option<&str>,
+    to: Option<&str>,
+) -> AppResult<(Vec<RawMessage>, (String, i64))> {
+    db.with(|conn|{
+ let mut stmt=conn.prepare(&format!("SELECT {COLUMNS} FROM msg WHERE account_id=?1 AND group_id=?2 AND source=?3
+ AND (sent_at_utc,id)>(?4,?5)
+ AND (?6 IS NULL OR julianday(sent_at_utc)>=julianday(?6)) AND (?7 IS NULL OR julianday(sent_at_utc)<=julianday(?7))
+ AND NOT EXISTS (SELECT 1 FROM candidate c WHERE c.msg_id=msg.id AND c.stage NOT IN ('queued','failed'))
+ ORDER BY sent_at_utc,id LIMIT 500"))?;
+ let rows=stmt.query_map(rusqlite::params![account,group,source,after.0,after.1,from,to],map_row)?;
+ let mut result=Vec::new();
+ let mut cursor=Default::default();
+ for row in rows{
+ let row=row?;
+ let mut msg=to_raw(&row);
+ msg.group_name=name.into();
+ cursor=(row.sent_at_utc,row.id);
+ result.push(msg);
+ }
+ Ok((result,cursor))
+ })
 }
 
 #[cfg(test)]
@@ -425,6 +482,21 @@ mod tests {
         let (items, total) = search(&db, "acc", Some("g1"), None, None, Some("周报"), 10, 0).expect("搜索");
         assert_eq!(total, 1);
         assert_eq!(items.len(), 1);
+    }
+
+    #[test]
+    fn 先读到撤回时不保留晚到的原文和文章() {
+        let db = Db::in_memory().unwrap();
+        let mut revoke = sample("102", "撤回提示");
+        revoke.is_system = true;
+        revoke.quote_key = Some("s:101".into());
+        revoke.withdraw_at = Some("2026-12-12T02:05:00Z".into());
+        insert_batch(&db, "acc", &[revoke]).unwrap();
+        insert_batch(&db, "acc", &[sample("101", "https://mp.weixin.qq.com/s/late")]).unwrap();
+        let rows = list_by_group(&db, "g1", None, None, 10).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|m| m.text.is_empty() && m.withdraw_at.is_some()));
+        assert!(crate::store::article_repo::pending_for_account(&db, "acc", 8).unwrap().is_empty());
     }
 
     #[test]

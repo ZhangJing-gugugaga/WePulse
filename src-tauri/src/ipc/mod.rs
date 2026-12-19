@@ -3,6 +3,7 @@
 //! 契约事实源：`src/ipc/contract.ts`（前端）与本模块 `dto.rs`（后端）双向同名同义。
 //! 命令名一律 `snake_case`，事件名一律 `wp://kebab-case`。
 
+pub mod cmd_article;
 pub mod cmd_backup;
 pub mod cmd_chat;
 pub mod cmd_config;
@@ -59,6 +60,8 @@ pub mod events {
     pub const TRAY_OPEN_TODOS: &str = "wp://tray-open-todos";
     /// 打开清单时同时切到指定分组（首次读取完成后直接落到有结果的页）。
     pub const SELECT_BUCKET: &str = "wp://select-bucket";
+    /// 公众号文章清单/摘要变更。
+    pub const ARTICLES_CHANGED: &str = "wp://articles-changed";
 }
 
 /// 契约测试用的命令名清单（顺序即注册顺序，便于逐条核对）。
@@ -87,6 +90,11 @@ pub const COMMAND_NAMES: &[&str] = &[
     "coverage_list",
     "import_fixture",
     "backup_transfer",
+    "articles_list",
+    "article_get",
+    "article_summarize",
+    "article_add_todo",
+    "open_external_url",
     "chat_file",
     // 待办
     "todo_list",

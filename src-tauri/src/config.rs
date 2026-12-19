@@ -23,6 +23,10 @@ pub struct Preset {
     pub max_retries: u32,
     #[serde(default = "default_batch_max")]
     pub batch_max_messages: usize,
+    #[serde(default = "default_chars")]
+    pub batch_max_chars: usize,
+    #[serde(default = "default_concurrency")]
+    pub max_concurrency: usize,
     #[serde(default = "default_radius")]
     pub context_window_radius: usize,
     #[serde(default)]
@@ -84,8 +88,14 @@ fn default_timeout() -> u64 {
 fn default_retries() -> u32 {
     2
 }
+fn default_chars() -> usize {
+    12000
+}
+fn default_concurrency() -> usize {
+    3
+}
 fn default_batch_max() -> usize {
-    12
+    40
 }
 fn default_radius() -> usize {
     4
