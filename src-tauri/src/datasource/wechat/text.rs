@@ -426,7 +426,7 @@ pub fn links(text: &str) -> Vec<String> {
                 .filter(|(k, _)| {
                     !matches!(
                         k.as_ref(),
-                        "chksm" | "scene" | "mpshare" | "srcid" | "from" | "isappinstalled" | "poc_token"
+                        "scene" | "mpshare" | "srcid" | "from" | "isappinstalled" | "poc_token"
                     ) && !k.starts_with("sharer_shareinfo")
                 })
                 .map(|(k, v)| (k.into_owned(), v.into_owned()))
@@ -439,7 +439,8 @@ pub fn links(text: &str) -> Vec<String> {
                 "mid" => 1,
                 "idx" => 2,
                 "sn" => 3,
-                _ => 4,
+                "chksm" => 4,
+                _ => 5,
             });
             u.set_fragment(None);
             u.set_query(None);

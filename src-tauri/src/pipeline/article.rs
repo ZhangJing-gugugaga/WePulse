@@ -29,7 +29,7 @@ mod tests {
             ["https://mp.weixin.qq.com/s/abc-1"]
         );
         let x=crate::datasource::wechat::text::decode_content("<appmsg><type>5</type><title>题</title><url>https://mp.weixin.qq.com/s?__biz=b&amp;mid=1&amp;idx=2&amp;sn=3&amp;chksm=4</url></appmsg>",49);
-        assert_eq!(links(&x.0), ["https://mp.weixin.qq.com/s?__biz=b&mid=1&idx=2&sn=3"]);
+        assert_eq!(links(&x.0), ["https://mp.weixin.qq.com/s?__biz=b&mid=1&idx=2&sn=3&chksm=4"]);
     }
     #[test]
     fn balanced_and_metadata() {
@@ -62,11 +62,12 @@ fn fetch(url: Url) -> Result<String, Failure> {
                 a.error("拒绝重定向")
             }
         }))
-        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 MicroMessenger/4.0.3.36")
+        .user_agent("Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 MicroMessenger/8.0.50 NetType/WIFI Language/zh_CN")
         .build()
         .map_err(|_| fail)?;
     let res = client
         .get(url)
+        .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
         .header("Accept-Language", "zh-CN,zh;q=0.9")
         .header("Referer", "https://mp.weixin.qq.com/")
         .send()
@@ -77,11 +78,11 @@ fn fetch(url: Url) -> Result<String, Failure> {
         200..=299 => (),
         _ => return Err(fail),
     }
-    const MAX: u64 = 2 * 1024 * 1024;
+    const MAX: u64 = 10 * 1024 * 1024;
     let mut data = Vec::new();
     res.take(MAX + 1).read_to_end(&mut data).map_err(|_| fail)?;
     if data.len() as u64 > MAX {
-        return Err(("failed", "正文超过 2 MiB"));
+        return Err(("failed", "正文超过 10 MiB"));
     }
     String::from_utf8(data).map_err(|_| fail)
 }
@@ -125,9 +126,35 @@ fn meta(html: &str, key: &str) -> Option<String> {
     result
 }
 fn parse(html: &str, a: &mut ArticleView) -> Result<String, Failure> {
+    let var = |k: &str| capture(html, &format!(r#"(?s)\bvar\s+{k}\s*=\s*["'](.*?)["']"#));
+    if let Some(t) = meta(html, "og:title")
+        .or_else(|| var("msg_title"))
+        .or_else(|| capture(html, r#"(?is)<h1[^>]*rich_media_title[^>]*>\s*([^<]+)"#))
+    {
+        a.title = t;
+    }
+    a.official_name = var("nick_?name")
+        .or_else(|| capture(html, r#"(?is)<[^>]*\bid=["']js_name["'][^>]*>\s*([^<]+)"#))
+        .or_else(|| capture(html, r"(?is)<[^>]*profile_nickname[^>]*>\s*([^<]+)"))
+        .or_else(|| capture(html, r#"(?s)\bnick_name\s*:\s*JsDecode\(['"]([^'"]+)['"]\)"#))
+        .or(a.official_name.take());
+    a.author = meta(html, "author").or_else(|| var("author")).or(a.author.take());
+    a.digest = meta(html, "og:description")
+        .or_else(|| var("msg_desc"))
+        .or(a.digest.take());
+    a.published_at = capture(html, r#"\b(?:ct|create_time)\s*=\s*["']?(\d+)"#)
+        .and_then(|s| chrono::DateTime::from_timestamp(s.parse().ok()?, 0))
+        .map(|t| t.to_rfc3339())
+        .or(a.published_at.take());
+
     let start = Regex::new(r#"(?is)<div\b[^>]*\bid\s*=\s*["']js_content["'][^>]*>"#)
         .unwrap()
-        .find(html);
+        .find(html)
+        .or_else(|| {
+            Regex::new(r#"(?is)<div\b[^>]*\bclass\s*=\s*["'][^"']*\brich_media_content\b[^"']*["'][^>]*>"#)
+                .unwrap()
+                .find(html)
+        });
     if start.is_none() || html.contains("weui-msg__title") || html.contains("wappoc_appmsgcaptcha") {
         if [
             "该内容已被发布者删除",
@@ -140,44 +167,65 @@ fn parse(html: &str, a: &mut ArticleView) -> Result<String, Failure> {
         {
             return Err(("deleted", "文章已删除或失效"));
         }
-        if ["环境异常", "验证", "wappoc_appmsgcaptcha"]
+        if ["环境异常", "去验证", "wappoc_appmsgcaptcha", "secitptpage/verify"]
             .iter()
             .any(|w| html.contains(w))
         {
             return Err(("blocked", "访问受限，需要验证"));
         }
     }
-    let tail = &html[start.ok_or(("failed", "未找到文章正文"))?.end()..];
-    let stripped=Regex::new(r"(?is)<!--.*?-->|<script\b[^>]*>.*?</script\s*>|<style\b[^>]*>.*?</style\s*>|<noscript\b[^>]*>.*?</noscript\s*>").unwrap().replace_all(tail,"");
-    let mut depth = 1;
-    let div = Regex::new(r"(?i)</?div\b[^>]*>").unwrap();
-    let end = div
-        .find_iter(&stripped)
-        .find(|m| {
-            if m.as_str().starts_with("</") {
-                depth -= 1
-            } else if !m.as_str().ends_with("/>") {
-                depth += 1
-            }
-            depth == 0
-        })
-        .ok_or(("failed", "文章正文不完整"))?
-        .start();
-    let lines = Regex::new(r"(?i)</?(?:p|br|div|h[1-6]|li|tr)\b[^>]*>")
-        .unwrap()
-        .replace_all(&stripped[..end], "\n");
-    let plain = entities(&Regex::new("<[^>]*>").unwrap().replace_all(&lines, ""));
-    let mut body = plain
-        .lines()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join("\n");
+    let body = if let Some(found) = start {
+        let tail = &html[found.end()..];
+        let stripped = Regex::new(r"(?is)<!--.*?-->|<script\b[^>]*>.*?</script\s*>|<style\b[^>]*>.*?</style\s*>|<noscript\b[^>]*>.*?</noscript\s*>")
+            .unwrap()
+            .replace_all(tail, "");
+        let mut depth = 1;
+        let div = Regex::new(r"(?i)</?div\b[^>]*>").unwrap();
+        let end = div
+            .find_iter(&stripped)
+            .find(|m| {
+                if m.as_str().starts_with("</") {
+                    depth -= 1
+                } else if !m.as_str().ends_with("/>") {
+                    depth += 1
+                }
+                depth == 0
+            })
+            .ok_or(("failed", "文章正文不完整"))?
+            .start();
+        let lines = Regex::new(r"(?i)</?(?:p|br|div|h[1-6]|li|tr)\b[^>]*>")
+            .unwrap()
+            .replace_all(&stripped[..end], "\n");
+        let plain = entities(&Regex::new("<[^>]*>").unwrap().replace_all(&lines, ""));
+        plain
+            .lines()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n")
+    } else if let Some(js_body) = capture(html, r#"(?s)\bcontent_noencode\s*:\s*JsDecode\(['"](.*?)['"]\)"#) {
+        js_body
+            .replace("\\x0a", "\n")
+            .replace("\\n", "\n")
+            .replace("\\x26", "&")
+            .replace("\\x3c", "<")
+            .replace("\\x3e", ">")
+            .lines()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n")
+    } else if let Some(d) = a.digest.as_deref().filter(|d| !d.trim().is_empty()) {
+        // 图文/小绿书/视频号等无 #js_content 正文容器时，保留页面摘要供总结
+        d.trim().to_string()
+    } else {
+        return Err(("failed", "未找到文章正文"));
+    };
     if body.is_empty() {
         return Err(("failed", "正文为空"));
     }
-    if body.chars().count() > 12000 {
-        body = format!(
+    let body = if body.chars().count() > 12000 {
+        format!(
             "{}\n…\n{}",
             body.chars().take(7997).collect::<String>(),
             body.chars()
@@ -187,26 +235,10 @@ fn parse(html: &str, a: &mut ArticleView) -> Result<String, Failure> {
                 .into_iter()
                 .rev()
                 .collect::<String>()
-        );
-    }
-    let var = |k: &str| capture(html, &format!(r#"(?s)\bvar\s+{k}\s*=\s*["'](.*?)["']"#));
-    if let Some(t) = meta(html, "og:title")
-        .or_else(|| var("msg_title"))
-        .or_else(|| capture(html, r#"(?is)<h1[^>]*rich_media_title[^>]*>\s*([^<]+)"#))
-    {
-        a.title = t
-    }
-    a.official_name = var("nick_?name")
-        .or_else(|| capture(html, r#"(?is)<[^>]*\bid=["']js_name["'][^>]*>\s*([^<]+)"#))
-        .or_else(|| capture(html, r"(?is)<[^>]*profile_nickname[^>]*>\s*([^<]+)"))
-        .or(a.official_name.take());
-    a.author = meta(html, "author").or_else(|| var("author"));
-    a.digest = meta(html, "og:description")
-        .or_else(|| var("msg_desc"))
-        .or(a.digest.take());
-    a.published_at = capture(html, r#"\b(?:ct|create_time)\s*=\s*["']?(\d+)"#)
-        .and_then(|s| chrono::DateTime::from_timestamp(s.parse().ok()?, 0))
-        .map(|t| t.to_rfc3339());
+        )
+    } else {
+        body
+    };
     Ok(body)
 }
 

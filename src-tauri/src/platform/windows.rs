@@ -464,6 +464,9 @@ pub fn apply_panel_layout(app: &AppHandle, show: bool) -> AppResult<()> {
         PANEL_OPEN.store(true, Ordering::SeqCst);
         if !fullscreen(&monitor) {
             window.show()?;
+            // Tao/Windows 在首次 show 时可能重置扩展样式，显式补回 TOOLWINDOW 以免进任务栏/Alt+Tab。
+            enforce_overlay_flags(&window);
+            let _ = win32::set_passive(&window, false);
             window.set_focus()?;
         }
     }

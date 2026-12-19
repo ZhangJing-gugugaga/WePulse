@@ -125,7 +125,7 @@ export function TodoList({
       ) : null}
 
       {dayGroups.map((group) => {
-        const open = expandedDays[group.key] === true;
+        const open = expandedDays[group.key] ?? (items.length <= 8 || !!searching);
         return (
           <section className="wp-list-section wp-list-section--old" key={group.key}>
             <button

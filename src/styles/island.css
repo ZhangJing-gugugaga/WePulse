@@ -53,9 +53,9 @@
   box-shadow: inset 0 0 0 1px #ffffff35, inset 0 -2px 5px #05141166;
   font-size: 13px;
 }
-.wp-capsule-text { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 500; animation: wp-settle .18s var(--wp-press); }
-.wp-capsule-text > span { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; line-height: 16px; }
-.wp-capsule-text > small { display:block; font-size:10px; line-height:12px; color:#d4e6df; font-variant-numeric:tabular-nums; }
+.wp-capsule-text { display: flex; align-items: baseline; gap: 6px; flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; font-weight: 500; animation: wp-settle .18s var(--wp-press); }
+.wp-capsule-text > span { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; line-height: 20px; }
+.wp-capsule-text > small { flex: none; white-space: nowrap; font-size: 10.5px; line-height: 16px; color: #cde2da; opacity: 0.85; font-variant-numeric: tabular-nums; }
 .wp-capsule--warn .wp-capsule-text { color: #ffd791; }
 .wp-capsule--danger .wp-capsule-text { color: #ffbcae; }
 .wp-capsule .wp-lamp { background: #70efc7; box-shadow: 0 0 0 2.5px rgba(115, 239, 181, 0.16), 0 0 6px rgba(110, 233, 189, 0.34); width: 7px; height: 7px; }

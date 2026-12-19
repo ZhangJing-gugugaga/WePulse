@@ -1,5 +1,18 @@
 # WePulse 变更记录
 
+## 2026-12-20 · 剔除 WeFlow、双独立毛玻璃窗口与 20s 停留、私聊/巨量混合消息与公众号文章摘要
+
+- 保持 manifest 版本号为 `0.1.15`（按版本纪律等待用户确认里程碑后再升版）。
+- **彻底剔除 WeFlow（AC2）**：移除 `src-tauri/resources/weflow/`（512.73 MiB 原始资源 / 51 个文件）、`weflow.rs`、`copy_source.rs`、`weflow_host.rs`、`flow_watch.rs`、`FlowConnection.tsx` 及打包/脚本引用，代码库 WeFlow 引用归零；独立直读微信 4.x 与本机待办模式完整保留；`wepulse.exe` 约 8.49 MiB，NSIS 安装包由 553.92 MiB 降至约 288 MiB（剩余 ~280 MiB 为按部署文档保留的 WebView2 离线安装包）。
+- **双独立窗口、20s 停留与透明毛玻璃 UI（AC3）**：
+  - 将灵动岛（`island`）与待办清单（`panel`）拆分为两个可**同时共存**的独立窗口；新增零依赖 Win10/11 原生毛玻璃（`SetWindowCompositionAttribute` Acrylic→BlurBehind 回退 + Win11 圆角），修正 Win32 `0xAABBGGRR` 字节序，并修复首次 `show()` 后 `panel` 丢失 `WS_EX_TOOLWINDOW` 的真机问题。
+  - 脱离 48 DIP 吸附热区后自由悬停 **`DETACH_HOLD_MS = 20_000` ms**（悬停暂停、离开重置、圆角内缩倒计时细线 + 固定/立即吸附图标）；提醒卡同步 `TOAST_TTL_MS = 20_000` ms。
+  - 待办清单去除常驻 `autoFocus` 输入框，收敛为顶栏 `+` 按钮（`Ctrl+N`）滑出新增；轻量胶囊单行基线排版防换行挤压；≤ 8 条或筛选时自动展开日期折叠组；完成两轮视觉审校（授权警告卡、导航层级、文章徽章语义色、行首顶对齐、间隔输入框限宽、浅色通透度、警告胶囊底色、右下角手柄隐藏与底部留白）。
+- **私聊支持与微信 4.x 身份修复（AC4）**：放开非 `@chatroom` 拦截，基于 `contact` 列防御性分类群聊/私聊（排除公众号、系统号与已删账号），仅对群聊剥离 `handle:\n` 前缀；修复 WeChat 4.x 带 4 位后缀账号与 `Name2Id` 不一致导致本人承诺被降级的问题；私聊无需 `@` 即可识别直接指派与承诺。
+- **巨量混合消息管线（AC5）**：keyset 分页（`LIMIT 500`）、zstd 2 MiB 解压上限、`O(1)` 撤回、64 位 `local_type` 拆分与混合消息解码（语音/视频/位置/名片/链接/文件/合并聊天记录/引用回退/转账红包/拍一拍）、动态条数+字数分批（默认 40 条 / 12,000 字 / 并发 3）、`maxRetries` 退避重试与 `Retry-After`、单批失败隔离与子区间缺口、`analysis_batch` 审计、分批实时进度事件、3,600 条混合消息压测通过。
+- **微信公众号文章抓取与摘要（AC6）**：零额外二进制，纯 Rust `reqwest` + `regex` 复用 `wechat-article-exporter` 解析思路（严格 `https://mp.weixin.qq.com/` SSRF 白名单、重定向校验、绝不绕过验证码、保留合法 `chksm` 参数），上限升至 10 MiB，兼容 `#js_content` / `.rich_media_content` / `content_noencode` / `og:description`，新增 `article_summary` 表（schema v2）、`articles_list` / `article_get` / `article_summarize` / `article_add_todo` / `open_external_url` IPC 与面板/详情/历史视图。
+- **真机只读验证（无真实聊天内容与密钥入库）**：`Weixin.exe 4.2.1.53` 上加载 24,859 联系人、识别 517 会话（203 群聊 + 314 私聊）；14 天读通 55,298 条混合消息（`gaps=0`、单群峰值 24,802 条、发现 236 个 `mp.weixin.qq.com` 链接）；真实 `Hy4-Flash` 跑通群聊（6.0s）、私聊（5.1s）与 2 篇真实短链文章抓取摘要（`status=summarized`，6–7 条要点 + 标签/行动项）。
+
 ## 2026-12-19 · 完成 W2–W5 闭环修复、双主题 UI 精修与真机增量验证
 
 - 保持 manifest 版本号为 `0.1.15`（不随本轮研发改动升版）。
