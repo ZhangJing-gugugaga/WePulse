@@ -1,3 +1,4 @@
+import { finishLabel } from './finish';
 /**
  * 引导第 5 步：开始读取 → 看首批结果 → 打开待办。
  *
@@ -47,15 +48,15 @@ export function StepDone({ firstDays, groups, onFinish, onBack }: StepDoneProps)
     setPreviewError('');
   }, [groups]);
   const loadResult = useCallback(async (receipt: ReadFinishedPayload) => {
+    setPartial(!receipt.ok);
+    setCompleted(receipt.ok);
     try {
       const [cov] = await Promise.all([
         invokeCmd('coverage_list', {}),
         refreshPreview(),
       ]);
       setCoverages(cov.filter(item => groups.some(group => group.id === item.groupId && enabledForTasks(group))));
-      setPartial(!receipt.ok);
       setReviewId(receipt.runId);
-      setCompleted(receipt.ok);
     } catch (e) {
       setError(toAppError(e).userMessage);
     }
@@ -147,17 +148,18 @@ export function StepDone({ firstDays, groups, onFinish, onBack }: StepDoneProps)
     }
   };
 
+  const exit = finishLabel(completed, partial, !!read?.running, runId);
   return (
     <div className="wp-step">
-      <h2 className="wp-step-title">{completed ? '核对首批结果' : partial ? '核对未完成的群' : '开始读取'}</h2>
+      <h2 className="wp-step-title">{completed ? '核对首批结果' : partial ? '核对未完成的会话' : '开始读取'}</h2>
       <p className="wp-step-desc">
-        {completed ? '读取已结束。请核对各群记录的时间范围，缺失的时段可在设置中回溯。'
-          : '我们会读取你选中的群最近 ' + firstDays + ' 天的消息，找出需要你处理的事。'}
+        {completed ? '读取已结束。请核对各会话记录的时间范围，缺失的时段可在设置中回溯。'
+          : '我们会读取你选中的会话最近 ' + firstDays + ' 天的消息，找出需要你处理的事。'}
       </p>
 
       {!completed && !partial && !read?.running && <div className="wp-card">
-        <div className="wp-card-title">本次将检查 {targets.length} 个群</div>
-        <p className="wp-card-note">{targets.length ? targets.map(g => names.get(g.id)).join('、') : '请返回上一步，选择至少一个未暂停的群。'}</p>
+        <div className="wp-card-title">本次将检查 {targets.length} 个会话</div>
+        <p className="wp-card-note">{targets.length ? targets.map(g => names.get(g.id)).join('、') : '请返回上一步，选择至少一个未暂停的会话。'}</p>
       </div>}
       {error ? (
         <div className="wp-card wp-card--warn">
@@ -181,7 +183,7 @@ export function StepDone({ firstDays, groups, onFinish, onBack }: StepDoneProps)
       {read?.running ? (
         <div className="wp-card">
           <div className="wp-card-title">
-            {read.runId === runId ? '正在读取' : '已有其他读取任务进行中'}（{read.doneGroups}/{read.totalGroups} 个群）
+            {read.runId === runId ? '正在读取' : '已有其他读取任务进行中'}（{read.doneGroups}/{read.totalGroups} 个会话）
           </div>
           <ul className="wp-read-list">
             {read.perGroup.map((g) => (
@@ -197,17 +199,17 @@ export function StepDone({ firstDays, groups, onFinish, onBack }: StepDoneProps)
 
       {(completed || partial) && !read?.running && <>
       <div className="wp-card">
-        <div className="wp-card-title">各群读取记录</div>
+        <div className="wp-card-title">各会话读取记录</div>
         <CoverageList groups={targets} records={coverages} read={read?.runId === reviewId ? read : null}/>
       </div>
 
       {completed && <InitialReview runId={reviewId}/>}
       <div className="wp-card">
-        <div className="wp-card-title">当前群待办（{todos.length} 条）</div>
+        <div className="wp-card-title">当前会话待办（{todos.length} 条）</div>
         {previewError && <p className="wp-error" role="alert">{previewError} 请打开清单查看最新结果。</p>}
-        {hasMore && <p className="wp-card-note">这里只预览所选群的前 500 条待办，更多内容请打开清单查看。</p>}
+        {hasMore && <p className="wp-card-note">这里只预览所选会话的前 500 条待办，更多内容请打开清单查看。</p>}
         {todos.length === 0 ? (
-          <div className="wp-muted">预览中没有群待办。未同步或待分析的消息仍需核对。</div>
+          <div className="wp-muted">预览中没有会话待办。未同步或待分析的消息仍需核对。</div>
         ) : (
           <ul className="wp-result-list">
             {todos.map((t) => (
@@ -228,12 +230,12 @@ export function StepDone({ firstDays, groups, onFinish, onBack }: StepDoneProps)
           disabled={starting || !read || !targets.length} onClick={() => void start()}>
           {starting ? '请稍候…' : '开始读取'}
         </button>}
-        {completed && <button type="button" className="wp-btn wp-btn--primary" onClick={() => {
+        {exit && <button type="button" className="wp-btn wp-btn--primary" onClick={() => {
           const order: Bucket[] = ['mine', 'followUp', 'confirm', 'earlier'];
           const bucket = order.find(b => todos.some(t => t.bucket === b)) ?? 'mine';
           onFinish(bucket);
-        }} disabled={starting || !!error || !!runId || read?.running === true}>
-          打开待办清单
+        }} disabled={starting}>
+          {exit}
         </button>}
       </div>
     </div>

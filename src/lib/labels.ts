@@ -186,7 +186,7 @@ export const STATUS_LABEL: Record<TodoStatus, string> = {
   done: '已完成',
   closed: '已关闭',
   rejected: '非我任务',
-  archived: '已归档',
+  archived: '回看',
 };
 
 /** 读取阶段 → 日常用语 */
@@ -279,7 +279,7 @@ export const FEEDBACK = {
   noteOpened: '便签已钉到桌面',
   noteClosed: '便签已关闭',
   removedGroup: '已移除该群',
-  archived: '已归档 {n} 条',
+  archived: '已移至回看 {n} 条',
   rebuilt: '已补建为待办',
   readStarted: '开始读取',
   readCancelled: '已停止读取',

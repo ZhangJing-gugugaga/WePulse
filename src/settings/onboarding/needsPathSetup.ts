@@ -133,7 +133,7 @@ export function connectionStatus(result: WxDetect): ConnectionStatus {
 /** 始终使用脱敏信息，不能把旧账号目录标成已登录。 */
 export function detectionFacts(result: WxDetect): string[] {
   const facts: string[] = [];
-  if (result.clientRunning) facts.push('微信运行中');
+  if (result.clientRunning && result.available) facts.push('微信已连接');
   else if (result.installed) facts.push('已检测到微信');
   if (result.wxVersion) facts.push('版本 ' + result.wxVersion);
   if (result.storageRoot) facts.push('已找到存储位置');

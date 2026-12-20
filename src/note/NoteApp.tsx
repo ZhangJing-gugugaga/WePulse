@@ -129,7 +129,7 @@ export function NoteApp({ todoId }: NoteAppProps): React.ReactElement {
             <Check size={14}/>{UI.done}
           </button>
         ) : (
-          <><span className="wp-tag wp-tag--muted">{detail.status === 'done' ? '已完成' : detail.status === 'archived' ? '已归档' : '已关闭'}</span>
+          <><span className="wp-tag wp-tag--muted">{detail.status === 'done' ? '已完成' : detail.status === 'archived' ? '回看' : '已关闭'}</span>
           <button type="button" className="wp-btn wp-btn--ghost" onClick={() => void complete()}><RotateCcw size={14}/>{detail.canUndo ? '撤销完成' : '重新打开'}</button></>
         )}
       </div>

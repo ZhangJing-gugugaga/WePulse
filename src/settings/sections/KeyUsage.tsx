@@ -1,3 +1,4 @@
+import { ServiceConfigCard } from './ServiceConfigCard';
 /**
  * 设置 · 密钥与用量：密钥测试 + 本机估算消耗。
  *
@@ -14,7 +15,7 @@ import type { ConfigView, KeySource, TestResult } from '../../ipc/contract';
 import { invokeCmd } from '../../ipc/client';
 import { KEY_SOURCE_TEXT, KEY_TEST_TEXT, toAppError } from '../../lib/labels';
 import { DiagnosticCopy } from '../../components/DiagnosticCopy';
-import { callLimit, usageWarning, validServiceAddress } from './serviceSettings';
+import { callLimit, usageWarning, canTestService } from './serviceSettings';
 import { EVT } from '../../ipc/contract';
 import { listenEvent } from '../../ipc/events';
 
@@ -36,42 +37,8 @@ export function KeyUsage({ cfg, onChanged }: KeyUsageProps): React.ReactElement 
   const [capMessage, setCapMessage] = useState('');
   const [savingCap, setSavingCap] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
-  const [baseUrl, setBaseUrl] = useState(cfg.advanced.baseUrl);
-  const [modelName, setModelName] = useState(cfg.advanced.model);
-  const [svcBusy, setSvcBusy] = useState(false);
-  const [svcMsg, setSvcMsg] = useState('');
+  const [dirty, setDirty] = useState(false);
   const version = useRef(0);
-
-  useEffect(() => {
-    setBaseUrl(cfg.advanced.baseUrl);
-    setModelName(cfg.advanced.model);
-  }, [cfg.advanced.baseUrl, cfg.advanced.model]);
-
-  const saveService = async (): Promise<void> => {
-    setSvcMsg('');
-    setError('');
-    if (!validServiceAddress(baseUrl)) {
-      setError('请填写完整的服务地址（https://...），不要在地址中附加账号或密钥参数。');
-      return;
-    }
-    if (!modelName.trim()) {
-      setError('请填写模型名称。');
-      return;
-    }
-    setSvcBusy(true);
-    try {
-      const changed = baseUrl.trim().replace(/\/+$/, '') !== cfg.advanced.baseUrl.replace(/\/+$/, '');
-      await invokeCmd('cfg_patch', { patch: { advanced: { baseUrl: baseUrl.trim(), model: modelName.trim() } } });
-      await onChanged();
-      setSvcMsg(changed ? '服务地址已更新。若已切换服务，请重新确认外发并测试密钥。' : '模型配置已保存。');
-    } catch (e) {
-      setError(toAppError(e).userMessage);
-    } finally {
-      setSvcBusy(false);
-    }
-  };
-
-  /** 密钥来源以配置为准（后端未提供时按未填写处理） */
   const keySource: KeySource = cfg.advanced.keySource ?? 'none';
   const fromEnv = keySource === 'env';
   const sourceText = KEY_SOURCE_TEXT[keySource];
@@ -109,6 +76,7 @@ export function KeyUsage({ cfg, onChanged }: KeyUsageProps): React.ReactElement 
   };
 
   const test = async (): Promise<void> => {
+    if (!canTestService(dirty, busy, secret)) return;
     version.current++;
     setResult(null);
     setBusy(true);
@@ -147,31 +115,12 @@ export function KeyUsage({ cfg, onChanged }: KeyUsageProps): React.ReactElement 
       <h2 className="wp-section-title">密钥与用量</h2>
       {error ? <div className="wp-error" role="alert">{error}</div> : null}
 
-      <div className="wp-card">
-        <div className="wp-card-title">识别服务</div>
-        <p className="wp-card-note">支持 OpenAI 兼容接口，可直接调整服务地址与模型名。</p>
-        <label className="wp-field">
-          <span className="wp-field-label">服务地址</span>
-          <input className="wp-input" value={baseUrl} disabled={svcBusy || busy} autoComplete="off" spellCheck={false}
-            onChange={(e) => { setSvcMsg(''); setError(''); setBaseUrl(e.target.value); }} />
-        </label>
-        <label className="wp-field">
-          <span className="wp-field-label">模型名称</span>
-          <input className="wp-input" value={modelName} disabled={svcBusy || busy} spellCheck={false}
-            onChange={(e) => { setSvcMsg(''); setError(''); setModelName(e.target.value); }} />
-        </label>
-        <div className="wp-card-actions">
-          <button type="button" className="wp-btn" disabled={svcBusy || busy} onClick={() => void saveService()}>
-            {svcBusy ? '正在保存…' : '保存服务配置'}
-          </button>
-          {svcMsg ? <span className="wp-card-note">{svcMsg}</span> : null}
-        </div>
-      </div>
-
+      <ServiceConfigCard cfg={cfg} busy={busy} onChanged={onChanged} onDirty={setDirty}/>
+      {dirty && <p role="status">请先保存服务配置，再测试密钥。</p>}
       <div className="wp-card">
         <div className="wp-card-title">我的密钥</div>
         <p className="wp-card-note">测试会将密钥发送至 <bdi>{cfg.advanced.baseUrl}</bdi>，不会附带群消息。请先核对地址。</p>
-        <div className={fromEnv ? 'wp-card wp-card--ok' : 'wp-card'}>
+        <div className="wp-card-note">
           <div className="wp-card-title">{sourceText.status}</div>
           <div className="wp-card-note">{fromEnv ? '本机已提供密钥，无需再次填写。如需更换，请联系管理员。' : sourceText.hint}</div>
         </div>
@@ -195,7 +144,7 @@ export function KeyUsage({ cfg, onChanged }: KeyUsageProps): React.ReactElement 
             type="button"
             className="wp-btn wp-btn--primary"
             onClick={() => void test()}
-            disabled={busy || secret.trim().length === 0}
+            disabled={!canTestService(dirty, busy, secret)}
           >
             {busy ? '正在测试…' : result && !result.ok ? '重试' : '测试并保存'}
           </button>

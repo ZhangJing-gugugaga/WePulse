@@ -1,3 +1,5 @@
+import { ServiceConfigCard } from '../sections/ServiceConfigCard';
+import { canTestService } from '../sections/serviceSettings';
 /**
  * 引导第 3 步：填写密钥并测试。
  *
@@ -11,19 +13,21 @@
  */
 
 import React, { useEffect, useState } from 'react';
-import type { KeySource, TestResult } from '../../ipc/contract';
+import type { ConfigView, KeySource, TestResult } from '../../ipc/contract';
 import { invokeCmd } from '../../ipc/client';
 import { KEY_SOURCE_TEXT, KEY_TEST_TEXT, toAppError } from '../../lib/labels';
 import { DiagnosticCopy } from '../../components/DiagnosticCopy';
 
 export interface StepKeyProps {
-  endpoint: string;
+  cfg: ConfigView;
+  onChanged: () => Promise<void>;
   keySource: KeySource;
   onNext: () => void;
   onBack: () => void;
 }
 
-export function StepKey({ onNext, onBack, endpoint, keySource: initialSource }: StepKeyProps): React.ReactElement {
+export function StepKey({ onNext, onBack, cfg, onChanged, keySource: initialSource }: StepKeyProps): React.ReactElement {
+  const [dirty, setDirty] = useState(false);
   const [secret, setSecret] = useState('');
   const [keySource, setKeySource] = useState<KeySource>(initialSource);
   const [result, setResult] = useState<TestResult | null>(null);
@@ -42,6 +46,7 @@ export function StepKey({ onNext, onBack, endpoint, keySource: initialSource }: 
   }, []);
 
   const test = async (): Promise<void> => {
+    if (!canTestService(dirty, busy, secret)) return;
     setBusy(true);
     setResult(null);
     setError('');
@@ -63,18 +68,21 @@ export function StepKey({ onNext, onBack, endpoint, keySource: initialSource }: 
   const ok = result?.ok === true;
   const sourceText = KEY_SOURCE_TEXT[keySource];
   const fromEnv = keySource === 'env';
-  const canNext = !busy && !secret.trim() && ((ok && keySource === 'dpapi') || fromEnv);
+  const canNext = !dirty && !busy && !secret.trim() && ((ok && keySource === 'dpapi') || fromEnv);
 
   return (
     <div className="wp-step">
       <h2 className="wp-step-title">填写你的密钥</h2>
       <p className="wp-step-desc">
-        粘贴你的密钥并测试。继续后，所选群的群名、消息片段、发言人、时间、你的昵称及相关待办标题将发往 {endpoint}，用于识别待办。请确认这些群适合使用此服务。
+        粘贴你的密钥并测试。继续后，所选群的群名、消息片段、发言人、时间、你的昵称及相关待办标题将发往 {cfg.advanced.baseUrl}，用于识别待办。请确认这些群适合使用此服务。
       </p>
 
       {error ? <div className="wp-error" role="alert">{error}</div> : null}
 
-      {/* 密钥来源三态 */}
+      <details><summary>更改服务地址与名称</summary>
+        <ServiceConfigCard cfg={cfg} busy={busy} onChanged={onChanged} onDirty={setDirty}/>
+      </details>
+      {dirty && <p role="status">请先保存服务配置，再测试密钥。</p>}
       <div className={fromEnv ? 'wp-card wp-card--ok' : 'wp-card'}>
         <div className="wp-card-title">{sourceText.status}</div>
         <div className="wp-card-note">{fromEnv ? '本机已提供密钥，无需再次填写。实际可用性需在读取时确认。' :
@@ -100,7 +108,7 @@ export function StepKey({ onNext, onBack, endpoint, keySource: initialSource }: 
           type="button"
           className="wp-btn wp-btn--ghost"
           onClick={() => void test()}
-          disabled={busy || secret.trim().length === 0}
+          disabled={!canTestService(dirty, busy, secret)}
         >
           {busy ? secret ? '正在测试…' : '正在核实…' : result && !ok ? '重试' : '测试并保存'}
         </button>

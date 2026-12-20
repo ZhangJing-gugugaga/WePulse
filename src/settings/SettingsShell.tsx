@@ -207,7 +207,7 @@ export function SettingsShell({ initialSection }: SettingsShellProps): React.Rea
               onBack={() => void setStep(0)}
             />
           ) : null}
-          {step === 2 ? <StepKey key={JSON.stringify([cfg.advanced.baseUrl, cfg.advanced.model])} endpoint={cfg.advanced.baseUrl} keySource={cfg.advanced.keySource ?? 'none'} onNext={() => {
+          {step === 2 ? <StepKey key={JSON.stringify([cfg.advanced.baseUrl, cfg.advanced.model])} cfg={cfg} onChanged={loadCfg} keySource={cfg.advanced.keySource ?? 'none'} onNext={() => {
             void invokeCmd('cfg_patch', {patch: {privacy: {modelNoticeAccepted: true}, onboardStep: 3}})
               .then(setCfg).catch(e => setError(toAppError(e).userMessage));
           }} onBack={() => void setStep(1)} /> : null}
@@ -265,6 +265,10 @@ export function SettingsShell({ initialSection }: SettingsShellProps): React.Rea
         <button className="wp-nav-item wp-open-list" onClick={() => void showList(!!cfg.onboardDone)}><ListChecks size={16}/>打开待办清单</button>
         <div className="wp-nav-divider" role="separator" />
         {SECTIONS.map((s) => (
+          <React.Fragment key={s.id}>
+          {s.id === 'wechat' && <h3>连接与读取</h3>}
+          {s.id === 'identity' && <h3>偏好</h3>}
+          {s.id === 'privacy' && <h3>数据与历史</h3>}
           <button
             key={s.id}
             type="button"
@@ -273,7 +277,7 @@ export function SettingsShell({ initialSection }: SettingsShellProps): React.Rea
             onClick={() => setSection(s.id)}
           >
             <s.icon size={16}/>{s.label}
-          </button>
+          </button></React.Fragment>
         ))}
         <button
           type="button"
@@ -301,7 +305,7 @@ export function SettingsShell({ initialSection }: SettingsShellProps): React.Rea
         {section === 'history' ? (
           <section className="wp-section">
             <h2 className="wp-section-title">本地历史</h2>
-            <div className="wp-switch" role="group" aria-label="历史类型">
+            <div className="wp-segmented" role="group" aria-label="历史类型">
               <button aria-pressed={!articles} onClick={() => setArticles(false)}>消息记录</button>
               <button aria-pressed={articles} onClick={() => setArticles(true)}>公众号文章</button>
             </div>

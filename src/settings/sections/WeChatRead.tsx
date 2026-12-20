@@ -111,11 +111,18 @@ export function WeChatRead({ cfg, onChanged, onAuthorize, onUsage }: WeChatReadP
     } finally { setDiscovering(false); }
   };
 
+  const [saved, setSaved] = useState('');
+  useEffect(() => {
+    if (!saved) return;
+    const timer = setTimeout(() => setSaved(''), 1800);
+    return () => clearTimeout(timer);
+  }, [saved]);
   const patchRead = async (read: Partial<ConfigView['read']>) => {
     setError('');
     try {
       await invokeCmd('cfg_patch', { patch: { read } });
       await onChanged();
+      if (read.intervalMinutes) setSaved('interval');
     } catch (e) {
       setError(toAppError(e).userMessage);
     }
@@ -128,6 +135,7 @@ export function WeChatRead({ cfg, onChanged, onAuthorize, onUsage }: WeChatReadP
       const res = await invokeCmd('groups_apply', { selections });
       setGroups(res);
       await Promise.all([onChanged(), load()]);
+      if (selections[0]?.myAliases) setSaved(selections[0].groupId);
     } catch (e) {
       setError(toAppError(e).userMessage);
     } finally { setChanging(false); }
@@ -214,7 +222,7 @@ export function WeChatRead({ cfg, onChanged, onAuthorize, onUsage }: WeChatReadP
                   }
                 }}
               />
-              <span className="wp-interval-unit">分钟</span>
+              <span className="wp-interval-unit">分钟</span>{saved === 'interval' && <small role="status">✓ 已保存</small>}
             </span>
             <span className="wp-field-hint">
               {!readable || !eligible.length ? '已保留间隔偏好。需先完成连接、确认授权、完成首次设置并启用会话，才能定时检查。' :
@@ -252,27 +260,18 @@ export function WeChatRead({ cfg, onChanged, onAuthorize, onUsage }: WeChatReadP
                 <small className="wp-kind">{chatKind(g) === 'private' ? '私聊' : '群聊'}</small>
                 <span className="wp-group-name">{names.get(g.id)}</span>
               </label>
-              <label className="wp-group-pause">
-                <input
-                  type="checkbox"
-                  checked={g.paused || g.policy === 'paused'}
-                  disabled={changing || discovering || !g.selected || ((g.paused || g.policy === 'paused') && !readable)}
-                  onChange={(e) => void apply([{ groupId: g.id, paused: e.target.checked, policy: !e.target.checked && g.policy === 'paused' ? 'all' : g.policy }])}
-                />
-                <span>暂停</span>
-              </label>
               <label className="wp-group-policy">
                 <select
                   className="wp-input wp-input--tiny"
                   aria-label={names.get(g.id) + " 的读取方式"}
-                  value={g.policy} disabled={changing || discovering || !readable || !g.selected || g.paused}
+                  value={g.paused ? 'paused' : g.policy} disabled={changing || discovering || !g.selected || (!readable && (g.paused || g.policy === 'paused'))}
                   onChange={(e) =>
-                    void apply([{ groupId: g.id, policy: e.target.value as GroupView['policy'] }])
+                    void apply([{ groupId: g.id, paused: e.target.value === 'paused', policy: e.target.value as GroupView['policy'] }])
                   }
                 >
-                  <option value="all">全部启用</option>
-                  <option value="taskOnly">只提任务</option>
-                  <option value="intelOnly" disabled>只收情报（暂未开放）</option>
+                  <option disabled={!readable} value="all">全部启用</option>
+                  <option disabled={!readable} value="taskOnly">只提任务</option>
+                  
                   <option value="paused">暂停</option>
                 </select>
               </label>
@@ -287,6 +286,7 @@ export function WeChatRead({ cfg, onChanged, onAuthorize, onUsage }: WeChatReadP
                   if (myAliases.join('、') !== g.myAliases.join('、')) void apply([{ groupId: g.id, myAliases }]);
                 }}
               />
+              {saved === g.id && <small role="status">✓ 已保存</small>}
             </li>
           ))}
         </ul>

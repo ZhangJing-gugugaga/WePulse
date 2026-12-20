@@ -86,7 +86,7 @@ export function DesktopDisplay({ cfg, onChanged }: DesktopDisplayProps): React.R
           </select>
         </label>
         <label className="wp-field">
-          <span className="wp-field-label">距屏幕中点的偏移（逻辑像素）</span>
+          <span className="wp-field-label">距屏幕中点的偏移（像素）</span>
           <input
             className="wp-input"
             type="number"

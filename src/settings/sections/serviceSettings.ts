@@ -22,3 +22,19 @@ export function validServiceAddress(value: string): boolean {
     return false;
   }
 }
+
+type Service = { baseUrl: string; model: string };
+
+export function serviceChanges(saved: Service, address: string, name: string) {
+  const baseUrl = address.trim();
+  const model = name.trim();
+  const changed = baseUrl.replace(/\/+$/, '') !== saved.baseUrl.replace(/\/+$/, '');
+  return {
+    dirty: baseUrl !== saved.baseUrl || model !== saved.model,
+    patch: { advanced: { baseUrl, model }, ...(changed ? { privacy: { modelNoticeAccepted: false } } : {}) },
+  };
+}
+
+export function canTestService(dirty: boolean, busy: boolean, secret: string) {
+  return !dirty && !busy && !!secret.trim();
+}

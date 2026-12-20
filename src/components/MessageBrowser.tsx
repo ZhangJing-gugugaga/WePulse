@@ -150,6 +150,7 @@ export function MessageBrowser({ groups, onRebuilt }: MessageBrowserProps): Reac
             ))}
           </select>
         </label>
+        <div className="wp-date-range">
         <label className="wp-field">
           <span className="wp-field-label">从</span>
           <input
@@ -168,6 +169,7 @@ export function MessageBrowser({ groups, onRebuilt }: MessageBrowserProps): Reac
             onChange={(e) => setTo(e.target.value)}
           />
         </label>
+        </div>
         <label className="wp-field wp-field--grow">
           <span className="wp-field-label">关键词</span>
           <input

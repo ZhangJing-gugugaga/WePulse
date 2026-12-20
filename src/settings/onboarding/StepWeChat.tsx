@@ -29,8 +29,9 @@ export function StepWeChat({ riskAccepted, onAcceptRisk, onNext, onBack }: StepW
       )}
       <div className="wp-step-actions">
         <button type="button" className="wp-btn wp-btn--ghost" onClick={onBack}>上一步</button>
-        {detect?.available && <button type="button" className="wp-btn wp-btn--primary"
-          onClick={onNext} disabled={pending !== null || !riskAccepted}>下一步</button>}
+        {!detect?.available && <span className="wp-card-note">登录微信并通过检测后，勾选读取授权即可继续。</span>}
+        <button type="button" className="wp-btn wp-btn--primary"
+          onClick={onNext} disabled={!detect?.available || pending !== null || !riskAccepted}>下一步</button>
       </div>
     </div>
   );

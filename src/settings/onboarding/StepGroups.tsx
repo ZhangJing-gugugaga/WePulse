@@ -115,20 +115,12 @@ export function StepGroups({
             <label className="wp-group-main">
               <input
                 type="checkbox"
-                checked={g.selected} disabled={busy}
-                onChange={e => editGroup(g.id, { selected: e.target.checked })}
+                checked={enabledForTasks(g)} disabled={busy}
+                onChange={e => editGroup(g.id, { selected: e.target.checked, paused: false, policy: g.policy === 'taskOnly' ? 'taskOnly' : 'all' })}
               />
               <small className="wp-kind">{chatKind(g) === 'private' ? '私聊' : '群聊'}</small>
                 <span className="wp-group-name">{names.get(g.id)}</span>
               {g.memberCount ? <span className="wp-group-count">{g.memberCount} 人</span> : null}
-            </label>
-            <label className="wp-group-pause">
-              <input
-                type="checkbox"
-                checked={g.paused || g.policy === 'paused'} disabled={busy || !g.selected}
-                onChange={e => editGroup(g.id, { paused: e.target.checked, policy: !e.target.checked && g.policy === 'paused' ? 'all' : g.policy })}
-              />
-              <span>暂停</span>
             </label>
             {enabledForTasks(g) && (
               <input className="wp-input wp-input--tiny wp-group-alias" placeholder="昵称（可选）"

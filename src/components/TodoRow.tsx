@@ -6,7 +6,7 @@ import React, { useState } from 'react';
 import type { TodoItem } from '../ipc/contract';
 import { ORIGIN_LABEL, STATUS_LABEL, UI } from '../lib/labels';
 import { AlarmClock, Check, FileText, Pin, PinOff, RotateCcw } from 'lucide-react';
-import { formatDateTime, formatDue, formatOverdue, isLongTitle } from '../lib/format';
+import { formatDateTime, formatDue, formatOverdueCompact, isLongTitle } from '../lib/format';
 import { ConfirmPair } from './ConfirmPair';
 import { PostponeMenu, type PostponePreset } from './PostponeMenu';
 
@@ -59,7 +59,7 @@ export function TodoRow({
   const statusLabel = STATUS_LABEL[item.status];
   const originLabel = ORIGIN_LABEL[item.origin];
   const isDone = item.status === 'done' || item.status === 'closed' || item.status === 'archived';
-  const overdueText = isDone ? '' : formatOverdue(item.overdueMinutes);
+  const overdueText = isDone ? '' : formatOverdueCompact(item.overdueMinutes);
   const accessibleTime = dueText || (item.origin === 'manual' ? '' : item.dueRaw || UI.timeUnknown);
 
   const rowClass = [
@@ -185,7 +185,7 @@ export function TodoRow({
       </div>
 
       {(overdueText || dueText) && <span className="wp-due" title={accessibleTime}>
-        {overdueText ? overdueText.replace('已过期 ', '逾期').replace(' 天', '天')
+        {overdueText ? overdueText
           : dueText.replace('今天 ', '')}
       </span>}
       {!isDone ? (

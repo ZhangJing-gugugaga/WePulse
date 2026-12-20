@@ -202,7 +202,7 @@ function Editor({ close }: {close: () => void}) {
           </section>}
           {!token && !watch?.group && <p>本次只整理所选记录。持续跟踪需要文件带有账号和群标识。</p>}
         </> : <>
-        <p>在电脑版微信多选消息，复制后粘贴到下方。也支持微信分享 ZIP、TXT、ChatLab JSON / JSONL 和群迹 JSON。</p>
+        <p>在电脑版微信多选消息，复制后粘贴到下方。也可以选择微信分享的压缩包、文本文件或导出的聊天记录。</p>
         <textarea maxLength={16000} aria-label="群消息" placeholder="粘贴群消息，带完整发言时间的记录可以跨天" disabled={busy} value={text}
           onPaste={event => {
             const box = event.currentTarget;

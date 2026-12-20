@@ -203,3 +203,7 @@ export const LONG_TITLE_LEN = 40;
 export function isLongTitle(text: string): boolean {
   return text.length > LONG_TITLE_LEN;
 }
+
+export function formatOverdueCompact(minutes?: number): string {
+  return formatOverdue(minutes).replace('已过期 ', '逾期').replaceAll(' ', '');
+}

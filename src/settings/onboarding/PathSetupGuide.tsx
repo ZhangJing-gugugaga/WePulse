@@ -1,3 +1,4 @@
+import { DiagnosticCopy } from '../../components/DiagnosticCopy';
 import React, { useState } from 'react';
 import { FolderOpen, Menu, Settings, Smartphone, UserRound } from 'lucide-react';
 import { PATH_SETUP } from '../../lib/labels';
@@ -83,7 +84,7 @@ export function PathSetupGuide({ busy, error, onSave, resetError }: Props): Reac
           <button type="button" className="wp-btn" disabled={picking || busy} onClick={() => void pick()}>
             <FolderOpen size={15}/>{PATH_SETUP.pickFolder}
           </button>
-          <button className="wp-btn wp-btn--primary" disabled={busy || picking}>保存并检测</button>
+          <button type="submit" className="wp-btn wp-btn--primary" disabled={busy || picking}>保存并检测</button>
         </div>
         {(problem || error) && <div id="wp-path-problem" className="wp-error" role="alert">{problem || error}</div>}
         <div className="wp-card-actions">
@@ -92,6 +93,7 @@ export function PathSetupGuide({ busy, error, onSave, resetError }: Props): Reac
           <span className="wp-card-note">仅在本机保存路径。更换位置不会开启读取。</span>
         </div>
       </form>
+      <DiagnosticCopy />
     </div>
   );
 }
