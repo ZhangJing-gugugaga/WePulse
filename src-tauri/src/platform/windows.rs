@@ -100,11 +100,14 @@ pub const STRIP: Size = Size {
 };
 pub const CAPSULE: Size = Size {
     width: 260.0,
-    height: 42.0,
+    height: 46.0,
 };
 pub const PANEL_WIDTH: f64 = 380.0;
-// 旧版 ListBounds 的默认高度。独立窗口首次打开使用 480 DIP。
-pub const PANEL_HEIGHT: f64 = 440.0;
+// geometry::ListBounds::default 的旧布局兼容值，不能用于新窗口。
+const PANEL_HEIGHT: f64 = 440.0;
+const DEFAULT_PANEL_HEIGHT: f64 = 480.0;
+const NOTE: Size = Size { width: 280.0, height: 156.0 };
+const FRAME_DIAMETER: f64 = 20.0;
 pub const TOAST: Size = Size {
     width: 340.0,
     height: 112.0,
@@ -127,7 +130,7 @@ pub fn size_for(state: &str, screen_height_dip: f64, custom: Option<Size>) -> Si
         "toast" => TOAST,
         "panel" => Size {
             width: PANEL_WIDTH,
-            height: PANEL_HEIGHT.min(screen_height_dip),
+            height: DEFAULT_PANEL_HEIGHT.min(screen_height_dip),
         },
         _ => CAPSULE,
     };
@@ -350,7 +353,7 @@ pub fn edit_list_bounds(
         Rect::new(x, y, w, h)
     };
     let resized = (rect.width, rect.height) != (current.width, current.height);
-    win32::layout_frame(&window, rect, (36. * scale).round() as i32, resized || commit)?;
+    win32::layout_frame(&window, rect, (FRAME_DIAMETER * scale).round() as i32, resized || commit)?;
     if commit {
         let saved = ListBounds::save(monitor.name().cloned().unwrap_or_default(), rect, area, scale);
         settings_repo::set(&app.state::<crate::state::AppState>().db, keys::LIST_BOUNDS,
@@ -428,7 +431,8 @@ fn saved_list_bounds(state: &crate::state::AppState) -> AppResult<ListBounds> {
     Ok(settings_repo::get(&state.db, keys::LIST_BOUNDS)?
         .and_then(|text| serde_json::from_str(&text).ok())
         .unwrap_or_else(|| ListBounds::save(String::new(),
-            Rect::new(18, 18, PANEL_WIDTH as i32, 480), Rect::new(0, 0, 380, 480), 1.)))
+            Rect::new(18, 18, PANEL_WIDTH as i32, DEFAULT_PANEL_HEIGHT as i32),
+            Rect::new(0, 0, PANEL_WIDTH as i32, DEFAULT_PANEL_HEIGHT as i32), 1.)))
 }
 
 pub fn prepare_panel(app: &AppHandle) -> AppResult<()> {
@@ -436,7 +440,7 @@ pub fn prepare_panel(app: &AppHandle) -> AppResult<()> {
         let window = panel.clone();
         panel.on_window_event(move |event| match event {
             tauri::WindowEvent::Resized(size) if size.width > 0 && size.height > 0 => {
-                let diameter = (36. * window.scale_factor().unwrap_or(1.)).round() as i32;
+                let diameter = (FRAME_DIAMETER * window.scale_factor().unwrap_or(1.)).round() as i32;
                 let _ = win32::round_region(&window, size.width as i32, size.height as i32, diameter);
             }
             tauri::WindowEvent::ThemeChanged(theme) => {
@@ -455,7 +459,7 @@ pub fn apply_panel_layout(app: &AppHandle, show: bool) -> AppResult<()> {
         .find(|m| m.name() == Some(&bounds.screen)).or(window.primary_monitor()?) else { return Ok(()) };
     let scale = monitor.scale_factor();
     enforce_overlay_flags(&window);
-    win32::layout_frame(&window, bounds.restore(work_rect(&monitor), scale), (36. * scale).round() as i32, true)?;
+    win32::layout_frame(&window, bounds.restore(work_rect(&monitor), scale), (FRAME_DIAMETER * scale).round() as i32, true)?;
     let _ = win32::apply_glass(&window, window.theme().ok() == Some(tauri::Theme::Dark));
     if !show && !PANEL_OPEN.load(Ordering::SeqCst) {
         window.hide()?;
@@ -713,7 +717,8 @@ pub fn open_note(app: &AppHandle, todo_id: &str) -> AppResult<()> {
     let url = WebviewUrl::App(format!("index.html?win=note&todoId={todo_id}").into());
     let window = WebviewWindowBuilder::new(app, &label, url)
         .title("WePulse 便签")
-        .inner_size(300.0, 220.0)
+        .inner_size(NOTE.width, NOTE.height)
+        .min_inner_size(220.0, 120.0)
         .resizable(false)
         .shadow(false)
         .decorations(false)
@@ -750,7 +755,7 @@ pub fn open_note(app: &AppHandle, todo_id: &str) -> AppResult<()> {
         }
         bounds = geometry::place_note(bounds, area, &occupied, monitor.scale_factor());
     }
-    win32::layout_frame(&window, bounds, (36. * window.scale_factor()?).round() as i32, true)?;
+    win32::layout_frame(&window, bounds, (FRAME_DIAMETER * window.scale_factor()?).round() as i32, true)?;
     win32::show_passive(&window)?;
     Ok(())
 }
@@ -791,6 +796,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn desktop_surface_dimensions() {
+        assert_eq!((CAPSULE.width, CAPSULE.height), (260., 46.));
+        assert_eq!((PANEL_WIDTH, DEFAULT_PANEL_HEIGHT), (380., 480.));
+        assert_eq!((NOTE.width, NOTE.height), (280., 156.));
+        assert_eq!((FRAME_DIAMETER * 1.25).round() as i32, 25);
+    }
+
+    #[test]
     fn note_clears_capsule_but_covers_toast_actions_at_125_percent() {
         let area = Rect::new(0, 0, 1920, 1030);
         let note = Rect::new(519, 99, 375, 275);
@@ -806,7 +819,7 @@ mod tests {
     #[test]
     fn snap_zone_uses_window_edges_and_monitor_scale() {
         let area = Rect::new(-1920, 0, 1920, 1080);
-        let (edge, distance) = closest_edge(Rect::new(-320, 400, 260, 42), area);
+        let (edge, distance) = closest_edge(Rect::new(-320, 400, 260, 46), area);
         assert_eq!(edge, Anchor::Right);
         assert_eq!(distance, 60);
         assert!(!outside_zone(distance, 1.25));
@@ -821,7 +834,7 @@ mod tests {
         assert_eq!(size_for("capsule", 1080.0, None), CAPSULE);
         assert_eq!(size_for("toast", 1080.0, None), TOAST);
         let panel = size_for("panel", 1080.0, None);
-        assert_eq!(panel.height, PANEL_HEIGHT);
+        assert_eq!(panel.height, 480.0);
         let clamped = size_for("panel", 1080.0, Some(Size { width: 5000.0, height: 0.1 }));
         assert_eq!(clamped.width, 900.0);
         assert_eq!(clamped.height, 300.0);

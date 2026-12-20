@@ -128,7 +128,7 @@ export function stripTone(input: PriorityInput): Tone {
 /** 窗口初始逻辑尺寸。清单自首次调整后由宿主按独立记录恢复。 */
 export const ISLAND_SIZES: Record<IslandState, { width: number; height: number }> = {
   strip: { width: 120, height: 6 },
-  capsule: { width: 260, height: 42 },
+  capsule: { width: 260, height: 46 },
   panel: { width: 380, height: 480 },
   toast: { width: 340, height: 112 },
 };

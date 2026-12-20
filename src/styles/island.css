@@ -13,7 +13,7 @@
   backdrop-filter: var(--wp-blur);
   border: 1px solid var(--wp-glass-border);
   box-shadow: var(--wp-glass-shadow);
-  border-radius: var(--wp-radius-lg);
+  border-radius: 10px;
   overflow: hidden;
 }
 .wp-capsule, .wp-preview, .wp-capsule-arrows, .wp-conn, .wp-float-tools { display: flex; align-items: center; }

@@ -37,7 +37,7 @@ use crate::store::{db::Db, settings_repo, todo_repo};
 pub fn run() {
     init_tracing();
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         // 单实例必须最先注册：第二次启动只唤起已有实例的浮层，不再开新进程。
         .plugin(tauri_plugin_single_instance::init(
             |app: &AppHandle, argv: Vec<String>, _cwd: String| {
@@ -45,7 +45,13 @@ pub fn run() {
                 tracing::info!("检测到第二个实例，唤起已有浮层");
                 crate::ipc::show_panel_from_settings(app);
             },
-        ))
+        ));
+
+    // 该插件独立访问系统配置目录，隔离烟测不能恢复或写入真实窗口状态。
+    let builder = if isolated_data_dir().is_some() {
+        builder
+    } else {
+        builder
         // 窗口状态只记忆尺寸/位置/最大化等，**不记忆可见性**：
         // 设置窗口是声明式预建的（配置里 `visible: false`），
         // 若连可见性一起恢复，插件会在每次启动时把它显出来。
@@ -59,6 +65,8 @@ pub fn run() {
                 )
                 .build(),
         )
+    };
+    builder
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
@@ -235,9 +243,32 @@ fn init_tracing() {
         .try_init();
 }
 
+fn isolated_data_dir() -> Option<std::path::PathBuf> {
+    if !cfg!(debug_assertions) {
+        return None;
+    }
+    absolute_data_dir(std::env::var_os("WEPULSE_DATA_DIR"))
+}
+
+fn absolute_data_dir(value: Option<std::ffi::OsString>) -> Option<std::path::PathBuf> {
+    value.map(std::path::PathBuf::from).filter(|path| path.is_absolute())
+}
+
+#[test]
+fn isolated_data_dir_requires_absolute_path() {
+    assert_eq!(absolute_data_dir(None), None);
+    assert_eq!(absolute_data_dir(Some("".into())), None);
+    assert_eq!(absolute_data_dir(Some("relative".into())), None);
+    let root = std::env::temp_dir().join("wepulse-isolated");
+    assert_eq!(absolute_data_dir(Some(root.clone().into_os_string())), Some(root));
+}
+
 /// 打开数据库、读预置、解析凭据，装配 `AppState`。
 fn bootstrap_state(app: &AppHandle) -> error::AppResult<AppState> {
-    let data_dir = app.path().app_data_dir()?;
+    let data_dir = match isolated_data_dir() {
+        Some(dir) => dir,
+        None => app.path().app_data_dir()?,
+    };
     std::fs::create_dir_all(&data_dir)?;
     let db = Db::open(&data_dir.join("wepulse.db"))?;
     let preset = Preset::load()?;

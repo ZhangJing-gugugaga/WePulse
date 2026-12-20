@@ -6,7 +6,7 @@
   gap: 7px;
   flex-direction: column;
   overflow: auto;
-  border-radius: var(--wp-radius-lg);
+  border-radius: 10px;
   border: 1px solid var(--wp-glass-border);
   background: color-mix(in srgb, var(--wp-glass) 95%, transparent);
   backdrop-filter: var(--wp-blur);

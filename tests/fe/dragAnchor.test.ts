@@ -39,3 +39,7 @@ test('前端不再自行判定锚点（锚点是后端权威）', async () => {
     assert.ok(!names.includes(gone), `前端不应再有 ${gone}：锚点判定已归后端`);
   });
 });
+
+test('46 DIP 胶囊下边缘拖动时保留指针偏移', () => {
+  assert.deepEqual(toDragPoint(130, 45.7), { dragX: 130, dragY: 46 });
+});

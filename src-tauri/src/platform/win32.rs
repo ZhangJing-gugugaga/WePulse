@@ -62,7 +62,8 @@ pub fn apply_glass(window: &WebviewWindow, dark: bool) -> Result<(), Win32Error>
     let hwnd = window.hwnd()?;
     // SAFETY: 函数指针只在符号存在时调用，两个 C 结构在同步调用期间有效。
     unsafe {
-        let round = 2u32;
+        // 清单和便签已由 HRGN 按 10 DIP 裁剪，避免 DWM 再画一层不同的外框。
+        let round = if window.label() == "panel" || window.label().starts_with("note-") { 1u32 } else { 2u32 };
         let _ = DwmSetWindowAttribute(hwnd, DWMWINDOWATTRIBUTE(33),
             (&round as *const u32).cast(), 4);
         let module = GetModuleHandleW(windows::core::w!("user32.dll").as_ptr());
@@ -72,7 +73,7 @@ pub fn apply_glass(window: &WebviewWindow, dark: bool) -> Result<(), Win32Error>
         let set: SetComposition = std::mem::transmute(ptr);
         for state in [4, 3] {
             let accent = Accent { state, flags: 2, animation: 0,
-                color: if dark { 0xB8181A10 } else { 0xB8F5F7F2 } };
+                color: if dark { 0xD41B1614 } else { 0xE0FCFAF8 } };
             let attr = Attribute { kind: 19, data: &accent, size: std::mem::size_of::<Accent>() };
             if set(hwnd, &attr) != 0 { return Ok(()); }
         }
@@ -125,7 +126,7 @@ impl Departure {
         let registered = if dark { &DARK } else { &LIGHT };
         // 每种背景只注册一次，类刷由系统在进程结束时释放。
         let ready = registered.get_or_init(|| unsafe {
-            let brush = CreateSolidBrush(COLORREF(if dark { 0x00253920 } else { 0x00f6faf8 }));
+            let brush = CreateSolidBrush(COLORREF(if dark { 0x001B1614 } else { 0x00FCFAF8 }));
             if brush.is_invalid() { return false; }
             let ok = RegisterClassW(&WNDCLASSW {
                 lpfnWndProc: Some(paint), lpszClassName: class,
