@@ -14,8 +14,28 @@
   --wp-surface-2: #1D2129;
   --wp-surface-3: #262C36;
   --wp-canvas: #0F1116;
-  --wp-sidebar: rgba(17, 19, 24, 0.92);
-  --wp-glass: rgba(20, 22, 27, 0.88);
+  --wp-sidebar: #19344C;
+  --wp-glass: rgba(5, 27, 47, 0.72);
+  --wp-glass-rim: rgba(15, 66, 106, 0.42);
+  --wp-glass-ink: #F8FCFF;
+  --wp-pane-danger: #FF9B9B;
+  --wp-pane-warn: #FFCA77;
+  --wp-pane-ok: #6EE7B3;
+  --wp-pane-link: #A4D9FF;
+  --wp-glass-glint: rgba(208, 244, 255, 0.065);
+  --wp-glass-lip: rgba(212, 247, 255, 0.52);
+  --wp-title-glow: 0 1px 2px #031423, 0 0 6px #082037;
+  --wp-reading-pane: rgba(9, 23, 38, 0.83);
+  --wp-reflection: linear-gradient(118deg,
+    transparent 7%, var(--wp-glass-glint) 7.2%, transparent 23%,
+    transparent 27%, var(--wp-glass-glint) 27.2%, transparent 31%,
+    transparent 69%, var(--wp-glass-glint) 69.3%, transparent 88%);
+  --wp-gloss: linear-gradient(to bottom,
+    var(--wp-glass-lip), var(--wp-glass-glint) 12%, var(--wp-glass-glint) 46%,
+    transparent 48%, transparent 74%, var(--wp-glass-glint));
+  --wp-glass-face: var(--wp-reflection), var(--wp-gloss), var(--wp-glass);
+  --wp-glass-edge: inset 0 0 0 1px var(--wp-glass-lip),
+    inset 0 2px 2px var(--wp-glass-glint), inset 0 -3px 5px rgba(16, 81, 126, 0.18);
   --wp-hairline: rgba(255, 255, 255, 0.11);
   --wp-hairline-strong: rgba(255, 255, 255, 0.24);
   --wp-glass-hover: rgba(255, 255, 255, 0.07);
@@ -25,7 +45,7 @@
   --wp-success: #34C78A;
   --wp-switch-off: rgba(255, 255, 255, 0.22);
   --wp-knob-shadow: 0 1px 2px rgba(0, 0, 0, 0.36);
-  --wp-tab-active: rgba(255, 255, 255, 0.12);
+  --wp-tab-active: linear-gradient(#395D7C, #24435E 48%, #152F49 50%, #234B6C);
   --wp-tab-active-ring: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 1px 3px rgba(0, 0, 0, 0.45);
   --wp-accent-soft: color-mix(in srgb, var(--wp-accent) 14%, transparent);
   --wp-warn-soft: color-mix(in srgb, var(--wp-tone-warn) 12%, transparent);
@@ -33,8 +53,7 @@
   --wp-ok-soft: color-mix(in srgb, var(--wp-tone-ok) 12%, transparent);
   --wp-muted-soft: rgba(255, 255, 255, 0.08);
   --wp-quote-bg: rgba(255, 255, 255, 0.04);
-  --wp-capsule-bg: rgba(18, 20, 26, 0.93);
-  --wp-capsule-border: rgba(255, 255, 255, 0.15);
+  --wp-glass-outline: rgba(2, 15, 27, 0.86);
   --wp-sketch-bg: #f1f2f4;
   --wp-sketch-rail: #e4e7e9;
   --wp-sketch-ink: #2d3236;
@@ -42,10 +61,8 @@
   --wp-sketch-accent: #1358CF;
   --wp-sketch-path: #104299;
   --wp-glass-border: var(--wp-hairline-strong);
-  --wp-glass-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 10px 28px rgba(4, 10, 22, 0.42), 0 2px 6px rgba(4, 10, 22, 0.28);
   --wp-shadow-card: 0 2px 10px rgba(4, 10, 22, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.06);
   --wp-shadow-panel: 0 14px 38px rgba(4, 10, 22, 0.48), 0 2px 8px rgba(4, 10, 22, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.10);
-  --wp-blur: blur(24px) saturate(145%);
   --wp-font: 'Microsoft YaHei UI', 'PingFang SC', 'Segoe UI', system-ui, sans-serif;
   --wp-font-mono: 'Cascadia Mono', 'Consolas', ui-monospace, monospace;
   --wp-fs-xs: 12px;
@@ -98,8 +115,18 @@
     --wp-surface-2: #FFFFFF;
     --wp-surface-3: #EAF0F8;
     --wp-canvas: #EFF3F8;
-    --wp-sidebar: rgba(241, 245, 249, 0.88);
-    --wp-glass: rgba(248, 250, 252, 0.90);
+    --wp-sidebar: #C4E3F8;
+    --wp-glass: rgba(185, 226, 250, 0.64);
+    --wp-glass-rim: rgba(85, 171, 230, 0.35);
+    --wp-glass-ink: #081C2C;
+    --wp-pane-danger: #941023;
+    --wp-pane-warn: #793302;
+    --wp-pane-ok: #005636;
+    --wp-pane-link: #073D91;
+    --wp-glass-glint: rgba(255, 255, 255, 0.27);
+    --wp-glass-lip: rgba(255, 255, 255, 0.90);
+    --wp-title-glow: 0 1px 1px #FFF, 0 0 5px #F4FCFF;
+    --wp-reading-pane: rgba(240, 249, 255, 0.78);
     --wp-hairline: rgba(15, 35, 65, 0.11);
     --wp-hairline-strong: rgba(15, 35, 65, 0.22);
     --wp-glass-hover: rgba(15, 35, 65, 0.06);
@@ -108,14 +135,25 @@
     --wp-success: #087046;
     --wp-switch-off: rgba(15, 23, 42, 0.24);
     --wp-knob-shadow: 0 1px 2px rgba(15, 23, 42, 0.22);
-    --wp-tab-active: #FFFFFF;
+    --wp-tab-active: linear-gradient(#FFF, #ECF9FF 48%, #C9E8FC 50%, #E5F7FF);
     --wp-tab-active-ring: 0 1px 3px rgba(15, 23, 42, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.9);
     --wp-muted-soft: rgba(15, 35, 65, 0.06);
     --wp-quote-bg: rgba(15, 35, 65, 0.035);
-    --wp-capsule-bg: rgba(248, 250, 252, 0.94);
-    --wp-capsule-border: rgba(15, 35, 65, 0.16);
-    --wp-glass-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.86), 0 10px 28px rgba(15, 35, 65, 0.14), 0 2px 6px rgba(15, 35, 65, 0.08);
+    --wp-glass-outline: rgba(9, 50, 81, 0.68);
     --wp-shadow-card: 0 2px 8px rgba(15, 35, 65, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.85);
     --wp-shadow-panel: 0 14px 36px rgba(15, 35, 65, 0.16), 0 2px 8px rgba(15, 35, 65, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  }
+}
+
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  body {
+    --wp-glass: var(--wp-surface-1);
+    --wp-glass-rim: var(--wp-surface-3);
+    --wp-reading-pane: var(--wp-surface-1);
+    --wp-glass-face: var(--wp-surface-1);
+    --wp-reflection: none;
+    --wp-gloss: none;
+    --wp-glass-edge: none;
+    --wp-title-glow: none;
   }
 }

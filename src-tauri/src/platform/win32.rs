@@ -4,7 +4,7 @@
 //! 不读取其它进程内存。
 
 use tauri::WebviewWindow;
-use windows::Win32::Foundation::{LocalFree, HLOCAL, HWND, RECT};
+use windows::Win32::Foundation::{LocalFree, HLOCAL, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Security::Cryptography::{
     CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
 };
@@ -45,10 +45,93 @@ pub enum Win32Error {
     Dpapi(String),
 }
 
-/// user32 已由窗口宿主加载。未公开的 WCA 接口只能在运行时探测。
-pub fn apply_glass(window: &WebviewWindow, dark: bool) -> Result<(), Win32Error> {
+/// WCA 的模糊区域是矩形，即便主窗口有 HRGN。把无内容的模糊层放在圆角内部，
+/// 主窗口仍独立裁剪、接收输入和绘制文字。只在所属 UI 线程安装一次。
+pub fn apply_glass(window: &WebviewWindow) -> tauri::Result<()> {
+    use windows::{core::w, Win32::UI::{Shell::SetWindowSubclass, WindowsAndMessaging::*}};
+    let host = window.clone();
+    window.run_on_main_thread(move || {
+        let Ok(hwnd) = host.hwnd() else { return };
+        // SAFETY: 两个窗口同属当前 UI 线程，子类回调在宿主销毁时释放模糊层。
+        unsafe {
+            // Static 控件会在玻璃上绘制窗口名。这里不注册背景刷，也不绘制内容。
+            static READY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            let class = w!("WePulse.Glass");
+            if !*READY.get_or_init(|| RegisterClassW(&WNDCLASSW {
+                lpfnWndProc: Some(glass_background), lpszClassName: class, ..Default::default()
+            }) != 0) { return; }
+            let Ok(glass) = CreateWindowExW(
+                WS_EX_NOREDIRECTIONBITMAP | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+                class, w!(""), WS_POPUP, 0, 0, 0, 0,
+                None, None, None, None,
+            ) else { return };
+            if enable_blur(glass).is_err()
+                || !SetWindowSubclass(hwnd, Some(glass_proc), 1, glass.0 as usize).as_bool()
+            {
+                let _ = DestroyWindow(glass);
+                return;
+            }
+            sync_glass(hwnd, glass);
+        }
+    })
+}
+
+unsafe extern "system" fn glass_background(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    if msg == WM_NCHITTEST { return LRESULT(HTTRANSPARENT as i32 as isize); }
+    unsafe { DefWindowProcW(hwnd, msg, w, l) }
+}
+
+unsafe extern "system" fn glass_proc(
+    hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM, id: usize, data: usize,
+) -> LRESULT {
+    use windows::Win32::UI::{Shell::{DefSubclassProc, RemoveWindowSubclass}, WindowsAndMessaging::*};
+    let glass = HWND(data as _);
+    unsafe {
+        if msg == WM_NCDESTROY {
+            let _ = RemoveWindowSubclass(hwnd, Some(glass_proc), id);
+            let _ = DestroyWindow(glass);
+        } else if msg == WM_WINDOWPOSCHANGED {
+            sync_glass(hwnd, glass);
+        }
+        DefSubclassProc(hwnd, msg, w, l)
+    }
+}
+
+fn sync_glass(hwnd: HWND, glass: HWND) {
+    use windows::Win32::{Graphics::Gdi::*, UI::WindowsAndMessaging::*};
+    let mut rect = RECT::default();
+    // SAFETY: 只读取自己的窗口区域，临时 HRGN 始终由本函数释放。
+    unsafe {
+        let visible = IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool()
+            && GetWindowRect(hwnd, &mut rect).is_ok();
+        let (width, height) = (rect.right - rect.left, rect.bottom - rect.top);
+        if visible && width.min(height) > 16 {
+            let region = CreateRectRgn(0, 0, 0, 0);
+            if !region.is_invalid() {
+                // 宿主只有圆角矩形与胶囊。找出四个顶点均落在当前裁剪内的最大等距内框。
+                let inset = if GetWindowRgn(hwnd, region).0 > 1 {
+                    (0..width.min(height) / 2).find(|&n| {
+                        [n, width - 1 - n].into_iter().all(|x|
+                            [n, height - 1 - n].into_iter().all(|y| PtInRegion(region, x, y).as_bool()))
+                    })
+                } else { None };
+                let _ = DeleteObject(region.into());
+                if let Some(n) = inset {
+                    if SetWindowPos(glass, Some(hwnd), rect.left + n, rect.top + n,
+                        width - 2 * n, height - 2 * n, SWP_NOACTIVATE | SWP_SHOWWINDOW).is_ok() {
+                        return;
+                    }
+                }
+            }
+        }
+        let _ = ShowWindow(glass, SW_HIDE);
+    }
+}
+
+/// 无着色 BlurBehind 保留桌面色彩。系统不支持时保留 WebView 的可读底色。
+fn enable_blur(hwnd: HWND) -> Result<(), Win32Error> {
     use std::ffi::c_void;
-    use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWINDOWATTRIBUTE};
     #[link(name = "kernel32")]
     extern "system" {
         fn GetModuleHandleW(name: *const u16) -> *mut c_void;
@@ -59,27 +142,16 @@ pub fn apply_glass(window: &WebviewWindow, dark: bool) -> Result<(), Win32Error>
     #[repr(C)]
     struct Attribute { kind: u32, data: *const Accent, size: usize }
     type SetComposition = unsafe extern "system" fn(HWND, *const Attribute) -> i32;
-    let hwnd = window.hwnd()?;
     // SAFETY: 函数指针只在符号存在时调用，两个 C 结构在同步调用期间有效。
     unsafe {
-        // 清单和便签已由 HRGN 按 10 DIP 裁剪，避免 DWM 再画一层不同的外框。
-        let clipped = window.label() == "panel" || window.label().starts_with("note-");
-        let round = if clipped { 1u32 } else { 2u32 };
-        let _ = DwmSetWindowAttribute(hwnd, DWMWINDOWATTRIBUTE(33),
-            (&round as *const u32).cast(), 4);
-        // Acrylic 会在 HRGN 外继续合成矩形底色，已裁剪窗口仅由 WebView 绘制背景。
-        if clipped { return Ok(()); }
         let module = GetModuleHandleW(windows::core::w!("user32.dll").as_ptr());
         if module.is_null() { return Err(Win32Error::Glass); }
         let ptr = GetProcAddress(module, b"SetWindowCompositionAttribute\0".as_ptr());
         if ptr.is_null() { return Err(Win32Error::Glass); }
         let set: SetComposition = std::mem::transmute(ptr);
-        for state in [4, 3] {
-            let accent = Accent { state, flags: 2, animation: 0,
-                color: if dark { 0xD41B1614 } else { 0xE0FCFAF8 } };
-            let attr = Attribute { kind: 19, data: &accent, size: std::mem::size_of::<Accent>() };
-            if set(hwnd, &attr) != 0 { return Ok(()); }
-        }
+        let accent = Accent { state: 3, flags: 0, animation: 0, color: 0 };
+        let attr = Attribute { kind: 19, data: &accent, size: std::mem::size_of::<Accent>() };
+        if set(hwnd, &attr) != 0 { return Ok(()); }
     }
     Err(Win32Error::Glass)
 }
@@ -119,7 +191,6 @@ impl Departure {
     pub fn new(from: Rect, dark: bool) -> Option<Self> {
         use windows::{core::w, Win32::{Foundation::COLORREF, Graphics::Gdi::{CreateSolidBrush,DeleteObject}, UI::WindowsAndMessaging::*}};
         use std::sync::OnceLock;
-        use windows::Win32::Foundation::{WPARAM, LPARAM, LRESULT};
         unsafe extern "system" fn paint(h: HWND, msg:u32, w:WPARAM, l:LPARAM) -> LRESULT {
             unsafe { DefWindowProcW(h, msg, w, l) }
         }

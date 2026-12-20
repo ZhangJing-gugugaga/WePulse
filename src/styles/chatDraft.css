@@ -2,7 +2,7 @@
   width: min(440px, calc(100vw - 22px)); max-width: none;
   max-height: calc(100dvh - 24px); padding: 0; border-radius: 17px;
   border: 1px solid var(--wp-hairline); box-shadow: var(--wp-shadow-panel);
-  background: var(--wp-glass); backdrop-filter:var(--wp-blur); color: var(--wp-text-1);
+  background: var(--wp-surface-1); color: var(--wp-text-1);
   font: inherit; color-scheme: light dark; overflow: hidden;
 }
 .wp-import[open] { display:flex; flex-direction:column; }

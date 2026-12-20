@@ -7,27 +7,28 @@
   flex-direction: column;
   overflow: auto;
   border-radius: 10px;
-  border: 1px solid var(--wp-glass-border);
-  background: var(--wp-capsule-bg);
-  backdrop-filter: var(--wp-blur);
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--wp-accent) 42%, transparent), var(--wp-glass-shadow);
+  border: 1px solid var(--wp-glass-outline);
+  background: var(--wp-reflection), var(--wp-gloss) top / 100% 34px no-repeat, var(--wp-glass);
+  color: var(--wp-glass-ink);
+  box-shadow: var(--wp-glass-edge);
+  text-shadow: var(--wp-title-glow);
 }
 .wp-note--error {
   justify-content: center;
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--wp-tone-danger) 56%, transparent), var(--wp-glass-shadow);
+  border-color: var(--wp-tone-danger);
 }
 .wp-note-head, .wp-note-actions, .wp-note-group { display: flex; align-items: center; gap: 6px; justify-content: space-between; }
-.wp-note-group { color: var(--wp-accent-strong); font-size: var(--wp-fs-xs); font-weight: var(--wp-fw-medium); overflow-wrap: anywhere; }
+.wp-note-group { color: var(--wp-glass-ink); font-size: var(--wp-fs-xs); font-weight: var(--wp-fw-medium); overflow-wrap: anywhere; }
 .wp-note-group svg { flex: none; pointer-events: none; }
 .wp-note > * { flex-shrink: 0; }
-.wp-note-head .wp-icon-btn { margin-left: auto; }
+.wp-note-head .wp-icon-btn { margin-left: auto; color: var(--wp-glass-ink); }
 .wp-note-title { font-size: 15.5px; font-weight: var(--wp-fw-bold); line-height: 1.4; overflow-wrap: anywhere; text-wrap: balance; }
-.wp-note-title--done { text-decoration: line-through; color: var(--wp-text-3); }
+.wp-note-title--done { text-decoration: line-through; }
 .wp-note-meta { display: flex; flex-wrap: wrap; gap: 5px; }
 .wp-note-meta:empty { display: none; }
 .wp-note-sub {
   font-size: var(--wp-fs-xs);
-  color: var(--wp-text-2);
+  color: var(--wp-glass-ink);
   line-height: 1.48;
   overflow: hidden;
   display: -webkit-box;
@@ -35,5 +36,7 @@
   -webkit-box-orient: vertical;
   overflow-wrap: anywhere;
 }
+.wp-note button { text-shadow: none; }
+.wp-note .wp-tag { background: var(--wp-surface-1); text-shadow: none; padding-inline: 6px; }
 .wp-note-actions { margin-top: auto; padding-top: 0; justify-content: flex-end; gap: 6px; }
 .wp-note-actions .wp-tag { margin-right: auto; }

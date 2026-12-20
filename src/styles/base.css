@@ -78,8 +78,8 @@ textarea {
 }
 
 ::selection {
-  background: var(--wp-accent-soft);
-  color: var(--wp-text-1);
+  background: var(--wp-primary);
+  color: var(--wp-white);
 }
 
 /* 细窄滚动条，不喧哗 */
@@ -159,7 +159,7 @@ p { text-wrap: pretty; }
 .wp-icon-btn--close { color: var(--wp-text-2); }
 .wp-btn--ghost { background: transparent; color: var(--wp-text-2); }
 .wp-btn--tiny { min-height: 24px; padding: 3px 8px; font-size: var(--wp-fs-xs); border-radius: 6px; }
-.wp-btn--primary { background: var(--wp-primary); color: var(--wp-white); border-color: color-mix(in srgb, var(--wp-white) 10%, transparent); box-shadow: 0 1px 2px var(--wp-shade); }
+.wp-btn--primary { background: linear-gradient(transparent, rgba(0, 0, 0, .07) 47%, rgba(0, 0, 0, .22) 50%, transparent), var(--wp-primary); color: var(--wp-white); border-color: var(--wp-hairline-strong); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .48), 0 1px 2px var(--wp-shade); }
 .wp-btn--danger { background: var(--wp-danger-fill); color: var(--wp-white); }
 button:disabled { cursor: default; opacity: .48; }
 .wp-input, .wp-find input {
@@ -247,6 +247,7 @@ button:disabled { cursor: default; opacity: .48; }
 
 * { overscroll-behavior: contain; }
 input, select { accent-color: var(--wp-primary); }
+input, textarea { caret-color: var(--wp-accent-strong); }
 input::placeholder, textarea::placeholder { color: var(--wp-text-3); }
 summary { cursor: pointer; }
 button:not(:disabled):active { transform: scale(.97); }

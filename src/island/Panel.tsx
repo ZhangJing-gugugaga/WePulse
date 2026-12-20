@@ -133,7 +133,7 @@ export function Panel(props: PanelProps): React.ReactElement {
           <button type="button" className="wp-icon-btn" title="立即读取" aria-label="立即读取" disabled={read?.running}
             onClick={props.onReadNow}><RefreshCw aria-hidden="true" className={read?.running ? 'wp-spin' : ''} size={16}/></button>
           <button type="button" className="wp-icon-btn" title={UI.settings} aria-label={UI.settings} onClick={props.onOpenSettings}><Settings2 aria-hidden="true" size={17}/></button>
-          <button type="button" className="wp-icon-btn" title="收起清单" aria-label="收起清单" onClick={onCollapse}><X aria-hidden="true" size={17}/></button>
+          <button type="button" className="wp-icon-btn wp-icon-btn--close" title="收起清单" aria-label="收起清单" onClick={onCollapse}><X aria-hidden="true" size={17}/></button>
         </div>
       </header>
 

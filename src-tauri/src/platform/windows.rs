@@ -442,17 +442,18 @@ fn saved_list_bounds(state: &crate::state::AppState) -> AppResult<ListBounds> {
 }
 
 pub fn prepare_panel(app: &AppHandle) -> AppResult<()> {
+    if let Some(island) = app.get_webview_window(ISLAND_LABEL) {
+        let _ = win32::apply_glass(&island);
+    }
     if let Some(panel) = app.get_webview_window(PANEL_LABEL) {
+        let _ = win32::apply_glass(&panel);
         let window = panel.clone();
-        panel.on_window_event(move |event| match event {
-            tauri::WindowEvent::Resized(size) if size.width > 0 && size.height > 0 => {
+        panel.on_window_event(move |event| {
+            if let tauri::WindowEvent::Resized(size) = event {
+                if size.width == 0 || size.height == 0 { return; }
                 let diameter = (FRAME_DIAMETER * window.scale_factor().unwrap_or(1.)).round() as i32;
                 let _ = win32::round_region(&window, size.width as i32, size.height as i32, diameter);
             }
-            tauri::WindowEvent::ThemeChanged(theme) => {
-                let _ = win32::apply_glass(&window, *theme == tauri::Theme::Dark);
-            }
-            _ => {}
         });
     }
     apply_panel_layout(app, false)
@@ -466,7 +467,6 @@ pub fn apply_panel_layout(app: &AppHandle, show: bool) -> AppResult<()> {
     let scale = monitor.scale_factor();
     enforce_overlay_flags(&window);
     win32::layout_frame(&window, bounds.restore(work_rect(&monitor), scale), (FRAME_DIAMETER * scale).round() as i32, true)?;
-    let _ = win32::apply_glass(&window, window.theme().ok() == Some(tauri::Theme::Dark));
     if !show && !PANEL_OPEN.load(Ordering::SeqCst) {
         window.hide()?;
     }
@@ -735,7 +735,7 @@ pub fn open_note(app: &AppHandle, todo_id: &str) -> AppResult<()> {
         .visible(false)
         .build()?;
     enforce_overlay_flags(&window);
-    let _ = win32::apply_glass(&window, window.theme().ok() == Some(tauri::Theme::Dark));
+    let _ = win32::apply_glass(&window);
     if protected {
         if let Err(error) = window.set_content_protected(true) {
             tracing::warn!(%error, "便签录屏保护未能生效，仍照常显示");

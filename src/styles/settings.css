@@ -1,4 +1,4 @@
-/* 偏好设置与首次连接共用冷雾精工阅读面（macOS System Settings 层次）。 */
+/* 有系统边框的设置窗口沿用实底，导航栏和引导栏呼应桌面玻璃的反光。 */
 .wp-settings {
   height: 100%;
   display: grid;
@@ -12,8 +12,8 @@
   gap: 2px;
   overflow: auto;
   padding: 20px 10px 14px;
-  background: var(--wp-sidebar);
-  backdrop-filter: var(--wp-blur);
+  background: var(--wp-reflection), var(--wp-gloss) top / 100% 56px no-repeat, var(--wp-sidebar);
+  box-shadow: var(--wp-glass-edge);
   border-right: 1px solid var(--wp-hairline);
 }
 .wp-settings-brand, .wp-onboard-title, .wp-nav-item, .wp-demo-link, .wp-demo-label, .wp-demo-tip { display: flex; align-items: center; gap: 8px; }
@@ -31,7 +31,7 @@
   color: var(--wp-text-2);
   transition: background-color var(--wp-dur-fast) var(--wp-ease), color var(--wp-dur-fast) var(--wp-ease), border-color var(--wp-dur-fast) var(--wp-ease);
 }
-.wp-nav-item--active { color: var(--wp-accent-strong); background: var(--wp-accent-soft); border-color: color-mix(in srgb, var(--wp-accent) 18%, transparent); font-weight: var(--wp-fw-bold); }
+.wp-nav-item--active { color: var(--wp-accent-strong); background: var(--wp-tab-active); box-shadow: var(--wp-tab-active-ring); border-color: var(--wp-hairline-strong); font-weight: var(--wp-fw-bold); }
 .wp-nav-resume {
   justify-content: space-between;
   margin-bottom: 6px;
@@ -204,8 +204,8 @@
   padding: 14px 24px;
   justify-content: space-between;
   flex-wrap: wrap;
-  background: var(--wp-sidebar);
-  backdrop-filter: var(--wp-blur);
+  background: var(--wp-reflection), var(--wp-gloss) top / 100% 56px no-repeat, var(--wp-sidebar);
+  box-shadow: var(--wp-glass-edge);
   border-block: 1px solid var(--wp-hairline);
 }
 .wp-onboard-steps { list-style: none; flex-wrap: wrap; gap: 10px; }
