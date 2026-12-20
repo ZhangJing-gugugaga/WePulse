@@ -41,8 +41,8 @@ function toItem(detail: TodoDetail): TodoItem {
   return rest;
 }
 
-function pushUndo(dispatch: React.Dispatch<Action>, id: string, title: string, action: UndoEntry['action']): void {
-  dispatch({ type: 'setUndo', undo: { id, title, action, at: Date.now() } });
+function pushUndo(dispatch: React.Dispatch<Action>, id: string, title: string, action: UndoEntry['action'], transferred = false): void {
+  dispatch({ type: 'setUndo', undo: { id, title, action, transferred, at: Date.now() } });
 }
 
 /** 勾选完成（乐观更新 + 撤销条） */
@@ -163,7 +163,7 @@ export async function resolveTransfer(
       : await invokeCmd('todo_reject_transfer', { id });
     dispatch({ type: 'patchTodo', item: toItem(detail) });
     if (accept) {
-      pushUndo(dispatch, id, detail.title, 'reopen');
+      pushUndo(dispatch, id, detail.title, 'reopen', true);
     }
     await deps.reload();
   } catch (e) {

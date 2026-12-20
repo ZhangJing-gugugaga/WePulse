@@ -38,8 +38,8 @@ export interface ConnLampProps {
 export function ConnLamp({ conn, reading, paused, modelPending }: ConnLampProps): React.ReactElement {
   const tone: Tone =
     conn === 'ok' ? 'neutral' : conn === 'balance' || conn === 'noKey' ? 'warn' : 'danger';
-  const label = conn !== 'ok' ? CONN_TEXT[conn] : paused ? '已暂停' : reading ? '读取中' : modelPending ? '待分析' : '已连接';
+  const label = conn !== 'ok' ? CONN_TEXT[conn] : reading ? '读取中' : paused ? '已暂停' : modelPending ? '待分析' : '已连接';
   return <span className="wp-conn" data-normal={label === '已连接'}>
-    <StatusLamp tone={tone} text={label} title={label} pulsing={reading}/>
+    <StatusLamp tone={tone} text={label} title={[CONN_TEXT[conn], reading && '正在读取', paused && '已暂停提醒', modelPending > 0 && modelPending + ' 条待分析'].filter(Boolean).join(' · ')} pulsing={reading}/>
   </span>;
 }

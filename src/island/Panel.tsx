@@ -20,7 +20,7 @@ import { QuickAdd } from '../components/QuickAdd';
 import { UndoBar } from '../components/UndoBar';
 import { EmptyState } from '../components/EmptyState';
 import { ReadProgress } from '../components/ReadProgress';
-import { ConnLamp } from '../components/StatusLamp';
+import { ConnLamp, StatusLamp } from '../components/StatusLamp';
 import type { PostponePreset } from '../components/PostponeMenu';
 
 export interface PanelProps {
@@ -116,8 +116,10 @@ export function Panel(props: PanelProps): React.ReactElement {
     <div className="wp-panel" role="dialog" aria-label={`${UI.appName} 待办清单`}>
       <header className="wp-panel-head">
         <div className="wp-title-grip" onPointerDown={props.onDragStart} title="拖动清单">
-          {state.view && !props.localOnly ? <ConnLamp conn={state.view.conn} reading={state.view.reading}
-            paused={state.view.paused} modelPending={state.view.modelPending} /> : <span className="wp-lamp wp-lamp--neutral" />}
+          {state.view && !props.localOnly ? <ConnLamp conn={state.view.conn} reading={!!read?.running || state.view.reading}
+            paused={state.view.paused} modelPending={state.view.modelPending} /> : <span className="wp-conn" data-normal={!read?.running && !state.view?.paused}>
+              <StatusLamp tone="neutral" text={read?.running ? '读取中' : state.view?.paused ? '已暂停' : props.localOnly ? '本机' : '连接中'} />
+            </span>}
           <span className="wp-title-label">{tool === 'articles' ? '公众号文章' : '待办'}</span>
         </div>
         <div className="wp-panel-head-right">

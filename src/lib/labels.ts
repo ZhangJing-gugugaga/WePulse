@@ -238,7 +238,7 @@ export const UI = {
   pinNote: '钉成便签',
   unpinNote: '关闭便签',
   backToList: '返回清单',
-  archiveBeforeToday: '归档今天之前的',
+  archiveBeforeToday: '将今天之前的移至回看',
   earlierEntry: '较早',
   doneEntry: '已完成',
   pendingAnalysis: '待分析',

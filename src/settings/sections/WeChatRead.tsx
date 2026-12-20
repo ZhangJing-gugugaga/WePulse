@@ -271,7 +271,6 @@ export function WeChatRead({ cfg, onChanged, onAuthorize, onUsage }: WeChatReadP
                 >
                   <option disabled={!readable} value="all">全部启用</option>
                   <option disabled={!readable} value="taskOnly">只提任务</option>
-                  
                   <option value="paused">暂停</option>
                 </select>
               </label>

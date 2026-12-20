@@ -1,4 +1,4 @@
- .wp-note { height:100%; padding:10px 14px; display:flex; gap:6px; flex-direction:column; overflow:auto; border-radius:var(--wp-radius-lg); border:1px solid var(--wp-glass-border); background:var(--wp-glass); backdrop-filter:var(--wp-blur); box-shadow:var(--wp-glass-shadow); }
+.wp-note { height:100%; padding:10px 14px; display:flex; gap:6px; flex-direction:column; overflow:auto; border-radius:var(--wp-radius-lg); border:1px solid var(--wp-glass-border); background:color-mix(in srgb,var(--wp-glass) 94%,transparent); backdrop-filter:var(--wp-blur); box-shadow:var(--wp-glass-shadow); }
 .wp-note-head,.wp-note-actions,.wp-note-group { display:flex; align-items:center; gap:6px; justify-content:space-between; }
 .wp-note-group { color:var(--wp-accent-strong); font-size:13px; overflow-wrap:anywhere; }
 .wp-note-title { font-size:16px; font-weight:600; overflow-wrap:anywhere; }

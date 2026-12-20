@@ -34,7 +34,7 @@
 .wp-article-tools { justify-content: flex-start; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
 .wp-article-tools button { border-radius: 7px; font-size: 12px; }
 .wp-article-tools .wp-article-primary {
-  padding: 4px 10px; font-weight: 500; color: var(--wp-tone-ok);
+  padding: 4px 10px; font-weight: 500; color: var(--wp-accent-strong);
   background: var(--wp-accent-soft);
   border: 1px solid color-mix(in srgb, var(--wp-accent) 32%, transparent);
 }

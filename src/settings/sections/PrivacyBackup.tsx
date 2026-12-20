@@ -139,7 +139,7 @@ export function PrivacyBackup({ cfg, onChanged }: PrivacyBackupProps): React.Rea
         {!cfg.groups.length && <div className="wp-muted">当前没有可移除的群。</div>}
         <ul className="wp-group-list">
           {cfg.groups.map((g) => (
-            <li key={g.id} className="wp-group-item">
+            <li key={g.id} className="wp-group-item wp-remove-row">
               <span className="wp-group-name">{names.get(g.id)}</span>
               {g.paused ? <span className="wp-tag wp-tag--muted">已暂停</span> : null}
               <button

@@ -64,7 +64,7 @@ const EVENT_LABEL: Record<string, string> = {
   pinNote: '钉成便签',
   unpinNote: '关闭便签',
   rebuiltMerge: '补建并入',
-  archive: '归档',
+  archive: '移至回看',
 };
 
 export function TodoDetail({
@@ -101,8 +101,9 @@ export function TodoDetail({
   const more = React.useRef<HTMLDialogElement>(null);
   const withdrawn = detail.messageChain.filter(m => m.withdrawn);
   const sources = detail.sources.filter(source => !withdrawn.some(m =>
-    source.msgDedupeKey === 's:' + m.id || (m.text && m.text === source.quoteText) ||
-    (source.sentAtUtc && Date.parse(source.sentAtUtc) === Date.parse(m.sentAtLocal))));
+    source.msgDedupeKey === 's:' + m.id ||
+    (source.sentAtUtc && Date.parse(source.sentAtUtc) === Date.parse(m.sentAtLocal) &&
+      (!m.text || !source.quoteText || m.text === source.quoteText))));
   React.useEffect(() => {
     if (!copyTip) return;
     const timer = setTimeout(() => setCopyTip(null), 1800);
@@ -161,11 +162,10 @@ export function TodoDetail({
           >
             {detail.pinnedNote ? <PinOff aria-hidden="true" size={13}/> : <Pin aria-hidden="true" size={13}/>}{detail.pinnedNote ? UI.unpinNote : UI.pinNote}
           </button>
-          {!manual && <><button type="button" className="wp-btn wp-btn--ghost wp-btn--tiny" onClick={() => void copy('group')}>
+          {!manual && <button type="button" className="wp-btn wp-btn--ghost wp-btn--tiny" onClick={() => void copy('group')}>
             {UI.copyGroupName}
-          </button>
-          </>}
-          {!isDone && (manual || detail.bucket === 'earlier') ? (
+          </button>}
+          {!isDone ? (
             <button
               type="button"
               className="wp-btn wp-btn--ghost wp-btn--tiny"

@@ -11,8 +11,10 @@
 }
 .wp-capsule,.wp-preview,.wp-capsule-arrows,.wp-lamp-wrap,.wp-conn,.wp-float-tools { display:flex; align-items:center; }
 .wp-capsule { padding:0 9px 0 15px; border-radius:var(--wp-radius-pill); }
+.wp-capsule,.wp-toast { background:color-mix(in srgb,var(--wp-glass) 92%,transparent); }
+.wp-preview:focus-visible { outline-offset:-2px; }
 .wp-preview { flex:1; min-width:0; height:100%; gap:9px; text-align:left; }
-.wp-capsule-text { min-width:0; font-size:13px; line-height:1.35; font-weight:600; }
+.wp-capsule-text { flex:1; min-width:0; font-size:13px; line-height:1.35; font-weight:600; }
 .wp-capsule-text > *,.wp-row-group,.wp-undo-text,.wp-toast-title { display:block; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .wp-capsule-text small { color:var(--wp-text-2); font-weight:400; font-size:12px; }
 .wp-lamp-wrap { gap:6px; }
@@ -33,7 +35,7 @@
 .wp-toast-head button,.wp-read-head button,.wp-undo-text + button,.wp-menu-item small,.wp-postpone h3 button,.wp-banner button { margin-left:auto; }
 .wp-panel { display:flex; flex-direction:column; }
 .wp-panel-head { padding:8px 10px 6px 16px; flex:none; }
-.wp-title-grip { flex:1; gap:8px; flex-wrap:wrap; }
+.wp-title-grip { flex:1; min-width:0; overflow-wrap:anywhere; gap:8px; flex-wrap:wrap; }
 .wp-title-label { font-weight:600; }
 .wp-panel-head-right { gap:2px; }
 .wp-icon-btn[aria-expanded=true],.wp-coverage-alert,.wp-empty-mark,.wp-copy-tip { color:var(--wp-accent-strong); }
@@ -42,6 +44,8 @@
  .wp-title-grip { gap:4px; }
  .wp-panel-head-right { gap:0; }
 }
+.wp-onboard-entry { display:flex; align-items:center; justify-content:space-between; color:var(--wp-accent-strong); font-size:13px; }
+.wp-onboard-entry button { min-width:24px; min-height:24px; }
 .wp-notices { max-height:32%; overflow:auto; flex:none; }
 .wp-coverage-alert,.wp-read,.wp-banner,.wp-onboard-entry,.wp-error { padding:6px 14px; overflow-wrap:anywhere; }
 .wp-banner--warn,.wp-ignore-confirm { color:var(--wp-tone-warn); }
@@ -73,7 +77,7 @@
 .wp-row--done .wp-row-title { text-decoration:line-through; color:var(--wp-text-3); }
 .wp-due,.wp-row-side { grid-column:3; justify-self:end; }
 .wp-due { padding:4px 5px 0; opacity:1; max-width:106px; text-align:right; }
-.wp-row-side { display:flex; grid-row:2; }
+.wp-row-side { display:flex; grid-row:2; align-self:start; }
 .wp-row:focus-within,.wp-row--selected { background:var(--wp-glass-hover); }
 @media (hover:hover) {
  .wp-row:hover,.wp-menu-item:hover,.wp-row-menu button:hover { background:var(--wp-glass-hover); }

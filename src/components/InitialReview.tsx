@@ -36,7 +36,7 @@ export function InitialReview({ runId }: { runId?: string | null }): React.React
       const next = await invokeCmd('initial_review', { runId: runId || undefined,
         selected: items.filter(item => selected.includes(item.id)) });
       setItems(next);
-      setMessage(`已归档 ${selected.length} 项，可在「回看」中重新打开。`);
+      setMessage(`已将 ${selected.length} 项移至「回看」，可随时重新打开。`);
     } catch (e) {
       setMessage(toAppError(e).userMessage);
     } finally { close(); setBusy(false); }
@@ -49,7 +49,7 @@ export function InitialReview({ runId }: { runId?: string | null }): React.React
     {items.length > 0 && <button type="button" aria-expanded={open} disabled={busy}
       onClick={() => open ? close() : setOpen(true)}>{open ? '收起' : '核对'}首读中的 {items.length} 条旧事项</button>}
     {open && <>
-      <p>仅列出首读当天之前发出、未设期限且未经处理的事项。归档不会标为完成。</p>
+      <p>仅列出首读当天之前发出、未设期限且未经处理的事项。移至回看不会标为完成。</p>
       {Array.from(new Set(items.map(t => t.day))).map(day => {
         const rows = items.filter(t => t.day === day);
         const ids = rows.map(t => t.id);
@@ -65,7 +65,7 @@ export function InitialReview({ runId }: { runId?: string | null }): React.React
       })}
       <footer><button type="button" disabled={busy} onClick={close}>取消</button>
         <button type="button" disabled={busy || !selected.length} onClick={() => void confirm()}>
-          {busy ? '正在归档…' : `归档所选 ${selected.length} 项`}</button></footer>
+          {busy ? '正在移动…' : `将 ${selected.length} 项移至回看`}</button></footer>
     </>}
   </section>;
 }

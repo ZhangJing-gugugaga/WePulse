@@ -72,7 +72,6 @@ export function Capsule({
         setInside(false);
         setIndex(0);
         setPreviewing(false);
-
       }}
       onPointerDown={onDragStart}
       onPointerCancel={() => { setInside(false); setPreviewing(false); }}
@@ -90,14 +89,14 @@ export function Capsule({
       }}
     >
       <button type="button" className="wp-preview" onFocus={() => setPreviewing(true)}
-      aria-label={`${UI.appName}：${text}。点击展开清单`}
-      onClick={onClick}
-      >
-      <StatusLamp tone={tone} pulsing={top.kind === 'reading'} />
-      <span key={text} className="wp-capsule-text">
-        <span>{showPreview ? current.title : text}</span>
-        {showPreview && <small>{due && `${due} · `}{index + 1} / {preview.length}</small>}
-      </span>
+        aria-label={`${UI.appName}：${text}。点击展开清单`}
+        onClick={onClick}
+        >
+        <StatusLamp tone={tone} pulsing={top.kind === 'reading'} />
+        <span key={text} className="wp-capsule-text">
+          <span>{showPreview ? current.title : text}</span>
+          {showPreview && <small>{due && `${due} · `}{index + 1} / {preview.length}</small>}
+        </span>
       </button>
       {preview.length > 1 && showPreview ? (
         <span className="wp-capsule-arrows" onClick={(e) => e.stopPropagation()}>

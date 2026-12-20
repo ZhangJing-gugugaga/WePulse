@@ -36,6 +36,7 @@ export interface UndoEntry {
   title: string;
   /** 撤销要调用的命令 */
   action: 'undo' | 'reopen';
+  transferred?: boolean;
   at: number;
 }
 
