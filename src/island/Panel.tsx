@@ -49,7 +49,7 @@ export interface PanelProps {
   onPinNote: (id: string, pinned: boolean) => void;
   onUpdate: (
     id: string,
-    patch: { title?: string; dueAtLocal?: string; dueHasClock?: boolean; pinToTop?: boolean },
+    patch: { title?: string; dueAtLocal?: string; dueHasClock?: boolean; note?: string; pinToTop?: boolean },
   ) => Promise<TodoDetailDto | null>;
   onQuickAdd: (title: string) => Promise<boolean>;
   onDraftChange: (value: string) => void;
@@ -112,15 +112,16 @@ export function Panel(props: PanelProps): React.ReactElement {
     return () => window.removeEventListener('keydown', key);
   }, [detailOpen, tool, select, onCloseDetail, onCollapse]);
 
+  const problem = !props.localOnly && state.view && state.view.conn !== 'ok' ? state.view : null;
   return (
     <div className="wp-panel" role="dialog" aria-label={`${UI.appName} 待办清单`}>
       <header className="wp-panel-head">
         <div className="wp-title-grip" onPointerDown={props.onDragStart} title="拖动清单">
-          {state.view && !props.localOnly ? <ConnLamp conn={state.view.conn} reading={!!read?.running || state.view.reading}
+          <span className="wp-title-label">{tool === 'articles' ? '公众号文章' : '待办'}</span>
+          {!problem && (state.view && !props.localOnly ? <ConnLamp conn={state.view.conn} reading={!!read?.running || state.view.reading}
             paused={state.view.paused} modelPending={state.view.modelPending} /> : <span className="wp-conn" data-normal={!read?.running && !state.view?.paused}>
               <StatusLamp tone="neutral" text={read?.running ? '读取中' : state.view?.paused ? '已暂停' : props.localOnly ? '本机' : '连接中'} />
-            </span>}
-          <span className="wp-title-label">{tool === 'articles' ? '公众号文章' : '待办'}</span>
+            </span>)}
         </div>
         <div className="wp-panel-head-right">
           <button type="button" className="wp-icon-btn" title="新增待办 (Ctrl+N)" aria-label="新增待办" aria-expanded={tool === 'add'}
@@ -136,10 +137,14 @@ export function Panel(props: PanelProps): React.ReactElement {
         </div>
       </header>
 
-      <div className="wp-notices">
-        {state.banner ? <div className={`wp-banner wp-banner--${state.banner.tone}`} role="status"
+      {state.banner ? <div className={`wp-banner wp-banner--${state.banner.tone}`} role="status"
           title={[state.banner.text, state.banner.nextAction].filter(Boolean).join(' ')}><span>{state.banner.text} {state.banner.nextAction}</span>
           <button type="button" className="wp-icon-btn" aria-label="关闭提示" onClick={props.onDismissBanner}>×</button></div> : null}
+      <div className="wp-notices">
+        {problem && <button type="button" onClick={props.onOpenSettings} className="wp-connection-link">
+          <ConnLamp conn={problem.conn} reading={problem.reading} paused={problem.paused} modelPending={problem.modelPending} />
+          <span>打开设置</span>
+        </button>}
         {read?.running ? <ReadProgress read={read} onCancel={props.onCancelRead}/>
         : !detailOpen && tool !== 'articles' && (props.onboardEntry && !state.todos.length ?
           <div className="wp-onboard-entry">

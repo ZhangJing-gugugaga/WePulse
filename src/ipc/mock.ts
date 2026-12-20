@@ -1809,6 +1809,7 @@ const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K>
     }
     if (patch.dueAtLocal !== undefined) t.dueAtLocal = patch.dueAtLocal;
     if (patch.dueHasClock !== undefined) t.dueHasClock = patch.dueHasClock;
+    if (patch.note !== undefined) t.actionText = patch.note;
     if (patch.ownerKind !== undefined) t.ownerKind = patch.ownerKind;
     if (patch.pinToTop) {
       t.lastActionAt = nowIso();

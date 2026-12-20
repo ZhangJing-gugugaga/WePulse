@@ -130,7 +130,7 @@ export function TodoRow({
       <div className="wp-row-main">
         <button type="button" onClick={() => onOpen(item.id)}
           aria-label={[item.title, accessibleTime, isDone && statusLabel].filter(Boolean).join('，')}
-          className="wp-row-title"
+          className="wp-row-title" lang="zh-CN"
           title={item.title}
           data-long={long ? 'true' : 'false'}
         >

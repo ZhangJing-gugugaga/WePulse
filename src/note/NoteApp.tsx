@@ -9,14 +9,14 @@ import '../styles/note.css';
  */
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { Check, Pin, X, RotateCcw } from 'lucide-react';
+import { Check, Pin, PinOff, RotateCcw } from 'lucide-react';
 import '../styles/deskExtras.css';
 import type { AppError, TodoDetail } from '../ipc/contract';
 import { EVT } from '../ipc/contract';
 import { invokeCmd } from '../ipc/client';
 import { listenEvent } from '../ipc/events';
 import { toAppError, UI } from '../lib/labels';
-import { formatDue, formatOverdue } from '../lib/format';
+import { formatDateTime, formatDue, formatOverdue } from '../lib/format';
 
 export interface NoteAppProps {
   todoId: string;
@@ -108,17 +108,20 @@ export function NoteApp({ todoId }: NoteAppProps): React.ReactElement {
         <button
           type="button"
           className="wp-icon-btn wp-icon-btn--close"
-          aria-label="关闭便签"
-          title="关闭便签"
+          aria-label="取消置顶并关闭便签"
+          title="取消置顶并关闭便签"
           onClick={() => void close()}
         >
-          <X aria-hidden="true" size={15}/>
+          <PinOff aria-hidden="true" size={15}/>
         </button>
       </div>
       <div className={`wp-note-title ${isDone ? 'wp-note-title--done' : ''}`} title={detail.title}>
         {detail.title}
       </div>
       <div className="wp-note-meta">
+        {!isDone && !dueText && detail.origin === 'manual' && <span className="wp-tag wp-tag--muted">未设截止时间</span>}
+        {!isDone && detail.postponeUntil && Date.parse(detail.postponeUntil) > Date.now() &&
+          <span className="wp-tag wp-tag--time">提醒 {formatDateTime(detail.postponeUntil)}</span>}
         {overdueText ? <span className="wp-tag wp-tag--danger">{overdueText}</span> : null}
         {!overdueText && dueText ? <span className="wp-tag wp-tag--time">{dueText}</span> : null}
         {!overdueText && !dueText && detail.origin !== 'manual' ? <span className="wp-tag wp-tag--muted">{detail.dueRaw ?? UI.timeUnknown}</span> : null}

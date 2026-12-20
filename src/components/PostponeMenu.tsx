@@ -29,8 +29,34 @@ export function PostponeMenu({ onPreset, onCustom, onClose }: PostponeMenuProps)
   useLayoutEffect(() => {
     const node = dialog.current!;
     const trigger = document.activeElement;
+    const anchor = node.parentElement?.querySelector('button[aria-expanded=true]') ?? trigger;
     node.showModal();
-    return () => { node.close(); if (trigger instanceof HTMLElement) trigger.focus({ preventScroll: true }); };
+    const position = () => {
+      const rect = anchor?.getBoundingClientRect();
+      const top = (document.querySelector('.wp-panel-head')?.getBoundingClientRect().bottom ?? 0) + 4;
+      const bottom = innerHeight - 8;
+      const above = (rect?.top ?? top) - top - 6;
+      const below = bottom - (rect?.bottom ?? top) - 6;
+      const up = below < node.scrollHeight + 2 && above > below;
+      const space = Math.max(above, below);
+      node.style.maxHeight = Math.min(bottom - top, Math.max(110, space)) + 'px';
+      const y = up ? (rect?.top ?? bottom) - node.offsetHeight - 6 : (rect?.bottom ?? top) + 6;
+      const x = Math.max(8, Math.min((rect?.right ?? innerWidth) - node.offsetWidth, innerWidth - node.offsetWidth - 8));
+      node.style.left = x + 'px';
+      node.style.top = Math.max(top, Math.min(y, bottom - node.offsetHeight)) + 'px';
+      const origin = Math.max(0, Math.min(node.offsetWidth, (rect?.left ?? x) - x));
+      node.style.transformOrigin = origin + 'px ' + (up ? 'bottom' : 'top');
+    };
+    position();
+    const observer = new ResizeObserver(position);
+    observer.observe(node);
+    window.addEventListener('resize', position);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', position);
+      node.close();
+      if (anchor instanceof HTMLElement) anchor.focus({ preventScroll: true });
+    };
   }, []);
 
   useEffect(() => {

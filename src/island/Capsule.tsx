@@ -93,7 +93,7 @@ export function Capsule({
         onClick={onClick}
         >
         <StatusLamp tone={tone} pulsing={top.kind === 'reading'} />
-        <span key={text} className="wp-capsule-text">
+        <span key={text} className="wp-capsule-text" title={text}>
           <span>{showPreview ? current.title : text}</span>
           {showPreview && <small>{due && `${due} · `}{index + 1} / {preview.length}</small>}
         </span>

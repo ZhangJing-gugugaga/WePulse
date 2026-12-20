@@ -1,14 +1,14 @@
 .wp-note {
   position: relative;
   height: 100%;
-  padding: 13px 15px 12px;
+  padding: 6px 12px 8px;
   display: flex;
-  gap: 7px;
+  gap: 4px;
   flex-direction: column;
   overflow: auto;
   border-radius: 10px;
   border: 1px solid var(--wp-glass-border);
-  background: color-mix(in srgb, var(--wp-glass) 95%, transparent);
+  background: var(--wp-capsule-bg);
   backdrop-filter: var(--wp-blur);
   box-shadow: inset 0 1px 0 color-mix(in srgb, var(--wp-accent) 42%, transparent), var(--wp-glass-shadow);
 }
@@ -19,6 +19,8 @@
 .wp-note-head, .wp-note-actions, .wp-note-group { display: flex; align-items: center; gap: 6px; justify-content: space-between; }
 .wp-note-group { color: var(--wp-accent-strong); font-size: var(--wp-fs-xs); font-weight: var(--wp-fw-medium); overflow-wrap: anywhere; }
 .wp-note-group svg { flex: none; pointer-events: none; }
+.wp-note > * { flex-shrink: 0; }
+.wp-note-head .wp-icon-btn { margin-left: auto; }
 .wp-note-title { font-size: 15.5px; font-weight: var(--wp-fw-bold); line-height: 1.4; overflow-wrap: anywhere; text-wrap: balance; }
 .wp-note-title--done { text-decoration: line-through; color: var(--wp-text-3); }
 .wp-note-meta { display: flex; flex-wrap: wrap; gap: 5px; }
@@ -29,9 +31,9 @@
   line-height: 1.48;
   overflow: hidden;
   display: -webkit-box;
-  -webkit-line-clamp: 3;
+  -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow-wrap: anywhere;
 }
-.wp-note-actions { margin-top: auto; padding-top: 6px; justify-content: flex-end; gap: 6px; }
+.wp-note-actions { margin-top: auto; padding-top: 0; justify-content: flex-end; gap: 6px; }
 .wp-note-actions .wp-tag { margin-right: auto; }

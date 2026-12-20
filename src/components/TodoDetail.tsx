@@ -29,7 +29,7 @@ export interface TodoDetailProps {
   onPinNote: (id: string, pinned: boolean) => void;
   onUpdate: (
     id: string,
-    patch: { title?: string; dueAtLocal?: string; dueHasClock?: boolean; pinToTop?: boolean },
+    patch: { title?: string; dueAtLocal?: string; dueHasClock?: boolean; note?: string; pinToTop?: boolean },
   ) => Promise<TodoDetailDto | null>;
 }
 
@@ -90,7 +90,7 @@ export function TodoDetail({
   const beginEdit = () => {
     const { title, dueAtLocal, dueHasClock } = detail;
     setEdit({ title, due: toLocalInput(dueAtLocal), hasClock: dueHasClock,
-      initial: { title, dueAtLocal, dueHasClock } });
+      note: detail.actionText ?? '', initial: { title, dueAtLocal, dueHasClock, actionText: detail.actionText } });
   };
   const [ignoreOpen, setIgnoreOpen] = useState(false);
 
@@ -121,11 +121,12 @@ export function TodoDetail({
 
   };
 
-  const conflict = edit && (edit.initial.title !== detail.title ||
+  const conflict = edit && (edit.initial.title !== detail.title || (manual && edit.initial.actionText !== detail.actionText) ||
     edit.initial.dueAtLocal !== detail.dueAtLocal || edit.initial.dueHasClock !== detail.dueHasClock);
   const saveEdit = async () => {
     if (!edit || saving || conflict || !edit.title.trim()) return;
-    const patch: { title?: string; dueAtLocal?: string; dueHasClock?: boolean } = {};
+    const patch: { note?: string; title?: string; dueAtLocal?: string; dueHasClock?: boolean } = {};
+    if (manual && !detail.sources.length && edit.note !== (detail.actionText ?? '')) patch.note = edit.note.trim();
     if (edit.title.trim() !== detail.title) patch.title = edit.title.trim();
     if (edit.due !== toLocalInput(detail.dueAtLocal) || edit.hasClock !== detail.dueHasClock) {
       patch.dueAtLocal = fromLocalInput(edit.due) ?? '';
@@ -159,13 +160,13 @@ export function TodoDetail({
           {!edit && <button type="button" className="wp-menu-item" onClick={beginEdit}>
             <PencilLine aria-hidden="true" size={14} />修改
           </button>}
-          <button
+          {!manual && <button
             type="button"
             className="wp-menu-item"
             disabled={saving} onClick={() => onPinNote(detail.id, !detail.pinnedNote)}
           >
             {detail.pinnedNote ? <PinOff aria-hidden="true" size={14}/> : <Pin aria-hidden="true" size={14}/>}{detail.pinnedNote ? UI.unpinNote : UI.pinNote}
-          </button>
+          </button>}
           {!manual && <button type="button" className="wp-menu-item" onClick={() => void copy('group')}>
             <Copy aria-hidden="true" size={14} />{UI.copyGroupName}
           </button>}
@@ -214,6 +215,9 @@ export function TodoDetail({
               <input type="time" disabled={!edit.due || saving} className="wp-input" value={edit.hasClock ? edit.due.slice(11,16) : ''}
                 onChange={e => setEdit({...edit, due:edit.due.slice(0,10)+'T'+(e.target.value || '00:00'), hasClock:!!e.target.value})} aria-label="截止时间（可选）"/>
             </div>
+            {manual && !detail.sources.length && <textarea className="wp-input" rows={3} readOnly={saving}
+              aria-label="备注" placeholder="补充备注" value={edit.note}
+              onChange={e => setEdit({...edit, note:e.currentTarget.value})}/>}
             {conflict && <div className="wp-error" role="alert">任务有更新。请先复制草稿，再取消修改查看最新内容。</div>}
             <div className="wp-detail-edit-actions">
               <button type="button" disabled={saving} className="wp-btn wp-btn--ghost wp-btn--tiny" onClick={() => setEdit(null)}>取消</button>
@@ -232,6 +236,11 @@ export function TodoDetail({
           {!dueText && detail.dueRaw ? (
             <span className="wp-tag wp-tag--muted">原话：{detail.dueRaw}</span>
           ) : null}
+          {manual && <>
+            <span className="wp-tag wp-tag--origin">手工待办</span>
+            {!dueText && <span className="wp-tag wp-tag--muted">未设截止时间</span>}
+            {!isDone && !detail.postponeUntil && !dueText && <span className="wp-tag wp-tag--muted">未设提醒</span>}
+          </>}
           {!manual && <span className="wp-tag wp-tag--origin">{ORIGIN_LABEL[detail.origin]}</span>}
           {detail.postponeUntil && Date.parse(detail.postponeUntil) > Date.now() && !isDone && <span className="wp-tag wp-tag--origin">提醒 {formatDateTime(detail.postponeUntil)}</span>}
           {STATUS_LABEL[detail.status] ? (
@@ -264,7 +273,7 @@ export function TodoDetail({
           {!isDone ? (
             <>
               <div className="wp-popover-anchor">
-                <button type="button" className="wp-btn wp-btn--ghost" onClick={() => setMenuOpen((v) => !v)}>
+                <button type="button" className="wp-btn wp-btn--ghost" aria-expanded={menuOpen} onClick={() => setMenuOpen((v) => !v)}>
                   {UI.postpone}
                 </button>
                 {menuOpen ? (
@@ -281,6 +290,10 @@ export function TodoDetail({
                   />
                 ) : null}
               </div>
+              {manual && <button type="button" className="wp-btn wp-btn--ghost wp-btn--tiny" onClick={() => onPinNote(detail.id, !detail.pinnedNote)}>
+                {detail.pinnedNote ? <PinOff aria-hidden="true" size={14}/> : <Pin aria-hidden="true" size={14}/>}
+                {detail.pinnedNote ? UI.unpinNote : UI.pinNote}
+              </button>}
               {!manual && <button type="button" className="wp-btn wp-btn--ghost wp-btn--tiny" onClick={() => void copy('urge')}>
             {UI.copyUrge}
           </button>}
@@ -323,9 +336,12 @@ export function TodoDetail({
         ) : null}
 
         </>}
-        {manual && detail.actionText && <section className="wp-detail-section">
+        {manual && !edit && <section className="wp-detail-section">
           <h3 className="wp-detail-h3">{sources.length ? '群内原话' : '备注'}</h3>
           <div className="wp-muted selectable">{detail.actionText}</div>
+          {!detail.sources.length && <button type="button" className="wp-btn wp-btn--tiny" onClick={beginEdit}>
+            <PencilLine aria-hidden="true" size={13}/>{detail.actionText ? '编辑备注' : '添加备注'}
+          </button>}
           {!!sources.length && <ul className="wp-source-list">
             {sources.map(s => <li key={s.msgDedupeKey} className="wp-source">
               <span className="wp-source-role">{ROLE_LABEL[s.role] ?? s.role}</span>

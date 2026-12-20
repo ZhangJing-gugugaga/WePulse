@@ -217,6 +217,7 @@ export async function updateTodo(
     dueAtLocal?: string;
     dueHasClock?: boolean;
     ownerKind?: 'me' | 'other' | 'unknown';
+    note?: string;
     pinToTop?: boolean;
   },
 ): Promise<TodoDetail | null> {

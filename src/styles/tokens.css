@@ -33,7 +33,7 @@
   --wp-ok-soft: color-mix(in srgb, var(--wp-tone-ok) 12%, transparent);
   --wp-muted-soft: rgba(255, 255, 255, 0.08);
   --wp-quote-bg: rgba(255, 255, 255, 0.04);
-  --wp-capsule-bg: rgba(15, 18, 24, 0.90);
+  --wp-capsule-bg: rgba(18, 20, 26, 0.93);
   --wp-capsule-border: rgba(255, 255, 255, 0.15);
   --wp-sketch-bg: #f1f2f4;
   --wp-sketch-rail: #e4e7e9;
@@ -112,7 +112,7 @@
     --wp-tab-active-ring: 0 1px 3px rgba(15, 23, 42, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.9);
     --wp-muted-soft: rgba(15, 35, 65, 0.06);
     --wp-quote-bg: rgba(15, 35, 65, 0.035);
-    --wp-capsule-bg: rgba(248, 251, 255, 0.90);
+    --wp-capsule-bg: rgba(248, 250, 252, 0.94);
     --wp-capsule-border: rgba(15, 35, 65, 0.16);
     --wp-glass-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.86), 0 10px 28px rgba(15, 35, 65, 0.14), 0 2px 6px rgba(15, 35, 65, 0.08);
     --wp-shadow-card: 0 2px 8px rgba(15, 35, 65, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.85);

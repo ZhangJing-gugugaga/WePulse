@@ -44,7 +44,8 @@ export interface EditDraft {
   title: string;
   due: string;
   hasClock: boolean;
-  initial: Pick<TodoDetail, 'title' | 'dueAtLocal' | 'dueHasClock'>;
+  note: string;
+  initial: Pick<TodoDetail, 'title' | 'dueAtLocal' | 'dueHasClock' | 'actionText'>;
 }
 
 export interface AppState {
