@@ -206,7 +206,7 @@ export function WeChatRead({ cfg, onChanged, onAuthorize, onUsage }: WeChatReadP
             <span className="wp-field-label">检查间隔</span>
             <span className="wp-interval-row">
               <input
-                className="wp-input wp-interval-input"
+                className="wp-input wp-interval-input" inputMode="numeric"
                 type="number"
                 min={5}
                 max={1440}

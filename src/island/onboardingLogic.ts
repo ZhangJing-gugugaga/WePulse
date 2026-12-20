@@ -26,3 +26,11 @@ export function shouldAutoOpenSettings(
   if (info?.firstRun === true) return true;
   return cfg?.onboardStep === 0;
 }
+
+/** 深链可直达偏好，未完成时侧栏仍提供继续入口。 */
+export function settingsEntry(current: 'loading' | 'settings' | 'onboard',
+  cfg: { onboardDone?: boolean; localList?: boolean }, initialSection?: string | null) {
+  const direct = current === 'loading' && (cfg.localList || !!initialSection);
+  const settings = cfg.onboardDone || current === 'settings' || direct;
+  return { mode: settings ? 'settings' as const : 'onboard' as const, resume: !cfg.onboardDone };
+}

@@ -1,3 +1,4 @@
+import { settingsEntry } from '../island/onboardingLogic';
 import { ArticlesView } from '../components/ArticlesView';
 /**
  * 设置外壳：首次引导（五步）与日常设置（六个分组 + 单独的高级设置 + 本地历史）。
@@ -91,7 +92,7 @@ export function SettingsShell({ initialSection }: SettingsShellProps): React.Rea
       const res = await invokeCmd('cfg_get', {});
       if (id !== latestLoad.current) return;
       setCfg(res);
-      setMode(current => res.onboardDone || current === 'settings' || (current === 'loading' && (res.localList || !!initialSection)) ? 'settings' : 'onboard');
+      setMode(current => settingsEntry(current, res, initialSection).mode);
     } catch (e) {
       if (id === latestLoad.current) setError(toAppError(e).userMessage);
     }
@@ -261,7 +262,7 @@ export function SettingsShell({ initialSection }: SettingsShellProps): React.Rea
       <SettingsFeedback onOpen={() => void showList()} />
       <nav className="wp-settings-nav" aria-label="设置导航">
         <div className="wp-settings-brand"><Activity aria-hidden="true" size={20}/> WePulse</div>
-        {!cfg.onboardDone && <button type="button" className="wp-nav-item wp-nav-resume" onClick={() => setMode('onboard')}><span>继续首次设置</span><ChevronRight aria-hidden="true" size={14} /></button>}
+        {settingsEntry(mode, cfg, initialSection).resume && <button type="button" className="wp-nav-item wp-nav-resume" onClick={() => setMode('onboard')}><span>继续首次设置</span><ChevronRight aria-hidden="true" size={14} /></button>}
         <button type="button" className="wp-nav-item wp-open-list" onClick={() => void showList(!!cfg.onboardDone)}><ListChecks aria-hidden="true" size={16}/>打开待办清单</button>
         <div className="wp-nav-divider" role="separator" />
         {SECTIONS.map((s) => (

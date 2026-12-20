@@ -13,7 +13,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import * as labels from '../../src/lib/labels.ts';
-import { isOnboardDone, shouldAutoOpenSettings } from '../../src/island/onboardingLogic.ts';
+import { isOnboardDone, shouldAutoOpenSettings, settingsEntry } from '../../src/island/onboardingLogic.ts';
 import { needsPathSetup, isNotLoggedInYet } from '../../src/settings/onboarding/needsPathSetup.ts';
 import type { WxDetect } from '../../src/ipc/contract.ts';
 
@@ -190,4 +190,12 @@ test('新增用户可见文案零技术术语', () => {
     });
   });
   assert.deepEqual(hits, [], `发现禁用术语：\n${hits.join('\n')}`);
+});
+
+test('设置深链保留未完成的引导入口，完成后不再出现', () => {
+  assert.deepEqual(settingsEntry('loading', {}, 'privacy'), {mode:'settings', resume:true});
+  assert.equal(settingsEntry('loading', {}).mode, 'onboard');
+  assert.equal(settingsEntry('onboard', {}, 'privacy').mode, 'onboard');
+  assert.deepEqual(settingsEntry('loading', {onboardDone:true}, 'wechat'), {mode:'settings', resume:false});
+  assert.deepEqual(settingsEntry('loading', {localList:true}), {mode:'settings', resume:true});
 });

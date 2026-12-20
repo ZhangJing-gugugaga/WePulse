@@ -2,7 +2,7 @@
  * 首次引导的启动编排：首次运行自动打开设置窗口 + 引导未完成时的可跳过入口。
  *
  * 背景（真机反馈）：装好后用户只看到一个不好用的悬浮条，「0 指引」。
- * 这里保证：第一次运行就自动把设置窗口打开到引导第 1 步，
+ * 这里保证：首次进入已激活的清单时可打开设置引导，
  * 并且在引导完成前，灵动岛始终留一个显眼但可跳过的入口。
  *
  * 纪律：
@@ -75,7 +75,8 @@ export function useOnboarding(): OnboardingState {
       const done = isOnboardDone(cfg);
       setPending(!done && !cfg?.localList);
 
-      if (!autoOpened && shouldAutoOpenSettings(info, cfg)) {
+      // 隐藏的预建清单不能在后台调用会激活窗口的 settings_open。
+      if (!autoOpened && !document.hidden && document.hasFocus() && shouldAutoOpenSettings(info, cfg)) {
         autoOpened = true;
         try {
           await invokeCmd('settings_open', {});
