@@ -2,13 +2,13 @@
 
 ## 当前状态
 
-当前为个人自用 Windows x64 未签名构建（ manifest 版本仍停留在 `0.1.15`，按 [版本号纪律](../AGENTS.md#核心纪律) 在达成下一里程碑前不再随日常改动升版）。必须通过 `npm run app:build`（Tauri CLI 内嵌前端）产出可运行包；不要用裸 `cargo build --release` 作为安装源。首轮真机验收见 [真机与真实模型验收](ACCEPTANCE-20261216-REAL-MODEL.md)。
+当前为个人自用 Windows x64 未签名构建（当前正式里程碑版本为 `0.2.0`，按 [版本号纪律](../AGENTS.md#核心纪律) 仅在重大里程碑确认后升版）。必须通过 `npm run app:build`（Tauri CLI 内嵌前端）产出可运行包；不要用裸 `cargo build --release` 作为安装源。
 
 ## Windows 打包与分发
 
 1. 使用 Tauri NSIS（`currentUser` 模式）构建，记录对应 git commit、工具链、系统架构、签名状态与安装包 SHA-256。
 2. 打包前核对并排除所有 API 密钥、DPAPI 凭据、个人授权数据与真实聊天内容；预置配置只允许含可选的默认服务地址、默认模型与参数。
-3. **离线依赖与瘦身**：保留离线 WebView2 引导。旧版 WeFlow Lite 已不再是默认主路径，后续打包评估移除 `resources/weflow` 以大幅缩小安装包体积（当前含 WeFlow 约 554 MiB）。
+3. **离线依赖与瘦身**：WeFlow Lite 资源（512.73 MiB）已于 `0.2.0` 彻底移除，当前安装包保留离线 WebView2 引导（约 288 MiB，其中 `wepulse.exe` 约 8.49 MiB）。如需改为在线引导（`downloadBootstrapper`），可进一步降至约 6–7 MiB。
 4. 分发前在独立环境核对：首次安装与启动、托盘常驻、彻底退出、覆盖升级保留数据（待办/选群/纠偏/密钥）、卸载提示与可选清除、杀软拦截说明。
 5. 未获明确审批前不对外发布或公开发包。
 
