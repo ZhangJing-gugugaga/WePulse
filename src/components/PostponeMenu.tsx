@@ -28,8 +28,14 @@ export function PostponeMenu({ onPreset, onCustom, onClose }: PostponeMenuProps)
   const [now, setNow] = useState(Date.now);
   useLayoutEffect(() => {
     const node = dialog.current!;
+    const trigger = document.activeElement;
     node.showModal();
-    return () => node.close();
+    if (trigger instanceof HTMLElement) {
+      const rect = trigger.getBoundingClientRect();
+      const box = node.getBoundingClientRect();
+      node.style.transformOrigin = [rect.left - box.left, rect.top - box.top].map(n => n + 'px').join(' ');
+    }
+    return () => { node.close(); if (trigger instanceof HTMLElement) trigger.focus({ preventScroll: true }); };
   }, []);
 
   useEffect(() => {
@@ -81,10 +87,10 @@ export function PostponeMenu({ onPreset, onCustom, onClose }: PostponeMenuProps)
             <Clock3 size={16}/>{UI.postpone1h}
           </button>
           <button type="button" className="wp-menu-item" disabled={afterHours} onClick={() => onPreset('offWork')}>
-            <Moon size={16}/>{UI.postponeOffWork}<small>{afterHours ? '已过' : hours?.offWork}</small>
+            <Moon size={16}/>{UI.postponeOffWork}<small>{afterHours ? '已过' : hours?.offWork ?? '…'}</small>
           </button>
           <button type="button" className="wp-menu-item" onClick={() => onPreset('tomorrowMorning')}>
-            <Sunrise size={16}/>{UI.postponeTomorrow}<small>{hours?.workStart}</small>
+            <Sunrise size={16}/>{UI.postponeTomorrow}<small>{hours?.workStart ?? '…'}</small>
           </button>
           <div className="wp-menu-sep" />
           <button type="button" className="wp-menu-item" onClick={() => setCustomOpen(true)}>

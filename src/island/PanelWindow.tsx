@@ -52,15 +52,15 @@ export function PanelWindow(): React.ReactElement {
   }, []);
 
   useEffect(() => {
-    if (!state.banner) return;
-    const timer = setTimeout(() => dispatch({ type: 'setBanner', banner: null }), state.banner.tone === 'neutral' ? 2200 : 6200);
+    if (state.banner?.tone !== 'neutral') return;
+    const timer = setTimeout(() => dispatch({ type: 'setBanner', banner: null }), 2200);
     return () => clearTimeout(timer);
   }, [state.banner, dispatch]);
 
   const collapse = () => void invokeCmd('island_hide', {});
   return (
     <div className={`wp-island wp-island--panel ${dragging ? 'wp-island--dragging' : ''} ${still ? 'wp-island--still' : ''}`}
-      style={USE_MOCK ? { width: 380, height: 480 } : undefined} onClickCapture={suppressDragClick}>
+      style={USE_MOCK ? { width: 'min(380px, 100vw)', height: 'min(480px, 100vh)' } : undefined} onClickCapture={suppressDragClick}>
       <div className="wp-island-inner" ref={contentRef}>
         <Panel
           state={state}
@@ -73,6 +73,7 @@ export function PanelWindow(): React.ReactElement {
           coverages={coverages}
           onBucketChange={(bucket) => dispatch({ type: 'setBucket', bucket })}
           onOpenDetail={(id) => void openDetail(id)}
+          onDismissBanner={() => dispatch({type:'setBanner', banner:null})}
           onCloseDetail={closeDetail}
           onComplete={(id) => state.bucket === 'archived' ? void undoTodo(deps, id, 'reopen') : void completeTodo(deps, id)}
           onUndo={(id, action) => void undoTodo(deps, id, action)}

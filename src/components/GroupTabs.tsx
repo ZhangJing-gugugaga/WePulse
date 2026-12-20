@@ -17,7 +17,7 @@ const ORDER: readonly Bucket[] = ['mine', 'followUp', 'confirm', 'earlier', 'arc
 export function GroupTabs({ active, counts, onChange }: GroupTabsProps): React.ReactElement {
   return (
     <div className="wp-tabs" role="tablist" aria-label="待办分组">
-      <span aria-hidden="true" className="wp-tab-rail" style={{ transform: `translateX(${ORDER.indexOf(active) * 100}%)` }} />
+      <span aria-hidden="true" className="wp-tab-rail" style={{ width: `calc((100% - 8px) / ${ORDER.length})`, transform: `translateX(${ORDER.indexOf(active) * 100}%)` }} />
       {ORDER.map((b, index) => {
         const isActive = b === active;
         const count = counts[b] ?? 0;
@@ -41,7 +41,7 @@ export function GroupTabs({ active, counts, onChange }: GroupTabsProps): React.R
             className={`wp-tab ${isActive ? 'wp-tab--active' : ''}`}
             onClick={() => onChange(b)}
           >
-            <span>{['待我', '跟进', '确认', '较早', '完成'][index]}</span>
+            <span>{['待我', '跟进', '确认', '较早', '回看'][index]}</span>
             {count > 0 ? <span className="wp-tab-count" data-wide={count > 9}>{count > 99 ? '99+' : count}</span> : null}
           </button>
         );

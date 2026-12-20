@@ -67,10 +67,6 @@ export function Capsule({
   return (
     <div
       className={`wp-capsule wp-capsule--${anchor} wp-capsule--${tone}`}
-      role="button"
-      tabIndex={0}
-      aria-label={`${UI.appName}：${text}。点击展开清单`}
-      onClick={onClick}
       onPointerEnter={() => { setInside(true); }}
       onPointerLeave={() => {
         setInside(false);
@@ -84,11 +80,7 @@ export function Capsule({
         if (e.deltaY) step(e.deltaY > 0 ? 1 : -1);
       }}
       onKeyDown={(e) => {
-        if (e.target !== e.currentTarget) return;
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          onClick();
-        } else if (e.key === 'ArrowDown' || e.key === 'ArrowRight') {
+        if (e.key === 'ArrowDown' || e.key === 'ArrowRight') {
           e.preventDefault();
           step(1);
         } else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') {
@@ -97,11 +89,16 @@ export function Capsule({
         }
       }}
     >
+      <button type="button" className="wp-preview" onFocus={() => setPreviewing(true)}
+      aria-label={`${UI.appName}：${text}。点击展开清单`}
+      onClick={onClick}
+      >
       <StatusLamp tone={tone} pulsing={top.kind === 'reading'} />
       <span key={text} className="wp-capsule-text">
         <span>{showPreview ? current.title : text}</span>
         {showPreview && <small>{due && `${due} · `}{index + 1} / {preview.length}</small>}
       </span>
+      </button>
       {preview.length > 1 && showPreview ? (
         <span className="wp-capsule-arrows" onClick={(e) => e.stopPropagation()}>
           <button

@@ -31,10 +31,10 @@ export function useWindowDrag(mode: IslandState, motionOff: boolean, onDrop?: ()
   // 拖动过程中最多保留一个在途请求。传抓取点，屏幕光标由宿主读取。
   const suppressClick = useRef(false);
   const onDragStart = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0 || !e.isPrimary || (e.target as Element).closest('button,input,textarea,select,a')) return;
+    if (e.button !== 0 || !e.isPrimary || (e.target as Element).closest('button:not(.wp-preview),input,textarea,select,a')) return;
     suppressClick.current = false;
     const edge = e.currentTarget.dataset.edge as IslandLayoutArgs['resizeEdge'];
-    e.currentTarget.setPointerCapture(e.pointerId);
+    ((e.target as Element).closest('.wp-preview') ?? e.currentTarget).setPointerCapture(e.pointerId);
     draggingRef.current = {
       startX: e.screenX, startY: e.screenY, started: false,
       grabX: edge?.includes('e') ? window.innerWidth - e.clientX : e.clientX,

@@ -17,6 +17,7 @@
   --wp-hairline: rgba(255,255,255, .12);
   --wp-hairline-strong: rgba(255,255,255, .26);
   --wp-glass-hover: rgba(255,255,255, .06);
+  --wp-shade: #00000018;
   --wp-white: #fff;
   --wp-success: #34C78A;
   --wp-accent-soft: color-mix(in srgb, var(--wp-accent) 13%, transparent);

@@ -1,3 +1,4 @@
+import { ChevronDown, ChevronRight } from 'lucide-react';
 /**
  * 分组列表：过期置顶、首次读取旧事项按天折叠、「较早」入口、已完成回看。
  */
@@ -45,7 +46,7 @@ function WindowedRows({items, ...props}: RowsProps) {
   return <div ref={container} className="wp-windowed" role="list" style={{height: list.getTotalSize()}}>
     {list.getVirtualItems().map(row => (
       <div key={row.key} ref={list.measureElement} data-index={row.index}
-        role="listitem" aria-posinset={row.index+1} aria-setsize={items.length}
+        role="presentation"
         style={{transform: `translateY(${row.start-margin}px)`}}>
         <TodoRow item={items[row.index]!} {...props}/>
       </div>
@@ -55,7 +56,7 @@ function WindowedRows({items, ...props}: RowsProps) {
 
 function Rows({items, ...props}: RowsProps) {
   if (items.length > 60) return <WindowedRows items={items} {...props} />;
-  return <>{items.map(item => <TodoRow key={item.id} item={item} {...props}/>)}</>;
+  return <div role="list">{items.map(item => <TodoRow key={item.id} item={item} {...props}/>)}</div>;
 }
 
 /** 首读和补扫按最新原话的本地日期分组，手记仍按录入时间。 */
@@ -135,7 +136,7 @@ export function TodoList({
               onClick={() => setExpandedDays((prev) => ({ ...prev, [group.key]: !open }))}
             >
               <span className="wp-day-arrow" aria-hidden="true">
-                {open ? '▾' : '▸'}
+                {open ? <ChevronDown size={14}/> : <ChevronRight size={14}/>}
               </span>
               <span>{formatDateOnly(`${group.key}T00:00:00`)}</span>
               <span className="wp-day-count">{group.items.length} 条</span>

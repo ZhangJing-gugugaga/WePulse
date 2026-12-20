@@ -326,7 +326,7 @@ export function StoreProvider({ children, subscribe = true }: StoreProviderProps
           }).catch(() => {
             const live = stateRef.current.detail;
             if (live.kind === 'ready' && live.detail.id === current.detail.id) {
-              dispatch({ type: 'closeDetail' });
+              if (!stateRef.current.editDrafts[current.detail.id]) dispatch({ type: 'closeDetail' });
               dispatch({ type: 'setBanner', banner: { text: '待办暂时不可用，请重新打开查看', tone: 'warn' } });
             }
           });

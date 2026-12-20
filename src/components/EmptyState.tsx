@@ -34,9 +34,9 @@ export function EmptyState({ coverages, bucket, view, localOnly, onOpenSettings,
       <div className="wp-empty-title">
         {remote ? problem || (coverages.length ? '当前清单暂无待办' : '还没有读取记录') : title}
       </div>
-      {!remote && <div className="wp-empty-sub">{hint}</div>}
+      {<div className="wp-empty-sub">{remote ? "读取后，需要你处理的事项会出现在这里。" : hint}</div>}
       {remote && error && <button type="button" className="wp-btn wp-btn--tiny" onClick={onOpenSettings}>打开设置查看处理步骤</button>}
-      {remote && !error && !coverages.length && !pending &&
+      {remote && !error &&
         <button type="button" className="wp-btn wp-btn--tiny" onClick={onReadNow} disabled={view?.reading}>读取所选会话</button>}
     </div>
   );

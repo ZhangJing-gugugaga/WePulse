@@ -50,11 +50,19 @@ export function InitialReview({ runId }: { runId?: string | null }): React.React
       onClick={() => open ? close() : setOpen(true)}>{open ? '收起' : '核对'}首读中的 {items.length} 条旧事项</button>}
     {open && <>
       <p>仅列出首读当天之前发出、未设期限且未经处理的事项。归档不会标为完成。</p>
-      {items.map(t => <label key={t.id}>
+      {Array.from(new Set(items.map(t => t.day))).map(day => {
+        const rows = items.filter(t => t.day === day);
+        const ids = rows.map(t => t.id);
+        return <details key={day}><summary>{day} · {ids.filter(id => selected.includes(id)).length}/{ids.length}</summary>
+          <button type="button" disabled={busy} onClick={() => setSelected([...new Set([...selected,...ids])])}>全选本日</button>
+          <button type="button" disabled={busy} onClick={() => setSelected(selected.filter(id => !ids.includes(id)))}>清空本日</button>
+          {rows.map(t => <label key={t.id}>
         <input type="checkbox" checked={selected.includes(t.id)} disabled={busy}
           onChange={e => setSelected(e.currentTarget.checked ? [...selected, t.id] : selected.filter(id => id !== t.id))}/>
         <span><small>{t.day}</small> {t.title}</span>
       </label>)}
+        </details>;
+      })}
       <footer><button type="button" disabled={busy} onClick={close}>取消</button>
         <button type="button" disabled={busy || !selected.length} onClick={() => void confirm()}>
           {busy ? '正在归档…' : `归档所选 ${selected.length} 项`}</button></footer>

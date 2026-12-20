@@ -98,6 +98,17 @@ export function TodoDetail({
   const dueText = formatDue(detail.dueAtLocal, detail.dueHasClock);
   const isDone = detail.status === 'done' || detail.status === 'closed' || detail.status === 'archived';
 
+  const more = React.useRef<HTMLDialogElement>(null);
+  const withdrawn = detail.messageChain.filter(m => m.withdrawn);
+  const sources = detail.sources.filter(source => !withdrawn.some(m =>
+    source.msgDedupeKey === 's:' + m.id || (m.text && m.text === source.quoteText) ||
+    (source.sentAtUtc && Date.parse(source.sentAtUtc) === Date.parse(m.sentAtLocal))));
+  React.useEffect(() => {
+    if (!copyTip) return;
+    const timer = setTimeout(() => setCopyTip(null), 1800);
+    return () => clearTimeout(timer);
+  }, [copyTip]);
+
   const copy = async (kind: 'group' | 'urge'): Promise<void> => {
     try {
       const res = await invokeCmd('todo_canned_text', { id: detail.id, kind });
@@ -106,7 +117,7 @@ export function TodoDetail({
     } catch {
       setCopyTip(UI.copyFailed);
     }
-    setTimeout(() => setCopyTip(null), 1800);
+
   };
 
   const conflict = edit && (edit.initial.title !== detail.title ||
@@ -136,7 +147,10 @@ export function TodoDetail({
         <button type="button" className="wp-btn wp-btn--ghost wp-btn--tiny" onClick={onBack}>
           <ArrowLeft size={14} />{UI.backToList}
         </button>
-        <div className="wp-detail-head-right">
+        {!edit && <button type="button" className="wp-icon-btn" aria-label="更多操作" onClick={() => more.current?.showModal()}>⋯</button>}
+        <dialog ref={more} className="wp-more" aria-label="更多操作" onClick={e => {
+          if (e.target === e.currentTarget || (e.target as Element).closest('button')) more.current?.close();
+        }}>
           {!edit && <button type="button" className="wp-btn wp-btn--ghost wp-btn--tiny" onClick={beginEdit}>
             <PencilLine size={13} />修改
           </button>}
@@ -147,23 +161,51 @@ export function TodoDetail({
           >
             {detail.pinnedNote ? <PinOff size={13}/> : <Pin size={13}/>}{detail.pinnedNote ? UI.unpinNote : UI.pinNote}
           </button>
-        </div>
+          {!manual && <><button type="button" className="wp-btn wp-btn--ghost wp-btn--tiny" onClick={() => void copy('group')}>
+            {UI.copyGroupName}
+          </button>
+          </>}
+          {!isDone && (manual || detail.bucket === 'earlier') ? (
+            <button
+              type="button"
+              className="wp-btn wp-btn--ghost wp-btn--tiny"
+              onClick={() => onUpdate(detail.id, { pinToTop: true })}
+            >
+              {detail.bucket === 'earlier' ? '放回首屏' : '移到最前'}
+            </button>
+          ) : null}
+          {!isDone && !manual ? (
+            <button type="button" className="wp-btn wp-btn--ghost wp-btn--tiny" onClick={() => onNotMine(detail.id)}>
+              {UI.notMine}
+            </button>
+          ) : null}
+          {!isDone && !manual ? (
+            <button
+              type="button"
+              className="wp-btn wp-btn--ghost wp-btn--tiny"
+              onClick={() => setIgnoreOpen((v) => !v)}
+            >
+              {UI.ignoreKind}
+            </button>
+          ) : null}
+          {!isDone && <button type="button" className="wp-btn wp-btn--ghost" onClick={() => onClose(detail.id)}>
+                {UI.closeDirect}
+              </button>}
+        </dialog>
       </div>
 
       <div className="wp-detail-body">
+        {withdrawn.length > 0 && <div className="wp-banner wp-banner--warn">有消息已撤回，请回微信核对其余原话。</div>}
         {edit ? (
           <form className="wp-detail-edit" onSubmit={e => {e.preventDefault(); void saveEdit();}}>
             <input autoFocus required readOnly={saving} className="wp-input" value={edit.title}
               maxLength={120} aria-label="标题" onChange={e => setEdit({...edit, title:e.target.value})}
               onKeyDown={e => {if (e.nativeEvent.isComposing || e.keyCode === 229) e.stopPropagation();}} />
             <div className="wp-detail-edit-row">
-              <input type="datetime-local" readOnly={saving} className="wp-input" value={edit.due}
-                onChange={e => setEdit({...edit, due:e.target.value, hasClock:!!e.target.value})} aria-label="截止时间"/>
-              <label className="wp-check-inline">
-                <input type="checkbox" checked={edit.hasClock} disabled={!edit.due || saving}
-                  onChange={e => setEdit({...edit,hasClock:e.target.checked})} />
-                <span>有明确钟点</span>
-              </label>
+              <input type="date" readOnly={saving} className="wp-input" value={edit.due.slice(0,10)}
+                onChange={e => setEdit({...edit, due:e.target.value ? e.target.value + (edit.due.slice(10) || 'T00:00') : '', hasClock:!!e.target.value && edit.hasClock})} aria-label="截止日期"/>
+              <input type="time" disabled={!edit.due || saving} className="wp-input" value={edit.hasClock ? edit.due.slice(11,16) : ''}
+                onChange={e => setEdit({...edit, due:edit.due.slice(0,10)+'T'+(e.target.value || '00:00'), hasClock:!!e.target.value})} aria-label="截止时间（可选）"/>
             </div>
             {conflict && <div role="alert">任务有更新。请先复制草稿，再取消修改查看最新内容。</div>}
             <div className="wp-detail-edit-actions">
@@ -232,47 +274,14 @@ export function TodoDetail({
                   />
                 ) : null}
               </div>
-              <button type="button" className="wp-btn wp-btn--ghost" onClick={() => onClose(detail.id)}>
-                {UI.closeDirect}
-              </button>
+              {!manual && <button type="button" className="wp-btn wp-btn--ghost wp-btn--tiny" onClick={() => void copy('urge')}>
+            {UI.copyUrge}
+          </button>}
             </>
           ) : null}
         </div>
 
-        {/* 复制与纠偏 */}
-        <div className="wp-detail-actions wp-detail-actions--second">
-          {!manual && <><button type="button" className="wp-btn wp-btn--ghost wp-btn--tiny" onClick={() => void copy('group')}>
-            {UI.copyGroupName}
-          </button>
-          <button type="button" className="wp-btn wp-btn--ghost wp-btn--tiny" onClick={() => void copy('urge')}>
-            {UI.copyUrge}
-          </button></>}
-          {!isDone && (manual || detail.bucket === 'earlier') ? (
-            <button
-              type="button"
-              className="wp-btn wp-btn--ghost wp-btn--tiny"
-              onClick={() => onUpdate(detail.id, { pinToTop: true })}
-            >
-              {detail.bucket === 'earlier' ? '放回首屏' : '移到最前'}
-            </button>
-          ) : null}
-          {!isDone && !manual ? (
-            <button type="button" className="wp-btn wp-btn--ghost wp-btn--tiny" onClick={() => onNotMine(detail.id)}>
-              {UI.notMine}
-            </button>
-          ) : null}
-          {!isDone && !manual ? (
-            <button
-              type="button"
-              className="wp-btn wp-btn--ghost wp-btn--tiny"
-              onClick={() => setIgnoreOpen((v) => !v)}
-            >
-              {UI.ignoreKind}
-            </button>
-          ) : null}
-          {copyTip ? <span className="wp-copy-tip">{copyTip}</span> : null}
-        </div>
-
+        {copyTip && <span role="status">{copyTip}</span>}
         {ignoreOpen ? (
           <div className="wp-ignore-confirm">
             <div className="wp-ignore-text">
@@ -308,10 +317,10 @@ export function TodoDetail({
 
         </>}
         {manual && detail.actionText && <section className="wp-detail-section">
-          <h3 className="wp-detail-h3">{detail.sources.length ? '群内原话' : '备注'}</h3>
+          <h3 className="wp-detail-h3">{sources.length ? '群内原话' : '备注'}</h3>
           <div className="wp-muted selectable">{detail.actionText}</div>
-          {!!detail.sources.length && <ul className="wp-source-list">
-            {detail.sources.map(s => <li key={s.msgDedupeKey} className="wp-source">
+          {!!sources.length && <ul className="wp-source-list">
+            {sources.map(s => <li key={s.msgDedupeKey} className="wp-source">
               <span className="wp-source-role">{ROLE_LABEL[s.role] ?? s.role}</span>
               <span className="wp-source-text selectable">{s.quoteText ?? '备份不包含原话'}</span>
               {s.sentAtUtc && <span className="wp-source-time">{formatDateTime(s.sentAtUtc)}</span>}
@@ -350,13 +359,11 @@ export function TodoDetail({
 
         <details className="wp-detail-section" open={!detail.messageChain.length}>
           <summary className="wp-detail-h3">判断依据</summary>
-          {detail.messageChain.some(m => m.withdrawn) ? (
-            <div className="wp-muted">有消息已撤回，判断依据可能有变化，请回微信确认。</div>
-          ) : detail.sources.length === 0 ? (
+          {sources.length === 0 ? (
             <div className="wp-muted">没有可展示的原话</div>
           ) : (
             <ul className="wp-source-list">
-              {detail.sources.map((s, i) => (
+              {sources.map((s, i) => (
                 <li key={`${s.msgDedupeKey}-${s.role}-${i}`} className="wp-source">
                   <span className="wp-source-role">{ROLE_LABEL[s.role] ?? s.role}</span>
                   <span className="wp-source-text selectable">{s.quoteText ?? '（原文不可用）'}</span>

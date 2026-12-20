@@ -34,6 +34,7 @@ export interface PanelProps {
   coverages: CoverageView[];
   onBucketChange: (bucket: Bucket) => void;
   onOpenDetail: (id: string) => void;
+  onDismissBanner: () => void;
   onCloseDetail: () => void;
   onComplete: (id: string) => void;
   onUndo: (id: string, action: UndoEntry['action']) => void;
@@ -88,7 +89,7 @@ export function Panel(props: PanelProps): React.ReactElement {
     if (detailOpen) onCloseDetail();
     setTool(next);
     onSearch(next === 'search' ? search ?? '' : null);
-    if (shortcut) document.querySelector<HTMLInputElement>('.wp-find input,.wp-quickadd input')?.select();
+    if (shortcut) requestAnimationFrame(() => document.querySelector<HTMLInputElement>('.wp-find input,.wp-quickadd input')?.select());
   }, [tool, detailOpen, onCloseDetail, onSearch, search]);
   const selectRef = React.useRef(select);
   selectRef.current = select;
@@ -135,8 +136,9 @@ export function Panel(props: PanelProps): React.ReactElement {
 
       <div className="wp-notices">
         {state.banner ? <div className={`wp-banner wp-banner--${state.banner.tone}`} role="status"
-          title={[state.banner.text, state.banner.nextAction].filter(Boolean).join(' ')}>{state.banner.text}</div>
-        : read?.running ? <ReadProgress read={read} onCancel={props.onCancelRead}/>
+          title={[state.banner.text, state.banner.nextAction].filter(Boolean).join(' ')}><span>{state.banner.text} {state.banner.nextAction}</span>
+          <button type="button" className="wp-icon-btn" aria-label="关闭提示" onClick={props.onDismissBanner}>×</button></div> : null}
+        {read?.running ? <ReadProgress read={read} onCancel={props.onCancelRead}/>
         : !detailOpen && tool !== 'articles' && (props.onboardEntry && !state.todos.length ?
           <div className="wp-onboard-entry">
             <button onClick={props.onboardEntry.onOpen}>选择群聊或私聊，自动整理待办</button>

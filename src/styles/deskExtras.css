@@ -1,20 +1,3 @@
-/* 便签与本地历史共用设置窗口基础样式，页面内细节仅限各自容器。 */
-.wp-note .wp-note-group, .wp-note .wp-btn, .wp-note .wp-icon-btn, .wp-msgbrowser .wp-btn, .wp-msg .wp-history-linked {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-.wp-note .wp-note-head { flex: none; }
-.wp-note .wp-note-group { color: var(--wp-tone-ok); font-size: 12px; }
-.wp-note-group svg { flex: none; pointer-events: none; }
-.wp-note .wp-note-title { font-size: 17px; line-height: 1.55; margin-block: 2px; }
-.wp-note .wp-note-actions { align-items: center; justify-content: flex-end; }
-.wp-note .wp-note-actions button { padding: 6px 13px; border-radius: 9px; }
-.wp-note .wp-note-actions .wp-tag { margin-right: auto; }
-.wp-note .wp-note-meta:empty { display: none; }
-.wp-note .wp-note-meta .wp-tag { overflow-wrap: anywhere; white-space: normal; }
-.wp-note .wp-note-meta { max-height: 25%; overflow-y: auto; }
-.wp-note .wp-note-sub { max-height: 32%; overflow-y: auto; }
 .wp-history-empty { text-align: center; }
 .wp-history-empty svg { color: var(--wp-tone-ok); margin-block: 12px; }
 .wp-msgbrowser .wp-msgbrowser-filters { min-width: 0; margin: 0; border: 1px solid var(--wp-hairline); border-radius: 13px; }
@@ -30,29 +13,3 @@
 .wp-msg .wp-history-linked { color: var(--wp-tone-ok); font-size: 12px; gap: 2px; }
 
 /* 便签与历史卡片精修 */
-.wp-note.wp-glass-note {
-  border: 1px solid var(--wp-glass-border);
-  border-radius: 18px;
-  background: var(--wp-glass);
-  backdrop-filter: var(--wp-blur);
-  box-shadow: var(--wp-glass-shadow);
-  padding: 13px 15px;
-  gap: 8px;
-  min-height: 128px;
-}
-.wp-note.wp-glass-note .wp-note-actions { padding-top: 6px; }
-
-.wp-note .wp-note-title {
-  font-size: 15.5px;
-  font-weight: 600;
-  letter-spacing: -0.005em;
-}
-
-.wp-msgbrowser .wp-msg {
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
-  transition: border-color 120ms ease;
-}
-
-.wp-msgbrowser .wp-msg:hover {
-  border-color: var(--wp-hairline-strong);
-}

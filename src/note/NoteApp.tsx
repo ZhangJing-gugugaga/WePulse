@@ -1,3 +1,4 @@
+import '../styles/note.css';
 /**
  * 单条 Pin 便签窗口。
  *

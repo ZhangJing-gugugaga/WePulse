@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useRef, useCallback, useEffect, useState } from 'react';
 import { ArrowUpToLine, Pin, PinOff } from 'lucide-react';
 import { EVT } from '../ipc/contract';
 import { listenEvent } from '../ipc/events';
@@ -83,17 +83,21 @@ export function IslandShell() {
   }, [state.view?.paused, state.toast, dispatch]);
 
   const kind = state.toast ? 'toast' : detached ? 'floating' : interacted ? 'preview' : 'brush';
-  const duration = dwellTime(kind, hovered || dragging, pinned);
+  const duration = dwellTime(kind, false, pinned);
+  const paused = hovered || dragging;
+  const remaining = useRef(0);
+  useEffect(() => { remaining.current = duration ?? 0; }, [duration, mode, state.toast, detached]);
   const autoCollapse = mode === 'capsule' && !detached && rest === 'strip';
   useEffect(() => {
-    if (duration === null || (!state.toast && !detached && !autoCollapse)) return;
+    if (paused || duration === null || (!state.toast && !detached && !autoCollapse)) return;
+    const start = performance.now();
     const timer = setTimeout(() => {
       if (mode === 'toast') dismissToast();
       else if (detached) void dock().catch(() => void syncDrop());
       else { setExpanded(false); setInteracted(false); }
-    }, duration);
-    return () => clearTimeout(timer);
-  }, [duration, mode, detached, state.toast, autoCollapse, dismissToast, dock, syncDrop]);
+    }, remaining.current);
+    return () => { clearTimeout(timer); remaining.current = Math.max(0, remaining.current - (performance.now() - start)); };
+  }, [paused, duration, mode, detached, state.toast, autoCollapse, dismissToast, dock, syncDrop]);
 
   useEffect(() => {
     const card = state.toast;
@@ -126,14 +130,14 @@ export function IslandShell() {
         onLater={id => postponeTodo(deps, id, '1h', undefined, true)}
         onIgnore={dismissToast} onDismiss={dismissToast} />}
       {detached && mode === 'capsule' && <div className="wp-float-tools">
-        <button title={pinned ? '取消固定' : '固定悬浮'} aria-pressed={pinned} onClick={() => setPinned(!pinned)}>
+        <button aria-label={pinned ? "取消固定" : "固定悬浮"} title={pinned ? '取消固定' : '固定悬浮'} aria-pressed={pinned} onClick={() => setPinned(!pinned)}>
           {pinned ? <PinOff size={14}/> : <Pin size={14}/>}
         </button>
-        <button title="立即贴边" onClick={() => void dock()}><ArrowUpToLine size={15}/></button>
+        <button aria-label="立即贴边" title="立即贴边" onClick={() => void dock()}><ArrowUpToLine size={15}/></button>
       </div>}
       {(detached || state.toast) && duration && <span key={`dwell-${state.toast?.todoId ?? 'float'}`}
         className={`wp-dwell wp-dwell--${dwellTone}`} aria-hidden="true">
-        <span className="wp-dwell-fill" style={{ animationDuration: duration + 'ms' }} />
+        <span className="wp-dwell-fill" style={{ animationPlayState: paused ? "paused" : "running", animationDuration: duration + 'ms' }} />
       </span>}
     </div>
   </div>;
