@@ -63,9 +63,12 @@ pub fn apply_glass(window: &WebviewWindow, dark: bool) -> Result<(), Win32Error>
     // SAFETY: 函数指针只在符号存在时调用，两个 C 结构在同步调用期间有效。
     unsafe {
         // 清单和便签已由 HRGN 按 10 DIP 裁剪，避免 DWM 再画一层不同的外框。
-        let round = if window.label() == "panel" || window.label().starts_with("note-") { 1u32 } else { 2u32 };
+        let clipped = window.label() == "panel" || window.label().starts_with("note-");
+        let round = if clipped { 1u32 } else { 2u32 };
         let _ = DwmSetWindowAttribute(hwnd, DWMWINDOWATTRIBUTE(33),
             (&round as *const u32).cast(), 4);
+        // Acrylic 会在 HRGN 外继续合成矩形底色，已裁剪窗口仅由 WebView 绘制背景。
+        if clipped { return Ok(()); }
         let module = GetModuleHandleW(windows::core::w!("user32.dll").as_ptr());
         if module.is_null() { return Err(Win32Error::Glass); }
         let ptr = GetProcAddress(module, b"SetWindowCompositionAttribute\0".as_ptr());

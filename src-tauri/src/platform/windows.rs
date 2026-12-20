@@ -113,6 +113,12 @@ pub const TOAST: Size = Size {
     height: 112.0,
 };
 
+// WebView2 将物理高度换回 CSS 像素时向上取整。125% 下 58px 会得到 47 DIP。
+fn island_height_px(state: &str, height: f64, scale: f64) -> i32 {
+    let px = height * scale;
+    if state == "capsule" { px.floor() as i32 } else { px.round() as i32 }
+}
+
 /// 合法锚点。
 pub fn is_anchor(value: &str) -> bool {
     matches!(value, "top" | "left" | "right" | "bottom")
@@ -528,7 +534,7 @@ pub fn apply_island_layout(
             Size { width: STRIP.height, height: STRIP.width }
         } else { size_for(state, area.height as f64 / scale, custom) };
         let w = ((size.width * scale).round() as i32).min(area.width);
-        let h = ((size.height * scale).round() as i32).min(area.height);
+        let h = island_height_px(state, size.height, scale).min(area.height);
         let offset = (offset_dip.unwrap_or(DEFAULT_OFFSET_DIP) * scale).round() as i32;
         let gap = (EDGE_GAP_DIP * scale).round() as i32;
         let (x, y) = if detached {
@@ -798,6 +804,11 @@ mod tests {
     #[test]
     fn desktop_surface_dimensions() {
         assert_eq!((CAPSULE.width, CAPSULE.height), (260., 46.));
+        for scale in [1., 1.25, 1.5, 1.75, 2.] {
+            let px = island_height_px("capsule", CAPSULE.height, scale);
+            assert_eq!((px as f64 / scale).ceil(), CAPSULE.height);
+        }
+        assert_eq!(island_height_px("strip", 6., 1.25), 8);
         assert_eq!((PANEL_WIDTH, DEFAULT_PANEL_HEIGHT), (380., 480.));
         assert_eq!((NOTE.width, NOTE.height), (280., 156.));
         assert_eq!((FRAME_DIAMETER * 1.25).round() as i32, 25);
