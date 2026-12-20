@@ -41,7 +41,9 @@ function ArticleCard({ article, linked = false }: { article: ArticleView; linked
     <div className="wp-article-meta">{article.officialName || '公众号'} · {(article.publishedAt || article.createdAt).slice(0, 10)}
       <small className={`wp-kind ${statusTones[fetchStatus]}`}>{statuses[fetchStatus]}</small></div>
     <details>
-      <summary><ChevronDown aria-hidden="true" size={15}/>{title}
+      <summary>
+        <span className="wp-article-title">{title}</span>
+        <ChevronDown aria-hidden="true" size={15} />
         <span>{summary?.oneLiner || article.digest || article.errorNote || '暂无摘要'}</span>
       </summary>
       {article.errorNote && <p>{article.errorNote}</p>}

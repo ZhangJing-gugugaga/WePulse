@@ -215,8 +215,9 @@ export function WeChatRead({ cfg, onChanged, onAuthorize, onUsage }: WeChatReadP
                 defaultValue={cfg.read.intervalMinutes}
                 onBlur={e => {
                   const minutes = Number(e.target.value);
-                  if (Number.isInteger(minutes) && minutes >= 5 && minutes <= 1440) void patchRead({intervalMinutes: minutes});
-                  else {
+                  if (Number.isInteger(minutes) && minutes >= 5 && minutes <= 1440) {
+                    if (minutes !== cfg.read.intervalMinutes) void patchRead({intervalMinutes: minutes});
+                  } else {
                     e.target.value = String(cfg.read.intervalMinutes);
                     setError('间隔应为 5 至 1440 分钟的整数，已保留原设置。');
                   }
@@ -285,7 +286,7 @@ export function WeChatRead({ cfg, onChanged, onAuthorize, onUsage }: WeChatReadP
                   if (myAliases.join('、') !== g.myAliases.join('、')) void apply([{ groupId: g.id, myAliases }]);
                 }}
               />
-              {saved === g.id && <small role="status">✓ 已保存</small>}
+              {saved === g.id && <small className="wp-group-saved" role="status">✓ 已保存</small>}
             </li>
           ))}
         </ul>

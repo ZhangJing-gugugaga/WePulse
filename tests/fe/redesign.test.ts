@@ -27,7 +27,7 @@ test('服务配置未保存时不能测试，更换地址与撤销授权同时�
 });
 
 test('逾期时间与回看标签统一使用中文', () => {
-  assert.deepEqual([0,59,60,1440].map(formatOverdueCompact),['','逾期59分钟','逾期1小时','逾期1天']);
+  assert.deepEqual([0,59,60,1440].map(formatOverdueCompact),['','逾期 59 分钟','逾期 1 小时','逾期 1 天']);
   assert.equal(BUCKET_LABEL.archived,'回看');
   assert.equal(STATUS_LABEL.archived,'回看');
 });

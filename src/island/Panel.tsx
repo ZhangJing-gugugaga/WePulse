@@ -127,7 +127,7 @@ export function Panel(props: PanelProps): React.ReactElement {
             onClick={() => select('add')}><Plus aria-hidden="true" size={18}/></button>
           <button type="button" className="wp-icon-btn" title="筛选待办 (Ctrl+F)" aria-label="筛选待办" aria-expanded={tool === 'search'}
             onClick={() => select('search')}><Search aria-hidden="true" size={16}/></button>
-          <button type="button" className="wp-icon-btn" title={tool === 'articles' ? '返回待办' : '公众号文章'} aria-label="公众号文章"
+          <button type="button" className="wp-icon-btn" title={tool === 'articles' ? '返回待办' : '公众号文章'} aria-label={tool === 'articles' ? '返回待办' : '公众号文章'}
             aria-expanded={tool === 'articles'} onClick={() => select('articles')}><Newspaper aria-hidden="true" size={16}/></button>
           <button type="button" className="wp-icon-btn" title="立即读取" aria-label="立即读取" disabled={read?.running}
             onClick={props.onReadNow}><RefreshCw aria-hidden="true" className={read?.running ? 'wp-spin' : ''} size={16}/></button>

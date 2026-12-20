@@ -53,6 +53,7 @@ export function Reminders({ cfg, onChanged }: RemindersProps): React.ReactElemen
     try {
       await invokeCmd('cfg_patch', { patch: { reminders: p } });
       await onChanged();
+      if (p.leadMinutes !== undefined) setTip('提前提醒时间已保存。');
     } catch (e) {
       setError(toAppError(e).userMessage);
     }

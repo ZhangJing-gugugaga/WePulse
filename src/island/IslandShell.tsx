@@ -87,8 +87,8 @@ export function IslandShell() {
   const duration = dwellTime(kind, false, pinned);
   const paused = hovered || dragging;
   const remaining = useRef(0);
-  useEffect(() => { remaining.current = duration ?? 0; }, [duration, mode, state.toast, detached]);
   const autoCollapse = mode === 'capsule' && !detached && rest === 'strip';
+  useEffect(() => { remaining.current = duration ?? 0; }, [duration, mode, state.toast, detached, autoCollapse]);
   useEffect(() => {
     if (paused || duration === null || (!state.toast && !detached && !autoCollapse)) return;
     const start = performance.now();

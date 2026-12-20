@@ -1,6 +1,6 @@
 import React from 'react';
 import type { Bucket, CoverageView, IslandView } from '../ipc/contract';
-import { Archive, CalendarCheck2, CircleHelp, CloudOff, ListPlus, MessagesSquare, Timer } from 'lucide-react';
+import { AlertCircle, Archive, CalendarCheck2, CircleHelp, CloudOff, ListPlus, MessagesSquare, Timer } from 'lucide-react';
 import { CONN_TEXT } from '../lib/labels';
 
 export interface EmptyStateProps {
@@ -27,17 +27,26 @@ export function EmptyState({ coverages, bucket, view, localOnly, onOpenSettings,
   const pending = view?.modelPending ?? 0;
   const remote = !localOnly && bucket === 'mine';
   const problem = error || (issues.length ? `${issues.length} 个会话还没查完` : pending ? `${pending} 条消息待分析` : '');
-  const Mark = !remote ? Icon : problem ? CloudOff : coverages.length ? CalendarCheck2 : Timer;
+  const Mark = !remote ? Icon : error ? CloudOff : problem ? AlertCircle : coverages.length ? CalendarCheck2 : Timer;
+  const hintText = !remote
+    ? hint
+    : error
+      ? '请先在设置中恢复连接，已有本地待办不受影响'
+      : issues.length
+        ? '可先读取剩余会话，或在设置中查看未完成范围'
+        : pending
+          ? '消息已读取，等待识别服务完成后自动归类'
+          : '读取后，需要你处理的事项会出现在这里';
   return (
     <div className="wp-empty">
       <span className={remote && problem ? 'wp-empty-mark wp-empty-mark--warning' : 'wp-empty-mark'}><Mark aria-hidden="true" size={23} strokeWidth={1.8} /></span>
       <div className="wp-empty-title">
         {remote ? problem || (coverages.length ? '当前清单暂无待办' : '还没有读取记录') : title}
       </div>
-      {<div className="wp-empty-sub">{remote ? "读取后，需要你处理的事项会出现在这里。" : hint}</div>}
-      {remote && error && <button type="button" className="wp-btn wp-btn--tiny" onClick={onOpenSettings}>打开设置查看处理步骤</button>}
+      <div className="wp-empty-sub">{hintText}</div>
+      {remote && error && <button type="button" className="wp-btn wp-btn--primary wp-btn--tiny" onClick={onOpenSettings}>打开设置查看处理步骤</button>}
       {remote && !error &&
-        <button type="button" className="wp-btn wp-btn--tiny" onClick={onReadNow} disabled={view?.reading}>读取所选会话</button>}
+        <button type="button" className="wp-btn wp-btn--primary wp-btn--tiny" onClick={onReadNow} disabled={view?.reading}>读取所选会话</button>}
     </div>
   );
 }

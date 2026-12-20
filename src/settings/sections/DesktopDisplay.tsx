@@ -33,6 +33,7 @@ export function DesktopDisplay({ cfg, onChanged }: DesktopDisplayProps): React.R
       await invokeCmd('cfg_patch', { patch: { display: p } });
       await onChanged();
       if (p.mode) setTip(p.mode === 'trayOnly' ? '已切换为仅托盘，右键托盘图标即可找回清单。' : '已切换为灵动岛。');
+      else if (p.offset !== undefined) setTip('偏移位置已保存。');
     } catch (e) {
       setError(toAppError(e).userMessage);
     }

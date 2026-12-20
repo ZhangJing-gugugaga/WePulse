@@ -7,7 +7,7 @@ import { LinkedArticle } from './ArticlesView';
  */
 
 import React, { useState } from 'react';
-import { ArrowLeft, Pin, PinOff, PencilLine } from 'lucide-react';
+import { ArrowLeft, ArrowUpToLine, ChevronRight, Copy, EyeOff, MoreHorizontal, PencilLine, Pin, PinOff, UserX, XCircle } from 'lucide-react';
 import { useStore, type EditDraft } from '../state/store';
 import type { TodoDetail as TodoDetailDto } from '../ipc/contract';
 import { ORIGIN_LABEL, STATUS_LABEL, UI } from '../lib/labels';
@@ -148,49 +148,56 @@ export function TodoDetail({
         <button type="button" className="wp-btn wp-btn--ghost wp-btn--tiny" onClick={onBack}>
           <ArrowLeft aria-hidden="true" size={14} />{UI.backToList}
         </button>
-        {!edit && <button type="button" className="wp-icon-btn" aria-label="更多操作" onClick={() => more.current?.showModal()}>⋯</button>}
+        {!edit && <button type="button" className="wp-icon-btn" aria-label="更多操作" aria-haspopup="menu" onClick={() => more.current?.showModal()}><MoreHorizontal aria-hidden="true" size={16} /></button>}
         <dialog ref={more} className="wp-more" aria-label="更多操作" onClick={e => {
-          if (e.target === e.currentTarget || (e.target as Element).closest('button')) more.current?.close();
+          const target = e.target as Element;
+          if (target.closest('button')) { more.current?.close(); return; }
+          if (e.target !== e.currentTarget) return;
+          const r = e.currentTarget.getBoundingClientRect();
+          if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) more.current?.close();
         }}>
-          {!edit && <button type="button" className="wp-btn wp-btn--ghost wp-btn--tiny" onClick={beginEdit}>
-            <PencilLine aria-hidden="true" size={13} />修改
+          {!edit && <button type="button" className="wp-menu-item" onClick={beginEdit}>
+            <PencilLine aria-hidden="true" size={14} />修改
           </button>}
           <button
             type="button"
-            className="wp-btn wp-btn--ghost wp-btn--tiny"
+            className="wp-menu-item"
             disabled={saving} onClick={() => onPinNote(detail.id, !detail.pinnedNote)}
           >
-            {detail.pinnedNote ? <PinOff aria-hidden="true" size={13}/> : <Pin aria-hidden="true" size={13}/>}{detail.pinnedNote ? UI.unpinNote : UI.pinNote}
+            {detail.pinnedNote ? <PinOff aria-hidden="true" size={14}/> : <Pin aria-hidden="true" size={14}/>}{detail.pinnedNote ? UI.unpinNote : UI.pinNote}
           </button>
-          {!manual && <button type="button" className="wp-btn wp-btn--ghost wp-btn--tiny" onClick={() => void copy('group')}>
-            {UI.copyGroupName}
+          {!manual && <button type="button" className="wp-menu-item" onClick={() => void copy('group')}>
+            <Copy aria-hidden="true" size={14} />{UI.copyGroupName}
           </button>}
           {!isDone ? (
             <button
               type="button"
-              className="wp-btn wp-btn--ghost wp-btn--tiny"
+              className="wp-menu-item"
               onClick={() => onUpdate(detail.id, { pinToTop: true })}
             >
-              {detail.bucket === 'earlier' ? '放回首屏' : '移到最前'}
+              <ArrowUpToLine aria-hidden="true" size={14} />{detail.bucket === 'earlier' ? '放回首屏' : '移到最前'}
             </button>
           ) : null}
           {!isDone && !manual ? (
-            <button type="button" className="wp-btn wp-btn--ghost wp-btn--tiny" onClick={() => onNotMine(detail.id)}>
-              {UI.notMine}
+            <button type="button" className="wp-menu-item" onClick={() => onNotMine(detail.id)}>
+              <UserX aria-hidden="true" size={14} />{UI.notMine}
             </button>
           ) : null}
           {!isDone && !manual ? (
             <button
               type="button"
-              className="wp-btn wp-btn--ghost wp-btn--tiny"
+              className="wp-menu-item"
               onClick={() => setIgnoreOpen((v) => !v)}
             >
-              {UI.ignoreKind}
+              <EyeOff aria-hidden="true" size={14} />{UI.ignoreKind}
             </button>
           ) : null}
-          {!isDone && <button type="button" className="wp-btn wp-btn--ghost" onClick={() => onClose(detail.id)}>
-                {UI.closeDirect}
-              </button>}
+          {!isDone && <>
+            <div className="wp-menu-sep" />
+            <button type="button" className="wp-menu-item wp-menu-item--danger" onClick={() => onClose(detail.id)}>
+              <XCircle aria-hidden="true" size={14} />{UI.closeDirect}
+            </button>
+          </>}
         </dialog>
       </div>
 
@@ -207,7 +214,7 @@ export function TodoDetail({
               <input type="time" disabled={!edit.due || saving} className="wp-input" value={edit.hasClock ? edit.due.slice(11,16) : ''}
                 onChange={e => setEdit({...edit, due:edit.due.slice(0,10)+'T'+(e.target.value || '00:00'), hasClock:!!e.target.value})} aria-label="截止时间（可选）"/>
             </div>
-            {conflict && <div role="alert">任务有更新。请先复制草稿，再取消修改查看最新内容。</div>}
+            {conflict && <div className="wp-error" role="alert">任务有更新。请先复制草稿，再取消修改查看最新内容。</div>}
             <div className="wp-detail-edit-actions">
               <button type="button" disabled={saving} className="wp-btn wp-btn--ghost wp-btn--tiny" onClick={() => setEdit(null)}>取消</button>
               <button type="submit" className="wp-btn wp-btn--primary wp-btn--tiny" disabled={saving || !!conflict || !edit.title.trim()}>保存</button>
@@ -281,7 +288,7 @@ export function TodoDetail({
           ) : null}
         </div>
 
-        {copyTip && <span role="status">{copyTip}</span>}
+        {copyTip && <span className="wp-copy-tip" role="status">{copyTip}</span>}
         {ignoreOpen ? (
           <div className="wp-ignore-confirm">
             <div className="wp-ignore-text">
@@ -357,8 +364,8 @@ export function TodoDetail({
           )}
         </section>
 
-        <details className="wp-detail-section" open={!detail.messageChain.length}>
-          <summary className="wp-detail-h3">判断依据</summary>
+        <details className="wp-detail-section wp-detail-details" open={!detail.messageChain.length}>
+          <summary className="wp-detail-h3"><ChevronRight aria-hidden="true" size={14} className="wp-summary-chevron" />判断依据</summary>
           {sources.length === 0 ? (
             <div className="wp-muted">没有可展示的原话</div>
           ) : (

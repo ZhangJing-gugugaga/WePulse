@@ -30,11 +30,6 @@ export function PostponeMenu({ onPreset, onCustom, onClose }: PostponeMenuProps)
     const node = dialog.current!;
     const trigger = document.activeElement;
     node.showModal();
-    if (trigger instanceof HTMLElement) {
-      const rect = trigger.getBoundingClientRect();
-      const box = node.getBoundingClientRect();
-      node.style.transformOrigin = [rect.left - box.left, rect.top - box.top].map(n => n + 'px').join(' ');
-    }
     return () => { node.close(); if (trigger instanceof HTMLElement) trigger.focus({ preventScroll: true }); };
   }, []);
 
@@ -86,11 +81,11 @@ export function PostponeMenu({ onPreset, onCustom, onClose }: PostponeMenuProps)
           <button type="button" className="wp-menu-item" onClick={() => onPreset('1h')}>
             <Clock3 aria-hidden="true" size={16}/>{UI.postpone1h}
           </button>
-          <button type="button" className="wp-menu-item" disabled={afterHours} onClick={() => onPreset('offWork')}>
-            <Moon aria-hidden="true" size={16}/>{UI.postponeOffWork}<small>{afterHours ? '已过' : hours?.offWork ?? '…'}</small>
+          <button type="button" className="wp-menu-item" disabled={!hours || afterHours} onClick={() => onPreset('offWork')}>
+            <Moon aria-hidden="true" size={16}/>{UI.postponeOffWork}<small>{!hours ? '读取中' : afterHours ? '已过' : hours.offWork}</small>
           </button>
-          <button type="button" className="wp-menu-item" onClick={() => onPreset('tomorrowMorning')}>
-            <Sunrise aria-hidden="true" size={16}/>{UI.postponeTomorrow}<small>{hours?.workStart ?? '…'}</small>
+          <button type="button" className="wp-menu-item" disabled={!hours} onClick={() => onPreset('tomorrowMorning')}>
+            <Sunrise aria-hidden="true" size={16}/>{UI.postponeTomorrow}<small>{hours?.workStart ?? '读取中'}</small>
           </button>
           <div className="wp-menu-sep" />
           <button type="button" className="wp-menu-item" onClick={() => setCustomOpen(true)}>

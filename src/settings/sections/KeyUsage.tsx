@@ -195,7 +195,7 @@ export function KeyUsage({ cfg, onChanged }: KeyUsageProps): React.ReactElement 
                 </div>
               </>
             ) : null}
-            <span className="wp-cov-gap">{usageWarning(cfg.usage.todayCalls, cfg.usage.capDailyCalls)}</span>
+            {(() => { const w = usageWarning(cfg.usage.todayCalls, cfg.usage.capDailyCalls); return w ? <span className="wp-cov-gap">{w}</span> : null; })()}
           </div>
           <div className="wp-usage-cell">
             <span className="wp-usage-label">本月调用次数</span>
@@ -211,7 +211,7 @@ export function KeyUsage({ cfg, onChanged }: KeyUsageProps): React.ReactElement 
                 </div>
               </>
             ) : null}
-            <span className="wp-cov-gap">{usageWarning(cfg.usage.monthCalls, cfg.usage.capMonthlyCalls)}</span>
+            {(() => { const w = usageWarning(cfg.usage.monthCalls, cfg.usage.capMonthlyCalls); return w ? <span className="wp-cov-gap">{w}</span> : null; })()}
           </div>
           <div className="wp-usage-cell">
             <span className="wp-usage-label">今日估算</span>

@@ -9,7 +9,7 @@ import { ArticlesView } from '../components/ArticlesView';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { Bucket, ConfigView } from '../ipc/contract';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { Activity, Bell, Check, History, KeyRound, ListChecks, MessageCircle, Monitor, ShieldCheck, SlidersHorizontal, UserRound } from 'lucide-react';
+import { Activity, Bell, Check, ChevronRight, History, KeyRound, ListChecks, MessageCircle, Monitor, ShieldCheck, SlidersHorizontal, UserRound } from 'lucide-react';
 import { invokeCmd, USE_MOCK } from '../ipc/client';
 import { useStore } from '../state/store';
 import { listenEvent } from '../ipc/events';
@@ -246,7 +246,7 @@ export function SettingsShell({ initialSection }: SettingsShellProps): React.Rea
         </main>
 
         <footer className="wp-onboard-foot">
-          {step !== 1 && <DiagnosticCopy />}
+          <div className="wp-onboard-foot-left">{step !== 1 && <DiagnosticCopy />}</div>
           <button type="button" className="wp-btn wp-btn--ghost" onClick={() => setMode('settings')}>所有设置</button>
           <button type="button" className="wp-btn wp-btn--ghost" onClick={() => void showList()}>
             先用本机清单
@@ -261,7 +261,7 @@ export function SettingsShell({ initialSection }: SettingsShellProps): React.Rea
       <SettingsFeedback onOpen={() => void showList()} />
       <nav className="wp-settings-nav" aria-label="设置导航">
         <div className="wp-settings-brand"><Activity aria-hidden="true" size={20}/> WePulse</div>
-        {!cfg.onboardDone && <button type="button" className="wp-nav-item wp-nav-resume" onClick={() => setMode('onboard')}>继续首次设置</button>}
+        {!cfg.onboardDone && <button type="button" className="wp-nav-item wp-nav-resume" onClick={() => setMode('onboard')}><span>继续首次设置</span><ChevronRight aria-hidden="true" size={14} /></button>}
         <button type="button" className="wp-nav-item wp-open-list" onClick={() => void showList(!!cfg.onboardDone)}><ListChecks aria-hidden="true" size={16}/>打开待办清单</button>
         <div className="wp-nav-divider" role="separator" />
         {SECTIONS.map((s) => (

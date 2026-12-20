@@ -96,14 +96,14 @@ export function WeChatConnection({ onDetect, onboarding }: Props): React.ReactEl
         {offerImport && !busy && <button type="button" className="wp-btn wp-btn--primary" onClick={importMessages}>
           <ClipboardPaste aria-hidden="true" size={15}/>导入或粘贴群消息
         </button>}
-        {(diagnose || (onboarding && !available && !busy && state?.action !== 'guide')) &&
-          <DiagnosticCopy variant={diagnose && !offerImport ? 'primary' : 'ghost'} />}
         <button type="button" className={state?.action === 'retry' || error ? 'wp-btn wp-btn--primary' : 'wp-btn'}
           disabled={busy} onClick={() => void check()}><RefreshCw aria-hidden="true" size={14}/>重新检测</button>
         <button type="button" className="wp-btn wp-btn--ghost" aria-expanded={showGuide} disabled={busy}
           onClick={() => setShowGuide(!showGuide)}>
           {showGuide ? '收起图解' : '查看存储位置图解'}<ChevronDown aria-hidden="true" size={14}/>
         </button>
+        {(diagnose || (onboarding && !available && !busy && state?.action !== 'guide')) &&
+          <DiagnosticCopy variant={diagnose && !offerImport ? 'primary' : 'ghost'} />}
       </div>
       {offerImport && !busy && <p>仅在本机整理，勾选后加入清单。不会开启自动读取。</p>}
       {showGuide && <>

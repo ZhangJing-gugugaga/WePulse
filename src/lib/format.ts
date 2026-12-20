@@ -205,5 +205,5 @@ export function isLongTitle(text: string): boolean {
 }
 
 export function formatOverdueCompact(minutes?: number): string {
-  return formatOverdue(minutes).replace('已过期 ', '逾期').replaceAll(' ', '');
+  return formatOverdue(minutes).replace('已过期 ', '逾期 ').trim();
 }

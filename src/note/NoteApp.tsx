@@ -123,6 +123,9 @@ export function NoteApp({ todoId }: NoteAppProps): React.ReactElement {
         {!overdueText && dueText ? <span className="wp-tag wp-tag--time">{dueText}</span> : null}
         {!overdueText && !dueText && detail.origin !== 'manual' ? <span className="wp-tag wp-tag--muted">{detail.dueRaw ?? UI.timeUnknown}</span> : null}
       </div>
+      {detail.actionText && detail.actionText !== detail.title && (
+        <div className="wp-note-sub selectable" title={detail.actionText}>{detail.actionText}</div>
+      )}
       <div className="wp-note-actions">
         {!isDone ? (
           <button type="button" className="wp-btn wp-btn--primary wp-btn--tiny" onClick={() => void complete()}>

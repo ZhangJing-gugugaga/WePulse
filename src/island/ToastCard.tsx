@@ -5,6 +5,7 @@
  */
 
 import React, { useEffect, useState } from 'react';
+import { X } from 'lucide-react';
 import { UI } from '../lib/labels';
 import { formatDue } from '../lib/format';
 import { StatusLamp } from '../components/StatusLamp';
@@ -55,8 +56,8 @@ export function ToastCard({
         {result === 'failed'
           ? <span role="alert"><StatusLamp tone="danger" text="未确认保存，请重试" /></span>
           : <StatusLamp tone="warn" text={saving ? '正在保存…' : '高时效待办'} />}
-        <button type="button" className="wp-icon-btn" aria-label="关闭提醒" onClick={e => { e.stopPropagation(); onDismiss(); }}>×</button>
         {due ? <span className="wp-toast-due">{due}</span> : null}
+        <button type="button" className="wp-icon-btn wp-icon-btn--tiny wp-icon-btn--close" aria-label="关闭提醒" onClick={e => { e.stopPropagation(); onDismiss(); }}><X aria-hidden="true" size={14} /></button>
       </header>
       <button type="button" className="wp-toast-title" onClick={onOpen} title={title}>
         {title}

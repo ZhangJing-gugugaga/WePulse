@@ -1,15 +1,27 @@
-.wp-history-empty { text-align: center; }
-.wp-history-empty svg { color: var(--wp-tone-ok); margin-block: 12px; }
-.wp-msgbrowser .wp-msgbrowser-filters { min-width: 0; margin: 0; border: 1px solid var(--wp-hairline); border-radius: 13px; }
-.wp-msgbrowser .wp-msg { border: 1px solid var(--wp-hairline); border-radius: 12px; background: var(--wp-surface-2); padding: 13px 16px; }
+.wp-history-empty { text-align: center; padding: 28px 16px; }
+.wp-history-empty svg { color: var(--wp-tone-ok); margin-block: 10px; }
+.wp-msgbrowser .wp-msgbrowser-filters { min-width: 0; margin: 0; border: 1px solid var(--wp-hairline); border-radius: var(--wp-radius-md); }
+.wp-msgbrowser-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.wp-msg-list { display: grid; gap: 10px; }
+.wp-msgbrowser .wp-msg {
+  border: 1px solid var(--wp-hairline);
+  border-radius: 12px;
+  background: var(--wp-surface-2);
+  box-shadow: var(--wp-shadow-card);
+  padding: 12px 14px;
+  transition: border-color var(--wp-dur-fast) var(--wp-ease);
+}
+@media (hover: hover) {
+  .wp-msgbrowser .wp-msg:hover { border-color: var(--wp-hairline-strong); }
+}
 .wp-msg .wp-msg-time { margin-left: auto; }
 .wp-msg .wp-msg-group { color: var(--wp-text-3); }
 .wp-msg .wp-msg-meta { overflow-wrap: anywhere; }
-.wp-msg .wp-msg-sender { font-size: 13px; font-weight: 600; }
-.wp-msg .wp-msg-text { white-space: pre-wrap; font-size: 14px; }
-.wp-msg .wp-msg-actions { text-align: right; }
-.wp-msg .wp-msg-rebuild { padding: 12px; border-radius: 9px; }
-.wp-msg .wp-msg-rebuild label { display: grid; gap: 5px; font-size: 12px; }
-.wp-msg .wp-history-linked { color: var(--wp-tone-ok); font-size: 12px; gap: 2px; }
-
-/* 便签与历史卡片精修 */
+.wp-msg .wp-msg-sender { font-size: var(--wp-fs-sm); font-weight: var(--wp-fw-bold); }
+.wp-msg .wp-msg-text { white-space: pre-wrap; font-size: var(--wp-fs-md); margin-top: 4px; }
+.wp-msg .wp-msg-actions { text-align: right; margin-top: 6px; }
+.wp-msg .wp-msg-rebuild { padding: 12px; border-radius: 10px; background: var(--wp-surface-1); border: 1px solid var(--wp-hairline); margin-top: 8px; }
+.wp-msg .wp-msg-rebuild label { display: grid; gap: 5px; font-size: var(--wp-fs-xs); }
+.wp-msg-rebuild-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; margin-top: 8px; }
+.wp-field--grow { flex: 1 1 180px; }
+.wp-msg .wp-history-linked { display: inline-flex; align-items: center; gap: 3px; color: var(--wp-tone-ok); font-size: var(--wp-fs-xs); font-weight: var(--wp-fw-medium); }

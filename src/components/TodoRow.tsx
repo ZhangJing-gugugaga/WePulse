@@ -81,6 +81,15 @@ export function TodoRow({
         e.preventDefault();
         if (!menuOpen) setAt({x:e.clientX,y:e.clientY});
       }}
+      onKeyDown={e => {
+        if (e.nativeEvent.isComposing || isDone || menuOpen) return;
+        const target = e.target as HTMLElement;
+        if (target.closest('input, textarea, select, dialog')) return;
+        if (e.key === 'p' || e.key === 'P') {
+          e.preventDefault();
+          setMenuOpen(true);
+        }
+      }}
       role="listitem"
     >
       <button

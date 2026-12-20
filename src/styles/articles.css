@@ -7,10 +7,10 @@
   font-size: 12px;
   font-weight: 500;
 }
-.wp-kind--ok { background: var(--wp-surface-1); color: var(--wp-tone-ok); }
-.wp-kind--muted { background: var(--wp-surface-1); color: var(--wp-text-2); }
-.wp-kind--warn { background: var(--wp-surface-1); color: var(--wp-tone-warn); }
-.wp-kind--danger { background: var(--wp-surface-1); color: var(--wp-tone-danger); }
+.wp-kind--ok { background: var(--wp-ok-soft); color: var(--wp-tone-ok); }
+.wp-kind--muted { background: var(--wp-muted-soft); color: var(--wp-text-2); }
+.wp-kind--warn { background: var(--wp-warn-soft); color: var(--wp-tone-warn); }
+.wp-kind--danger { background: var(--wp-danger-soft); color: var(--wp-tone-danger); }
 .wp-articles { padding: 8px 12px 16px; display: grid; gap: 10px; }
 .wp-article {
   min-width: 0;
@@ -25,11 +25,22 @@
 }
 .wp-article-meta, .wp-article summary span { color: var(--wp-text-2); }
 .wp-article-meta .wp-kind { margin-left: auto; }
-.wp-article summary { display:flex; flex-wrap:wrap; cursor: pointer; font-size: 14px; font-weight: 600; margin: 7px 0; list-style: none; }
-.wp-article summary span { flex-basis:100%; display: block; margin-top: 3px; font-size: 12px; font-weight: 400; }
-.wp-article details:not([open]) summary span { overflow: hidden; white-space: nowrap; min-width:0; text-overflow: ellipsis; }
-.wp-article summary svg { margin-left: auto; margin-top: 4px; transition: transform .2s var(--wp-ease); }
-.wp-article details[open] svg { transform: rotate(180deg); }
+.wp-article summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 2px 8px;
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 600;
+  margin: 7px 0;
+  list-style: none;
+}
+.wp-article-title { flex: 1; min-width: 0; overflow-wrap: anywhere; text-wrap: balance; }
+.wp-article summary > span:not(.wp-article-title) { flex-basis: 100%; display: block; margin-top: 2px; font-size: 12px; font-weight: 400; color: var(--wp-text-2); }
+.wp-article details:not([open]) summary > span:not(.wp-article-title) { overflow: hidden; white-space: nowrap; min-width: 0; text-overflow: ellipsis; }
+.wp-article summary svg { flex: none; margin-top: 3px; color: var(--wp-text-2); transition: transform .2s var(--wp-ease); }
+.wp-article details[open] summary svg { transform: rotate(180deg); }
 .wp-article ul { list-style: disc; padding-left: 16px; margin: 6px 0; }
 .wp-article-tools { justify-content: flex-start; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
 .wp-article-tools button { border-radius: 7px; font-size: 12px; }

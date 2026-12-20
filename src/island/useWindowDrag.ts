@@ -72,6 +72,7 @@ export function useWindowDrag(mode: IslandState, motionOff: boolean, onDrop?: ()
         pending = report(drag, false).finally(() => { pending = null; });
       });
     };
+    let clickTimer = 0;
     const finish = async (e: PointerEvent) => {
       const drag = draggingRef.current;
       if (!drag || drag.pointerId !== e.pointerId) return;
@@ -80,7 +81,7 @@ export function useWindowDrag(mode: IslandState, motionOff: boolean, onDrop?: ()
       frame = 0;
       if (!drag.started) return;
       // 只抑制本次 pointerup 派生的 click，不能吞掉下一个真实按钮点击。
-      window.setTimeout(() => { suppressClick.current = false; }, 0);
+      clickTimer = window.setTimeout(() => { suppressClick.current = false; }, 0);
       await pending;
       try {
         if (draggingRef.current || drag.state !== islandStateRef.current) return;
@@ -98,6 +99,7 @@ export function useWindowDrag(mode: IslandState, motionOff: boolean, onDrop?: ()
     window.addEventListener('pointerup', finish);
     window.addEventListener('pointercancel', finish);
     return () => {
+      window.clearTimeout(clickTimer);
       cancelAnimationFrame(frame);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', finish);
