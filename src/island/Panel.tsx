@@ -121,16 +121,16 @@ export function Panel(props: PanelProps): React.ReactElement {
           <span className="wp-title-label">{tool === 'articles' ? '公众号文章' : '待办'}</span>
         </div>
         <div className="wp-panel-head-right">
-          <button className="wp-icon-btn" title="新增待办 (Ctrl+N)" aria-label="新增待办" aria-expanded={tool === 'add'}
-            onClick={() => select('add')}><Plus size={18}/></button>
-          <button className="wp-icon-btn" title="筛选待办 (Ctrl+F)" aria-label="筛选待办" aria-expanded={tool === 'search'}
-            onClick={() => select('search')}><Search size={16}/></button>
-          <button className="wp-icon-btn" title={tool === 'articles' ? '返回待办' : '公众号文章'} aria-label="公众号文章"
-            aria-expanded={tool === 'articles'} onClick={() => select('articles')}><Newspaper size={16}/></button>
-          <button className="wp-icon-btn" title="立即读取" aria-label="立即读取" disabled={read?.running}
-            onClick={props.onReadNow}><RefreshCw className={read?.running ? 'wp-spin' : ''} size={16}/></button>
-          <button className="wp-icon-btn" title={UI.settings} aria-label={UI.settings} onClick={props.onOpenSettings}><Settings2 size={17}/></button>
-          <button className="wp-icon-btn" title="收起清单" aria-label="收起清单" onClick={onCollapse}><X size={17}/></button>
+          <button type="button" className="wp-icon-btn" title="新增待办 (Ctrl+N)" aria-label="新增待办" aria-expanded={tool === 'add'}
+            onClick={() => select('add')}><Plus aria-hidden="true" size={18}/></button>
+          <button type="button" className="wp-icon-btn" title="筛选待办 (Ctrl+F)" aria-label="筛选待办" aria-expanded={tool === 'search'}
+            onClick={() => select('search')}><Search aria-hidden="true" size={16}/></button>
+          <button type="button" className="wp-icon-btn" title={tool === 'articles' ? '返回待办' : '公众号文章'} aria-label="公众号文章"
+            aria-expanded={tool === 'articles'} onClick={() => select('articles')}><Newspaper aria-hidden="true" size={16}/></button>
+          <button type="button" className="wp-icon-btn" title="立即读取" aria-label="立即读取" disabled={read?.running}
+            onClick={props.onReadNow}><RefreshCw aria-hidden="true" className={read?.running ? 'wp-spin' : ''} size={16}/></button>
+          <button type="button" className="wp-icon-btn" title={UI.settings} aria-label={UI.settings} onClick={props.onOpenSettings}><Settings2 aria-hidden="true" size={17}/></button>
+          <button type="button" className="wp-icon-btn" title="收起清单" aria-label="收起清单" onClick={onCollapse}><X aria-hidden="true" size={17}/></button>
         </div>
       </header>
 
@@ -141,11 +141,11 @@ export function Panel(props: PanelProps): React.ReactElement {
         {read?.running ? <ReadProgress read={read} onCancel={props.onCancelRead}/>
         : !detailOpen && tool !== 'articles' && (props.onboardEntry && !state.todos.length ?
           <div className="wp-onboard-entry">
-            <button onClick={props.onboardEntry.onOpen}>选择群聊或私聊，自动整理待办</button>
-            <button aria-label={props.onboardEntry.dismiss} onClick={props.onboardEntry.onDismiss}><X size={13}/></button>
+            <button type="button" onClick={props.onboardEntry.onOpen}>选择群聊或私聊，自动整理待办</button>
+            <button type="button" aria-label={props.onboardEntry.dismiss} onClick={props.onboardEntry.onDismiss}><X aria-hidden="true" size={13}/></button>
           </div>
-        : coverageIssues.length > 0 && <button className="wp-coverage-alert" onClick={props.onOpenSettings}>
-          <AlertCircle size={14}/>{coverageIssues.length} 个会话尚未查完 · 查看设置
+        : coverageIssues.length > 0 && <button type="button" className="wp-coverage-alert" onClick={props.onOpenSettings}>
+          <AlertCircle aria-hidden="true" size={14}/>{coverageIssues.length} 个会话尚未查完 · 查看设置
         </button>)}
       </div>
 
@@ -191,27 +191,27 @@ export function Panel(props: PanelProps): React.ReactElement {
               return saved;
             }} />}
           {search != null && <div className="wp-find">
-            <Search size={15} />
+            <Search aria-hidden="true" size={15} />
             <input autoFocus aria-label="筛选当前分组" placeholder="搜索标题、会话或负责人"
               value={search} onChange={e => onSearch(e.currentTarget.value)} maxLength={120} />
             <span role="status">{rows.length} 条</span>
-            <button className="wp-icon-btn" aria-label="关闭筛选" onClick={() => select(null)}><X size={15}/></button>
+            <button type="button" className="wp-icon-btn" aria-label="关闭筛选" onClick={() => select(null)}><X aria-hidden="true" size={15}/></button>
           </div>}
           <div className="wp-panel-body">
             {state.bucket === 'mine' && !query && <InitialReview />}
             {state.loading && state.todos.length === 0 ? (
               <div className="wp-muted wp-loading" role="status">
-                {slow ? <>读取用时较长 <button className="wp-btn wp-btn--ghost" onClick={props.onRetry}>重新加载</button></> : '正在读取清单…'}
+                {slow ? <>读取用时较长 <button type="button" className="wp-btn wp-btn--ghost" onClick={props.onRetry}>重新加载</button></> : '正在读取清单…'}
               </div>
             ) : state.listError ? (
               <div className="wp-error" role="alert">
                 <p>{state.listError.userMessage || '暂时无法读取清单'}</p>
                 <p>{state.listError.nextAction}</p>
-                <button className="wp-btn wp-btn--ghost" onClick={props.onRetry}>重新加载</button>
+                <button type="button" className="wp-btn wp-btn--ghost" onClick={props.onRetry}>重新加载</button>
               </div>
             ) : query && !rows.length ? (
               <div className="wp-loading">当前分组没有匹配项
-                <button className="wp-btn wp-btn--ghost" onClick={() => select(null)}>清除筛选</button>
+                <button type="button" className="wp-btn wp-btn--ghost" onClick={() => select(null)}>清除筛选</button>
               </div>
             ) : state.todos.length === 0 ? (
               <EmptyState

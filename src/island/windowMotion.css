@@ -12,4 +12,4 @@
   border-radius: 0 0 6px 0; border: solid currentColor; border-width: 0 1.5px 1.5px 0;
   opacity: 0; transition: opacity 150ms ease; pointer-events: none;
 }
-.wp-resize[data-edge='se']:hover::after { opacity: .42; }
+@media (hover:hover) { .wp-resize[data-edge='se']:hover::after { opacity: .42; } }

@@ -128,7 +128,7 @@ export function MessageBrowser({ groups, onRebuilt }: MessageBrowserProps): Reac
   if (noScope) {
     return (
       <div className="wp-card wp-history-empty">
-        <Search size={24} />
+        <Search aria-hidden="true" size={24} />
         <h3>还没有可查看的群</h3>
         <p className="wp-card-note">在「微信与读取」选择项目群并完成首次读取后，就能在这里按时间查找原话。暂停的群不会显示。</p>
       </div>
@@ -180,7 +180,7 @@ export function MessageBrowser({ groups, onRebuilt }: MessageBrowserProps): Reac
           />
         </label>
         <button type="submit" className="wp-btn wp-btn--primary">
-          <Search size={14}/>查找
+          <Search aria-hidden="true" size={14}/>查找
         </button>
         </fieldset>
       </form>
@@ -200,7 +200,7 @@ export function MessageBrowser({ groups, onRebuilt }: MessageBrowserProps): Reac
               <span className="wp-msg-sender">{m.senderName ?? '未知发言人'}</span>
               <span className="wp-msg-group">{enabled.find(g => g.id === m.groupId)?.name ?? '未知群'}</span>
               <span className="wp-msg-time">{formatDateTime(m.sentAtLocal)}</span>
-              {m.hasTodo ? <span className="wp-history-linked"><Check size={12}/>已有待办</span> : null}
+              {m.hasTodo ? <span className="wp-history-linked"><Check aria-hidden="true" size={12}/>已有待办</span> : null}
               {m.withdrawn ? <span className="wp-tag wp-tag--status">已撤回</span> : null}
               {m.isSystem ? <span className="wp-tag wp-tag--muted">系统消息</span> : null}
               {!m.textDecoded ? <span className="wp-tag wp-tag--muted">内容未能解析</span> : null}
@@ -237,14 +237,14 @@ export function MessageBrowser({ groups, onRebuilt }: MessageBrowserProps): Reac
                     onClick={() => void confirmRebuild(m)}
                     disabled={saving || !titleDraft.trim()}
                   >
-                    {saving ? <LoaderCircle size={15} /> : null} 保存为待办
+                    {saving ? <LoaderCircle aria-hidden="true" size={15} /> : null} 保存为待办
                   </button>
                 </div>
               </div>
             ) : (
               <div className="wp-msg-actions">
                 <button type="button" className="wp-btn wp-btn--ghost wp-btn--tiny" disabled={saving || rebuilding !== null} onClick={() => startRebuild(m)}>
-                  <MessageSquarePlus size={14}/>{m.hasTodo ? '补建另一件事' : UI.rebuilt}
+                  <MessageSquarePlus aria-hidden="true" size={14}/>{m.hasTodo ? '补建另一件事' : UI.rebuilt}
                 </button>
               </div>
             )}

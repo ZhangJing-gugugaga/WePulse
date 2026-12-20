@@ -107,7 +107,7 @@ export function Capsule({
             aria-label="上一条"
             onClick={() => step(-1)}
           >
-            <ChevronLeft size={15}/>
+            <ChevronLeft aria-hidden="true" size={15}/>
           </button>
           <button
             type="button"
@@ -115,7 +115,7 @@ export function Capsule({
             aria-label="下一条"
             onClick={() => step(1)}
           >
-            <ChevronRight size={15}/>
+            <ChevronRight aria-hidden="true" size={15}/>
           </button>
         </span>
       ) : null}

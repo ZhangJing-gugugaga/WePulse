@@ -49,9 +49,9 @@ export function PathSetupGuide({ busy, error, onSave, resetError }: Props): Reac
         <div>
           <h4><span>1</span>点微信左下角的三横线</h4>
           <div className="wp-path-sketch" aria-hidden="true">
-            <div className="wp-sketch-rail"><Smartphone size={15}/><Menu size={17}/></div>
+            <div className="wp-sketch-rail"><Smartphone aria-hidden="true" size={15}/><Menu aria-hidden="true" size={17}/></div>
             <div className="wp-sketch-menu">
-              <span>锁定</span><span>意见反馈</span><strong><Settings size={13}/>设置</strong>
+              <span>锁定</span><span>意见反馈</span><strong><Settings aria-hidden="true" size={13}/>设置</strong>
             </div>
             <small>示意</small>
           </div>
@@ -61,7 +61,7 @@ export function PathSetupGuide({ busy, error, onSave, resetError }: Props): Reac
           <h4><span>2</span>打开「账号与存储」</h4>
           <div className="wp-path-sketch" aria-hidden="true">
             <div className="wp-sketch-nav">
-              <strong><UserRound size={12}/>账号与存储</strong><span>通用</span><span>快捷键</span>
+              <strong><UserRound aria-hidden="true" size={12}/>账号与存储</strong><span>通用</span><span>快捷键</span>
             </div>
             <div className="wp-sketch-storage">
               <span>存储空间</span>
@@ -82,7 +82,7 @@ export function PathSetupGuide({ busy, error, onSave, resetError }: Props): Reac
             aria-invalid={!!(problem || error)} placeholder={PATH_SETUP.placeholder}
             onChange={e => update(e.target.value)} />
           <button type="button" className="wp-btn" disabled={picking || busy} onClick={() => void pick()}>
-            <FolderOpen size={15}/>{PATH_SETUP.pickFolder}
+            <FolderOpen aria-hidden="true" size={15}/>{PATH_SETUP.pickFolder}
           </button>
           <button type="submit" className="wp-btn wp-btn--primary" disabled={busy || picking}>保存并检测</button>
         </div>

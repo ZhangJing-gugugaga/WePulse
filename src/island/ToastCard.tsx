@@ -55,10 +55,10 @@ export function ToastCard({
         {result === 'failed'
           ? <span role="alert"><StatusLamp tone="danger" text="未确认保存，请重试" /></span>
           : <StatusLamp tone="warn" text={saving ? '正在保存…' : '高时效待办'} />}
-        <button className="wp-icon-btn" aria-label="关闭提醒" onClick={e => { e.stopPropagation(); onDismiss(); }}>×</button>
+        <button type="button" className="wp-icon-btn" aria-label="关闭提醒" onClick={e => { e.stopPropagation(); onDismiss(); }}>×</button>
         {due ? <span className="wp-toast-due">{due}</span> : null}
       </header>
-      <button className="wp-toast-title" onClick={onOpen} title={title}>
+      <button type="button" className="wp-toast-title" onClick={onOpen} title={title}>
         {title}
       </button>
       <div className="wp-toast-actions">

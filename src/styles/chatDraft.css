@@ -12,8 +12,8 @@
 .wp-import h2 { font-size:15px; font-weight:600; flex:1; }
 .wp-import footer { justify-content:space-between; border-top:1px solid var(--wp-hairline); font-size:12px; color:var(--wp-text-2); }
 .wp-import button { padding:6px; border-radius:8px; cursor:pointer; color:inherit; }
-.wp-import button:hover { background:var(--wp-accent-soft); }
-.wp-import .wp-import-primary, .wp-import .wp-import-primary:hover { color:var(--wp-white); background: var(--wp-primary); padding:8px 14px; font-size:13px; }
+@media (hover:hover) { .wp-import button:hover { background:var(--wp-accent-soft); } }
+.wp-import .wp-import-primary { color:var(--wp-white); background: var(--wp-primary); padding:8px 14px; font-size:13px; }
 .wp-import button:disabled { opacity:.48; cursor:default; }
 .wp-import button:not(:disabled):active { transform:scale(.97); }
 .wp-import-body { overflow:auto; padding: 1px 16px 12px; display:grid; gap:10px; min-height:0; }

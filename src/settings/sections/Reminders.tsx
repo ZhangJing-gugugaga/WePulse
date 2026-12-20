@@ -88,7 +88,7 @@ export function Reminders({ cfg, onChanged }: RemindersProps): React.ReactElemen
             : status.systemAllowed ? 'Windows 允许通知。系统免打扰或专注模式仍可能隐藏横幅。'
             : '暂时无法确认 Windows 通知权限，可在系统设置 → 系统 → 通知中检查。'}
           {status.lastFailure && <> 最近一次提交失败于 {formatDateTime(status.lastFailure)}，仍在提醒时段内的事项会自动重试。</>}
-          <button className="wp-btn wp-btn--ghost wp-btn--tiny" onClick={() => void refresh()}>重新检查</button>
+          <button type="button" className="wp-btn wp-btn--ghost wp-btn--tiny" onClick={() => void refresh()}>重新检查</button>
         </p>}
         <label className="wp-switch">
           <input type="checkbox" checked={r.enabled} onChange={(e) => void patch({ enabled: e.target.checked })} />

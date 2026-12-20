@@ -52,7 +52,7 @@ export function QuickAdd({
         }}
       />
       <button type="submit" className="wp-btn wp-btn--primary wp-btn--tiny" aria-label="保存待办" title="保存待办" disabled={saving || !draft.trim()}>
-        <ArrowUp size={16} />
+        <ArrowUp aria-hidden="true" size={16} />
       </button>
     </form>
   );

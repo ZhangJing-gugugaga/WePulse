@@ -25,7 +25,7 @@ export function UndoBar({ undo, onUndo, onDismiss }: UndoBarProps): React.ReactE
   if (!undo) return null;
 
   return (
-    <div className="wp-undo" role="status" aria-live="polite">
+    <div key={undo.at} className="wp-undo" role="status" aria-live="polite">
       <span className="wp-undo-text">{undo.action === 'undo' ? '已完成' : '已关闭'}「{undo.title}」</span>
       <button
         type="button"

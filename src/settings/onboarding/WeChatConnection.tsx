@@ -78,7 +78,7 @@ export function WeChatConnection({ onDetect, onboarding }: Props): React.ReactEl
   return (
     <div className="wp-card wp-connection" aria-busy={busy}>
       <div className="wp-connection-summary" role="status" data-ready={available || busy}>
-        <StatusIcon size={21} className={busy ? 'wp-loading-icon' : ''} />
+        <StatusIcon aria-hidden="true" size={21} className={busy ? 'wp-loading-icon' : ''} />
         <div>
           <h3>{busy ? '正在查找电脑版微信…' : state?.title ?? '尚未确认微信状态'}</h3>
           {notice && <p className="wp-connection-note">{notice}</p>}
@@ -94,15 +94,15 @@ export function WeChatConnection({ onDetect, onboarding }: Props): React.ReactEl
       </div>
       <div className="wp-card-actions">
         {offerImport && !busy && <button type="button" className="wp-btn wp-btn--primary" onClick={importMessages}>
-          <ClipboardPaste size={15}/>导入或粘贴群消息
+          <ClipboardPaste aria-hidden="true" size={15}/>导入或粘贴群消息
         </button>}
         {(diagnose || (onboarding && !available && !busy && state?.action !== 'guide')) &&
           <DiagnosticCopy variant={diagnose && !offerImport ? 'primary' : 'ghost'} />}
         <button type="button" className={state?.action === 'retry' || error ? 'wp-btn wp-btn--primary' : 'wp-btn'}
-          disabled={busy} onClick={() => void check()}><RefreshCw size={14}/>重新检测</button>
+          disabled={busy} onClick={() => void check()}><RefreshCw aria-hidden="true" size={14}/>重新检测</button>
         <button type="button" className="wp-btn wp-btn--ghost" aria-expanded={showGuide} disabled={busy}
           onClick={() => setShowGuide(!showGuide)}>
-          {showGuide ? '收起图解' : '查看存储位置图解'}<ChevronDown size={14}/>
+          {showGuide ? '收起图解' : '查看存储位置图解'}<ChevronDown aria-hidden="true" size={14}/>
         </button>
       </div>
       {offerImport && !busy && <p>仅在本机整理，勾选后加入清单。不会开启自动读取。</p>}
@@ -113,7 +113,7 @@ export function WeChatConnection({ onDetect, onboarding }: Props): React.ReactEl
       </>}
       {(!onboarding || !available) && !offerImport && !busy && <div className="wp-paste-fallback">
         <button type="button" className="wp-btn wp-btn--ghost" onClick={importMessages}>
-          <ClipboardPaste size={15}/>导入或粘贴群消息
+          <ClipboardPaste aria-hidden="true" size={15}/>导入或粘贴群消息
         </button>
         <span>仅在本机整理，勾选后加入清单。不会开启自动读取。</span>
       </div>}

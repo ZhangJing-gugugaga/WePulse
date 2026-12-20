@@ -30,7 +30,7 @@ export function EmptyState({ coverages, bucket, view, localOnly, onOpenSettings,
   const Mark = !remote ? Icon : problem ? CloudOff : coverages.length ? CalendarCheck2 : Timer;
   return (
     <div className="wp-empty">
-      <span className={remote && problem ? 'wp-empty-mark wp-empty-mark--warning' : 'wp-empty-mark'}><Mark size={23} strokeWidth={1.8} /></span>
+      <span className={remote && problem ? 'wp-empty-mark wp-empty-mark--warning' : 'wp-empty-mark'}><Mark aria-hidden="true" size={23} strokeWidth={1.8} /></span>
       <div className="wp-empty-title">
         {remote ? problem || (coverages.length ? '当前清单暂无待办' : '还没有读取记录') : title}
       </div>

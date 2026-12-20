@@ -119,7 +119,7 @@ textarea {
 
 :root { color-scheme: light dark; font-variant-numeric: tabular-nums; }
 select, option { background: var(--wp-surface-2); color: var(--wp-text-1); }
-:focus-visible { outline: 2px solid var(--wp-accent); outline-offset: 2px; }
+
 h1,h2,h3 { text-wrap: balance; }
 p { text-wrap: pretty; }
 
@@ -134,4 +134,13 @@ button:disabled { cursor:default; opacity:.52; }
 @media (hover:hover) {
   .wp-icon-btn:hover,.wp-btn:not(.wp-btn--primary,.wp-btn--danger):hover { background:var(--wp-accent-soft); color:var(--wp-accent-strong); }
   .wp-btn--primary:hover,.wp-btn--danger:hover { box-shadow:inset 0 0 0 50px var(--wp-shade); }
+}
+
+* { overscroll-behavior:contain; }
+input,select { accent-color:var(--wp-primary); }
+input::placeholder,textarea::placeholder { color:var(--wp-text-3); }
+summary { cursor:pointer; }
+button:not(:disabled):active { transform:scale(.98); }
+@media (prefers-reduced-motion: reduce) {
+  button:not(:disabled):active { transform:none; }
 }

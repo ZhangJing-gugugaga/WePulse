@@ -66,7 +66,7 @@ function SettingsFeedback({ onOpen }: { onOpen: () => void }) {
   if (!banner) return null;
   return (
     <div className="wp-settings-feedback" role="status">
-      {banner.tone === 'neutral' && <Check size={16} />}
+      {banner.tone === 'neutral' && <Check aria-hidden="true" size={16} />}
       <span>{banner.text} {banner.nextAction}</span>
       {banner.tone === 'neutral' && <button type="button" className="wp-btn wp-btn--ghost" onClick={() => {
         dispatch({ type: 'setBanner', banner: null });
@@ -154,7 +154,7 @@ export function SettingsShell({ initialSection }: SettingsShellProps): React.Rea
       <div className="wp-settings">
         <div className="wp-settings-loading">{error || '正在打开设置…'}
           {error && <div className="wp-card-actions">
-            <button className="wp-btn wp-btn--primary" onClick={() => void loadCfg()}>重新加载</button>
+            <button type="button" className="wp-btn wp-btn--primary" onClick={() => void loadCfg()}>重新加载</button>
             <DiagnosticCopy />
           </div>}
         </div>
@@ -169,7 +169,7 @@ export function SettingsShell({ initialSection }: SettingsShellProps): React.Rea
       <div className="wp-settings wp-settings--onboard">
         <SettingsFeedback onOpen={() => void showList()} />
         <header className="wp-onboard-head">
-          <div className="wp-onboard-title"><Activity size={21}/> WePulse</div>
+          <div className="wp-onboard-title"><Activity aria-hidden="true" size={21}/> WePulse</div>
           <ol className="wp-onboard-steps">
             {ONBOARD_TITLES.map((title, i) => (
               <li
@@ -183,7 +183,7 @@ export function SettingsShell({ initialSection }: SettingsShellProps): React.Rea
                   .join(' ')}
               >
                 <button type="button" className="wp-onboard-step-btn" aria-current={i === step ? 'step' : undefined} disabled={i >= step} onClick={() => void setStep(i)}>
-                  <span className="wp-onboard-step-num">{i < step ? <Check size={14}/> : i + 1}</span>
+                  <span className="wp-onboard-step-num">{i < step ? <Check aria-hidden="true" size={14}/> : i + 1}</span>
                   <span>{title}</span>
                 </button>
               </li>
@@ -260,9 +260,9 @@ export function SettingsShell({ initialSection }: SettingsShellProps): React.Rea
     <div className="wp-settings">
       <SettingsFeedback onOpen={() => void showList()} />
       <nav className="wp-settings-nav" aria-label="设置导航">
-        <div className="wp-settings-brand"><Activity size={20}/> WePulse</div>
-        {!cfg.onboardDone && <button className="wp-nav-item wp-nav-resume" onClick={() => setMode('onboard')}>继续首次设置</button>}
-        <button className="wp-nav-item wp-open-list" onClick={() => void showList(!!cfg.onboardDone)}><ListChecks size={16}/>打开待办清单</button>
+        <div className="wp-settings-brand"><Activity aria-hidden="true" size={20}/> WePulse</div>
+        {!cfg.onboardDone && <button type="button" className="wp-nav-item wp-nav-resume" onClick={() => setMode('onboard')}>继续首次设置</button>}
+        <button type="button" className="wp-nav-item wp-open-list" onClick={() => void showList(!!cfg.onboardDone)}><ListChecks aria-hidden="true" size={16}/>打开待办清单</button>
         <div className="wp-nav-divider" role="separator" />
         {SECTIONS.map((s) => (
           <React.Fragment key={s.id}>
@@ -276,7 +276,7 @@ export function SettingsShell({ initialSection }: SettingsShellProps): React.Rea
             aria-current={section === s.id ? 'page' : undefined}
             onClick={() => setSection(s.id)}
           >
-            <s.icon size={16}/>{s.label}
+            <s.icon aria-hidden="true" size={16}/>{s.label}
           </button></React.Fragment>
         ))}
         <button
@@ -285,7 +285,7 @@ export function SettingsShell({ initialSection }: SettingsShellProps): React.Rea
           aria-current={section === 'advanced' ? 'page' : undefined}
           onClick={() => setSection('advanced')}
         >
-          <SlidersHorizontal size={16}/>高级设置
+          <SlidersHorizontal aria-hidden="true" size={16}/>高级设置
         </button>
         <div className="wp-settings-nav-foot">
           <DiagnosticCopy />
@@ -306,8 +306,8 @@ export function SettingsShell({ initialSection }: SettingsShellProps): React.Rea
           <section className="wp-section">
             <h2 className="wp-section-title">本地历史</h2>
             <div className="wp-segmented" role="group" aria-label="历史类型">
-              <button aria-pressed={!articles} onClick={() => setArticles(false)}>消息记录</button>
-              <button aria-pressed={articles} onClick={() => setArticles(true)}>公众号文章</button>
+              <button type="button" aria-pressed={!articles} onClick={() => setArticles(false)}>消息记录</button>
+              <button type="button" aria-pressed={articles} onClick={() => setArticles(true)}>公众号文章</button>
             </div>
             {articles ? <ArticlesView /> : <MessageBrowser groups={cfg.groups} />}
           </section>

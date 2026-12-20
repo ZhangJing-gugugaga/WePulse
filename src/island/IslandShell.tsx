@@ -1,3 +1,4 @@
+import { dismiss } from './dismiss';
 import { useRef, useCallback, useEffect, useState } from 'react';
 import { ArrowUpToLine, Pin, PinOff } from 'lucide-react';
 import { EVT } from '../ipc/contract';
@@ -44,7 +45,7 @@ export function IslandShell() {
     await syncDrop();
     setExpanded(false);
   }, [mode, motionOff, syncDrop]);
-  const dismissToast = useCallback(() => dispatch({ type: 'setToast', toast: null }), [dispatch]);
+  const dismissToast = useCallback(() => dismiss('.wp-toast', () => dispatch({ type: 'setToast', toast: null })), [dispatch]);
   const open = () => {
     setInteracted(true);
     void invokeCmd('island_show_panel', {});
@@ -130,10 +131,10 @@ export function IslandShell() {
         onLater={id => postponeTodo(deps, id, '1h', undefined, true)}
         onIgnore={dismissToast} onDismiss={dismissToast} />}
       {detached && mode === 'capsule' && <div className="wp-float-tools">
-        <button aria-label={pinned ? "取消固定" : "固定悬浮"} title={pinned ? '取消固定' : '固定悬浮'} aria-pressed={pinned} onClick={() => setPinned(!pinned)}>
-          {pinned ? <PinOff size={14}/> : <Pin size={14}/>}
+        <button type="button" aria-label={pinned ? "取消固定" : "固定悬浮"} title={pinned ? '取消固定' : '固定悬浮'} aria-pressed={pinned} onClick={() => setPinned(!pinned)}>
+          {pinned ? <PinOff aria-hidden="true" size={14}/> : <Pin aria-hidden="true" size={14}/>}
         </button>
-        <button aria-label="立即贴边" title="立即贴边" onClick={() => void dock()}><ArrowUpToLine size={15}/></button>
+        <button type="button" aria-label="立即贴边" title="立即贴边" onClick={() => void dock()}><ArrowUpToLine aria-hidden="true" size={15}/></button>
       </div>}
       {(detached || state.toast) && duration && <span key={`dwell-${state.toast?.todoId ?? 'float'}`}
         className={`wp-dwell wp-dwell--${dwellTone}`} aria-hidden="true">

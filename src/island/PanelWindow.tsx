@@ -1,3 +1,4 @@
+import { dismiss } from './dismiss';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { CoverageView } from '../ipc/contract';
 import { EVT } from '../ipc/contract';
@@ -91,7 +92,7 @@ export function PanelWindow(): React.ReactElement {
           onDraftChange={(value) => dispatch({ type: 'setDraft', draft: value })}
           onReadNow={() => void startRead(deps, 'manual')}
           onCancelRead={(runId) => void cancelRead(deps, runId)}
-          onDismissUndo={() => dispatch({ type: 'setUndo', undo: null })}
+          onDismissUndo={() => dismiss('.wp-undo', () => dispatch({ type: 'setUndo', undo: null }))}
           onOpenSettings={() => void invokeCmd('settings_open', {}).catch(() => {
             /* 设置窗口打不开时不影响清单 */
           })}

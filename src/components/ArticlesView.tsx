@@ -41,7 +41,7 @@ function ArticleCard({ article, linked = false }: { article: ArticleView; linked
     <div className="wp-article-meta">{article.officialName || '公众号'} · {(article.publishedAt || article.createdAt).slice(0, 10)}
       <small className={`wp-kind ${statusTones[fetchStatus]}`}>{statuses[fetchStatus]}</small></div>
     <details>
-      <summary><ChevronDown size={15}/>{title}
+      <summary><ChevronDown aria-hidden="true" size={15}/>{title}
         <span>{summary?.oneLiner || article.digest || article.errorNote || '暂无摘要'}</span>
       </summary>
       {article.errorNote && <p>{article.errorNote}</p>}
@@ -52,9 +52,9 @@ function ArticleCard({ article, linked = false }: { article: ArticleView; linked
       </>}
     </details>
     <div className="wp-article-tools">
-      {!linked && <button className="wp-btn wp-article-primary" disabled={busy || added} onClick={() => void run('add')}><Plus size={13}/>{added ? '已加入' : '加入待办'}</button>}
-      <button className="wp-btn wp-article-secondary" disabled={busy} onClick={() => void run('refresh')}><RefreshCw size={12}/>重新抓取</button>
-      <button className="wp-btn wp-article-secondary" disabled={busy} onClick={() => void run('open')}><ExternalLink size={12}/>打开原文</button>
+      {!linked && <button type="button" className="wp-btn wp-article-primary" disabled={busy || added} onClick={() => void run('add')}><Plus aria-hidden="true" size={13}/>{added ? '已加入' : '加入待办'}</button>}
+      <button type="button" className="wp-btn wp-article-secondary" disabled={busy} onClick={() => void run('refresh')}><RefreshCw aria-hidden="true" size={12}/>重新抓取</button>
+      <button type="button" className="wp-btn wp-article-secondary" disabled={busy} onClick={() => void run('open')}><ExternalLink aria-hidden="true" size={12}/>打开原文</button>
     </div>
     {feedback && <small role="status">{feedback}</small>}
   </article>;
@@ -85,10 +85,10 @@ export function ArticlesView({ url }: { url?: string }) {
   }, [url, limit, revision]);
   if (url && error) return null;
   return <section className="wp-articles" aria-label="公众号文章" aria-busy={loading}>
-    {error ? <button className="wp-btn" onClick={() => refresh(n => n + 1)}>{error} · 重试</button>
+    {error ? <button type="button" className="wp-btn" onClick={() => refresh(n => n + 1)}>{error} · 重试</button>
       : !items.length && <p>{loading ? '正在读取文章…' : '所选会话中还没有公众号文章'}</p>}
     {items.map(a => <ArticleCard article={a} key={a.url} linked={!!url}/>)}
-    {items.length < total && <button className="wp-btn" disabled={loading} onClick={() => setLimit(n => n + 20)}>加载更多</button>}
+    {items.length < total && <button type="button" className="wp-btn" disabled={loading} onClick={() => setLimit(n => n + 20)}>加载更多</button>}
   </section>;
 }
 

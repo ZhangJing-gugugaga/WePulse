@@ -94,7 +94,7 @@ export function TodoRow({
         }}
       >
         <span className="wp-check-box" aria-hidden="true">
-          {isDone && item.status !== 'done' ? <RotateCcw size={14}/> : <Check size={13} strokeWidth={3} />}
+          {isDone && item.status !== 'done' ? <RotateCcw aria-hidden="true" size={14}/> : <Check aria-hidden="true" size={13} strokeWidth={3} />}
         </span>
       </button>
 
@@ -109,13 +109,13 @@ export function TodoRow({
           buttons[(i + buttons.length + (e.key === 'ArrowDown' ? 1 : -1)) % buttons.length]?.focus();
         }}
         onClick={e=>{e.stopPropagation();setAt(null);}}>
-        <button onClick={() => onOpen(item.id)}><FileText size={15}/>查看详情</button>
-        {!isDone && <button onClick={()=>setMenuOpen(true)}><AlarmClock size={15}/>推迟提醒</button>}
-        {!isDone && <button onClick={()=>onPin(item.id,!item.pinnedNote)}>
-          {item.pinnedNote ? <><PinOff size={15}/>收回便签</> : <><Pin size={15}/>钉成便签</>}
+        <button type="button" onClick={() => onOpen(item.id)}><FileText aria-hidden="true" size={15}/>查看详情</button>
+        {!isDone && <button type="button" onClick={()=>setMenuOpen(true)}><AlarmClock aria-hidden="true" size={15}/>推迟提醒</button>}
+        {!isDone && <button type="button" onClick={()=>onPin(item.id,!item.pinnedNote)}>
+          {item.pinnedNote ? <><PinOff aria-hidden="true" size={15}/>收回便签</> : <><Pin aria-hidden="true" size={15}/>钉成便签</>}
         </button>}
-        <button onClick={()=>onComplete(item.id)}>
-          {isDone ? <><RotateCcw size={15}/>重新打开</> : <><Check size={15}/>标记完成</>}
+        <button type="button" onClick={()=>onComplete(item.id)}>
+          {isDone ? <><RotateCcw aria-hidden="true" size={15}/>重新打开</> : <><Check aria-hidden="true" size={15}/>标记完成</>}
         </button>
       </dialog>}
       <div className="wp-row-main">
@@ -190,9 +190,9 @@ export function TodoRow({
       </span>}
       {!isDone ? (
         <div className="wp-row-side" onClick={(e) => e.stopPropagation()}>
-          <button className="wp-icon-btn" aria-label={item.pinnedNote ? "收回便签" : "钉成便签"} title={item.pinnedNote ? '收回便签' : '钉成便签'}
+          <button type="button" className="wp-icon-btn" aria-label={item.pinnedNote ? "收回便签" : "钉成便签"} title={item.pinnedNote ? '收回便签' : '钉成便签'}
             onClick={() => onPin(item.id, !item.pinnedNote)}>
-            {item.pinnedNote ? <PinOff size={15}/> : <Pin size={15}/>}
+            {item.pinnedNote ? <PinOff aria-hidden="true" size={15}/> : <Pin aria-hidden="true" size={15}/>}
           </button>
           <button
             type="button"
@@ -201,7 +201,7 @@ export function TodoRow({
             title="推迟提醒" aria-expanded={menuOpen}
             onClick={() => setMenuOpen((v) => !v)}
           >
-            <AlarmClock size={16} />
+            <AlarmClock aria-hidden="true" size={16} />
           </button>
           {menuOpen ? (
             <PostponeMenu

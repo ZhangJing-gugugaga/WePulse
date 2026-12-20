@@ -104,3 +104,11 @@
 .wp-popover-actions { margin-top:8px; justify-content:flex-end; }
 .wp-postpone input { width:100%; }
 dialog::backdrop { background:var(--wp-shade); }
+
+.wp-windowed > div { position:absolute; inset:0 0 auto; }
+.wp-postpone[open],.wp-more[open],.wp-row-menu[open] { animation:menu-in var(--wp-dur-fast) var(--wp-ease); }
+.wp-toast,.wp-undo { animation:notice-in var(--wp-dur-normal) var(--wp-ease); }
+.wp-toast[data-leaving],.wp-undo[data-leaving] { animation:notice-out var(--wp-dur-fast) ease-in forwards; }
+@keyframes menu-in { from { opacity:0; transform:scale(.96); } }
+@keyframes notice-in { from { opacity:0; transform:translateY(8px) scale(.98); } }
+@keyframes notice-out { to { opacity:0; transform:translateY(-4px); } }

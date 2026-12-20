@@ -145,21 +145,21 @@ export function TodoDetail({
     }}>
       <div className="wp-detail-head">
         <button type="button" className="wp-btn wp-btn--ghost wp-btn--tiny" onClick={onBack}>
-          <ArrowLeft size={14} />{UI.backToList}
+          <ArrowLeft aria-hidden="true" size={14} />{UI.backToList}
         </button>
         {!edit && <button type="button" className="wp-icon-btn" aria-label="更多操作" onClick={() => more.current?.showModal()}>⋯</button>}
         <dialog ref={more} className="wp-more" aria-label="更多操作" onClick={e => {
           if (e.target === e.currentTarget || (e.target as Element).closest('button')) more.current?.close();
         }}>
           {!edit && <button type="button" className="wp-btn wp-btn--ghost wp-btn--tiny" onClick={beginEdit}>
-            <PencilLine size={13} />修改
+            <PencilLine aria-hidden="true" size={13} />修改
           </button>}
           <button
             type="button"
             className="wp-btn wp-btn--ghost wp-btn--tiny"
             disabled={saving} onClick={() => onPinNote(detail.id, !detail.pinnedNote)}
           >
-            {detail.pinnedNote ? <PinOff size={13}/> : <Pin size={13}/>}{detail.pinnedNote ? UI.unpinNote : UI.pinNote}
+            {detail.pinnedNote ? <PinOff aria-hidden="true" size={13}/> : <Pin aria-hidden="true" size={13}/>}{detail.pinnedNote ? UI.unpinNote : UI.pinNote}
           </button>
           {!manual && <><button type="button" className="wp-btn wp-btn--ghost wp-btn--tiny" onClick={() => void copy('group')}>
             {UI.copyGroupName}

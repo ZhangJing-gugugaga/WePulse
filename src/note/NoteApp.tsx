@@ -104,7 +104,7 @@ export function NoteApp({ todoId }: NoteAppProps): React.ReactElement {
   return (
     <div className="wp-note wp-glass-note" data-tauri-drag-region>
       <div className="wp-note-head" data-tauri-drag-region>
-        <span className="wp-note-group" data-tauri-drag-region><Pin size={13}/>{detail.groupName ?? '手工待办'}</span>
+        <span className="wp-note-group" data-tauri-drag-region><Pin aria-hidden="true" size={13}/>{detail.groupName ?? '手工待办'}</span>
         <button
           type="button"
           className="wp-icon-btn wp-icon-btn--close"
@@ -112,7 +112,7 @@ export function NoteApp({ todoId }: NoteAppProps): React.ReactElement {
           title="关闭便签"
           onClick={() => void close()}
         >
-          <X size={15}/>
+          <X aria-hidden="true" size={15}/>
         </button>
       </div>
       <div className={`wp-note-title ${isDone ? 'wp-note-title--done' : ''}`} title={detail.title}>
@@ -126,11 +126,11 @@ export function NoteApp({ todoId }: NoteAppProps): React.ReactElement {
       <div className="wp-note-actions">
         {!isDone ? (
           <button type="button" className="wp-btn wp-btn--primary wp-btn--tiny" onClick={() => void complete()}>
-            <Check size={14}/>{UI.done}
+            <Check aria-hidden="true" size={14}/>{UI.done}
           </button>
         ) : (
           <><span className="wp-tag wp-tag--muted">{detail.status === 'done' ? '已完成' : detail.status === 'archived' ? '回看' : '已关闭'}</span>
-          <button type="button" className="wp-btn wp-btn--ghost" onClick={() => void complete()}><RotateCcw size={14}/>{detail.canUndo ? '撤销完成' : '重新打开'}</button></>
+          <button type="button" className="wp-btn wp-btn--ghost" onClick={() => void complete()}><RotateCcw aria-hidden="true" size={14}/>{detail.canUndo ? '撤销完成' : '重新打开'}</button></>
         )}
       </div>
     </div>

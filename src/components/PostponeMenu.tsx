@@ -64,7 +64,7 @@ export function PostponeMenu({ onPreset, onCustom, onClose }: PostponeMenuProps)
         e.preventDefault();
         if (customOpen) setCustomOpen(false); else onClose();
       }}>
-      <h3>推迟提醒<button type="button" className="wp-icon-btn" onClick={onClose} aria-label="关闭"><X size={16}/></button></h3>
+      <h3>推迟提醒<button type="button" className="wp-icon-btn" onClick={onClose} aria-label="关闭"><X aria-hidden="true" size={16}/></button></h3>
       <span className="wp-muted">只改提醒，截止时间保持不变</span>
       {customOpen ? (
         <form onSubmit={e => {
@@ -84,17 +84,17 @@ export function PostponeMenu({ onPreset, onCustom, onClose }: PostponeMenuProps)
       ) : (
         <>
           <button type="button" className="wp-menu-item" onClick={() => onPreset('1h')}>
-            <Clock3 size={16}/>{UI.postpone1h}
+            <Clock3 aria-hidden="true" size={16}/>{UI.postpone1h}
           </button>
           <button type="button" className="wp-menu-item" disabled={afterHours} onClick={() => onPreset('offWork')}>
-            <Moon size={16}/>{UI.postponeOffWork}<small>{afterHours ? '已过' : hours?.offWork ?? '…'}</small>
+            <Moon aria-hidden="true" size={16}/>{UI.postponeOffWork}<small>{afterHours ? '已过' : hours?.offWork ?? '…'}</small>
           </button>
           <button type="button" className="wp-menu-item" onClick={() => onPreset('tomorrowMorning')}>
-            <Sunrise size={16}/>{UI.postponeTomorrow}<small>{hours?.workStart ?? '…'}</small>
+            <Sunrise aria-hidden="true" size={16}/>{UI.postponeTomorrow}<small>{hours?.workStart ?? '…'}</small>
           </button>
           <div className="wp-menu-sep" />
           <button type="button" className="wp-menu-item" onClick={() => setCustomOpen(true)}>
-            <CalendarClock size={16}/>{UI.postponeCustom}
+            <CalendarClock aria-hidden="true" size={16}/>{UI.postponeCustom}
           </button>
         </>
       )}

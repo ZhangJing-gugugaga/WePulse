@@ -162,10 +162,10 @@ function Editor({ close }: {close: () => void}) {
   return <dialog className="wp-import" ref={dialog} aria-labelledby="chat-heading"
     onCancel={e => { e.preventDefault(); if (!busy) close(); }}>
     <header>
-      {rows && (!saved || file) ? <button type="button" aria-label="返回消息" disabled={busy} onClick={() => {setRows(null);setNotice('');}}><ArrowLeft size={17}/></button>
-        : <MessageSquareText size={18}/>}
+      {rows && (!saved || file) ? <button type="button" aria-label="返回消息" disabled={busy} onClick={() => {setRows(null);setNotice('');}}><ArrowLeft aria-hidden="true" size={17}/></button>
+        : <MessageSquareText aria-hidden="true" size={18}/>}
       <h2 id="chat-heading">{rows ? '核对待办' : '从群消息整理'}</h2>
-      <button type="button" title="关闭并清空临时内容" aria-label="关闭并清空临时内容" onClick={close} disabled={busy}><X size={17}/></button>
+      <button type="button" title="关闭并清空临时内容" aria-label="关闭并清空临时内容" onClick={close} disabled={busy}><X aria-hidden="true" size={17}/></button>
     </header>
     <div className="wp-import-body">
       {!rows ? <>
@@ -174,11 +174,11 @@ function Editor({ close }: {close: () => void}) {
           <p>每 30 秒检查一次文件，已添加 {watch.added} 条给 @{watch.alias} 的事项。</p>
           <p>上次成功 {timeLabel(watch.checked)} · 记录更新 {timeLabel(watch.changed)}</p>
           {watch.problem && <p role="alert">{watch.problem}</p>}
-          <div><button disabled={busy} onClick={()=>operate('check')}>立即检查</button>
-            <button disabled={busy} onClick={()=>operate('stop')}>停止跟踪</button></div>
+          <div><button type="button" disabled={busy} onClick={()=>operate('check')}>立即检查</button>
+            <button type="button" disabled={busy} onClick={()=>operate('stop')}>停止跟踪</button></div>
         </section>}
         <button className="wp-file-pick" type="button" disabled={busy} onClick={()=>operate('pick')}>
-          <FileUp size={16}/>{file ? '换一份记录' : '导入聊天记录'}
+          <FileUp aria-hidden="true" size={16}/>{file ? '换一份记录' : '导入聊天记录'}
         </button>
         {file ? <>
           <section className="wp-file-info">
@@ -186,19 +186,19 @@ function Editor({ close }: {close: () => void}) {
             <p>{file.messages.length} 条文字 · 已跳过 {file.skipped} 条非文字或重复记录</p>
             {batch?.length ? <p>{batch[0]?.sent} 至 {batch.at(-1)?.sent}</p> : null}
             {pages>1 && <div>
-              <button disabled={busy || !page} onClick={()=>setPage(page-1)}>更早</button>
+              <button type="button" disabled={busy || !page} onClick={()=>setPage(page-1)}>更早</button>
               <span>第 {page+1} / {pages} 批</span>
-              <button disabled={busy || page+1>=pages} onClick={()=>setPage(page+1)}>更晚</button>
+              <button type="button" disabled={busy || page+1>=pages} onClick={()=>setPage(page+1)}>更晚</button>
             </div>}
             {batch?.length ? <details><summary>查看本批 {batch.length} 条文字</summary>
               {batch.map((m,i)=><p key={i}>{m.sent} {m.sender}<br/>{m.text}</p>)}</details> : null}
-            <button disabled={busy} onClick={()=>{setFile(null);setToken(null);setNotice('');}}>返回粘贴</button>
+            <button type="button" disabled={busy} onClick={()=>{setFile(null);setToken(null);setNotice('');}}>返回粘贴</button>
           </section>
           {token && <section className="wp-file-info">
             <strong>自动收下新指派</strong>
             <p>需要本机程序持续更新同一文件。只跟踪新增的 @你 指派，尝试合并紧随其后的明确改期。每句依据在本机保留前 500 字，标题和群名随备份导出。已有记录请分批整理。不会直读微信。</p>
             <label>我的群昵称<input maxLength={48} disabled={busy} value={alias} onChange={e=>setAlias(e.target.value)} placeholder="不含 @"/></label>
-            <button disabled={busy || !alias.trim()} onClick={()=>operate('enable')}>{watch?.group ? '替换原跟踪文件' : '开启后台跟踪'}</button>
+            <button type="button" disabled={busy || !alias.trim()} onClick={()=>operate('enable')}>{watch?.group ? '替换原跟踪文件' : '开启后台跟踪'}</button>
           </section>}
           {!token && !watch?.group && <p>本次只整理所选记录。持续跟踪需要文件带有账号和群标识。</p>}
         </> : <>
@@ -232,7 +232,7 @@ function Editor({ close }: {close: () => void}) {
     <footer>
       <span>{rows ? '存为本机手记' : file ? '按每条发言时间识别' : text.length + ' / 16000'}</span>
       <button type="button" className="wp-import-primary" disabled={busy || (rows ? !selected.length : file ? !batch?.length : !text.trim() || !date)}
-        onClick={rows ? save : preview}>{rows && <Check size={15}/>}{busy ? '处理中…' : rows ? '添加所选 · ' + selected.length : file ? '整理本批' : '整理待办'}</button>
+        onClick={rows ? save : preview}>{rows && <Check aria-hidden="true" size={15}/>}{busy ? '处理中…' : rows ? '添加所选 · ' + selected.length : file ? '整理本批' : '整理待办'}</button>
     </footer>
   </dialog>;
 }

@@ -136,7 +136,7 @@ export function TodoList({
               onClick={() => setExpandedDays((prev) => ({ ...prev, [group.key]: !open }))}
             >
               <span className="wp-day-arrow" aria-hidden="true">
-                {open ? <ChevronDown size={14}/> : <ChevronRight size={14}/>}
+                {open ? <ChevronDown aria-hidden="true" size={14}/> : <ChevronRight aria-hidden="true" size={14}/>}
               </span>
               <span>{formatDateOnly(`${group.key}T00:00:00`)}</span>
               <span className="wp-day-count">{group.items.length} 条</span>
