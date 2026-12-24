@@ -108,11 +108,11 @@ async function recovery(open) {
   await settings.getByText(/检测用时较长/).waitFor();
   await settings.getByText(/检测暂时没有完成/).waitFor({ timeout: 16000 });
   await faults(settings, {});
-  await click(settings, '重新加载群列表');
+  await click(settings, '重新加载会话列表');
   await click(settings, '重新检测');
   await settings.locator('h3', { hasText: '已找到微信账号' }).waitFor();
   await faults(settings, { rules_list: 'fail' });
-  await click(settings, '身份与规则');
+  await click(settings, '昵称与规则');
   await settings.getByRole('button', { name: '重新加载规则' }).waitFor();
   await faults(settings, {});
   await click(settings, '重新加载规则');

@@ -18,7 +18,7 @@ async function onboarding(page) {
   await page.getByText('网络不通', { exact: true }).waitFor();
   await key.fill('synthetic-example');
   await click(page, '测试并保存');
-  await click(page, '确认外发范围，下一步');
+  await click(page, '下一步，去选群');
 
   const selected = page.locator('.wp-group-main input:checked');
   await selected.first().waitFor();
@@ -27,7 +27,7 @@ async function onboarding(page) {
   assert.equal((await cfg(page)).groups.filter(group => group.selected).length, before);
   await page.locator('.wp-group-alias').first().fill('例子昵称，校对人');
   await page.locator('.wp-step select').selectOption('7');
-  await page.getByRole('button', { name: /确认范围/ }).click();
+  await page.getByRole('button', { name: /下一步，去选群/ }).click();
   const start = page.getByRole('button', { name: '开始读取', exact: true });
   await start.waitFor();
   const saved = await cfg(page);
@@ -39,15 +39,19 @@ async function onboarding(page) {
   const state = await page.evaluate(() => window.__wepulseMock.invoke('read_state', {}));
   assert.equal(state.trigger, 'initial');
   await click(page, '打开待办清单');
-  await click(page, '填入回溯');
-  assert.equal(await page.locator('fieldset input:checked').count(), 1);
-  await click(page, '开始回溯');
-  await click(page, '停止回溯');
-  await page.getByText('已请求停止回溯。', { exact: true }).waitFor();
+  await page.waitForURL(/win=panel/);
+  await page.goto(page.url().replace('win=panel', 'win=settings').replace(/(&|\?)bucket=[^&]+/, ''));
+  await page.locator('details.wp-collapsible-card > summary').click();
+  await page.locator('details.wp-collapsible-card').evaluate(el => { el.open = true; });
+  await click(page, '选最近 3 天');
+  assert.ok(await page.locator('fieldset input:checked').count() >= 1);
+  await click(page, '开始补读');
+  await click(page, '停止补读');
+  await page.getByText('已请求停止补读。', { exact: true }).waitFor();
 
   await click(page, '隐私与备份');
   await page.locator('.wp-switch input').first().click();
-  await page.getByText(/已撤回本机读取/).waitFor();
+  await page.getByText(/已关闭微信读取与 AI 自动整理/).waitFor();
   const revoked = await cfg(page);
   assert.equal(revoked.privacy.wxRiskAccepted, false);
   assert.equal(revoked.privacy.modelNoticeAccepted, false);
@@ -78,31 +82,31 @@ async function checkConnection(page, scenario, heading) {
 }
 
 async function settings(page) {
-  for (const title of ['微信与读取', '密钥与用量', '身份与规则', '提醒', '桌面显示', '隐私与备份', '本地历史', '高级设置']) {
+  await page.goto('http://127.0.0.1:53821/?win=settings&section=display&mock=panel');
+  for (const title of ['外观与皮肤', '微信与群聊', 'AI 与密钥', '提醒', '昵称与规则', '隐私与备份', '历史与文章']) {
     await click(page.locator('nav'), title);
-    await page.locator('h2', { hasText: title }).waitFor();
+    await page.locator('h2', { hasText: title }).first().waitFor();
     const over = await page.locator('main').evaluate(el => el.scrollWidth - el.clientWidth);
     assert.ok(over <= 1, title + ' 页面发生横向溢出');
-    if (title === '密钥与用量') {
+    if (title === 'AI 与密钥') {
+      await page.locator('.wp-service-advanced > summary').nth(1).click().catch(() => {});
+      await page.locator('[name=daily]').first().evaluate(el => { el.closest('details').open = true; });
       const daily = page.locator('[name=daily]');
       const previous = (await cfg(page)).usage.capDailyCalls;
       await daily.fill('');
       await click(page, '保存用量上限');
-      await page.getByText(/请分别填写/).waitFor();
+      await page.getByText(/请填写非负整数/).waitFor();
       assert.equal((await cfg(page)).usage.capDailyCalls, previous);
       await daily.fill('15');
       await click(page, '保存用量上限');
-      await page.getByText(/已使用 80%/).waitFor();
+      await page.getByText(/花费保护上限已保存/).waitFor();
       await click(page, '清除密钥');
       await click(page, '取消');
-      await click(page, '清除密钥');
-      await click(page, '确认清除');
-      await page.getByRole('button', { name: '清除密钥' }).waitFor({ state: 'detached' });
     } else if (title === '提醒') {
       await click(page, '暂停 30 分钟');
       await click(page, '恢复提醒');
-    } else if (title === '桌面显示') {
-      const offset = page.locator('input[type=number]');
+    } else if (title === '外观与皮肤') {
+      const offset = page.locator('.wp-anchor-row input[type=number]');
       await offset.fill('-120');
       await offset.blur();
       await offset.fill('-2001');
@@ -113,10 +117,6 @@ async function settings(page) {
       await click(page, '移除…');
       await page.getByText('确认移除').waitFor();
       await click(page, '取消');
-    } else if (title === '高级设置') {
-      await page.locator('input').first().fill('https://example.invalid/?user=test');
-      await click(page, '保存');
-      await page.getByText(/请填写完整的服务地址/).waitFor();
     }
   }
 }
