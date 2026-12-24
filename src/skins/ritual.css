@@ -1,0 +1,353 @@
+/* ==========================================================================
+ * 六套皮肤可逆物理仪式（长按蓄力 → 取消回弹 → 完成飞走 → 撤销时光倒流）
+ * 所有舞台元素挂在 Fixed 舞台层 #wp-ritual-stage（不被面板 overflow 裁切、不占列表布局）。
+ * ========================================================================== */
+
+#wp-ritual-stage {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none;
+  z-index: 99970;
+  overflow: hidden;
+  contain: strict;
+}
+
+#wp-ritual-stage * {
+  pointer-events: none !important;
+  user-select: none;
+}
+
+/* 长按与归来时：真实行保留占位、隐藏视觉内容（由舞台替身无缝接管） */
+.wp-row[data-ritual-holding="1"],
+.wp-row[data-ritual-returning="1"] {
+  background: transparent !important;
+  background-image: none !important;
+  box-shadow: none !important;
+  border-color: transparent !important;
+}
+.wp-row[data-ritual-holding="1"] > *,
+.wp-row[data-ritual-returning="1"] > *,
+.wp-row[data-ritual-holding="1"]::before,
+.wp-row[data-ritual-holding="1"]::after,
+.wp-row[data-ritual-returning="1"]::before,
+.wp-row[data-ritual-returning="1"]::after {
+  opacity: 0 !important;
+  transition: none !important;
+  animation: none !important;
+}
+
+.rt-hold-host,
+.rt-exit-box {
+  position: fixed;
+  pointer-events: none;
+  transform-style: preserve-3d;
+}
+.rt-mirror-box {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: hidden;
+}
+
+/* ---------- 1. 纸质书签：纸卷圆筒与层叠纸圈断面 ---------- */
+.rt-paper-back {
+  position: absolute;
+  inset: 0;
+  background:
+    repeating-linear-gradient(90deg, rgba(150, 115, 60, 0.06) 0 1px, transparent 1px 5px),
+    linear-gradient(180deg, #efe2c4, #e7d6b2);
+  border-radius: 3px;
+}
+.rt-paper-cylinder {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 4px;
+  background:
+    repeating-linear-gradient(90deg, rgba(110, 80, 35, 0.07) 0 1px, transparent 1px 3px),
+    linear-gradient(
+      90deg,
+      #b59667 0%,
+      #e6d3ab 15%,
+      #fffaf0 32%,
+      #f5e8cc 46%,
+      #d8c096 70%,
+      #ad8f60 88%,
+      #8e7144 100%
+    );
+  box-shadow:
+    0 8px 16px -4px rgba(70, 45, 15, 0.28),
+    0 2px 4px rgba(70, 45, 15, 0.16),
+    inset 0 1px 0 rgba(255, 252, 244, 0.9);
+  border: 1px solid rgba(130, 98, 52, 0.22);
+}
+/* 右端同心纸圈截面（一卷纸最传神的层叠细节） */
+.rt-paper-end {
+  position: absolute;
+  right: -5px;
+  top: -1px;
+  bottom: -1px;
+  width: 11px;
+  border-radius: 50%;
+  background: repeating-radial-gradient(
+    ellipse at center,
+    #fbf3df 0 1.1px,
+    #cfb588 1.3px 2.3px
+  );
+  border: 1px solid rgba(130, 98, 52, 0.35);
+  box-shadow: inset -1px 0 2px rgba(90, 60, 20, 0.22);
+}
+.rt-loose-roll-wrap {
+  pointer-events: none;
+}
+.rt-paper-roll-pos {
+  position: absolute;
+}
+
+/* ---------- 2. 透光玻璃：裂纹画布与时光倒流金缮 ---------- */
+.rt-glass-crack-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.rt-glass-shard {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  transform-origin: 50% 50%;
+  backface-visibility: hidden;
+  will-change: transform, opacity;
+}
+.rt-time-ring {
+  position: absolute;
+  width: 80px;
+  height: 80px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(210, 248, 255, 0.85);
+  box-shadow: 0 0 18px rgba(140, 230, 255, 0.35), inset 0 0 12px rgba(255, 255, 255, 0.3);
+}
+.rt-kintsugi-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 4;
+  filter: drop-shadow(0 0 4px rgba(246, 207, 101, 0.55));
+}
+
+/* ---------- 3. 机械翻牌：半页牌片、中缝轴杆、LED 蓄力格 ---------- */
+.rt-board-half {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  height: 50%;
+  overflow: hidden;
+  transform-origin: 50% 100%;
+  backface-visibility: hidden;
+}
+.rt-board-top { top: 0; }
+.rt-board-bot {
+  top: 50%;
+  transform-origin: 50% 0;
+}
+.rt-board-hinge {
+  position: absolute;
+  left: 0;
+  top: calc(50% - 1px);
+  width: 100%;
+  height: 2px;
+  background: rgba(20, 22, 26, 0.7);
+  border-radius: 1px;
+}
+.rt-board-leds {
+  position: absolute;
+  right: 48px;
+  top: 4px;
+  display: flex;
+  gap: 3px;
+  padding: 2px 5px;
+  background: rgba(12, 14, 18, 0.72);
+  border-radius: 2px;
+  border: 1px solid rgba(255, 191, 59, 0.22);
+}
+.rt-board-leds i {
+  width: 5px;
+  height: 8px;
+  background: #2c3036;
+  border-radius: 0.5px;
+  transition: background-color 60ms linear;
+}
+.rt-board-leds i.is-lit {
+  background: #ffbf3b;
+  box-shadow: 0 0 4px rgba(255, 191, 59, 0.8);
+}
+.rt-flap-back {
+  box-shadow: inset 0 0 0 1px rgba(255, 191, 59, 0.3);
+}
+
+/* ---------- 4. 黑胶唱片：迷你唱片、唱臂、声波细柱 ---------- */
+.rt-vinyl-disc-art {
+  background-image:
+    conic-gradient(from 20deg, transparent 0deg, rgba(255, 255, 255, 0.14) 22deg, transparent 58deg, transparent 185deg, rgba(255, 255, 255, 0.12) 210deg, transparent 250deg),
+    radial-gradient(circle, #d8d0c8 0 4%, var(--v-ink, #9a2b23) 4.5% 30%, #140f12 31% 100%),
+    repeating-radial-gradient(circle, #1a1418 0 1.2px, #2d2429 1.4px 2.6px) !important;
+}
+.rt-vinyl-arm {
+  position: absolute;
+  left: 4px;
+  top: 5px;
+  width: 3px;
+  height: 46px;
+  transform-origin: 50% 4px;
+  background: linear-gradient(90deg, #8f8a86, #e9e4de 50%, #7c7773);
+  border-radius: 2px;
+  box-shadow: 0 2px 4px rgba(50, 20, 15, 0.2);
+}
+.rt-vinyl-arm::after {
+  content: '';
+  position: absolute;
+  bottom: -7px;
+  left: -3px;
+  width: 9px;
+  height: 11px;
+  border-radius: 2px;
+  background: #9a2b23;
+  border: 1px solid rgba(60, 15, 12, 0.4);
+}
+.rt-vinyl-arm-wrap {
+  border-radius: 50%;
+  background: radial-gradient(circle, #f3ebe2 0 35%, #6d645e 40% 100%);
+  box-shadow: 0 1px 3px rgba(50, 20, 15, 0.3);
+}
+.rt-vinyl-wave {
+  position: absolute;
+  left: 44px;
+  right: 64px;
+  bottom: 2px;
+  height: 18px;
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  opacity: 0.9;
+}
+.rt-vinyl-wave i {
+  width: 2px;
+  border-radius: 1px;
+  display: block;
+}
+
+/* ---------- 5. 山水手卷：水墨晕染、书写飞白、朱砂印章与紫檀木轴 ---------- */
+.rt-ink-blots {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
+}
+.rt-ink-blots i {
+  position: absolute;
+  background: radial-gradient(
+    ellipse at center,
+    rgba(18, 34, 40, 0.8) 0%,
+    rgba(26, 48, 54, 0.46) 42%,
+    rgba(34, 54, 60, 0.08) 62%,
+    rgba(34, 54, 60, 0) 74%
+  );
+  filter: blur(1.6px);
+}
+.rt-ink-brush-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  color: #1e3136;
+}
+.rt-seal-stamp {
+  filter: drop-shadow(0 1px 2px rgba(140, 30, 18, 0.22));
+  opacity: 0.95;
+}
+.rt-ink-roller {
+  border-radius: 9px;
+  background: linear-gradient(90deg, #2c190d 0%, #6b4425 22%, #8c5e37 38%, #4c2e18 72%, #26150a 100%);
+  box-shadow: 0 6px 14px rgba(25, 15, 8, 0.3);
+}
+.rt-ink-roller::before,
+.rt-ink-roller::after {
+  content: '';
+  position: absolute;
+  left: -2px;
+  right: -2px;
+  height: 5px;
+  border-radius: 3px;
+  background: linear-gradient(90deg, #8a6a3a, #d8b878 50%, #7a5a30);
+}
+.rt-ink-roller::before { top: -3px; }
+.rt-ink-roller::after { bottom: -3px; }
+
+/* ---------- 6. 套色海报：错版、十字规线、硬边油墨格 ---------- */
+.rt-print-plate {
+  z-index: 2;
+}
+.rt-print-reg {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  margin-left: -7px;
+  margin-top: -7px;
+  border: 1.5px solid #172a8c;
+  border-radius: 50%;
+  opacity: 0;
+  z-index: 4;
+}
+.rt-print-reg::before,
+.rt-print-reg::after {
+  content: '';
+  position: absolute;
+  background: #172a8c;
+}
+.rt-print-reg::before {
+  left: 50%;
+  top: -5px;
+  bottom: -5px;
+  width: 1.5px;
+  transform: translateX(-50%);
+}
+.rt-print-reg::after {
+  top: 50%;
+  left: -5px;
+  right: -5px;
+  height: 1.5px;
+  transform: translateY(-50%);
+}
+.rt-print-inkbar {
+  position: absolute;
+  left: 14px;
+  bottom: 4px;
+  display: flex;
+  gap: 3px;
+  z-index: 5;
+}
+.rt-print-inkbar i {
+  width: 11px;
+  height: 4px;
+  background: rgba(23, 42, 140, 0.12);
+  border-radius: 0;
+}
+.rt-print-inkbar i.is-lit {
+  background: #ee4729;
+}
+.rt-print-stamp {
+  filter: drop-shadow(3px 3px 0 rgba(23, 42, 140, 0.85));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #wp-ritual-stage { display: none !important; }
+  .wp-row[data-ritual-holding="1"] > *,
+  .wp-row[data-ritual-returning="1"] > * { opacity: 1 !important; }
+}
+
+/* 玻璃碎片 3D 透视舞台：翻面折射更立体 */
+.rt-glass-plane, .rt-glass-return-plane { perspective: 820px; transform-style: preserve-3d; }

@@ -76,6 +76,7 @@ export async function completeTodo(deps: ActionDeps, id: string, fromCard = fals
     void deps.reload();
     return true;
   } catch (e) {
+    console.error('[wepulse] completeTodo failed:', e instanceof Error ? e.message : String(e), (e as { code?: string })?.code ?? '');
     if (!fromCard) showError(dispatch, e);
     void deps.reload();
     return false;
@@ -84,7 +85,7 @@ export async function completeTodo(deps: ActionDeps, id: string, fromCard = fals
 
 /** 撤销完成 / 重新打开 / 撤销转入跟进 */
 export async function undoTodo(deps: ActionDeps, id: string, action: UndoEntry['action']): Promise<void> {
-  const { dispatch } = deps;
+  const { state, dispatch } = deps;
   try {
     let detail: TodoDetail;
     if (action === 'undoTransfer') {
@@ -98,9 +99,22 @@ export async function undoTodo(deps: ActionDeps, id: string, action: UndoEntry['
     }
     dispatch({ type: 'patchTodo', item: toItem(detail) });
     dispatch({ type: 'popUndo', id });
-    flash(dispatch, action === 'reopen' ? FEEDBACK.reopened : FEEDBACK.undone);
+    if (action !== 'undo' || state.undoStack.length <= 1) flash(dispatch, action === 'reopen' ? FEEDBACK.reopened : FEEDBACK.undone);
     await deps.reload();
+    // 撤销时光倒流：完成飞走的纸卷/玻璃碎片/唱片/手卷/海报从原路飞回复原
+    if (action === 'undo' && typeof window !== 'undefined' && typeof document !== 'undefined') {
+      try {
+        const { playReturnRitual, rememberRitualTitle } = await import('../skins/ritualMotion');
+        rememberRitualTitle(id, detail.title);
+        requestAnimationFrame(() => {
+          void playReturnRitual(id);
+        });
+      } catch {
+        // 非浏览器环境忽略
+      }
+    }
   } catch (e) {
+    console.error('[wepulse] undoTodo failed:', e instanceof Error ? e.message : String(e), (e as { code?: string })?.code ?? '');
     showError(dispatch, e);
   }
 }

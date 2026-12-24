@@ -1,20 +1,28 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import { getLook } from './model';
 import { useAppearance } from './appearance';
-import {
-  departure,
-  motionOff,
-  startGlassHold,
-  startGlassSwipe,
-  type DepartureOptions,
-  type GlassFractureState,
-} from './motion';
+import { motionOff } from './motion';
+import { startHoldRig, type RigHandle } from './ritualRig';
+import { playExit, rememberRitualTitle } from './ritualMotion';
 
-export function useCompletion(done: boolean, complete: () => void, onBriefClick?: () => void) {
+/**
+ * 完成手势统一 Hook（六套皮肤可逆物理动效）：
+ * - 默认「点一下圆圈」立即完成；可选「长按圆圈」（可看蓄力与卷起/碎裂仪式）和「横划标题」。
+ * - 去卡点原则：完成一旦触发立即调用 complete() 移除数据、下方条目自然补位；
+ *   飞行仪式在 Fixed 舞台层独立播完，不延迟删数据、不把真实行设透明长时间留白条。
+ * - 长按提前松手：HoldRig 弹性摊开 / 裂纹平复复原，任务不消失。
+ */
+export function useCompletion(
+  done: boolean,
+  complete: () => void,
+  onBriefClick?: () => void,
+  todoId?: string,
+) {
   const p = useAppearance();
   const title = useRef<HTMLButtonElement>(null);
-  const [completing, setCompleting] = useState(false);
-  const [collapsing, setCollapsing] = useState(false);
+  const [completing] = useState(false);
+  const [collapsing] = useState(false);
+  const firedRef = useRef(false);
   const pointer = useRef<{
     id: number;
     x: number;
@@ -23,31 +31,32 @@ export function useCompletion(done: boolean, complete: () => void, onBriefClick?
     moved: boolean;
     timer?: number;
     button: HTMLElement;
-    glassFx: GlassFractureState | null;
+    rig: RigHandle | null;
   } | null>(null);
   const suppress = useRef(false);
-  const collapseTimer = useRef<number | undefined>(undefined);
-  const finishTimer = useRef<number | undefined>(undefined);
   const briefRef = useRef(onBriefClick);
   briefRef.current = onBriefClick;
+
+  function resetButtonVisual(btn: HTMLElement) {
+    delete btn.dataset.pressing;
+    delete btn.dataset.ready;
+    btn.style.removeProperty('--stroke');
+  }
 
   function cancel(withRetract = false) {
     const g = pointer.current;
     if (!g) return;
     window.clearTimeout(g.timer);
-    g.glassFx?.cleanup();
-    g.glassFx = null;
-    const btn = g.button;
-    delete btn.dataset.pressing;
-    delete btn.dataset.ready;
-    btn.style.removeProperty('--stroke');
-    if (withRetract) {
-      btn.dataset.cancelled = 'true';
-      window.setTimeout(() => {
-        delete btn.dataset.cancelled;
-      }, 210);
-    }
+    resetButtonVisual(g.button);
     pointer.current = null;
+    if (g.rig) {
+      g.rig.cancel();
+    } else if (withRetract) {
+      g.button.dataset.cancelled = 'true';
+      window.setTimeout(() => {
+        delete g.button.dataset.cancelled;
+      }, 200);
+    }
   }
 
   useEffect(() => {
@@ -61,47 +70,75 @@ export function useCompletion(done: boolean, complete: () => void, onBriefClick?
 
   useEffect(
     () => () => {
-      window.clearTimeout(collapseTimer.current);
-      window.clearTimeout(finishTimer.current);
+      cancel(false);
     },
     [],
   );
 
-  function finish(reverse = false, opts?: DepartureOptions) {
-    if (completing || collapsing) return;
+  function finish(reverse = false) {
+    if (firedRef.current || completing || collapsing) return;
+    if (!done) firedRef.current = true;
+    const g = pointer.current;
+    if (g) {
+      window.clearTimeout(g.timer);
+      resetButtonVisual(g.button);
+      pointer.current = null;
+    }
+
+    const row = title.current?.closest<HTMLElement>('.wp-row, .wp-live-row') ?? null;
     const still = motionOff();
-    if (!done && title.current) {
-      const target =
-        p.skin === 'glass'
-          ? title.current.closest<HTMLElement>('.wp-row, .wp-live-row') ?? title.current
-          : title.current.querySelector<HTMLElement>('span') ?? title.current;
-      departure(target, p.skin, getLook(p, 'panel'), p.method === 'swipe', reverse, {
-        ...opts,
-        flashCrack: opts?.mesh ? false : true,
-      });
+
+    if (!done && row && !still) {
+      const look = getLook(p, 'panel');
+      const id = todoId ?? `__row__${Date.now()}`;
+      const text = row.querySelector('.wp-row-title, .wp-live-row-title')?.textContent ?? '';
+      rememberRitualTitle(id, text);
+
+      let takeover = g?.rig?.takeOver();
+      if (!takeover) {
+        const rig = startHoldRig(row, p.skin, look, 120, false);
+        if (rig) {
+          rig.setProgress(0.35);
+          takeover = rig.takeOver();
+        }
+      }
+      if (takeover) {
+        void playExit({
+          todoId: id,
+          skin: p.skin,
+          look,
+          slash: p.method === 'swipe' || reverse,
+          takeover,
+          sourceRow: row,
+        }).catch(() => {
+          takeover?.host.remove();
+        });
+      }
     }
-    if (!done && !still) {
-      // 1. 反馈留在原位，不提前改变列表高度
-      setCompleting(true);
-      const holdPhase = p.skin === 'glass' ? 145 : 100;
-      const collapsePhase = 165;
-      // 2. 下方条目连续顺滑补位一次，消除碎片飞散时的 48px 跳位
-      collapseTimer.current = window.setTimeout(() => {
-        setCollapsing(true);
-      }, holdPhase);
-      finishTimer.current = window.setTimeout(() => {
-        setCompleting(false);
-        setCollapsing(false);
-        complete();
-      }, holdPhase + collapsePhase);
-      return;
+
+    // 防连消：长按/手势到点在计时器内完成时，用户鼠标随后松开会落在刚补位的新一行上产生残余 click；
+    // 捕获阶段拦截完成后 420ms 内落在列表行上的 click（最多只吞一次），确保一次只完成一条。
+    if (p.method !== 'click') {
+      const doneAt = performance.now();
+      const swallow = (ev: MouseEvent) => {
+        const now = performance.now();
+        const target = ev.target as HTMLElement | null;
+        window.removeEventListener('click', swallow, true);
+        if (now - doneAt < 420 && target && target.closest('.wp-row, .wp-panel-body')) {
+          ev.preventDefault();
+          ev.stopPropagation();
+        }
+      };
+      window.addEventListener('click', swallow, true);
+      window.setTimeout(() => window.removeEventListener('click', swallow, true), 450);
     }
+    // 立即提交完成，不等待动画结束——待办马上消得掉
     complete();
   }
 
   function down(e: PointerEvent<HTMLButtonElement>) {
     suppress.current = false;
-    if (e.button !== 0 || !e.isPrimary || done || completing || collapsing || p.method === 'click') return;
+    if (e.button !== 0 || !e.isPrimary || done || firedRef.current || p.method === 'click') return;
     const button = e.currentTarget;
     button.setPointerCapture(e.pointerId);
     const g = (pointer.current = {
@@ -112,25 +149,19 @@ export function useCompletion(done: boolean, complete: () => void, onBriefClick?
       moved: false,
       button,
       timer: undefined as number | undefined,
-      glassFx: null as GlassFractureState | null,
+      rig: null as RigHandle | null,
     });
+    const row = button.closest<HTMLElement>('.wp-row, .wp-live-row');
     if (p.method === 'hold') {
       delete button.dataset.nudge;
       delete button.dataset.cancelled;
       button.dataset.pressing = 'true';
-      if (p.skin === 'glass') {
-        const row = button.closest<HTMLElement>('.wp-row, .wp-live-row');
-        const marker = button.querySelector<HTMLElement>('.wp-check-box') ?? button;
-        if (row) g.glassFx = startGlassHold(row, marker, p.hold);
-      }
+      if (row) g.rig = startHoldRig(row, p.skin, getLook(p, 'panel'), p.hold, false);
       g.timer = window.setTimeout(() => {
-        const fx = g.glassFx;
-        const opts: DepartureOptions | undefined = fx
-          ? { mesh: fx.mesh, slope: fx.slope, origin: fx.origin }
-          : undefined;
-        cancel(false);
-        finish(false, opts);
+        finish(false);
       }, p.hold);
+    } else {
+      if (row) g.rig = startHoldRig(row, p.skin, getLook(p, 'panel'), p.hold, true);
     }
   }
 
@@ -150,24 +181,14 @@ export function useCompletion(done: boolean, complete: () => void, onBriefClick?
         cancel(true);
         return;
       }
-      if (Math.abs(dx) < 8) return;
       const threshold = Math.max(44, Math.min(120, g.button.offsetWidth * 0.42));
+      const prog = Math.min(1, Math.abs(dx) / threshold);
+      g.rig?.setProgress(prog);
+      g.button.style.setProperty('--stroke', prog.toFixed(3));
+      g.button.dataset.pressing = dx < 0 ? 'reverse' : 'true';
       const ready = Math.abs(dx) >= threshold && Math.abs(dy) < Math.abs(dx) * 0.48 + 8;
-      if (p.skin === 'glass') {
-        if (!g.glassFx) {
-          const row = g.button.closest<HTMLElement>('.wp-row, .wp-live-row');
-          if (row) g.glassFx = startGlassSwipe(row, g.x, g.y, e.clientX, e.clientY);
-        }
-        g.glassFx?.update?.(e.clientX, e.clientY, ready);
-        g.button.dataset.pressing = dx < 0 ? 'reverse' : 'true';
-        if (ready) g.button.dataset.ready = 'true';
-        else delete g.button.dataset.ready;
-      } else {
-        g.button.style.setProperty('--stroke', Math.min(1, Math.abs(dx) / Math.max(1, g.button.offsetWidth)).toString());
-        g.button.dataset.pressing = dx < 0 ? 'reverse' : 'true';
-        if (ready) g.button.dataset.ready = 'true';
-        else delete g.button.dataset.ready;
-      }
+      if (ready) g.button.dataset.ready = 'true';
+      else delete g.button.dataset.ready;
     }
   }
 
@@ -175,34 +196,32 @@ export function useCompletion(done: boolean, complete: () => void, onBriefClick?
     const g = pointer.current;
     if (!g || g.id !== e.pointerId) return;
     const elapsed = performance.now() - g.started;
-    const btn = g.button;
-    const moved = g.moved;
-    const fx = g.glassFx;
-    const opts: DepartureOptions | undefined = fx
-      ? { mesh: fx.mesh, slope: fx.slope, origin: fx.origin }
-      : undefined;
 
     if (p.method === 'hold') {
-      // 按到一半松手：清晰退回，绝不误完成
-      const partialHold = elapsed >= 140;
+      const partialHold = elapsed >= 120;
+      const moved = g.moved;
+      const btn = g.button;
       cancel(partialHold);
-      if (!moved && elapsed < 190) {
+      if (!moved && elapsed < 170) {
         btn.dataset.nudge = 'true';
         window.setTimeout(() => {
           delete btn.dataset.nudge;
-        }, 260);
+        }, 240);
         briefRef.current?.();
       }
       return;
     }
 
-    cancel(false);
-    if (p.method !== 'swipe') return;
     const dx = e.clientX - g.x;
     const dy = e.clientY - g.y;
-    if (Math.abs(dx) >= Math.max(44, Math.min(120, btn.offsetWidth * 0.42)) && Math.abs(dy) < Math.abs(dx) * 0.48 + 8) {
+    const ready =
+      Math.abs(dx) >= Math.max(44, Math.min(120, g.button.offsetWidth * 0.42)) &&
+      Math.abs(dy) < Math.abs(dx) * 0.48 + 8;
+    if (ready) {
       suppress.current = true;
-      finish(dx < 0, opts);
+      finish(dx < 0);
+    } else {
+      cancel(true);
     }
   }
 
@@ -211,12 +230,14 @@ export function useCompletion(done: boolean, complete: () => void, onBriefClick?
     onPointerMove: move,
     onPointerUp: up,
     onPointerCancel: () => cancel(true),
-    onLostPointerCapture: () => cancel(false),
+    onLostPointerCapture: () => {
+      if (pointer.current) cancel(true);
+    },
   };
 
   return {
     title,
-    finish,
+    finish: () => finish(false),
     suppress,
     completing,
     collapsing,

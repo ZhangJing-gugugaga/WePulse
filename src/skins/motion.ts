@@ -32,9 +32,10 @@ export function fractureMesh(
   origin: [number, number],
   slash: boolean,
   slope: number,
+  randFn: () => number = Math.random,
 ): number[][][] {
   const pieces: number[][][] = [];
-  const rand = () => Math.random() - 0.5;
+  const rand = () => randFn() - 0.5;
   if (slash) {
     const cut = (x: number): [number, number] => [x, h / 2 + (x - w / 2) * slope];
     const count = clamp(Math.round(w / 48), 6, 10);
