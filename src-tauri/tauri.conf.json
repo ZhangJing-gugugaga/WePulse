@@ -69,7 +69,7 @@
         "minimizable": true,
         "closable": true,
         "decorations": true,
-        "transparent": false,
+        "transparent": true,
         "alwaysOnTop": false,
         "skipTaskbar": false,
         "center": true,

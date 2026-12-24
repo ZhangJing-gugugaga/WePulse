@@ -456,6 +456,9 @@ pub fn prepare_panel(app: &AppHandle) -> AppResult<()> {
             }
         });
     }
+    if let Some(settings) = app.get_webview_window(SETTINGS_LABEL) {
+        let _ = win32::apply_settings_acrylic(&settings);
+    }
     apply_panel_layout(app, false)
 }
 
@@ -671,12 +674,14 @@ pub fn open_settings(app: &AppHandle, section: Option<&str>) -> AppResult<()> {
         .unwrap_or_else(|| "?win=settings".to_string());
     let url = WebviewUrl::App(format!("index.html{query}").into());
     let state = app.state::<crate::state::AppState>();
-    WebviewWindowBuilder::new(app, SETTINGS_LABEL, url)
+    let window = WebviewWindowBuilder::new(app, SETTINGS_LABEL, url)
         .content_protected(settings_repo::get_bool_or(&state.db, "display.protect", false)?)
         .title("WePulse 设置")
         .inner_size(880.0, 720.0)
         .min_inner_size(720.0, 560.0)
+        .transparent(true)
         .build()?;
+    let _ = win32::apply_settings_acrylic(&window);
     Ok(())
 }
 

@@ -464,6 +464,47 @@ pub fn dpapi_unprotect(cipher: &[u8]) -> Result<Vec<u8>, String> {
     }
 }
 
+/// 带原生标题栏的设置窗口专用：直接在主 HWND 上启用 Acrylic 模糊 + 淡玻璃色温。
+///
+/// 与无边框的 `apply_glass` 不同：不走子类回调、不拦截 `WM_NCPAINT`、不改 `SetWindowRgn`，
+/// 因此系统标题栏、最大化/最小化与 DWM 圆角全部照常工作；非玻璃皮肤的实色 `--wp-canvas`
+/// 会完整盖住原生模糊层，不受影响。失败时回退为无着色 BlurBehind。
+pub fn apply_settings_acrylic(window: &WebviewWindow) -> tauri::Result<()> {
+    use std::ffi::c_void;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetModuleHandleW(name: *const u16) -> *mut c_void;
+        fn GetProcAddress(module: *mut c_void, name: *const u8) -> *const c_void;
+    }
+    #[repr(C)]
+    struct Accent { state: u32, flags: u32, color: u32, animation: u32 }
+    #[repr(C)]
+    struct Attribute { kind: u32, data: *const Accent, size: usize }
+    type SetComposition = unsafe extern "system" fn(HWND, *const Attribute) -> i32;
+
+    let hwnd = window.hwnd()?;
+    unsafe {
+        let module = GetModuleHandleW(windows::core::w!("user32.dll").as_ptr());
+        if module.is_null() {
+            let _ = enable_blur(hwnd);
+            return Ok(());
+        }
+        let ptr = GetProcAddress(module, b"SetWindowCompositionAttribute\0".as_ptr());
+        if ptr.is_null() {
+            let _ = enable_blur(hwnd);
+            return Ok(());
+        }
+        let set: SetComposition = std::mem::transmute(ptr);
+        // ABGR 0xAA_BB_GG_RR：alpha 0x72 的深海青灰色温，透壁纸原色同时压住刺眼光斑。
+        let accent = Accent { state: 4, flags: 0, color: 0x72_32_24_14, animation: 0 };
+        let attr = Attribute { kind: 19, data: &accent, size: std::mem::size_of::<Accent>() };
+        if set(hwnd, &attr) == 0 {
+            let _ = enable_blur(hwnd);
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
