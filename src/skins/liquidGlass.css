@@ -1,0 +1,1005 @@
+/**
+ * 透光玻璃 liquid glass —— 唯一权威玻璃材质样式（最后加载）。
+ *
+ * 材质基准：Glasswork / Lumno liquid glass（kubai087/glasswork v1.1.0，MIT，Copyright (c) 2026 Kubai087）
+ * 设计规范：kubai-design-tips 010（液态玻璃）、004（连续曲率与 r=R-p 同心圆角）、011（缓动曲线）、
+ *           020（选择控件）、032（细滚动条）、018（光源跟随与 transform 光层）、popover-origin（浮层原点）。
+ *
+ * 核心物理：
+ * - 清透而非奶雾：blur 2px + saturate 提艳 + brightness 提亮/压暗，薄 tint 让颜色从背后景物透进来。
+ * - 厚板边缘：9 层内倒角边光（左上主高光、右下反射、内嵌 4 条斜角光带）+ SVG 位移边缘折射与色散。
+ * - 清晰底线：--floor 由 tintFloor 二分算出，保证墨色对比度 ≥ 4.5:1；--density 在 --thin 与 --dense 间插值。
+ */
+
+/* ---------- 可平滑过渡的材质属性注册（Kubai @property） ---------- */
+@property --m-tint { syntax: '<color>'; inherits: true; initial-value: #101c28; }
+@property --m-k { syntax: '<number>'; inherits: true; initial-value: 1; }
+@property --m-thin { syntax: '<number>'; inherits: true; initial-value: 0.1; }
+@property --m-dense { syntax: '<number>'; inherits: true; initial-value: 0.26; }
+@property --m-blur { syntax: '<length>'; inherits: true; initial-value: 2px; }
+@property --m-sat { syntax: '<number>'; inherits: true; initial-value: 1.75; }
+@property --m-bri { syntax: '<number>'; inherits: true; initial-value: 0.86; }
+@property --m-con { syntax: '<number>'; inherits: true; initial-value: 1; }
+@property --m-catch { syntax: '<number>'; inherits: true; initial-value: 1; }
+@property --m-bevel { syntax: '<number>'; inherits: true; initial-value: 1; }
+@property --m-shadow { syntax: '<number>'; inherits: true; initial-value: 1; }
+@property --density { syntax: '<number>'; inherits: true; initial-value: 0.38; }
+@property --keep { syntax: '<number>'; inherits: true; initial-value: 1; }
+@property --floor { syntax: '<number>'; inherits: true; initial-value: 0; }
+
+/* ==========================================================================
+ * 1. 材质 token：深浅两套 + 三档玻璃质感（清透水玻 / 柔雾磨砂 / 厚切棱镜）
+ * ========================================================================== */
+:root[data-skin="glass"] {
+  /* 011 缓动 token：同一角色全玻璃统一曲线 */
+  --g-ease-out: cubic-bezier(0, 0, .58, 1);
+  --g-ease-out-strong: cubic-bezier(.22, 1, .36, 1);
+  --g-ease-in: cubic-bezier(.42, 0, 1, 1);
+  --g-ease-in-out: cubic-bezier(.42, 0, .58, 1);
+  --g-ease-overshoot: cubic-bezier(.34, 1.56, .64, 1);
+  --g-ease-spring: linear(0, .32, .78, 1.04, 1.09, 1.06, 1.02, 1, .99, .99, 1);
+  --g-dur-sm: 160ms;
+  --g-dur-md: 260ms;
+  --g-dur-lg: 380ms;
+
+  /* 深烟玻璃（浅墨白字） */
+  --m-tint: color-mix(in srgb, var(--sk-base, #0b2434) 78%, #0b2c3d);
+  --m-k: calc(0.2 + var(--sk-density, 0.58) * 1.3);
+  --m-thin: 0.1;
+  --m-dense: 0.26;
+  --m-blur: 5px;
+  --m-sat: 1.85;
+  --m-bri: 0.9;
+  --m-con: 1;
+  --m-catch: calc(0.25 + var(--sk-light, 0.8) * 0.55);
+  --m-bevel: 1;
+  --m-shadow: 1;
+  --m-floor-min: 0.28;
+
+  --m-ink: #f5fbff;
+  --m-ink-solid: #f5fbff;
+  --m-ink-2: #d6ecf4;
+  --m-ink-3: #b2d0dd;
+  --m-lamp: rgba(190, 240, 255, 0.14);
+  --m-glare: rgba(220, 250, 255, 0.14);
+  --m-row-hover: rgba(255, 255, 255, 0.085);
+  --m-row-hover-ring: rgba(255, 255, 255, 0.09);
+  --m-row-selected: rgba(255, 255, 255, 0.14);
+  --m-card-fill: rgba(255, 255, 255, 0.07);
+  --m-card-veil: color-mix(in srgb, var(--m-tint) 46%, rgba(16, 46, 64, 0.36));
+  --m-card-sheen: linear-gradient(135deg, rgba(255, 255, 255, 0.11), rgba(255, 255, 255, 0.015) 46%, rgba(140, 235, 255, 0.04));
+  --m-card-ring: rgba(210, 246, 255, 0.17);
+  --m-card-lip: rgba(225, 250, 255, 0.3);
+  --m-well: rgba(4, 20, 32, 0.2);
+  --m-well-ring: rgba(200, 240, 255, 0.2);
+  --m-btn-fill: rgba(255, 255, 255, 0.1);
+  --m-btn-hover: rgba(255, 255, 255, 0.18);
+  --m-thumb: rgba(255, 255, 255, 0.96);
+  --m-seg-thumb: linear-gradient(180deg, rgba(255, 255, 255, 0.24), rgba(255, 255, 255, 0.15));
+  --m-seg-ink: #f5fbff;
+  --m-seg-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), inset 0 0 0 1px rgba(210, 246, 255, 0.24), 0 3px 10px rgba(0, 12, 26, 0.28);
+  --m-track: rgba(2, 18, 30, 0.24);
+  --m-track-fill: rgba(8, 28, 44, 0.52);
+  --m-menu-min: 0.66;
+  --m-glow-title: 0 1px 2px rgba(0, 12, 24, 0.28);
+  --g-scrollbar: rgba(215, 245, 255, 0.28);
+  --m-sep: rgba(210, 245, 255, 0.11);
+  --sk-sat: 1.75;
+  --sk-blur: 2px;
+}
+
+:root[data-skin="glass"][data-pale="true"] {
+  /* 浅清透玻璃（深墨黑字）：tint 白 6–22%，深墨乘色感 */
+  --m-tint: color-mix(in srgb, #ffffff 86%, var(--sk-base, #d4f1ec));
+  --m-thin: 0.06;
+  --m-dense: 0.2;
+  --m-blur: 5px;
+  --m-sat: 1.85;
+  --m-bri: 1.07;
+  --m-con: 1;
+  --m-catch: calc(0.4 + var(--sk-light, 0.8) * 0.6);
+  --m-bevel: 1;
+  --m-shadow: 1;
+  --m-floor-min: 0.18;
+
+  --m-ink: #0c1c26;
+  --m-ink-solid: #0c1c26;
+  --m-ink-2: #1e3a46;
+  --m-ink-3: #2e505c;
+  --m-lamp: rgba(255, 255, 255, 0.34);
+  --m-glare: rgba(255, 255, 255, 0.32);
+  --m-row-hover: rgba(255, 255, 255, 0.5);
+  --m-row-hover-ring: rgba(255, 255, 255, 0.85);
+  --m-row-selected: rgba(255, 255, 255, 0.74);
+  --m-card-fill: rgba(255, 255, 255, 0.42);
+  --m-card-veil: rgba(248, 254, 253, 0.52);
+  --m-card-sheen: linear-gradient(135deg, rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0.08) 52%, rgba(255, 255, 255, 0.22));
+  --m-card-ring: rgba(255, 255, 255, 0.75);
+  --m-card-lip: rgba(255, 255, 255, 0.98);
+  --m-well: rgba(255, 255, 255, 0.46);
+  --m-well-ring: rgba(20, 62, 80, 0.14);
+  --m-btn-fill: rgba(255, 255, 255, 0.42);
+  --m-btn-hover: rgba(255, 255, 255, 0.68);
+  --m-thumb: rgba(255, 255, 255, 0.98);
+  --m-seg-thumb: rgba(255, 255, 255, 0.96);
+  --m-seg-ink: #0c1c26;
+  --m-seg-shadow: 0 2px 8px rgba(10, 40, 60, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.98), 0 0 0 1px rgba(255, 255, 255, 0.85);
+  --m-track: rgba(255, 255, 255, 0.24);
+  --m-track-fill: rgba(255, 255, 255, 0.6);
+  --m-menu-min: 0.72;
+  --m-glow-title: none;
+  --g-scrollbar: rgba(22, 62, 82, 0.26);
+  --m-sep: rgba(14, 52, 68, 0.1);
+}
+
+/* 三档质感 */
+:root[data-skin="glass"][data-finish="0"] {
+  --m-blur: 5px;
+  --m-bevel: 1;
+}
+:root[data-skin="glass"][data-finish="1"] {
+  /* Frosted 官方参数：雾面扩散，不折射（lens 在控制器里关闭） */
+  --m-blur: 22px;
+  --m-bevel: 0.45;
+  --m-thin: 0.26;
+  --m-dense: 0.45;
+  --m-sat: 1.55;
+  --m-bri: 0.74;
+  --m-con: 0.88;
+  --m-floor-min: 0.3;
+}
+:root[data-skin="glass"][data-finish="1"][data-pale="true"] {
+  --m-thin: 0.36;
+  --m-dense: 0.62;
+  --m-sat: 1.65;
+  --m-bri: 1.15;
+  --m-con: 0.72;
+  --m-floor-min: 0.22;
+}
+:root[data-skin="glass"][data-finish="2"] {
+  /* Thick slab + Vivid：更宽更猛的边缘折射、更强色散、更强倒角高光 */
+  --m-blur: 4px;
+  --m-thin: 0.06;
+  --m-dense: 0.2;
+  --m-sat: 2.05;
+  --m-bri: 0.88;
+  --m-bevel: 1.7;
+  --m-catch: calc(0.45 + var(--sk-light, 0.8) * 0.85);
+}
+:root[data-skin="glass"][data-finish="2"][data-pale="true"] {
+  --m-thin: 0.03;
+  --m-dense: 0.15;
+  --m-sat: 2.3;
+  --m-bri: 1.06;
+}
+
+/* ==========================================================================
+ * 2. 核心材质公式（四声明：background / backdrop-filter / box-shadow / color）
+ *
+ * 注意：CSS 自定义属性中的 var() 在「声明处」求值再继承。
+ * 自适应脚本会把 --density / --keep / --floor 写到每个玻璃元素自身的内联样式上，
+ * 因此 --tint-a / --m-filter 必须在每个承载面重新声明一次，才能读到该元素自己的采样值。
+ * ========================================================================== */
+:root[data-skin="glass"],
+:root[data-skin="glass"] :is(
+  .wp-panel, .wp-capsule, .wp-note, .wp-toast, .wp-live-card, .wp-settings, .wp-settings--onboard,
+  dialog.wp-more, dialog.wp-row-menu, .wp-postpone, .wp-settings .wp-card
+) {
+  --veil-k: min(1, var(--m-k));
+  --tint-a: min(0.95, max(var(--floor, 0), var(--m-floor-min), calc((var(--m-thin) + (var(--m-dense) - var(--m-thin)) * var(--density, 0.38)) * var(--m-k))));
+  --m-filter:
+    blur(var(--m-blur))
+    saturate(var(--m-sat))
+    contrast(calc(1 + (var(--m-con) - 1) * var(--veil-k)))
+    brightness(calc(1 + (var(--m-bri) - 1) * var(--veil-k)))
+    saturate(var(--keep, 1));
+}
+
+/* 边缘倒角与高光：Glasswork 9 层 bevel（按 catch / bevel / shadow / veil-k 缩放） */
+:root[data-skin="glass"] {
+  --m-edge-dark:
+    inset 1.5px 1.5px 1px -1px rgba(255, 255, 255, calc(0.82 * var(--m-catch))),
+    inset -1.5px -1.5px 1px -1px rgba(215, 248, 255, calc(0.42 * var(--m-catch))),
+    inset 0 0 0 0.5px rgba(255, 255, 255, calc(0.24 * var(--m-catch))),
+    0 0 0 0.5px rgba(0, 8, 18, calc(0.32 * var(--m-shadow))),
+    0 18px 42px -14px rgba(0, 10, 26, calc(0.46 * var(--m-shadow))),
+    0 3px 10px -4px rgba(0, 10, 26, calc(0.24 * var(--m-shadow))),
+    inset 0 7px 9px -7px rgba(220, 250, 255, calc(0.55 * var(--veil-k) * var(--m-bevel))),
+    inset 5px 0 9px -7px rgba(220, 250, 255, calc(0.26 * var(--veil-k) * var(--m-bevel))),
+    inset -5px 0 9px -7px rgba(200, 245, 255, calc(0.16 * var(--veil-k) * var(--m-bevel))),
+    inset 0 -7px 9px -7px rgba(0, 12, 26, calc(0.18 * var(--veil-k) * var(--m-bevel)));
+}
+:root[data-skin="glass"][data-pale="true"] {
+  --m-edge-dark:
+    inset 1.5px 1.5px 1px -1px rgba(255, 255, 255, calc(0.98 * var(--m-catch))),
+    inset -1.5px -1.5px 1px -1px rgba(255, 255, 255, calc(0.72 * var(--m-catch))),
+    inset 0 0 0 0.5px rgba(255, 255, 255, calc(0.42 * var(--m-catch))),
+    0 0 0 0.5px rgba(10, 40, 62, calc(0.13 * var(--m-shadow))),
+    0 18px 42px -16px rgba(12, 46, 72, calc(0.24 * var(--m-shadow))),
+    0 2px 6px -3px rgba(12, 46, 72, calc(0.12 * var(--m-shadow))),
+    inset 0 7px 9px -7px rgba(255, 255, 255, calc(0.85 * var(--veil-k) * var(--m-bevel))),
+    inset 5px 0 9px -7px rgba(255, 255, 255, calc(0.42 * var(--veil-k) * var(--m-bevel))),
+    inset -5px 0 9px -7px rgba(255, 255, 255, calc(0.24 * var(--veil-k) * var(--m-bevel))),
+    inset 0 -7px 9px -7px rgba(18, 60, 80, calc(0.08 * var(--veil-k) * var(--m-bevel)));
+}
+
+/* ---------- 外层悬浮厚玻璃板（折射 lens 挂载面） ---------- */
+:root[data-skin="glass"] :is(.wp-panel, .wp-capsule, .wp-note, .wp-toast, .wp-live-card) {
+  position: relative;
+  isolation: isolate;
+  background: color-mix(in srgb, var(--m-tint) calc(var(--tint-a) * 100%), transparent);
+  backdrop-filter: var(--m-filter) var(--glass-lens,);
+  -webkit-backdrop-filter: var(--m-filter) var(--glass-lens,);
+  border: 1px solid transparent !important;
+  box-shadow: var(--m-edge-dark) !important;
+  color: var(--m-ink);
+  text-shadow: var(--m-glow-title);
+  transition:
+    --m-tint 560ms ease, --m-k 560ms ease, --m-thin 560ms ease, --m-dense 560ms ease,
+    --m-blur 560ms ease, --m-sat 560ms ease, --m-bri 560ms ease, --m-con 560ms ease,
+    --m-catch 560ms ease, --m-bevel 560ms ease, --m-shadow 560ms ease,
+    --density 500ms ease, --keep 500ms ease, --floor 500ms ease, box-shadow 420ms ease;
+}
+
+/* 静态室内主光（左上 34%,22% 灯位） */
+:root[data-skin="glass"] :is(.wp-panel, .wp-capsule, .wp-note, .wp-toast, .wp-live-card)::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 58% 46% at 22% 8%, var(--m-lamp), transparent 72%);
+  box-shadow: none;
+  opacity: var(--m-catch);
+}
+
+/* 鼠标跟随镜面反光：inset:0 不溢出 scrollWidth，@property 平滑追踪光心 */
+@property --glare-cx { syntax: '<percentage>'; inherits: false; initial-value: 34%; }
+@property --glare-cy { syntax: '<percentage>'; inherits: false; initial-value: 22%; }
+:root[data-skin="glass"] :is(.wp-panel, .wp-capsule, .wp-note, .wp-live-card)::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  background: radial-gradient(circle 210px at var(--glare-cx, 34%) var(--glare-cy, 22%), var(--m-glare), transparent 72%);
+  opacity: var(--glare-on, 0);
+  transform: none;
+  transition:
+    opacity 420ms var(--g-ease-out),
+    --glare-cx 260ms var(--g-ease-out),
+    --glare-cy 260ms var(--g-ease-out);
+}
+:root[data-skin="glass"][data-ornament="false"] :is(.wp-panel, .wp-capsule, .wp-note, .wp-live-card)::after {
+  display: none;
+}
+
+/* 面板圆角与连续曲率：胶囊保持正圆防止两端压扁 */
+:root[data-skin="glass"] .wp-panel { border-radius: 24px; }
+:root[data-skin="glass"] .wp-capsule { border-radius: 999px !important; }
+:root[data-skin="glass"] .wp-note,
+:root[data-skin="glass"] .wp-toast { border-radius: 20px; }
+:root[data-skin="glass"] .wp-live-card { border-radius: 18px !important; }
+
+@supports (corner-shape: superellipse(1.4)) {
+  :root[data-skin="glass"] :is(.wp-panel, .wp-note, .wp-toast, .wp-live-card) {
+    corner-shape: superellipse(1.4);
+  }
+  :root[data-skin="glass"] .wp-capsule { corner-shape: round !important; }
+}
+
+/* 灵动岛胶囊内的扫光收敛为更克制的柔光，避免与折射叠成白条 */
+:root[data-skin="glass"] .wp-capsule .wp-preview::after {
+  background: linear-gradient(105deg, transparent 38%, rgba(255, 255, 255, 0.16) 50%, transparent 60%);
+}
+:root[data-skin="glass"] .wp-rim-canvas { z-index: 10; border-radius: inherit; pointer-events: none; }
+
+/* ==========================================================================
+ * 3. 清单内部「去盒子化」：一整块连续玻璃，而不是头部条+内嵌灰框
+ * ========================================================================== */
+:root[data-skin="glass"] .wp-panel-head {
+  background: transparent !important;
+  box-shadow: inset 0 -0.5px 0 var(--m-sep) !important;
+  border-bottom: 0 !important;
+  color: var(--m-ink);
+}
+:root[data-skin="glass"] .wp-title-label,
+:root[data-skin="glass"] .wp-title-grip { color: var(--m-ink); text-shadow: var(--m-glow-title); }
+:root[data-skin="glass"] .wp-panel :is(.wp-panel-body, .wp-panel-body--detail, .wp-list, .wp-notices, .wp-notices:not(:empty)) {
+  background: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  border-radius: 0 !important;
+}
+:root[data-skin="glass"] .wp-panel-body { margin: 0; padding-inline: 6px; }
+:root[data-skin="glass"] .wp-list { padding-inline: 4px; }
+:root[data-skin="glass"] .wp-panel-body:has(> .wp-list)::after { background: transparent !important; }
+:root[data-skin="glass"] .wp-list-heading { color: var(--m-ink-3); font-weight: 600; letter-spacing: 0.02em; }
+:root[data-skin="glass"] .wp-list-heading--danger { color: var(--wp-tone-danger); }
+
+/* 分段标签（全部视图顶部分组） */
+:root[data-skin="glass"] .wp-tabs {
+  background: transparent !important;
+  border: 0 !important;
+  border-bottom: 0.5px solid var(--m-sep) !important;
+  box-shadow: none !important;
+  margin: 0 8px;
+  padding: 2px 0 6px;
+}
+:root[data-skin="glass"] .wp-tab-rail { display: none !important; }
+:root[data-skin="glass"] .wp-tab {
+  color: var(--m-ink-2);
+  background: transparent !important;
+  border-radius: 10px;
+}
+:root[data-skin="glass"] .wp-tab[aria-selected="true"],
+:root[data-skin="glass"] .wp-tab[data-active="true"],
+:root[data-skin="glass"] .wp-tab--active {
+  background: var(--m-row-selected) !important;
+  color: var(--m-ink) !important;
+  box-shadow: inset 0 1px 0 var(--m-card-lip), inset 0 0 0 1px var(--m-card-ring) !important;
+}
+
+/* 行：悬停是更亮的一层玻璃，绝不落灰底 */
+:root[data-skin="glass"] .wp-row {
+  border-radius: 12px !important;
+  background: transparent;
+  backdrop-filter: none !important;
+  transition: background-color 160ms var(--g-ease-out), box-shadow 160ms var(--g-ease-out), transform 120ms var(--g-ease-out);
+}
+:root[data-skin="glass"] .wp-row::before,
+:root[data-skin="glass"] .wp-live-row::before { content: none !important; }
+@media (hover: hover) {
+  :root[data-skin="glass"] .wp-row:hover {
+    background: var(--m-row-hover) !important;
+    box-shadow: inset 0 0 0 1px var(--m-row-hover-ring), inset 0 1px 0 var(--m-card-lip);
+    opacity: 1 !important;
+  }
+}
+:root[data-skin="glass"] .wp-row:focus-within,
+:root[data-skin="glass"] .wp-row--selected,
+:root[data-skin="glass"] .wp-row:has(dialog.wp-row-menu[open]) {
+  background: var(--m-row-selected) !important;
+  box-shadow: inset 0 0 0 1px var(--m-row-hover-ring) !important;
+}
+:root[data-skin="glass"] .wp-row-title { color: var(--m-ink) !important; text-shadow: var(--m-glow-title); }
+:root[data-skin="glass"] .wp-row-context { color: var(--m-ink-2); }
+:root[data-skin="glass"] .wp-due { color: var(--m-ink-2); }
+:root[data-skin="glass"] .wp-due[data-urgent-due="true"],
+:root[data-skin="glass"] .wp-row--overdue .wp-due { color: var(--wp-tone-danger); }
+:root[data-skin="glass"] .wp-due-check { color: var(--wp-tone-warn); font-style: normal; }
+
+/* 图标用实色+整体透明度（避免半透明描边交叠处发黑，Kubai 010） */
+:root[data-skin="glass"] .wp-panel-head-right .wp-icon-btn {
+  color: var(--m-ink-solid);
+  opacity: 0.78;
+  border-radius: 10px !important;
+  background: transparent !important;
+  border-color: transparent !important;
+  transition: opacity 140ms var(--g-ease-out), background-color 140ms var(--g-ease-out), transform 110ms var(--g-ease-out);
+}
+:root[data-skin="glass"] .wp-panel-head-right .wp-icon-btn:hover {
+  opacity: 1;
+  background: var(--m-btn-hover) !important;
+  box-shadow: inset 0 1px 0 var(--m-card-lip), inset 0 0 0 1px var(--m-card-ring);
+}
+:root[data-skin="glass"] .wp-icon-btn:active { transform: scale(0.94); opacity: 1; }
+:root[data-skin="glass"] .wp-panel-head-right .wp-icon-btn--close:hover {
+  background: rgba(214, 68, 56, 0.26) !important;
+  color: var(--m-ink-solid);
+}
+
+/* 面板内「极简 / 全部」滑动玻璃拨片（011 同屏位置移动用 ease-in-out） */
+:root[data-skin="glass"] .wp-view-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px !important;
+  gap: 0 !important;
+  border-radius: 999px !important;
+  background: var(--m-track) !important;
+  box-shadow: inset 0 1px 3px rgba(0, 16, 30, 0.18), inset 0 -1px 0 var(--m-card-lip) !important;
+  border: 1px solid transparent !important;
+  isolation: isolate;
+}
+:root[data-skin="glass"] .wp-view-switch::before {
+  content: '';
+  position: absolute;
+  left: 2px;
+  top: 2px;
+  bottom: 2px;
+  width: calc(50% - 2px);
+  z-index: -1;
+  border-radius: 999px;
+  background: var(--m-seg-thumb);
+  box-shadow: var(--m-seg-shadow);
+  transition: transform 240ms var(--g-ease-in-out);
+}
+:root[data-skin="glass"] .wp-view-switch:has(span:nth-child(2).is-on)::before {
+  transform: translateX(100%);
+}
+:root[data-skin="glass"] .wp-view-switch span {
+  position: relative;
+  z-index: 1;
+  background: transparent !important;
+  color: var(--m-ink-2) !important;
+  font-weight: 600;
+  transition: color 200ms var(--g-ease-in-out);
+}
+:root[data-skin="glass"] .wp-view-switch span.is-on {
+  color: var(--m-seg-ink) !important;
+  text-shadow: none;
+}
+
+/* 底部撤销条 / 提示条也是浮在玻璃上的小玻璃片 */
+:root[data-skin="glass"] :is(.wp-panel > .wp-banner, .wp-undo) {
+  background: var(--m-btn-hover) !important;
+  backdrop-filter: blur(20px) saturate(1.5) !important;
+  -webkit-backdrop-filter: blur(20px) saturate(1.5) !important;
+  border-radius: 14px !important;
+  border: 1px solid transparent !important;
+  box-shadow: var(--m-card-ring) 0 0 0 1px inset, 0 8px 20px -8px rgba(0, 12, 26, 0.36), inset 0 1px 0 var(--m-card-lip) !important;
+  color: var(--m-ink);
+}
+
+/* ==========================================================================
+ * 4. 设置窗口：整扇真玻璃 + 内层凸起玻璃卡 + 凹槽输入井
+ * ========================================================================== */
+:root[data-skin="glass"] .wp-settings,
+:root[data-skin="glass"] .wp-settings--onboard {
+  --tint-a: min(0.94, max(var(--floor, 0), calc(var(--m-floor-min) + 0.08), calc((var(--m-thin) + (var(--m-dense) - var(--m-thin)) * var(--density, 0.38)) * var(--m-k))));
+  position: relative;
+  isolation: isolate;
+  background: color-mix(in srgb, var(--m-tint) calc(var(--tint-a) * 100%), transparent) !important;
+  backdrop-filter: var(--m-filter) !important;
+  -webkit-backdrop-filter: var(--m-filter) !important;
+  color: var(--m-ink);
+  border-radius: 0;
+}
+:root[data-skin="glass"] .wp-settings-main,
+:root[data-skin="glass"] .wp-onboard-body {
+  background: transparent !important;
+}
+/* 极轻的环境极光底层：给内层玻璃卡片柔和的颜色梯度，不靠模糊雾块 */
+:root[data-skin="glass"] .wp-settings::before,
+:root[data-skin="glass"] .wp-settings--onboard::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 50% 36% at 84% 4%, color-mix(in srgb, var(--sk-accent) 18%, transparent), transparent 72%),
+    radial-gradient(ellipse 46% 40% at 28% 96%, color-mix(in srgb, var(--sk-accent) 12%, transparent), transparent 74%);
+}
+:root[data-skin="glass"] :is(.wp-settings-nav, .wp-settings-main, .wp-onboard-head, .wp-onboard-body, .wp-onboard-foot) {
+  position: relative;
+  z-index: 1;
+}
+:root[data-skin="glass"] .wp-settings-nav {
+  background: color-mix(in srgb, #ffffff 5%, transparent) !important;
+  border-right: 0.5px solid var(--m-sep) !important;
+  backdrop-filter: none !important;
+  box-shadow: none !important;
+}
+:root[data-skin="glass"][data-pale="true"] .wp-settings-nav {
+  background: color-mix(in srgb, #ffffff 24%, transparent) !important;
+}
+:root[data-skin="glass"] .wp-settings-brand,
+:root[data-skin="glass"] .wp-settings h2,
+:root[data-skin="glass"] .wp-settings h3,
+:root[data-skin="glass"] .wp-card-title { color: var(--m-ink); }
+:root[data-skin="glass"] .wp-settings-brand svg { color: var(--sk-accent) !important; }
+
+/* 凸起玻璃卡：更亮一层玻璃 + 静态内高光，不叠嵌套毛玻璃（保 60fps 与纯净度） */
+:root[data-skin="glass"] .wp-settings .wp-card:not(.wp-card--warn, .wp-card--ok) {
+  position: relative;
+  background: var(--m-card-sheen), linear-gradient(var(--m-card-veil), var(--m-card-veil)), var(--m-card-fill) !important;
+  backdrop-filter: none !important;
+  border: 1px solid transparent !important;
+  border-radius: 20px !important;
+  box-shadow:
+    inset 1px 1px 0 var(--m-card-lip),
+    inset 0 0 0 1px var(--m-card-ring),
+    0 12px 28px -14px rgba(0, 14, 28, 0.34),
+    0 2px 6px -3px rgba(0, 14, 28, 0.12) !important;
+  transition: box-shadow 260ms var(--g-ease-out);
+}
+@supports (corner-shape: superellipse(1.4)) {
+  :root[data-skin="glass"] .wp-settings .wp-card { corner-shape: superellipse(1.4); }
+}
+:root[data-skin="glass"] .wp-card--warn {
+  background: color-mix(in srgb, var(--wp-tone-warn) 12%, var(--m-card-fill)) !important;
+  border: 1px solid color-mix(in srgb, var(--wp-tone-warn) 32%, transparent) !important;
+  backdrop-filter: none !important;
+  border-radius: 20px !important;
+}
+:root[data-skin="glass"] .wp-card--ok {
+  background: color-mix(in srgb, var(--wp-tone-ok) 10%, var(--m-card-fill)) !important;
+  border: 1px solid color-mix(in srgb, var(--wp-tone-ok) 28%, transparent) !important;
+  backdrop-filter: none !important;
+  border-radius: 20px !important;
+}
+/* 嵌套块是分隔层不是子盒 */
+:root[data-skin="glass"] .wp-card .wp-card {
+  background: transparent !important;
+  border: 0 !important;
+  border-top: 0.5px solid var(--m-sep) !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  padding: 12px 0 0 !important;
+}
+
+/* 侧栏选中态：厚玻璃透镜块 */
+:root[data-skin="glass"] .wp-nav-item {
+  color: var(--m-ink-2);
+  border-radius: 12px !important;
+  border: 1px solid transparent !important;
+  transition: background-color 160ms var(--g-ease-out), color 160ms var(--g-ease-out), transform 120ms var(--g-ease-out);
+}
+:root[data-skin="glass"] .wp-nav-item:hover {
+  background: var(--m-btn-fill) !important;
+  color: var(--m-ink) !important;
+}
+:root[data-skin="glass"] .wp-nav-item--active {
+  background: var(--m-btn-hover) !important;
+  color: var(--m-ink) !important;
+  border-color: transparent !important;
+  box-shadow: inset 0 1px 0 var(--m-card-lip), inset 0 0 0 1px var(--m-card-ring), 0 4px 12px -6px rgba(0, 14, 28, 0.3) !important;
+}
+:root[data-skin="glass"] .wp-nav-item--active svg { color: var(--sk-accent) !important; }
+:root[data-skin="glass"] .wp-nav-version {
+  background: var(--m-btn-fill);
+  border-radius: 10px;
+  color: var(--m-ink-2);
+  transition: background-color 160ms var(--g-ease-out);
+}
+:root[data-skin="glass"] .wp-nav-version:hover { background: var(--m-btn-hover); color: var(--m-ink); }
+
+/* 输入井：凹进玻璃的槽（顶部内阴影，底部一道玻璃反光唇） */
+:root[data-skin="glass"] :is(.wp-input, .wp-settings select.wp-input, .wp-settings input.wp-input, .wp-settings textarea.wp-input) {
+  background: var(--m-well) !important;
+  color: var(--m-ink) !important;
+  border: 1px solid transparent !important;
+  border-radius: 12px !important;
+  backdrop-filter: none !important;
+  box-shadow:
+    inset 0 1px 3px rgba(0, 16, 30, 0.22),
+    inset 0 -1px 0 var(--m-card-lip),
+    0 0 0 1px var(--m-well-ring) !important;
+  transition: box-shadow 180ms var(--g-ease-out), background-color 180ms var(--g-ease-out);
+}
+:root[data-skin="glass"][data-pale="true"] :is(.wp-input, .wp-settings select.wp-input) {
+  box-shadow:
+    inset 0 1px 2px rgba(14, 50, 70, 0.1),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.9),
+    0 0 0 1px var(--m-well-ring) !important;
+}
+:root[data-skin="glass"] .wp-input::placeholder { color: var(--m-ink-3); }
+:root[data-skin="glass"] .wp-input:focus {
+  outline: none;
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--sk-accent) 30%, transparent),
+    0 0 0 1px var(--sk-accent),
+    inset 0 1px 0 var(--m-card-lip) !important;
+}
+:root[data-skin="glass"] details.wp-service-advanced,
+:root[data-skin="glass"] details.wp-collapsible-card {
+  background: var(--m-card-fill);
+  border-radius: 14px;
+  border: 1px solid transparent !important;
+  box-shadow: inset 0 0 0 1px var(--m-card-ring);
+}
+:root[data-skin="glass"] .wp-code-chip,
+:root[data-skin="glass"] code {
+  background: var(--m-well) !important;
+  color: var(--m-ink) !important;
+  border-radius: 6px;
+}
+
+/* 玻璃按钮：悬停提亮 tint ~14%，按下压进玻璃 */
+:root[data-skin="glass"] .wp-btn {
+  border-radius: 12px !important;
+  font-weight: 600;
+  transition: transform 110ms var(--g-ease-out), background-color 150ms var(--g-ease-out), box-shadow 150ms var(--g-ease-out);
+}
+:root[data-skin="glass"] .wp-btn:not(.wp-btn--primary) {
+  background: var(--m-btn-fill) !important;
+  color: var(--m-ink) !important;
+  border: 1px solid transparent !important;
+  box-shadow: inset 0 1px 0 var(--m-card-lip), inset 0 0 0 1px var(--m-card-ring), 0 4px 12px -6px rgba(0, 14, 28, 0.3) !important;
+}
+:root[data-skin="glass"] .wp-btn:not(.wp-btn--primary):hover:not(:disabled) {
+  background: var(--m-btn-hover) !important;
+  box-shadow: inset 0 1px 0 var(--m-card-lip), inset 0 0 0 1px var(--m-card-ring), 0 6px 16px -8px rgba(0, 14, 28, 0.36) !important;
+}
+:root[data-skin="glass"] .wp-btn:active:not(:disabled) {
+  transform: scale(0.975);
+}
+:root[data-skin="glass"] .wp-btn:not(.wp-btn--primary):active:not(:disabled) {
+  box-shadow: inset 0 2px 5px rgba(0, 16, 30, 0.24), inset 0 0 0 1px var(--m-card-ring) !important;
+}
+:root[data-skin="glass"] .wp-btn--primary,
+:root[data-skin="glass"] .wp-open-list-btn {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--sk-accent) 88%, #ffffff), var(--sk-accent)) !important;
+  color: var(--sk-on, #06222b) !important;
+  border: 1px solid transparent !important;
+  text-shadow: none;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.7),
+    inset 0 -1px 0 rgba(0, 24, 36, 0.12),
+    0 0 0 0.5px rgba(0, 20, 32, 0.18),
+    0 8px 20px -8px color-mix(in srgb, var(--sk-accent) 60%, transparent) !important;
+}
+:root[data-skin="glass"] .wp-btn:disabled { opacity: 0.48; }
+
+/* 开关：轨道是凹槽玻璃，圆钮是玻璃珠（011 小控件允许 overshoot） */
+:root[data-skin="glass"] .wp-switch input {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 38px;
+  height: 22px;
+  border-radius: 999px !important;
+  background: var(--m-track) !important;
+  border: 1px solid transparent !important;
+  box-shadow: inset 0 1px 3px rgba(0, 14, 28, 0.28), 0 0 0 1px var(--m-card-ring) !important;
+  position: relative;
+  cursor: pointer;
+  transition: background-color 200ms var(--g-ease-in-out), box-shadow 200ms var(--g-ease-in-out) !important;
+}
+:root[data-skin="glass"] .wp-switch input::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50% !important;
+  background: radial-gradient(circle at 35% 28%, #ffffff 0%, var(--m-thumb) 65%, rgba(210, 236, 245, 0.92) 100%);
+  box-shadow: 0 2px 5px rgba(0, 14, 28, 0.32), inset 0 1px 1px rgba(255, 255, 255, 0.95);
+  transition: transform 260ms var(--g-ease-overshoot) !important;
+}
+:root[data-skin="glass"] .wp-switch input:checked {
+  background: var(--sk-accent) !important;
+  box-shadow: inset 0 1px 2px rgba(0, 24, 36, 0.2), 0 0 0 1px color-mix(in srgb, var(--sk-accent) 70%, #fff) !important;
+}
+:root[data-skin="glass"] .wp-switch input:checked::after {
+  transform: translateX(16px) !important;
+}
+/* 兼容旧规则（.wp-switch input 是原生 checkbox 伪元素方案的残留） */
+:root[data-skin="glass"] .wp-switch input:not(:checked)::after { transform: none !important; }
+
+/* 勾选圈：小透镜，勾选高光 */
+:root[data-skin="glass"] .wp-check-box {
+  background: var(--m-card-fill) !important;
+  border: 1.5px solid color-mix(in srgb, var(--m-ink-solid) 45%, transparent) !important;
+  backdrop-filter: none !important;
+  border-radius: 50% !important;
+  box-shadow: inset 0 1px 2px rgba(255, 255, 255, 0.28), inset 0 -2px 3px rgba(0, 20, 35, 0.16);
+  transition: background-color 180ms var(--g-ease-out), border-color 180ms var(--g-ease-out), transform 200ms var(--g-ease-overshoot);
+}
+:root[data-skin="glass"] .wp-check:hover .wp-check-box {
+  border-color: var(--sk-accent) !important;
+}
+:root[data-skin="glass"] .wp-check--on .wp-check-box {
+  background: var(--sk-accent) !important;
+  border-color: var(--sk-accent) !important;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--sk-accent) 20%, transparent), inset 0 1px 1px rgba(255, 255, 255, 0.5) !important;
+}
+
+/* 分段控件与设置内选项胶囊 */
+:root[data-skin="glass"] .wp-segmented {
+  background: var(--m-track) !important;
+  border: 1px solid transparent !important;
+  border-radius: 14px !important;
+  padding: 3px !important;
+  box-shadow: inset 0 1px 3px rgba(0, 16, 30, 0.16), inset 0 -1px 0 var(--m-card-lip);
+}
+:root[data-skin="glass"] .wp-segmented button {
+  border-radius: 10px !important;
+  color: var(--m-ink-2) !important;
+  transition: background-color 180ms var(--g-ease-in-out), color 180ms var(--g-ease-in-out), box-shadow 180ms var(--g-ease-in-out);
+}
+:root[data-skin="glass"] .wp-segmented [aria-pressed="true"] {
+  background: var(--m-seg-thumb) !important;
+  color: var(--m-seg-ink) !important;
+  box-shadow: var(--m-seg-shadow) !important;
+}
+:root[data-skin="glass"] .wp-choice button {
+  padding: 4px 12px !important;
+  margin-inline: 1px;
+  border-radius: 10px !important;
+  color: var(--m-ink-2);
+  transition: background-color 160ms var(--g-ease-out), color 160ms var(--g-ease-out), box-shadow 160ms var(--g-ease-out);
+}
+:root[data-skin="glass"] .wp-choice button:hover { background: var(--m-btn-fill) !important; color: var(--m-ink) !important; }
+:root[data-skin="glass"] .wp-choice button[aria-pressed="true"] {
+  background: var(--m-seg-thumb) !important;
+  color: var(--m-seg-ink) !important;
+  font-weight: 600;
+  box-shadow: var(--m-seg-shadow);
+}
+:root[data-skin="glass"] .wp-choice { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-block: 4px 6px; }
+:root[data-skin="glass"] .wp-pigments { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 4px; }
+:root[data-skin="glass"] .wp-pigment {
+  display: inline-flex !important;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 13px 4px 5px !important;
+  border-radius: 999px !important;
+  background: var(--m-btn-fill) !important;
+  border: 1px solid transparent !important;
+  box-shadow: inset 0 1px 0 var(--m-card-lip), inset 0 0 0 1px var(--m-card-ring) !important;
+  color: var(--m-ink) !important;
+  font-size: 12.5px !important;
+  cursor: pointer;
+  width: auto !important;
+}
+:root[data-skin="glass"] .wp-pigment input[type="color"] {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 20px !important;
+  height: 20px !important;
+  min-height: 20px !important;
+  padding: 0 !important;
+  border: 1.5px solid rgba(255, 255, 255, 0.88) !important;
+  border-radius: 50% !important;
+  background: transparent !important;
+  box-shadow: 0 1px 4px rgba(0, 14, 28, 0.35) !important;
+  overflow: hidden;
+  cursor: pointer;
+}
+:root[data-skin="glass"] .wp-pigment input[type="color"]::-webkit-color-swatch-wrapper { padding: 0 !important; }
+:root[data-skin="glass"] .wp-pigment input[type="color"]::-webkit-color-swatch { border: 0 !important; border-radius: 50% !important; }
+/* 玻璃皮肤色板卡片用玻璃相框 */
+:root[data-skin="glass"] .wp-skins i { border-radius: 12px !important; }
+:root[data-skin="glass"] .wp-live-stage {
+  /* 锐利斜向光丝带 + 模拟色块：让样片玻璃外缘的折射弯折与色散一眼可见 */
+  background:
+    linear-gradient(118deg,
+      transparent 0 26%,
+      rgba(255, 244, 224, 0.92) 26.2% 31.5%,
+      rgba(140, 240, 255, 0.85) 31.5% 33%,
+      transparent 33.2% 66%,
+      rgba(255, 170, 120, 0.72) 66.2% 72%,
+      transparent 72.2%),
+    radial-gradient(ellipse 65% 60% at 20% 20%, rgba(255, 170, 110, 0.72), transparent 68%),
+    radial-gradient(ellipse 75% 65% at 86% 24%, rgba(76, 160, 245, 0.86), transparent 72%),
+    radial-gradient(ellipse 70% 60% at 62% 96%, rgba(64, 214, 178, 0.72), transparent 70%),
+    linear-gradient(135deg, #16335e, #246f9c 52%, #5e458a) !important;
+  border: 1px solid transparent !important;
+  border-radius: 20px !important;
+  box-shadow: inset 0 0 0 1px rgba(210, 245, 255, 0.2) !important;
+}
+
+/* 外观材质控件整块收进一张玻璃卡（保持 2 栏网格，去旧顶线） */
+:root[data-skin="glass"] .wp-live-stage-toolbar > span {
+  display: inline-block;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: rgba(10, 30, 50, 0.52);
+  color: #f5fbff;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 0 0 1px rgba(210, 245, 255, 0.18);
+  font-size: 12px;
+}
+:root[data-skin="glass"][data-pale="true"] .wp-live-stage-toolbar > span {
+  background: rgba(255, 255, 255, 0.82);
+  color: #0c1c26;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 0 0 1px rgba(255, 255, 255, 0.9);
+}
+:root[data-skin="glass"] .wp-material-controls {
+  border-top: 0 !important;
+  background: var(--m-card-sheen), linear-gradient(var(--m-card-veil), var(--m-card-veil)), var(--m-card-fill) !important;
+  border-radius: 20px !important;
+  box-shadow:
+    inset 1px 1px 0 var(--m-card-lip),
+    inset 0 0 0 1px var(--m-card-ring),
+    0 12px 28px -14px rgba(0, 14, 28, 0.34) !important;
+  padding: 14px 20px 16px !important;
+}
+:root[data-skin="glass"] .wp-material-controls > div {
+  border-top: 0 !important;
+  padding-top: 0 !important;
+}
+:root[data-skin="glass"] .wp-material-controls h3,
+:root[data-skin="glass"] .wp-material-controls > h3 { margin: 0 0 10px; color: var(--m-ink); font-size: 13.5px; }
+:root[data-skin="glass"] .wp-glass-tip {
+  margin: 10px 0 2px;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--m-ink-3);
+}
+
+/* 玻璃拨杆滑块：凹槽玻璃轨道 + 强调色液态填充 + 玻璃珠滑钮 */
+:root[data-skin="glass"] .wp-material-range input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent !important;
+  height: 24px;
+  border-radius: 999px;
+  margin: 4px 0 6px;
+  accent-color: var(--sk-accent);
+}
+:root[data-skin="glass"] .wp-material-range input[type="range"]::-webkit-slider-runnable-track {
+  height: 5px;
+  border-radius: 999px;
+  background:
+    linear-gradient(90deg, var(--sk-accent) 0 var(--range-pct, 50%), var(--m-track-fill) var(--range-pct, 50%));
+  box-shadow: inset 0 1px 2px rgba(0, 16, 30, 0.28), 0 0.5px 0 var(--m-card-lip);
+}
+:root[data-skin="glass"] .wp-material-range input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: -5.5px;
+  border-radius: 50% !important;
+  border: 1.5px solid rgba(255, 255, 255, 0.92);
+  background: radial-gradient(circle at 34% 28%, #ffffff 0%, #e8f8fb 55%, #bddce6 100%) !important;
+  box-shadow: 0 2px 6px rgba(0, 14, 28, 0.38), 0 0 0 3px color-mix(in srgb, var(--sk-accent) 16%, transparent) !important;
+  transition: transform 150ms var(--g-ease-out), box-shadow 150ms var(--g-ease-out);
+}
+:root[data-skin="glass"] .wp-material-range input[type="range"]:hover::-webkit-slider-thumb {
+  transform: scale(1.1);
+  box-shadow: 0 2px 8px rgba(0, 14, 28, 0.42), 0 0 0 5px color-mix(in srgb, var(--sk-accent) 22%, transparent) !important;
+}
+:root[data-skin="glass"] .wp-material-range input[type="range"]:active::-webkit-slider-thumb {
+  transform: scale(0.95);
+}
+
+/* 极简列表底部不留大空垫，「还有 N 条」紧贴最后一行 */
+:root[data-skin="glass"] .wp-simple .wp-list { padding-bottom: 2px !important; }
+:root[data-skin="glass"] .wp-simple .wp-simple-foot { padding: 2px 8px 12px !important; }
+:root[data-skin="glass"] .wp-simple-more { color: var(--m-ink-3) !important; border-radius: 999px !important; }
+:root[data-skin="glass"] .wp-simple-more:hover { color: var(--m-ink) !important; background: var(--m-btn-fill) !important; }
+
+/* 卡内超链接与文字按钮配色 */
+:root[data-skin="glass"] .wp-text-act,
+:root[data-skin="glass"] .wp-link-btn { color: var(--m-ink); }
+
+/* 进度条、覆盖缺口、消息浏览行 */
+:root[data-skin="glass"] .wp-usage-bar,
+:root[data-skin="glass"] .wp-progress { background: var(--m-track) !important; }
+:root[data-skin="glass"] .wp-usage-bar-fill { background: var(--sk-accent) !important; }
+:root[data-skin="glass"] :is(.wp-group-item, .wp-cov-item, .wp-msg-item, .wp-rule-item) {
+  border-radius: 12px;
+}
+:root[data-skin="glass"] .wp-access-note,
+:root[data-skin="glass"] .wp-banner--neutral {
+  background: var(--m-btn-fill) !important;
+  border: 1px solid transparent !important;
+  box-shadow: inset 0 0 0 1px var(--m-card-ring) !important;
+  color: var(--m-ink) !important;
+  border-radius: 14px !important;
+}
+:root[data-skin="glass"] .wp-error {
+  background: color-mix(in srgb, var(--wp-tone-danger) 16%, var(--m-card-fill)) !important;
+  border: 1px solid color-mix(in srgb, var(--wp-tone-danger) 36%, transparent) !important;
+  color: var(--m-ink) !important;
+  border-radius: 14px !important;
+}
+
+/* ==========================================================================
+ * 5. 浮层菜单与弹窗：CSS-only 玻璃（动画表面不挂 url lens）+ 原点生长动效
+ *    blur 24px 打散背后文字轮廓 + 菜单专属最低浓度 --m-menu-min，既清透又绝不透字
+ * ========================================================================== */
+:root[data-skin="glass"] :is(dialog.wp-more, dialog.wp-row-menu, .wp-postpone, .wp-postpone-wrap) {
+  --tint-a: max(var(--m-menu-min), calc(var(--m-thin) + (var(--m-dense) - var(--m-thin)) * 0.8));
+  background: color-mix(in srgb, var(--m-tint) calc(var(--tint-a) * 100%), transparent) !important;
+  backdrop-filter: blur(24px) saturate(1.65) brightness(var(--m-bri)) !important;
+  -webkit-backdrop-filter: blur(24px) saturate(1.65) brightness(var(--m-bri)) !important;
+  color: var(--m-ink) !important;
+  border: 1px solid transparent !important;
+  border-radius: 20px !important;
+  box-shadow:
+    inset 1.5px 1.5px 1px -1px var(--m-card-lip),
+    inset -1px -1px 1px -1px var(--m-card-ring),
+    0 0 0 0.5px rgba(0, 12, 24, 0.22),
+    0 24px 52px -16px rgba(0, 10, 26, 0.5) !important;
+}
+@supports (corner-shape: superellipse(1.4)) {
+  :root[data-skin="glass"] :is(dialog.wp-more, dialog.wp-row-menu, .wp-postpone) { corner-shape: superellipse(1.4); }
+}
+:root[data-skin="glass"] dialog.wp-more { transform-origin: top right; animation: wp-glass-menu-in 170ms var(--g-ease-out); }
+:root[data-skin="glass"] dialog.wp-row-menu { transform-origin: var(--menu-origin, top left); animation: wp-glass-menu-in 150ms var(--g-ease-out); }
+:root[data-skin="glass"] :is(dialog.wp-more, dialog.wp-row-menu, .wp-postpone) :is(.wp-menu-item, button) {
+  color: var(--m-ink) !important;
+  border-radius: 14px !important; /* r = R(20) - p(6)，同心圆角 */
+  background: transparent !important;
+  transition: background-color 120ms var(--g-ease-out);
+}
+:root[data-skin="glass"] :is(dialog.wp-more, dialog.wp-row-menu, .wp-postpone) :is(.wp-menu-item, button):hover {
+  background: var(--m-row-hover) !important;
+}
+:root[data-skin="glass"] .wp-menu-sep { background: var(--m-sep) !important; }
+:root[data-skin="glass"] .wp-more-skins button { border-radius: 12px !important; }
+:root[data-skin="glass"] .wp-more-skins button[aria-pressed="true"] {
+  background: var(--m-btn-hover) !important;
+  box-shadow: inset 0 0 0 1px var(--m-card-ring);
+}
+
+@keyframes wp-glass-menu-in {
+  from { opacity: 0; transform: scale(0.96) translateY(-4px); }
+  to { opacity: 1; transform: none; }
+}
+
+:root[data-skin="glass"] dialog::backdrop {
+  background: rgba(4, 16, 28, 0.24) !important;
+  backdrop-filter: blur(4px);
+}
+
+/* 原生 select 下拉弹出的 option 列表在深色玻璃下也可读 */
+:root[data-skin="glass"] select.wp-input option {
+  background: var(--m-tint);
+  color: var(--m-ink);
+}
+
+/* ==========================================================================
+ * 6. 滚动条（032：细、静、不占灰轨）与无障碍回退
+ * ========================================================================== */
+:root[data-skin="glass"] * {
+  scrollbar-width: thin;
+  scrollbar-color: var(--g-scrollbar) transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root[data-skin="glass"] *,
+  :root[data-skin="glass"] *::before,
+  :root[data-skin="glass"] *::after {
+    transition-duration: 150ms !important;
+    transition-property: opacity, color, background-color, border-color !important;
+  }
+  :root[data-skin="glass"] :is(dialog.wp-more, dialog.wp-row-menu) { animation: wp-glass-fade-in 140ms var(--g-ease-out) !important; }
+  :root[data-skin="glass"] :is(.wp-panel, .wp-capsule, .wp-note, .wp-live-card)::after { display: none !important; }
+}
+@keyframes wp-glass-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* 减弱透明度 / 强制高对比：实色表面保底（Kubai 010 §6） */
+@media (prefers-reduced-transparency: reduce) {
+  :root[data-skin="glass"] :is(.wp-panel, .wp-capsule, .wp-note, .wp-toast, .wp-live-card, .wp-settings, dialog.wp-more, dialog.wp-row-menu) {
+    background: color-mix(in srgb, var(--m-tint) 96%, transparent) !important;
+    backdrop-filter: none !important;
+  }
+  :root[data-skin="glass"] .wp-settings .wp-card { background: color-mix(in srgb, var(--m-tint) 98%, transparent) !important; }
+}
+@media (forced-colors: active) {
+  :root[data-skin="glass"] :is(.wp-panel, .wp-capsule, .wp-note, .wp-toast, .wp-live-card, .wp-settings, .wp-card, dialog.wp-more, dialog.wp-row-menu, .wp-btn, .wp-input) {
+    background: Canvas !important;
+    color: CanvasText !important;
+    border: 1px solid CanvasText !important;
+    backdrop-filter: none !important;
+    box-shadow: none !important;
+  }
+}
+
+/* 关键 Chromium 合成约束：祖先若带 filter: drop-shadow(...) 会创建离屏隔离组，
+   使内部 backdrop-filter（含 blur 与 url() 折射）采不到组外壁纸而全部失效。
+   玻璃投影统一由玻璃本体的多层 box-shadow 承担，祖先绝不加 filter。 */
+:root[data-skin="glass"] .wp-island--panel,
+:root[data-skin="glass"][data-mock="1"][data-win="panel"] .wp-island--panel,
+:root[data-skin="glass"] .wp-island,
+:root[data-skin="glass"] .wp-island-inner {
+  filter: none !important;
+}
+
+/* 玻璃上的警示色专属校准（覆盖 tokens 默认橙红，保证浅青白玻璃上深字清晰、烟晶玻璃上亮字清楚） */
+:root[data-skin="glass"] .wp-panel {
+  --wp-tone-warn: #ffc978;
+  --wp-pane-warn: #ffc978;
+  --wp-tone-danger: #ffaba4;
+  --wp-pane-danger: #ffaba4;
+}
+:root[data-skin="glass"][data-pale="true"] .wp-panel {
+  --wp-tone-warn: #8a4704;
+  --wp-pane-warn: #8a4704;
+  --wp-tone-danger: #b42323;
+  --wp-pane-danger: #b42323;
+}

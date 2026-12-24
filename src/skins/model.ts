@@ -1,7 +1,7 @@
 /** 复用 WePulse.html 的配色、材质和运动参数。只保存外观，不存任务数据。 */
 export const skins = {
   glass: {name:'透光玻璃', base:16, height:48, tones:['烟晶蓝','浅青白'], colors:[['#0b2434','#8ff5dc'],['#d4f1ec','#0b5f57']],
-    surface:'玻璃质感', styles:['通透','柔雾','切面'], density:'玻璃浓度', motion:'碎片飞散', steps:['微裂','散落','迸开'], hint:'按住 Alt 暂看时间与来源'},
+    surface:'玻璃质感', styles:['清透水玻','柔雾磨砂','厚切棱镜'], density:'玻璃浓淡', motion:'碎片飞散', steps:['微裂','散落','迸开'], hint:'按住圆圈完成，右键换肤'},
   paper: {name:'纸质书签', base:18, height:48, tones:['原浆白纸','牛皮手账'], colors:[['#f8efd9','#a83a24'],['#efe0c2','#7a351c']],
     surface:'纸张格纹', styles:['横线','方格','点阵'], density:'纸纹浓度', motion:'纸张厚度', steps:['薄笺','书纸','厚卡'], hint:'点左上角红书签或右上角切换视图'},
   board: {name:'机械翻牌', base:16, height:46, tones:['炭黑机壳','铝灰机壳'], colors:[['#1b1e22','#ffbf3b'],['#cfd2d6','#8a2b0a']],
@@ -23,10 +23,10 @@ export type Method = 'hold' | 'swipe' | 'click';
 export function defaults(skin:Skin) {
   return {
     tone:0, colors:skins[skin].colors.map(([base, accent])=>({base:String(base), accent:String(accent)})),
-    style:0, motion:1, density:skin==='glass'?42:100, light:77, guard:true,
+    style:0, motion:1, density:skin==='glass'?58:100, light:80, guard:true,
     ribbon:'#ab4329', pen:4, gap:3, label:'#9a2b23', sun:28, horizontal:true,
     red:'#ee4729', offset:5, height:skins[skin].height as number,
-    ornament:true,
+    ornament:true, lens:true,
   };
 }
 export type Look = ReturnType<typeof defaults>;

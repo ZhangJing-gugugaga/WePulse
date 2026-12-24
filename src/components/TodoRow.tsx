@@ -96,6 +96,11 @@ export function TodoRow({
     node.style.left = Math.max(8, Math.min(at.x + 2, window.innerWidth - node.offsetWidth - 8)) + 'px';
     // 顺移几像素展开，避免菜单上沿刚好切在当前行文字腰部露出半行残字
     node.style.top = Math.max(8, Math.min(at.y + 4, window.innerHeight - node.offsetHeight - 8)) + 'px';
+    // popover-origin：菜单从鼠标点击的那一点长出来（向上翻时锚在菜单底边）
+    const originX = Math.max(0, Math.min(node.offsetWidth, at.x - parseFloat(node.style.left)));
+    const flipUp = at.y + node.offsetHeight + 8 > window.innerHeight;
+    const originY = flipUp ? node.offsetHeight : 0;
+    node.style.setProperty('--menu-origin', `${originX.toFixed(0)}px ${originY}px`);
     const close = () => setAt(null);
     window.addEventListener('blur', close);
     return () => {

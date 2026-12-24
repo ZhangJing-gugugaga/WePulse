@@ -7,15 +7,23 @@
 /* --------------------------------------------------------------------------
  * 1. 纯前端预览舞台：只在 ?mode=mock 浏览器预览显示模拟桌面壁纸，真机透明窗口零影响
  * -------------------------------------------------------------------------- */
-:root[data-mock="1"],
-:root[data-mock="1"] body {
+:root[data-mock="1"] {
   background:
     radial-gradient(ellipse 60% 55% at 16% 22%, rgba(247, 176, 124, 0.9), transparent 70%),
     radial-gradient(ellipse 65% 60% at 86% 18%, rgba(91, 159, 232, 0.88), transparent 72%),
     radial-gradient(ellipse 70% 60% at 62% 90%, rgba(78, 201, 168, 0.78), transparent 70%),
-    radial-gradient(ellipse 50% 45% at 22% 82%, rgba(168, 118, 214, 0.8), transparent 70%),
     linear-gradient(135deg, #1c3a63, #3d5a80 52%, #5c4d7d);
-  background-attachment: fixed;
+}
+:root[data-mock="1"] body {
+  background: transparent;
+}
+:root[data-mock="1"] #root {
+  position: relative;
+  z-index: 1;
+}
+:root[data-mock="1"][data-win="settings"] #root,
+:root[data-mock="1"][data-win="note"] #root {
+  background: transparent !important;
 }
 :root[data-mock="1"][data-win="panel"] #root {
   height: 100vh;

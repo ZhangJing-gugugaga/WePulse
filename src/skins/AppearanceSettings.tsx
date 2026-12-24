@@ -158,6 +158,7 @@ export function AppearanceSettings({ reduce }: { reduce: boolean }) {
           min={min}
           max={max}
           step={key === 'hold' ? 50 : 1}
+          style={{ '--range-pct': `${(((value - min) / (max - min)) * 100).toFixed(2)}%` } as React.CSSProperties}
           value={value}
           onChange={(e) => {
             const n = e.currentTarget.valueAsNumber;
@@ -275,10 +276,21 @@ export function AppearanceSettings({ reduce }: { reduce: boolean }) {
         <div>
           <Choices label={spec.surface} values={spec.styles} index={o.style} choose={(style) => update({ style })} />
           {(linked || target !== 'settings' || skin !== 'glass') &&
-            range('density', spec.density, skin === 'glass' ? 5 : 0, 100, '%')}
+            range('density', spec.density, 0, 100, '%')}
           {skin === 'glass' && (
             <>
-              {(linked || target !== 'settings') && range('light', '边缘折光亮度', 0, 100, '%')}
+              {range('light', '边缘光泽强度', 0, 100, '%')}
+              {(linked || target !== 'settings') && (
+                <label className="wp-switch">
+                  <input
+                    type="checkbox"
+                    checked={o.lens !== false}
+                    disabled={o.style === 1}
+                    onChange={(e) => update({ lens: e.target.checked })}
+                  />
+                  边缘折射与色散
+                </label>
+              )}
               {(linked || target !== 'settings') && (
                 <label className="wp-switch">
                   <input
@@ -286,10 +298,14 @@ export function AppearanceSettings({ reduce }: { reduce: boolean }) {
                     checked={o.guard}
                     onChange={(e) => update({ guard: e.target.checked })}
                   />
-                  让玻璃上的文字更清晰
+                  随背景自动调浓淡，并始终保证文字清晰
                 </label>
               )}
-              <p>清单、灵动岛、弹窗和这扇设置窗口都会用上同样的玻璃质感，背景越花毛玻璃效果越明显。</p>
+              <p className="wp-glass-tip">
+                {o.style === 1
+                  ? '「柔雾磨砂」靠柔化背景来出质感，不会开启边缘折射。想要边缘弯折效果，切换到「清透水玻」或「厚切棱镜」。'
+                  : '「边缘折射与色散」让玻璃厚边把背后的景折弯、泛出彩虹边。玻璃浓淡往左拉更清澈如水，往右拉颜色更浓；文字清晰度始终有底线保护。'}
+              </p>
             </>
           )}
           {skin === 'paper' && (
@@ -367,7 +383,7 @@ export function AppearanceSettings({ reduce }: { reduce: boolean }) {
               onChange={(e) => update({ ornament: e.target.checked })}
             />
             {{
-              glass: '保留玻璃斜向折射光纹细节',
+              glass: '保留镜面追光与玻璃内高光细节',
               paper: '保留铅笔屑与小胶带',
               board: '保留四角螺丝与牌轴金属细节',
               vinyl: '保留唱片露出与封套书脊细节',

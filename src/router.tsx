@@ -12,6 +12,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { usePaint } from './skins/appearance';
+import { useLiquidGlassController } from './skins/useLiquidGlass';
 import './skins/skins.css';
 import { ChatDraftDialog } from './ChatDraftDialog';
 import { StoreProvider } from './state/store';
@@ -47,6 +48,12 @@ async function loadStyles(win: WinKind): Promise<void> {
   // 精修布局与全维度皮肤主题必须晚于窗口基础样式插入 <head>，防止被后加载的基础样式覆盖
   await import('./skins/layoutRefine.css');
   await import('./skins/skinThemes.css');
+  await import('./skins/liquidGlass.css');
+}
+
+function LiquidGlassRuntime(): null {
+  useLiquidGlassController();
+  return null;
 }
 
 export function AppRouter(): React.ReactElement | null {
@@ -56,6 +63,11 @@ export function AppRouter(): React.ReactElement | null {
 
   useEffect(() => {
     let cancelled = false;
+    if (USE_MOCK) {
+      void import('./skins/mockWallpaper').then((m) => {
+        if (!cancelled) m.applyMockWallpaper();
+      });
+    }
     void loadStyles(win)
       .catch(() => {
         /* 样式加载失败时仍渲染，界面退化为无样式但可用 */
@@ -72,22 +84,31 @@ export function AppRouter(): React.ReactElement | null {
 
   if (win === 'settings' || win === 'history') {
     return (
-      <StoreProvider subscribe={false}>
-        {win === 'settings' && <ChatDraftDialog />}
-        <SettingsShell initialSection={win === 'history' ? 'history' : readQuery('section')} />
-      </StoreProvider>
+      <>
+        <LiquidGlassRuntime />
+        <StoreProvider subscribe={false}>
+          {win === 'settings' && <ChatDraftDialog />}
+          <SettingsShell initialSection={win === 'history' ? 'history' : readQuery('section')} />
+        </StoreProvider>
+      </>
     );
   }
   if (win === 'note') {
     return (
-      <StoreProvider subscribe={false}>
-        <NoteApp todoId={readQuery('todoId') ?? ''} />
-      </StoreProvider>
+      <>
+        <LiquidGlassRuntime />
+        <StoreProvider subscribe={false}>
+          <NoteApp todoId={readQuery('todoId') ?? ''} />
+        </StoreProvider>
+      </>
     );
   }
   return (
-    <StoreProvider>
-      {win === 'panel' ? <><PanelWindow /><ChatDraftDialog /></> : <IslandShell />}
-    </StoreProvider>
+    <>
+      <LiquidGlassRuntime />
+      <StoreProvider>
+        {win === 'panel' ? <><PanelWindow /><ChatDraftDialog /></> : <IslandShell />}
+      </StoreProvider>
+    </>
   );
 }

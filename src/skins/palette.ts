@@ -108,42 +108,51 @@ export function buildBridgeVars(skin: Skin, o: Look, ctx: PaletteContext): Recor
 
   switch (skin) {
     case 'glass': {
-      const d = o.density / 100;
-      const fillAlpha = light ? 0.45 + (1 - d) * 0.25 : 0.3 + (1 - d) * 0.42;
+      // 液态玻璃（Kubai 010）：外框与卡片本体极薄着色，颜色取自背后景物；
+      // 悬停是「更亮的一层玻璃」而非灰底。文字色在 palette 固定阶梯基础上由 CSS --floor 保底对比度。
       return {
         ...common,
-        '--wp-canvas': alpha(base, 0.88),
-        '--wp-surface-1': alpha(base, light ? 0.55 : 0.5),
-        '--wp-surface-2': light ? 'rgba(255,255,255,0.52)' : 'rgba(255,255,255,0.075)',
-        '--wp-surface-3': light ? 'rgba(255,255,255,0.78)' : 'rgba(255,255,255,0.13)',
-        '--wp-sidebar': alpha(base, 0.36),
-        '--wp-glass': alpha(base, fillAlpha),
-        '--wp-glass-rim': alpha(a, 0.28),
-        '--wp-reading-pane': alpha(base, light ? 0.55 : 0.5),
-        '--wp-glass-glint': light ? 'rgba(255,255,255,0.4)' : 'rgba(215,248,255,0.1)',
-        '--wp-glass-lip': light ? 'rgba(255,255,255,0.88)' : 'rgba(210,246,255,0.42)',
-        '--wp-glass-face': `linear-gradient(135deg, ${light ? 'rgba(255,255,255,0.4)' : 'rgba(255,255,255,0.13)'}, transparent 52%, ${alpha(a, 0.06)})`,
-        '--wp-title-glow': light ? '0 1px 2px rgba(255,255,255,0.7)' : '0 1px 2px rgba(0,16,28,0.75)',
-        '--wp-hairline': light ? 'rgba(12,48,70,0.11)' : 'rgba(205,242,255,0.13)',
-        '--wp-hairline-strong': light ? 'rgba(12,48,70,0.22)' : 'rgba(210,246,255,0.28)',
-        '--wp-glass-border': light ? 'rgba(255,255,255,0.6)' : 'rgba(200,240,255,0.22)',
-        '--wp-glass-hover': light ? 'rgba(255,255,255,0.5)' : 'rgba(255,255,255,0.09)',
-        '--wp-muted-soft': light ? 'rgba(15,50,75,0.06)' : 'rgba(255,255,255,0.07)',
-        '--wp-quote-bg': light ? 'rgba(255,255,255,0.35)' : 'rgba(255,255,255,0.05)',
-        '--wp-tab-active': light ? 'linear-gradient(180deg,#ffffff,#e8f7f5)' : 'linear-gradient(180deg,rgba(160,240,230,0.22),rgba(120,210,235,0.1))',
-        '--wp-tab-active-ring': `inset 0 0 0 1px ${alpha(a, 0.38)}, 0 4px 14px ${alpha(a, 0.12)}`,
-        '--wp-shadow-card': light ? '0 8px 24px -12px rgba(10,45,70,0.22), inset 0 1px 0 rgba(255,255,255,0.7)' : '0 10px 26px -12px rgba(0,8,20,0.5), inset 0 1px 0 rgba(220,250,255,0.14)',
-        '--wp-shadow-panel': light ? '0 24px 60px -18px rgba(10,40,70,0.3), inset 0 0 0 1px rgba(255,255,255,0.7)' : '0 24px 60px -16px rgba(0,6,18,0.65), 0 0 0 1px rgba(170,235,255,0.18), inset 0 1px 0 rgba(235,255,255,0.28)',
-        '--wp-accent-soft': alpha(a, light ? 0.14 : 0.16),
+        '--wp-text-1': light ? '#0c1c26' : '#f5fbff',
+        '--wp-text-2': light ? '#1e3a46' : '#d6ecf4',
+        '--wp-text-3': light ? '#2e505c' : '#b2d0dd',
+        '--wp-canvas': light ? alpha(base, 0.34) : alpha(base, 0.4),
+        '--wp-surface-1': light ? 'rgba(255, 255, 255, 0.42)' : 'rgba(255, 255, 255, 0.06)',
+        '--wp-surface-2': light ? 'rgba(255, 255, 255, 0.62)' : 'rgba(255, 255, 255, 0.09)',
+        '--wp-surface-3': light ? 'rgba(255, 255, 255, 0.85)' : 'rgba(255, 255, 255, 0.15)',
+        '--wp-sidebar': 'transparent',
+        '--wp-glass': 'transparent',
+        '--wp-glass-rim': alpha(a, 0.24),
+        '--wp-reading-pane': 'transparent',
+        '--wp-glass-glint': light ? 'rgba(255,255,255,0.55)' : 'rgba(220,250,255,0.14)',
+        '--wp-glass-lip': light ? 'rgba(255,255,255,0.95)' : 'rgba(220,250,255,0.5)',
+        '--wp-glass-face': 'transparent',
+        '--wp-title-glow': light ? 'none' : '0 1px 2px rgba(0, 12, 24, 0.32)',
+        '--wp-hairline': light ? 'rgba(12, 48, 70, 0.1)' : 'rgba(205, 242, 255, 0.12)',
+        '--wp-hairline-strong': light ? 'rgba(12, 48, 70, 0.2)' : 'rgba(210, 246, 255, 0.24)',
+        '--wp-glass-border': light ? 'rgba(255,255,255,0.7)' : 'rgba(210,248,255,0.2)',
+        '--wp-glass-hover': light ? 'rgba(255,255,255,0.55)' : 'rgba(255,255,255,0.08)',
+        '--wp-muted-soft': light ? 'rgba(255,255,255,0.36)' : 'rgba(255,255,255,0.06)',
+        '--wp-quote-bg': light ? 'rgba(255,255,255,0.42)' : 'rgba(255,255,255,0.05)',
+        '--wp-tab-active': light ? 'rgba(255,255,255,0.85)' : 'rgba(255,255,255,0.15)',
+        '--wp-tab-active-ring': light
+          ? 'inset 0 1px 0 rgba(255,255,255,0.95), 0 0 0 1px rgba(255,255,255,0.8), 0 3px 10px rgba(10,40,60,0.1)'
+          : 'inset 0 1px 0 rgba(255,255,255,0.32), 0 0 0 1px rgba(215,248,255,0.14)',
+        '--wp-shadow-card': light
+          ? '0 8px 20px -10px rgba(12,45,68,0.18), inset 0 1px 0 rgba(255,255,255,0.85)'
+          : '0 12px 26px -12px rgba(0,10,24,0.42), inset 0 1px 0 rgba(225,250,255,0.18)',
+        '--wp-shadow-panel': light
+          ? '0 24px 56px -20px rgba(10,40,68,0.28)'
+          : '0 26px 64px -20px rgba(0,8,22,0.55)',
+        '--wp-accent-soft': alpha(a, light ? 0.13 : 0.2),
         '--wp-font': SANS,
         '--sk-font-display': SANS,
         '--sk-font-body': SANS,
-        '--wp-radius-sm': '10px',
-        '--wp-radius-md': '14px',
-        '--wp-radius-lg': '22px',
+        '--wp-radius-sm': '12px',
+        '--wp-radius-md': '16px',
+        '--wp-radius-lg': '24px',
         '--wp-ease': 'cubic-bezier(0.22, 1, 0.36, 1)',
         '--wp-dur-fast': '140ms',
-        '--wp-dur-normal': '220ms',
+        '--wp-dur-normal': '240ms',
       };
     }
 
