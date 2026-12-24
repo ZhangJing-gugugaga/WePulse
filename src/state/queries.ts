@@ -1,19 +1,20 @@
 /**
- * 待办与读取相关的操作封装（乐观更新 + 失败回滚 + 撤销条）。
- *
- * 组件层只调用这里的方法，不直接拼命令参数。
+ * 待办与读取相关的操作封装（原子更新 + 失败回滚 + 清晰撤销条）。
  */
 
 import type {
   AppError,
   IslandState,
+  IsoLocal,
   ReadTrigger,
   TodoDetail,
   TodoItem,
 } from '../ipc/contract';
 import { invokeCmd } from '../ipc/client';
-import { toAppError } from '../lib/labels';
-import { FEEDBACK } from '../lib/labels';
+import { FEEDBACK, toAppError } from '../lib/labels';
+import { formatDue } from '../lib/format';
+import { formatReminderStamp } from '../lib/quickAddParser';
+import { getTodoMeta, patchTodoMeta } from '../lib/pmMeta';
 import type { Action, AppState, UndoEntry } from './store';
 
 export interface ActionDeps {
@@ -31,29 +32,46 @@ function showError(dispatch: React.Dispatch<Action>, e: unknown): void {
   });
 }
 
-function flash(dispatch: React.Dispatch<Action>, text: string): void {
-  dispatch({ type: 'setBanner', banner: { text, tone: 'neutral' } });
+function flash(dispatch: React.Dispatch<Action>, text: string, extra?: Partial<NonNullable<AppState['banner']>>): void {
+  dispatch({ type: 'setBanner', banner: { text, tone: 'neutral', ...extra } });
 }
 
-/** 把详情转成列表项（用于乐观更新） */
 function toItem(detail: TodoDetail): TodoItem {
   const { events: _e, messageChain: _m, canUndo: _u, canReopen: _r, ...rest } = detail;
   return rest;
 }
 
-function pushUndo(dispatch: React.Dispatch<Action>, id: string, title: string, action: UndoEntry['action'], transferred = false): void {
-  dispatch({ type: 'setUndo', undo: { id, title, action, transferred, at: Date.now() } });
+function pushUndo(
+  dispatch: React.Dispatch<Action>,
+  id: string,
+  title: string,
+  action: UndoEntry['action'],
+  opts?: { transferred?: boolean; label?: string },
+): void {
+  dispatch({
+    type: 'setUndo',
+    undo: {
+      id,
+      title,
+      action,
+      transferred: opts?.transferred,
+      label: opts?.label,
+      at: Date.now(),
+    },
+  });
 }
 
-/** 勾选完成（乐观更新 + 撤销条） */
+/** 勾选完成 / 确认收齐（原子移除，避免已完成项短暂掉入「其余」再消失） */
 export async function completeTodo(deps: ActionDeps, id: string, fromCard = false): Promise<boolean> {
   const { state, dispatch } = deps;
-  const before = state.todos.find((t) => t.id === id);
+  const before = state.allTodos.find((t) => t.id === id) ?? state.todos.find((t) => t.id === id);
   const mode = before?.status === 'suspectDone' ? 'confirmSuspected' : 'user';
   try {
     const detail = await invokeCmd('todo_complete', { id, mode });
+    dispatch({ type: 'removeTodo', id });
     dispatch({ type: 'patchTodo', item: toItem(detail) });
-    pushUndo(dispatch, id, detail.title, 'undo');
+    const label = before?.bucket === 'followUp' ? '已确认收齐' : '已完成';
+    pushUndo(dispatch, id, detail.title, 'undo', { label });
     if (!fromCard) dispatch({ type: 'closeDetail' });
     void deps.reload();
     return true;
@@ -64,17 +82,23 @@ export async function completeTodo(deps: ActionDeps, id: string, fromCard = fals
   }
 }
 
-/** 撤销完成 / 重新打开 */
+/** 撤销完成 / 重新打开 / 撤销转入跟进 */
 export async function undoTodo(deps: ActionDeps, id: string, action: UndoEntry['action']): Promise<void> {
   const { dispatch } = deps;
   try {
-    const detail =
-      action === 'undo'
-        ? await invokeCmd('todo_undo', { id })
-        : await invokeCmd('todo_reopen', { id });
+    let detail: TodoDetail;
+    if (action === 'undoTransfer') {
+      patchTodoMeta(id, { handoff: undefined, nextCheckAt: undefined });
+      detail = await invokeCmd('todo_update', { id, patch: { ownerKind: 'me' } });
+    } else if (action === 'undo') {
+      detail = await invokeCmd('todo_undo', { id });
+    } else {
+      patchTodoMeta(id, { handoff: undefined });
+      detail = await invokeCmd('todo_reopen', { id });
+    }
     dispatch({ type: 'patchTodo', item: toItem(detail) });
-    dispatch({ type: 'setUndo', undo: null });
-    flash(dispatch, action === 'undo' ? FEEDBACK.undone : FEEDBACK.reopened);
+    dispatch({ type: 'popUndo', id });
+    flash(dispatch, action === 'reopen' ? FEEDBACK.reopened : FEEDBACK.undone);
     await deps.reload();
   } catch (e) {
     showError(dispatch, e);
@@ -86,8 +110,9 @@ export async function closeTodo(deps: ActionDeps, id: string): Promise<void> {
   const { dispatch } = deps;
   try {
     const detail = await invokeCmd('todo_close', { id });
+    dispatch({ type: 'removeTodo', id });
     dispatch({ type: 'patchTodo', item: toItem(detail) });
-    pushUndo(dispatch, id, detail.title, 'reopen');
+    pushUndo(dispatch, id, detail.title, 'reopen', { label: '已关闭' });
     dispatch({ type: 'closeDetail' });
     await deps.reload();
   } catch (e) {
@@ -109,8 +134,19 @@ export async function postponeTodo(
     if (preset) args.preset = preset;
     if (until) args.until = until;
     const detail = await invokeCmd('todo_postpone', args);
+    if (detail.postponeUntil) {
+      patchTodoMeta(id, { nextCheckAt: detail.postponeUntil });
+    }
     dispatch({ type: 'patchTodo', item: toItem(detail) });
-    if (!fromCard) flash(dispatch, FEEDBACK.postponed);
+    if (deps.state.detail.kind === 'ready' && deps.state.detail.detail.id === id) {
+      dispatch({ type: 'detailReady', detail });
+    }
+    if (!fromCard) {
+      const tip = detail.postponeUntil
+        ? `已设提醒：${formatReminderStamp(detail.postponeUntil)}（截止时间不变）`
+        : FEEDBACK.postponed;
+      flash(dispatch, tip);
+    }
     void deps.reload();
     return true;
   } catch (e) {
@@ -124,6 +160,7 @@ export async function setNotMine(deps: ActionDeps, id: string): Promise<void> {
   const { dispatch } = deps;
   try {
     await invokeCmd('todo_set_not_mine', { id });
+    dispatch({ type: 'removeTodo', id });
     dispatch({ type: 'setUndo', undo: null });
     dispatch({ type: 'closeDetail' });
     flash(dispatch, FEEDBACK.ruleCreated);
@@ -133,7 +170,7 @@ export async function setNotMine(deps: ActionDeps, id: string): Promise<void> {
   }
 }
 
-/** 忽略此类（先在界面确认影响范围，再执行） */
+/** 忽略此类 */
 export async function ignoreKind(
   deps: ActionDeps,
   id: string,
@@ -142,6 +179,7 @@ export async function ignoreKind(
   const { dispatch } = deps;
   try {
     await invokeCmd('todo_ignore_kind', { id, scope });
+    dispatch({ type: 'removeTodo', id });
     dispatch({ type: 'closeDetail' });
     flash(dispatch, FEEDBACK.ruleCreated);
     await deps.reload();
@@ -150,21 +188,94 @@ export async function ignoreKind(
   }
 }
 
-/** 确认疑似转派 → 移出；否认 → 留在清单 */
+/**
+ * 转派选择 1：交给接手人，继续在「跟进」追踪。
+ * 保留原截止时间与原话，可选设置下次检查时间。
+ */
+export async function transferToFollowUp(
+  deps: ActionDeps,
+  id: string,
+  assignee: string,
+  nextCheckAt?: IsoLocal,
+): Promise<TodoDetail | null> {
+  const { dispatch, state } = deps;
+  const who = assignee.trim() || '对方';
+  const before = state.allTodos.find((t) => t.id === id) ?? state.todos.find((t) => t.id === id);
+  try {
+    patchTodoMeta(id, {
+      handoff: { assignee: who, mode: 'followUp', at: new Date().toISOString() },
+      originalDueAt: getTodoMeta(id).originalDueAt ?? before?.dueAtLocal,
+      ...(nextCheckAt ? { nextCheckAt } : {}),
+    });
+    let detail = await invokeCmd('todo_update', { id, patch: { ownerKind: 'other' } });
+    if (nextCheckAt) {
+      detail = await invokeCmd('todo_postpone', { id, until: nextCheckAt }).catch(() => detail);
+    }
+    dispatch({ type: 'patchTodo', item: toItem(detail) });
+    if (state.detail.kind === 'ready' && state.detail.detail.id === id) {
+      dispatch({ type: 'detailReady', detail });
+    }
+    pushUndo(dispatch, id, detail.title, 'undoTransfer', {
+      transferred: true,
+      label: `已交给${who}，留在「跟进」`,
+    });
+    await deps.reload();
+    return detail;
+  } catch (e) {
+    showError(dispatch, e);
+    return null;
+  }
+}
+
+/**
+ * 转派选择 3：我不再跟进，退出跟进清单，回看写明谁接手及退出原因。
+ */
+export async function dropTransfer(
+  deps: ActionDeps,
+  id: string,
+  assignee: string,
+  reason?: string,
+): Promise<void> {
+  const { dispatch } = deps;
+  const who = assignee.trim() || '他人';
+  const why = reason?.trim() || `已转交${who}，本人不再跟进`;
+  try {
+    patchTodoMeta(id, {
+      handoff: { assignee: who, mode: 'dropped', reason: why, at: new Date().toISOString() },
+    });
+    const detail = await invokeCmd('todo_accept_transfer', { id });
+    dispatch({ type: 'removeTodo', id });
+    dispatch({ type: 'patchTodo', item: toItem(detail) });
+    pushUndo(dispatch, id, detail.title, 'reopen', {
+      transferred: true,
+      label: `已退出跟进（${who}接手）`,
+    });
+    dispatch({ type: 'closeDetail' });
+    await deps.reload();
+  } catch (e) {
+    showError(dispatch, e);
+  }
+}
+
+/** 兼容旧调用：accept=true 走退出跟进，accept=false 走「还是我负责」 */
 export async function resolveTransfer(
   deps: ActionDeps,
   id: string,
   accept: boolean,
 ): Promise<void> {
   const { dispatch } = deps;
+  if (accept) {
+    const meta = getTodoMeta(id);
+    await dropTransfer(deps, id, meta.suggestedAssignee ?? '对方');
+    return;
+  }
   try {
-    const detail = accept
-      ? await invokeCmd('todo_accept_transfer', { id })
-      : await invokeCmd('todo_reject_transfer', { id });
+    const detail = await invokeCmd('todo_reject_transfer', { id });
     dispatch({ type: 'patchTodo', item: toItem(detail) });
-    if (accept) {
-      pushUndo(dispatch, id, detail.title, 'reopen', true);
+    if (deps.state.detail.kind === 'ready' && deps.state.detail.detail.id === id) {
+      dispatch({ type: 'detailReady', detail });
     }
+    flash(dispatch, '已确认仍由我负责');
     await deps.reload();
   } catch (e) {
     showError(dispatch, e);
@@ -191,13 +302,49 @@ export async function resolveOwnership(
   await setNotMine(deps, id);
 }
 
-/** 快速新增 */
-export async function quickAdd(deps: ActionDeps, title: string): Promise<boolean> {
+export interface QuickAddOptions {
+  dueAtLocal?: IsoLocal;
+  dueHasClock?: boolean;
+  remindAt?: IsoLocal;
+  remindOnly?: boolean;
+  remindTarget?: string;
+  note?: string;
+}
+
+/** 快速新增：支持自然语言解析后的提醒时间 / 截止时间，并当场明确反馈 */
+export async function quickAdd(
+  deps: ActionDeps,
+  title: string,
+  options?: QuickAddOptions,
+): Promise<boolean> {
   const { dispatch } = deps;
   const trimmed = title.trim();
   if (!trimmed) return false;
   try {
-    const detail = await invokeCmd('todo_create_manual', { title: trimmed });
+    let detail = await invokeCmd('todo_create_manual', {
+      title: trimmed,
+      ...(options?.dueAtLocal ? { dueAtLocal: options.dueAtLocal, dueHasClock: options.dueHasClock ?? true } : {}),
+      ...(options?.note ? { note: options.note } : {}),
+    });
+    if (options?.remindAt) {
+      patchTodoMeta(detail.id, {
+        remindOnly: options.remindOnly ?? !options.dueAtLocal,
+        remindTarget: options.remindTarget ?? trimmed,
+        nextCheckAt: options.remindAt,
+      });
+      detail = await invokeCmd('todo_postpone', { id: detail.id, until: options.remindAt }).catch(() => detail);
+      flash(dispatch, `已保存，并设好提醒：${formatReminderStamp(options.remindAt)}`, {
+        nextAction: options.remindOnly ? '仅提醒你去问/处理，未改交付截止' : undefined,
+      });
+    } else if (options?.dueAtLocal) {
+      flash(dispatch, `已保存，截止时间：${formatDue(options.dueAtLocal, options.dueHasClock ?? true)}`);
+    } else {
+      flash(dispatch, '已仅记下文字，未设提醒', {
+        tone: 'warn',
+        actionLabel: '补设提醒',
+        actionTodoId: detail.id,
+      });
+    }
     dispatch({ type: 'patchTodo', item: toItem(detail) });
     dispatch({ type: 'quickSaved', submitted: title, bucket: deps.state.bucket });
     await deps.reload();
@@ -208,7 +355,7 @@ export async function quickAdd(deps: ActionDeps, title: string): Promise<boolean
   }
 }
 
-/** 更新待办（标题 / 时间 / 放回首屏） */
+/** 更新待办 */
 export async function updateTodo(
   deps: ActionDeps,
   id: string,
@@ -255,14 +402,17 @@ export async function setPinnedNote(deps: ActionDeps, id: string, pinned: boolea
   }
 }
 
-/** 立即读取 / 停止读取 */
-export async function startRead(deps: ActionDeps, trigger: ReadTrigger = 'manual'): Promise<void> {
+/** 立即读取 / 回溯补查 */
+export async function startRead(
+  deps: ActionDeps,
+  trigger: ReadTrigger = 'manual',
+  opts?: { groupIds?: string[]; from?: IsoLocal; to?: IsoLocal },
+): Promise<void> {
   const { dispatch } = deps;
   try {
-    await invokeCmd('read_start', { trigger });
+    await invokeCmd('read_start', { trigger, ...opts });
     const r = await invokeCmd('read_state', {});
     dispatch({ type: 'setRead', read: r });
-
   } catch (e) {
     showError(dispatch, e);
   }
@@ -280,7 +430,6 @@ export async function cancelRead(deps: ActionDeps, runId: string): Promise<void>
   }
 }
 
-/** 切换图钉锁定 */
 export async function setPinned(deps: ActionDeps, pinned: boolean): Promise<void> {
   const { dispatch } = deps;
   dispatch({ type: 'setPinned', pinned });
@@ -292,10 +441,6 @@ export async function setPinned(deps: ActionDeps, pinned: boolean): Promise<void
   }
 }
 
-/**
- * 上报四态布局（尺寸与 anchor 一致）。
- * 失败只记录，不打断界面。
- */
 export async function reportLayout(
   state: IslandState,
   anchor: 'top' | 'left' | 'right' | 'bottom',
@@ -305,18 +450,9 @@ export async function reportLayout(
 ): Promise<void> {
   try {
     await invokeCmd('island_layout', { state, anchor, width, height, offset });
-  } catch {
-    /* 布局上报失败不打断交互 */
-  }
+  } catch { /* ignore */ }
 }
 
-/**
- * 上报拖动坐标（拖动过程中调用）。
- *
- * 锚点与偏移由后端权威判定（最近边 + 迟滞 + 松手吸附），
- * 前端**不传 anchor / offset**，只报指针在岛窗口内的坐标。
- * 失败只记录，不打断交互。
- */
 export async function reportDrag(
   state: IslandState,
   width: number,
@@ -326,18 +462,9 @@ export async function reportDrag(
 ): Promise<void> {
   try {
     await invokeCmd('island_layout', { state, width, height, dragX, dragY });
-  } catch {
-    /* 布局上报失败不打断交互 */
-  }
+  } catch { /* ignore */ }
 }
 
-/**
- * 提交一次拖动（`pointerup` 时调用）。
- *
- * 带上最后的指针坐标并传 `commit: true`，由后端把权威锚点 / 偏移落库。
- * **不要**再额外调 `cfg_patch({patch:{display:{anchor, offset}}})`：
- * 那里用的是窗口相对坐标，会把后端算好的权威值覆盖成错的。
- */
 export async function commitDrag(
   state: IslandState,
   width: number,
@@ -347,7 +474,5 @@ export async function commitDrag(
 ): Promise<void> {
   try {
     await invokeCmd('island_layout', { state, width, height, dragX, dragY, commit: true });
-  } catch {
-    /* 记不住位置时下次启动回到默认 */
-  }
+  } catch { /* ignore */ }
 }

@@ -63,6 +63,7 @@ import {
   tomorrowMorning,
 } from '../lib/format';
 import { deriveRestState, pickTopPriority } from '../island/statusPriority';
+import { getTodoMeta, resetPmStore, seedTodoMetaIfAbsent } from '../lib/pmMeta';
 
 // ---------------------------------------------------------------------------
 // 内部类型
@@ -239,7 +240,12 @@ function defaultCfg(currentGroups: GroupView[]): ConfigView {
     display: { mode: 'island', pinned: false, reduceMotion: false, anchor: 'top', offset: 0 },
     privacy: { modelNoticeAccepted: false, wxRiskAccepted: false },
     usage: { todayCalls: 12, monthCalls: 168, todayEstMicro: 36_000, monthEstMicro: 512_000, capDailyCalls: 400, capMonthlyCalls: 8000 },
-    advanced: { model: 'qwen-plus', baseUrl: 'https://example.invalid/v1' },
+    advanced: {
+      model: 'qwen-plus',
+      baseUrl: 'https://example.invalid/v1',
+      updateUrl: 'https://moonzj.com/wepulse/latest.json',
+      defaultUpdateUrl: 'https://moonzj.com/wepulse/latest.json',
+    },
   };
 }
 
@@ -438,11 +444,52 @@ function buildGroups(): GroupView[] {
       id: 'g-client',
       name: '客户对接群',
       memberCount: 9,
-      selected: false,
+      selected: true,
       paused: false,
-      policy: 'taskOnly',
-      myAliases: [],
+      policy: 'all',
+      myAliases: ['阿远'],
+      coverage: {
+        groupId: 'g-client',
+        groupName: '客户对接群',
+        source: 'builtin',
+        coveredFrom: localIso(shiftDays(now, -6, 9, 0)),
+        coveredTo: localIso(shiftMinutes(now, -35)),
+        lastOkAt: utcIso(shiftMinutes(now, -35)),
+        gaps: [],
+      },
     },
+    ...(
+      [
+        ['g-contract', '大客户华东合同群', 18],
+        ['g-finance', '商务报价结算群', 15],
+        ['g-design', '视觉交付评审群', 16],
+        ['g-qa', '测试验收联调群', 27],
+        ['g-ops', '交付运维值班群', 22],
+        ['g-mobile', '客户端发版群', 31],
+        ['g-data', '数据中台对接群', 19],
+        ['g-security', '合规安评专项群', 11],
+        ['g-channel', '渠道伙伴推进群', 25],
+        ['g-pilot', '标杆客户试点群', 14],
+        ['g-hardware', '硬件联调交付群', 17],
+      ] as const
+    ).map(([id, name, memberCount]) => ({
+      id,
+      name,
+      memberCount,
+      selected: true,
+      paused: false,
+      policy: 'all' as const,
+      myAliases: ['阿远'],
+      coverage: {
+        groupId: id,
+        groupName: name,
+        source: 'builtin' as const,
+        coveredFrom: localIso(shiftDays(now, -6, 9, 0)),
+        coveredTo: localIso(shiftMinutes(now, -30)),
+        lastOkAt: utcIso(shiftMinutes(now, -30)),
+        gaps: [],
+      },
+    })),
     {
       id: 'g-admin',
       name: '行政通知群',
@@ -490,14 +537,21 @@ function buildMessages(): MockMsg[] {
     makeMsg(3, 'g-project', '阿远', shiftDays(now, -1, 22, 30), '收到'),
     makeMsg(4, 'g-dev', '小林', shiftDays(now, 0, 8, 20), '十点前给你数据'),
     makeMsg(5, 'g-project', '阿远', shiftDays(now, 0, 8, 50), '我明天上班前把会议纪要发出来'),
-    makeMsg(6, 'g-collab', '小陈', shiftDays(now, 0, 9, 5), '周三交新版报价'),
+    makeMsg(6, 'g-project', '小陈', shiftDays(now, -1, 16, 0), '客户版报价今天下班前发一下，抄送客户总监'),
+    makeMsg(16, 'g-project', '阿远', shiftDays(now, 0, 9, 25), '客户版我在核最后一行税率，内部评审版先给小陈看'),
     makeMsg(7, 'g-project', '老周', shiftDays(now, 0, 9, 30), '报价已发，请查收'),
+    makeMsg(17, 'g-project', '小陈', shiftDays(now, 0, 9, 34), '老周你发的是内部版还是客户版？有抄送客户那边吗？'),
+    makeMsg(18, 'g-dev', '小陈', shiftDays(now, -1, 14, 0), '@阿远 修订图你准备一下，后天评审要用'),
     makeMsg(8, 'g-dev', '小王', shiftDays(now, 0, 9, 40), '准备修订图这事我来吧'),
+    makeMsg(19, 'g-dev', '小林', shiftDays(now, 0, 8, 12), '昨天接口日志还在跑，我整理好发群里'),
     makeMsg(9, 'g-collab', '小李', shiftDays(now, 0, 10, 0), '这个你跟一下，合同条款确认完说一声'),
     makeMsg(10, 'g-project', '小陈', shiftDays(now, -2, 15, 0), '你把合同盖章版扫一下'),
     makeMsg(11, 'g-dev', '小林', shiftDays(now, -2, 11, 0), '数据已经发你邮箱了'),
     makeMsg(12, 'g-project', '小陈', shiftDays(now, -3, 10, 0), '上周的素材库整理一下'),
     makeMsg(13, 'g-collab', '小李', shiftDays(now, 0, 10, 30), '十分钟后开会，你能参加吗'),
+    makeMsg(20, 'g-contract', '王总', shiftDays(now, 0, 10, 15), '@阿远 华东大客户框架合同补充条款四小时内定稿盖章，不然下周二签不了'),
+    makeMsg(21, 'g-pilot', '赵经理（客户）', shiftDays(now, 0, 11, 5), '请问接口联调排期今天能给准信吗？我们业务方一直在问'),
+    makeMsg(22, 'g-design', '林晓', shiftDays(now, 0, 10, 45), '改版终稿切片我明天上午十一点前交出来'),
     makeMsg(14, 'g-project', '系统', shiftDays(now, 0, 8, 0), '你已添加了「项目推进群」', {
       isSystem: true,
     }),
@@ -549,7 +603,11 @@ function buildTodos(): MockTodo[] {
       origin: 'assigned',
       ownerKind: 'me',
       ownerName: '阿远',
-      dueAtLocal: localIso(shiftDays(now, 0, 12, 0)),
+      dueAtLocal: localIso(
+        now.getHours() >= 12 && now.getMinutes() >= 10
+          ? shiftDays(now, 0, 12, 0)
+          : shiftMinutes(now, -125),
+      ),
       dueHasClock: true,
       dueRaw: '明天上午十点前 → 可以延到中午',
       urgency: 'high',
@@ -600,7 +658,11 @@ function buildTodos(): MockTodo[] {
       ownerKind: 'other',
       ownerName: '小林',
       bucket: 'followUp',
-      dueAtLocal: localIso(shiftDays(now, 0, 10, 0)),
+      dueAtLocal: localIso(
+        now.getHours() >= 10 && now.getMinutes() >= 10
+          ? shiftDays(now, 0, 10, 0)
+          : shiftMinutes(now, -185),
+      ),
       dueHasClock: true,
       dueRaw: '十点前',
       createdAt: utcIso(shiftDays(now, 0, 8, 20)),
@@ -678,7 +740,7 @@ function buildTodos(): MockTodo[] {
       createdAt: utcIso(shiftDays(now, -1, 14, 0)),
       lastActionAt: utcIso(shiftDays(now, 0, 9, 40)),
       sources: [
-        { msgDedupeKey: 's:1008', role: 'primary', quoteText: '@阿远 修订图你准备一下', sentAtUtc: utcIso(shiftDays(now, -1, 14, 0)) },
+        { msgDedupeKey: 's:1018', role: 'primary', quoteText: '@阿远 修订图你准备一下，后天评审要用', sentAtUtc: utcIso(shiftDays(now, -1, 14, 0)) },
         { msgDedupeKey: 's:1008', role: 'transfer', quoteText: '准备修订图这事我来吧', sentAtUtc: utcIso(shiftDays(now, 0, 9, 40)) },
       ],
       events: [
@@ -782,6 +844,76 @@ function buildTodos(): MockTodo[] {
     }),
   );
 
+  // 大客户合同（阻断下游交付）
+  list.push(
+    makeTodo({
+      id: 't-contract',
+      title: '确认华东大客户框架合同补充条款并走盖章',
+      groupId: 'g-contract',
+      groupName: '大客户华东合同群',
+      origin: 'assigned',
+      ownerKind: 'me',
+      ownerName: '阿远',
+      dueAtLocal: localIso(shiftMinutes(now, 240)),
+      dueHasClock: true,
+      dueRaw: '4 小时内定稿盖章',
+      urgency: 'high',
+      mustRead: true,
+      createdAt: utcIso(shiftDays(now, 0, 10, 15)),
+      lastActionAt: utcIso(shiftDays(now, 0, 10, 15)),
+      sources: [
+        { msgDedupeKey: 's:1020', role: 'primary', quoteText: '@阿远 华东大客户框架合同补充条款四小时内定稿盖章，不然下周二签不了', sentAtUtc: utcIso(shiftDays(now, 0, 10, 15)) },
+      ],
+      events: [{ kind: 'created', at: utcIso(shiftDays(now, 0, 10, 15)), payload: { from: 'read' } }],
+    }),
+  );
+
+  // 客户在催
+  list.push(
+    makeTodo({
+      id: 't-client-urge',
+      title: '回复标杆客户关于接口联调排期的催问',
+      groupId: 'g-pilot',
+      groupName: '标杆客户试点群',
+      origin: 'assigned',
+      ownerKind: 'me',
+      ownerName: '阿远',
+      dueAtLocal: localIso(shiftMinutes(now, 95)),
+      dueHasClock: true,
+      dueRaw: '今天给准信',
+      urgency: 'high',
+      createdAt: utcIso(shiftDays(now, 0, 11, 5)),
+      lastActionAt: utcIso(shiftDays(now, 0, 11, 5)),
+      sources: [
+        { msgDedupeKey: 's:1021', role: 'primary', quoteText: '请问接口联调排期今天能给准信吗？我们业务方一直在问', sentAtUtc: utcIso(shiftDays(now, 0, 11, 5)) },
+      ],
+      events: [{ kind: 'created', at: utcIso(shiftDays(now, 0, 11, 5)), payload: { from: 'read' } }],
+    }),
+  );
+
+  // 额外需跟进：视觉交付评审群
+  list.push(
+    makeTodo({
+      id: 't-design-follow',
+      title: '等林晓交付改版终稿切片',
+      groupId: 'g-design',
+      groupName: '视觉交付评审群',
+      origin: 'followUp',
+      ownerKind: 'other',
+      ownerName: '林晓',
+      bucket: 'followUp',
+      dueAtLocal: localIso(shiftDays(now, 1, 11, 0)),
+      dueHasClock: true,
+      dueRaw: '明天上午十一点前',
+      createdAt: utcIso(shiftDays(now, 0, 10, 45)),
+      lastActionAt: utcIso(shiftDays(now, 0, 10, 45)),
+      sources: [
+        { msgDedupeKey: 's:1022', role: 'primary', quoteText: '改版终稿切片我明天上午十一点前交出来', sentAtUtc: utcIso(shiftDays(now, 0, 10, 45)) },
+      ],
+      events: [{ kind: 'created', at: utcIso(shiftDays(now, 0, 10, 45)), payload: { from: 'read' } }],
+    }),
+  );
+
   return list;
 }
 
@@ -847,6 +979,7 @@ function reset(clearPersisted = false): void {
   cfg = defaultCfg(groups);
   if (['panel', 'articles', 'toast', 'detached'].includes(scenario)) cfg.onboardDone = true;
   if (clearPersisted) {
+    resetPmStore();
     try {
       localStorage?.removeItem(CFG_KEY);
     } catch {
@@ -855,6 +988,31 @@ function reset(clearPersisted = false): void {
   } else {
     loadPersistedCfg();
   }
+  const followTodo = todos.find((t) => t.id === 't-follow');
+  seedTodoMetaIfAbsent({
+    't-quote': {
+      versionTag: '内部评审版',
+      originalDueAt: localIso(shiftDays(new Date(), 0, 10, 0)),
+    },
+    't-suspect-done': {
+      versionTag: '客户版',
+      clientUrgent: true,
+      evidenceUncertain: '老周说「报价已发，请查收」，未写明是哪一版、发给谁，客户版待核实',
+    },
+    't-transfer': {
+      suggestedAssignee: '小王',
+    },
+    't-follow': {
+      originalDueAt: followTodo?.dueAtLocal,
+    },
+    't-contract': {
+      blocking: { active: true, reason: '挡住下周二正式签约与首期回款' },
+      clientUrgent: true,
+    },
+    't-client-urge': {
+      clientUrgent: true,
+    },
+  });
   refreshAll();
 }
 
@@ -885,7 +1043,7 @@ function bucketOf(t: MockTodo, now: Date): Bucket {
   if (t.status === 'confirmPending' || t.ownerKind === 'unknown') {
     return 'confirm';
   }
-  if (t.origin === 'followUp') {
+  if (t.origin === 'followUp' || t.ownerKind === 'other') {
     return 'followUp';
   }
   // 无截止时间且 7 天未动 → 较早
@@ -1148,6 +1306,21 @@ function finishRead(runId: string, args: CommandArgs<'read_start'>): void {
     });
   }
 
+  if (args.trigger === 'backfill' && args.groupIds?.includes('g-dev')) {
+    const dev = groups.find((g) => g.id === 'g-dev');
+    if (dev?.coverage?.gaps.length) {
+      dev.coverage.gaps = dev.coverage.gaps.map((gap) => ({
+        ...gap,
+        reason: '已补查：本机缺少这段聊天记录，请直接在微信「开发群」核对',
+      }));
+    }
+    readState = { ...readState, running: false };
+    currentRunId = null;
+    emit('wp://read-finished', { runId, ok: true, gaps: 1, inserted: 0 });
+    emit('wp://coverage-changed', { groups: ['g-dev'] });
+    return;
+  }
+
   // 识别：正常场景生成一条新待办；降级场景进入待分析 + 本地规则
   if (degraded) {
     readState.pendingAnalysis += 4;
@@ -1320,7 +1493,21 @@ const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K>
       const changed = baseUrl !== cfg.advanced.baseUrl.replace(/\/+$/, '');
       if (changed || model !== cfg.advanced.model) lastTestResult = undefined;
       if (changed) cfg.privacy = { ...cfg.privacy, modelNoticeAccepted: false };
-      cfg.advanced = { ...cfg.advanced, baseUrl, model };
+      const defaultUpdateUrl = cfg.advanced.defaultUpdateUrl ?? 'https://moonzj.com/wepulse/latest.json';
+      const nextUpdateUrl = patch.advanced.updateUrl !== undefined
+        ? (patch.advanced.updateUrl.trim() || defaultUpdateUrl)
+        : (cfg.advanced.updateUrl ?? defaultUpdateUrl);
+      const nextIgnored = patch.advanced.updateIgnoredVersion !== undefined
+        ? (patch.advanced.updateIgnoredVersion.trim() || undefined)
+        : cfg.advanced.updateIgnoredVersion;
+      cfg.advanced = {
+        ...cfg.advanced,
+        baseUrl,
+        model,
+        updateUrl: nextUpdateUrl,
+        defaultUpdateUrl,
+        updateIgnoredVersion: nextIgnored,
+      };
     }
     if (patch.usage) {
       const usage = { ...cfg.usage };
@@ -1337,12 +1524,45 @@ const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K>
   },
 
   app_info: () => ({
-    version: '0.1.0-mock',
+    version: '0.2.1-mock',
     wxVersion: cfg.account?.wxVersion,
     winVersion: 'Windows 11 (mock)',
     mode: cfg.display.mode,
     firstRun: !cfg.onboardDone,
   }),
+
+  update_check: (args) => {
+    const endpoint = cfg.advanced.updateUrl ?? 'https://moonzj.com/wepulse/latest.json';
+    const hasMockUpdate = scenario === 'update' || new URLSearchParams(window.location.search).get('update') === '1';
+    if (!hasMockUpdate) {
+      return {
+        currentVersion: '0.2.1',
+        available: false,
+        ignored: false,
+        endpoint,
+      };
+    }
+    const nextVersion = '0.2.2';
+    const ignored = !args.manual && cfg.advanced.updateIgnoredVersion === nextVersion;
+    return {
+      currentVersion: '0.2.1',
+      available: true,
+      version: nextVersion,
+      date: '2026-12-22T12:00:00Z',
+      body: '1. 安装包瘦身至约 6 MB\n2. 新增应用内一键可选更新',
+      ignored,
+      endpoint,
+    };
+  },
+
+  update_install: async () => {
+    const total = 6_600_000;
+    for (const ratio of [0.25, 0.65, 1]) {
+      emit('wp://update-progress', { phase: 'downloading', downloaded: Math.round(total * ratio), total });
+      await new Promise((r) => setTimeout(r, 120));
+    }
+    emit('wp://update-progress', { phase: 'installing', downloaded: total, total });
+  },
 
   wx_detect: () => {
     if (['multiwx', 'stoppedwx', 'uninstalledwx'].includes(scenario)) {
@@ -1756,10 +1976,15 @@ const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K>
 
   todo_accept_transfer: (args) => {
     const t = findTodo(args.id);
-    t.prevStatus = 'open';
+    const detectedTo =
+      (t.events.find((e) => e.kind === 'suspectTransferred')?.payload as { to?: string } | undefined)?.to ||
+      getTodoMeta(t.id).handoff?.assignee ||
+      getTodoMeta(t.id).suggestedAssignee;
+    t.prevStatus = 'suspectTransferred';
     t.status = 'closed';
     t.closedReason = 'transferred';
-    pushEvent(t, 'acceptTransfer');
+    if (detectedTo) t.ownerName = detectedTo;
+    pushEvent(t, 'acceptTransfer', detectedTo ? { to: detectedTo } : undefined);
     emitFor(t, 'acceptTransfer');
     return toDetail(decorate(t, new Date()));
   },
@@ -1810,8 +2035,27 @@ const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K>
     if (patch.dueAtLocal !== undefined) t.dueAtLocal = patch.dueAtLocal;
     if (patch.dueHasClock !== undefined) t.dueHasClock = patch.dueHasClock;
     if (patch.note !== undefined) t.actionText = patch.note;
-    if (patch.ownerKind !== undefined) t.ownerKind = patch.ownerKind;
+    if (patch.ownerKind !== undefined) {
+      const prevStatus = t.status;
+      t.ownerKind = patch.ownerKind;
+      if (patch.ownerKind === 'other') {
+        t.origin = 'followUp';
+        if (prevStatus === 'suspectTransferred') {
+          const handoffName =
+            getTodoMeta(t.id).handoff?.assignee ||
+            (t.events.find((e) => e.kind === 'suspectTransferred')?.payload as { to?: string } | undefined)?.to ||
+            getTodoMeta(t.id).suggestedAssignee;
+          if (handoffName) t.ownerName = handoffName;
+          t.status = 'open';
+        }
+      } else if (patch.ownerKind === 'me') {
+        if (prevStatus === 'confirmPending') t.status = 'open';
+        if (t.origin === 'followUp') t.origin = 'assigned';
+        t.ownerName = cfg.identity.myAliases[0] ?? '阿远';
+      }
+    }
     if (patch.pinToTop) {
+      t.pinnedTop = true;
       t.lastActionAt = nowIso();
       if (t.bucket === 'earlier') {
         t.bucket = 'mine';

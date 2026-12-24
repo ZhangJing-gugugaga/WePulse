@@ -1,17 +1,49 @@
 /**
- * 常驻清单。标题栏自由拖动，切换应用或点击外部时保留输入与浏览上下文。
+ * 常驻清单：
+ * - 顶栏精简为 4 个高频常驻图标（新增 / 搜索 / 更多 / 收起），把低频入口收进「更多」菜单，快捷键照常可用。
+ * - 默认全局搜索（可一键缩回当前分组），顶部伸手可点「全部逾期 / 等我拍板 / 等别人交付 / 客户在催 / 按项目」。
+ * - 搜索框与新增框采用同步折叠容器，列表与输入框一起顺滑展开/收回，半途点击可平滑反向。
+ * - 异常覆盖提示写清群名与缺口时长，支持「知道了」收起为轻提示、面板内直接补查或去微信核对。
+ * - 内置可编辑、一键复制的「今日进展简报」。
  */
 
 import React from 'react';
+import {
+  AlertCircle,
+  ArrowDownCircle,
+  ArrowUpDown,
+  Check,
+  Copy,
+  FileSpreadsheet,
+  ListTree,
+  Maximize2,
+  Minimize2,
+  MoreHorizontal,
+  Newspaper,
+  Palette,
+  Plus,
+  RefreshCw,
+  Search,
+  Settings2,
+  X,
+} from 'lucide-react';
 import { ArticlesView } from '../components/ArticlesView';
 import { EVT } from '../ipc/contract';
 import { USE_MOCK } from '../ipc/client';
 import { listenEvent } from '../ipc/events';
 import { nextTool, type PanelTool } from './panelTools';
-import { Search, Newspaper, Plus, Settings2, X, RefreshCw, AlertCircle } from 'lucide-react';
-import type { Bucket, CoverageView, ReadStateView, TodoDetail as TodoDetailDto, TodoItem } from '../ipc/contract';
+import { type TriageLens } from './focusBridge';
+import { saveAppearance, useAppearance } from '../skins/appearance';
+import { getLook, names, skins } from '../skins/model';
+import { updateGlassRowRay, useGlassRim } from '../skins/glassOptics';
+import type { Bucket, CoverageView, IsoLocal, ReadStateView, TodoDetail as TodoDetailDto, TodoItem } from '../ipc/contract';
 import { UI } from '../lib/labels';
 import type { AppState, UndoEntry } from '../state/store';
+import type { QuickAddOptions } from '../state/queries';
+import { formatDateTime } from '../lib/format';
+import { buildDailyBriefing, formatGapDuration, formatGapHeadline } from '../lib/briefing';
+import { writeClipboard } from '../lib/clipboard';
+import { ackGapKeys, gapSignature, setPanelExpanded, setSortMode, usePmStore } from '../lib/pmMeta';
 import { InitialReview } from '../components/InitialReview';
 import { GroupTabs } from '../components/GroupTabs';
 import { TodoList } from '../components/TodoList';
@@ -21,12 +53,15 @@ import { UndoBar } from '../components/UndoBar';
 import { EmptyState } from '../components/EmptyState';
 import { ReadProgress } from '../components/ReadProgress';
 import { ConnLamp, StatusLamp } from '../components/StatusLamp';
+import { ToastCard } from './ToastCard';
 import type { PostponePreset } from '../components/PostponeMenu';
 
 export interface PanelProps {
   state: AppState;
   localOnly: boolean;
   search: string | null;
+  lens: TriageLens;
+  onLensChange: (lens: TriageLens) => void;
   onSearch: (text: string | null) => void;
   onRetry: () => void;
   onCollapse: () => void;
@@ -44,121 +79,818 @@ export interface PanelProps {
   onNotMine: (id: string) => void;
   onIgnoreKind: (id: string, scope: 'group' | 'account') => void;
   onIsMine: (id: string) => void;
-  onAcceptTransfer: (id: string) => void;
+  onTransferToFollowUp: (id: string, assignee: string, nextCheckAt?: string) => void;
+  onDropTransfer: (id: string, assignee: string, reason?: string) => void;
   onRejectTransfer: (id: string) => void;
+  onLogUrge: (id: string, note: string, newDueAt?: string, nextCheckAt?: string) => Promise<void>;
   onPinNote: (id: string, pinned: boolean) => void;
   onUpdate: (
     id: string,
     patch: { title?: string; dueAtLocal?: string; dueHasClock?: boolean; note?: string; pinToTop?: boolean },
   ) => Promise<TodoDetailDto | null>;
-  onQuickAdd: (title: string) => Promise<boolean>;
+  onQuickAdd: (title: string, options?: QuickAddOptions) => Promise<boolean>;
   onDraftChange: (value: string) => void;
   onReadNow: () => void;
+  onBackfillGap: (groupId: string, from: IsoLocal, to: IsoLocal) => void;
   onCancelRead: (runId: string) => void;
+  onToastDone: (id: string) => Promise<boolean>;
+  onToastLater: (id: string) => Promise<boolean>;
+  onDismissToast: () => void;
+  undoStackCount?: number;
   onDismissUndo: () => void;
-  onOpenSettings: () => void;
-  /** 引导未完成时的可跳过入口（不传则不展示） */
+  onOpenSettings: (section?: string) => void;
+  onOpenGapInSettings: (groupId: string, from: string, to: string) => void;
   onboardEntry?: {
     dismiss: string;
     onOpen: () => void;
     onDismiss: () => void;
   };
+  updateNotice?: {
+    version: string;
+    body?: string;
+    phase: 'available' | 'downloading' | 'installing' | 'error';
+    progressText: string;
+    ratio: number | null;
+    error?: string;
+    onInstall: () => void;
+    onDismissOnce: () => void;
+    onIgnore: () => void;
+  };
 }
 
 export function Panel(props: PanelProps): React.ReactElement {
-  const { state, search, onSearch } = props;
+  const { state, search, onSearch, lens, onLensChange } = props;
+  const prefs = useAppearance();
+  const pm = usePmStore();
+  const [peek, setPeek] = React.useState(false);
+  const [skinMenu, setSkinMenu] = React.useState(false);
+  const [searchScope, setSearchScope] = React.useState<'all' | 'bucket'>('all');
+  const [inspectingGap, setInspectingGap] = React.useState<CoverageView | null>(null);
+  const [briefingDraft, setBriefingDraft] = React.useState('');
+  const [briefingCopied, setBriefingCopied] = React.useState(false);
+  const [hint, setHint] = React.useState('');
+  const hintTimer = React.useRef<number | undefined>(undefined);
+  const panelRef = React.useRef<HTMLDivElement>(null);
+  const rimRef = React.useRef<HTMLCanvasElement>(null);
+  const moreDialogRef = React.useRef<HTMLDialogElement>(null);
+  const searchInputRef = React.useRef<HTMLInputElement>(null);
+  const panelLook = getLook(prefs, 'panel');
+
+  useGlassRim(panelRef, rimRef, prefs.skin === 'glass', panelLook.light);
+  const toggleDetailed = () => saveAppearance({ ...prefs, detailed: !prefs.detailed });
+  const flashHint = React.useCallback((text: string, ms = 2800) => {
+    window.clearTimeout(hintTimer.current);
+    setHint(text);
+    hintTimer.current = window.setTimeout(() => setHint(''), ms);
+  }, []);
+
+  React.useEffect(() => () => window.clearTimeout(hintTimer.current), []);
+
+  React.useEffect(() => {
+    const key = 'wepulse.hint.' + prefs.skin;
+    const show = () => {
+      if (document.hidden) return;
+      try {
+        if (localStorage.getItem(key)) return;
+        localStorage.setItem(key, '1');
+      } catch {
+        return;
+      }
+      flashHint(skins[prefs.skin].hint, 3600);
+    };
+    setHint('');
+    const frame = requestAnimationFrame(show);
+    document.addEventListener('visibilitychange', show);
+    return () => {
+      cancelAnimationFrame(frame);
+      document.removeEventListener('visibilitychange', show);
+    };
+  }, [prefs.skin, flashHint]);
+
+  const [tool, setTool] = React.useState<PanelTool>(() =>
+    USE_MOCK && new URLSearchParams(location.search).get('mock') === 'articles' ? 'articles' : null,
+  );
+  const detailOpen =
+    state.detail.kind === 'ready' || state.detail.kind === 'loading' || state.detail.kind === 'error';
+
+  const allPool = state.allTodos.length > 0 ? state.allTodos : state.todos;
+  const activePool = React.useMemo(
+    () => allPool.filter((t) => !['done', 'closed', 'archived', 'rejected'].includes(t.status)),
+    [allPool],
+  );
+  const overdueAll = React.useMemo(
+    () => activePool.filter((t) => (t.overdueMinutes ?? 0) > 0),
+    [activePool],
+  );
+  const decisionAll = React.useMemo(
+    () =>
+      activePool.filter(
+        (t) =>
+          t.status === 'confirmPending' ||
+          t.status === 'suspectDone' ||
+          t.status === 'suspectTransferred' ||
+          t.ownerKind === 'unknown' ||
+          Boolean(pm.todos[t.id]?.blocking?.active),
+      ),
+    [activePool, pm.todos],
+  );
+  const followUpAll = React.useMemo(
+    () => activePool.filter((t) => t.bucket === 'followUp' || t.ownerKind === 'other'),
+    [activePool],
+  );
+  const clientAll = React.useMemo(
+    () =>
+      activePool.filter(
+        (t) =>
+          pm.todos[t.id]?.clientUrgent ||
+          Boolean(t.groupName && /客户|合同|试点|商务/.test(t.groupName)),
+      ),
+    [activePool, pm.todos],
+  );
+
   const query = search?.trim().normalize('NFKC').toLocaleLowerCase() ?? '';
-  const rows = React.useMemo(() => query ? state.todos.filter(todo =>
-    [todo.title, todo.groupName, todo.ownerName].some(text =>
-      text?.normalize('NFKC').toLocaleLowerCase().includes(query))) : state.todos, [query, state.todos]);
+
+  const baseList = React.useMemo(() => {
+    if (query) {
+      const source = searchScope === 'all' ? allPool : state.todos;
+      return source.filter((todo) => {
+        const meta = pm.todos[todo.id];
+        const fields = [
+          todo.title,
+          todo.groupName,
+          todo.ownerName,
+          meta?.versionTag,
+          meta?.handoff?.assignee,
+          meta?.blocking?.reason,
+          ...todo.sources.map((s) => s.quoteText),
+        ];
+        return fields.some((text) => text?.normalize('NFKC').toLocaleLowerCase().includes(query));
+      });
+    }
+    if (lens === 'overdue') return overdueAll;
+    if (lens === 'decision') return decisionAll;
+    if (lens === 'followUp') return followUpAll;
+    if (lens === 'client') return clientAll;
+    if (lens === 'projects') return allPool;
+    return state.todos;
+  }, [query, searchScope, allPool, state.todos, pm.todos, lens, overdueAll, decisionAll, followUpAll, clientAll]);
+
+  // 短等待不闪「正在读取清单…」：仅在确实空列表且超过 220ms 时才展示加载文案
+  const [delayedLoading, setDelayedLoading] = React.useState(false);
   const [slow, setSlow] = React.useState(false);
   React.useEffect(() => {
+    setDelayedLoading(false);
     setSlow(false);
     if (!state.loading) return;
-    const timeout = window.setTimeout(() => setSlow(true), 4000);
-    return () => window.clearTimeout(timeout);
+    const t1 = window.setTimeout(() => setDelayedLoading(true), 220);
+    const t2 = window.setTimeout(() => setSlow(true), 4000);
+    return () => {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+    };
   }, [state.loading, state.bucket]);
-  const detailOpen = state.detail.kind === 'ready' || state.detail.kind === 'loading' || state.detail.kind === 'error';
+
   const read: ReadStateView | null = state.read;
-  const coverageIssues = props.localOnly ? [] : props.coverages.filter(c => c.lastError || c.gaps.length || !c.coveredTo);
-  const [tool, setTool] = React.useState<PanelTool>(() =>
-    USE_MOCK && new URLSearchParams(location.search).get('mock') === 'articles' ? 'articles' : null);
+  const coverageIssues = props.localOnly
+    ? []
+    : props.coverages.filter((c) => c.lastError || c.gaps.length || !c.coveredTo);
+
+  const currentGapKeys = React.useMemo(() => {
+    const keys: string[] = [];
+    for (const cov of coverageIssues) {
+      if (cov.gaps.length) {
+        cov.gaps.forEach((g) => keys.push(gapSignature(cov.groupId, g.from, g.to)));
+      } else {
+        keys.push(gapSignature(cov.groupId, cov.coveredTo ?? 'none', cov.lastError?.code ?? 'err'));
+      }
+    }
+    return keys;
+  }, [coverageIssues]);
+
+  const hasUnackedGap = currentGapKeys.some((k) => !pm.ackedGapKeys.includes(k));
+  const primaryIssue = coverageIssues[0];
+  const primaryGap = primaryIssue?.gaps[0];
+
+  const briefingSummary = React.useMemo(
+    () => buildDailyBriefing(allPool, props.coverages, pm),
+    [allPool, props.coverages, pm],
+  );
+
+  React.useEffect(() => {
+    if (tool === 'briefing') {
+      setBriefingDraft(briefingSummary.text);
+      setBriefingCopied(false);
+    }
+  }, [tool, briefingSummary.text]);
+
   const { onCloseDetail, onCollapse } = props;
-  const select = React.useCallback((target: PanelTool, shortcut = false) => {
-    const next = nextTool(tool, target, shortcut);
-    if (detailOpen) onCloseDetail();
-    setTool(next);
-    onSearch(next === 'search' ? search ?? '' : null);
-    if (shortcut) requestAnimationFrame(() => document.querySelector<HTMLInputElement>('.wp-find input,.wp-quickadd input')?.select());
-  }, [tool, detailOpen, onCloseDetail, onSearch, search]);
+  const select = React.useCallback(
+    (target: PanelTool, shortcut = false) => {
+      const next = nextTool(tool, target, shortcut);
+      if (detailOpen) onCloseDetail();
+      setTool(next);
+      onSearch(next === 'search' ? search ?? '' : null);
+      if (next === 'search') {
+        requestAnimationFrame(() => searchInputRef.current?.focus());
+      } else if (next === 'add') {
+        requestAnimationFrame(() => document.querySelector<HTMLInputElement>('.wp-quickadd input')?.focus());
+      }
+    },
+    [tool, detailOpen, onCloseDetail, onSearch, search],
+  );
+
   const selectRef = React.useRef(select);
   selectRef.current = select;
-  React.useEffect(() => listenEvent(EVT.selectView, ({ view }) =>
-    selectRef.current(view === 'articles' ? 'articles' : null, true)), []);
+  React.useEffect(
+    () => listenEvent(EVT.selectView, ({ view }) => selectRef.current(view === 'articles' ? 'articles' : null, true)),
+    [],
+  );
+
   React.useEffect(() => {
     function key(e: KeyboardEvent) {
       if (e.defaultPrevented || e.isComposing || e.repeat || document.querySelector('dialog[open]')) return;
+      const target = e.target as HTMLElement;
+      const editing = target.closest('input,textarea,select,[contenteditable=true]');
+      if (!editing && !e.ctrlKey && !e.metaKey && e.key === 'Alt' && !detailOpen && tool !== 'articles' && tool !== 'briefing') {
+        setPeek(true);
+        return;
+      }
+      if (!editing && !e.altKey && !e.metaKey) {
+        const k = e.key.toLowerCase();
+        if (e.ctrlKey && k === 'z' && state.undo) {
+          e.preventDefault();
+          props.onUndo(state.undo.id, state.undo.action);
+          return;
+        }
+        if (!e.ctrlKey && !detailOpen && tool !== 'articles' && tool !== 'briefing') {
+          if (k === 'd') {
+            e.preventDefault();
+            toggleDetailed();
+            return;
+          }
+          if (k === 'n') {
+            e.preventDefault();
+            select('add', true);
+            return;
+          }
+          if (k === ' ' && !target.closest('button')) {
+            e.preventDefault();
+            setPeek(true);
+            return;
+          }
+          if (k.startsWith('arrow') && !target.closest('.wp-tabs,.wp-row-actions,.wp-triage')) {
+            const titles = [...document.querySelectorAll<HTMLButtonElement>('.wp-row-title')];
+            if (!titles.length) return;
+            e.preventDefault();
+            const i = titles.indexOf(document.activeElement as HTMLButtonElement);
+            const across = k === 'arrowleft' || k === 'arrowright';
+            const row = titles[i]?.closest('.wp-row');
+            const two =
+              prefs.skin === 'print' &&
+              row &&
+              [row.nextElementSibling, row.previousElementSibling].some(
+                (sibling) => sibling?.getBoundingClientRect().top === row.getBoundingClientRect().top,
+              );
+            const rtl = !!target.closest('.wp-vertical') && across;
+            const step = (!across && two ? 2 : 1) * (k === 'arrowup' || k === 'arrowleft' ? -1 : 1) * (rtl ? -1 : 1);
+            titles[i < 0 ? 0 : Math.min(titles.length - 1, Math.max(0, i + step))]?.focus();
+            return;
+          }
+        }
+      }
       if (e.ctrlKey && ['f', 'n'].includes(e.key.toLowerCase())) {
         e.preventDefault();
         select(e.key.toLowerCase() === 'f' ? 'search' : 'add', true);
       } else if (e.key === 'Escape') {
         e.preventDefault();
-        if (detailOpen) onCloseDetail();
+        if (inspectingGap) setInspectingGap(null);
+        else if (skinMenu) setSkinMenu(false);
+        else if (detailOpen) onCloseDetail();
         else if (tool) select(null);
+        else if (lens !== 'all') onLensChange('all');
         else onCollapse();
       }
     }
     window.addEventListener('keydown', key);
-    return () => window.removeEventListener('keydown', key);
-  }, [detailOpen, tool, select, onCloseDetail, onCollapse]);
+    const release = (e: KeyboardEvent) => {
+      if (e.key === ' ' || e.key === 'Alt') setPeek(false);
+    };
+    const blur = () => {
+      setPeek(false);
+      setSkinMenu(false);
+    };
+    window.addEventListener('keyup', release);
+    window.addEventListener('blur', blur);
+    return () => {
+      window.removeEventListener('keydown', key);
+      window.removeEventListener('keyup', release);
+      window.removeEventListener('blur', blur);
+    };
+  });
 
   const problem = !props.localOnly && state.view && state.view.conn !== 'ok' ? state.view : null;
+  const searchOpen = tool === 'search' || search != null;
+  const addOpen = tool === 'add';
+
+  const headerTitle =
+    tool === 'articles'
+      ? '公众号文章'
+      : tool === 'briefing'
+        ? '今日简报'
+        : detailOpen
+          ? '详情'
+          : lens === 'overdue'
+            ? '全部已过期'
+            : lens === 'projects'
+              ? '全部项目'
+              : '待办';
+
   return (
-    <div className="wp-panel" role="dialog" aria-label={`${UI.appName} 待办清单`}>
-      <header className="wp-panel-head">
-        <div className="wp-title-grip" onPointerDown={props.onDragStart} title="拖动清单">
-          <span className="wp-title-label">{tool === 'articles' ? '公众号文章' : '待办'}</span>
-          {!problem && (state.view && !props.localOnly ? <ConnLamp conn={state.view.conn} reading={!!read?.running || state.view.reading}
-            paused={state.view.paused} modelPending={state.view.modelPending} /> : <span className="wp-conn" data-normal={!read?.running && !state.view?.paused}>
-              <StatusLamp tone="neutral" text={read?.running ? '读取中' : state.view?.paused ? '已暂停' : props.localOnly ? '本机' : '连接中'} />
-            </span>)}
+    <div
+      ref={panelRef}
+      className={
+        'wp-panel' +
+        (!prefs.detailed && !peek ? ' wp-simple' : '') +
+        (peek ? ' wp-peeking' : '') +
+        (pm.panelExpanded ? ' wp-panel--expanded' : '')
+      }
+      onPointerMove={(e) => {
+        if (prefs.skin === 'glass' && e.pointerType !== 'touch') updateGlassRowRay(e.target, e.clientX);
+      }}
+      role="dialog"
+      aria-label={`${UI.appName} 待办清单`}
+    >
+      {prefs.skin === 'glass' && <canvas ref={rimRef} className="wp-rim-canvas" aria-hidden="true" />}
+
+      {/* 精简顶栏：左侧标题 + 状态灯，右侧仅常驻 4 个高频图标（新增 / 搜索 / 更多 / 收起） */}
+      <header
+        className="wp-panel-head"
+        onContextMenu={(e) => {
+          if ((e.target as HTMLElement).closest('button')) return;
+          e.preventDefault();
+          setSkinMenu((v) => !v);
+        }}
+      >
+        {prefs.skin === 'paper' && (
+          <button
+            type="button"
+            className="wp-ribbon"
+            aria-label="书签切换视图"
+            title="切换视图 (D)"
+            onClick={toggleDetailed}
+          />
+        )}
+        <div className="wp-title-grip" onPointerDown={props.onDragStart} title="拖动清单 · 右键换肤">
+          <span className="wp-title-label">{headerTitle}</span>
+          {!problem &&
+            (state.view && !props.localOnly ? (
+              <ConnLamp
+                conn={state.view.conn}
+                reading={!!read?.running || state.view.reading}
+                paused={state.view.paused}
+                modelPending={state.view.modelPending}
+              />
+            ) : (
+              <span className="wp-conn" data-normal={!read?.running && !state.view?.paused}>
+                <StatusLamp
+                  tone="neutral"
+                  text={read?.running ? '读取中' : state.view?.paused ? '已暂停' : props.localOnly ? '本机' : '连接中'}
+                />
+              </span>
+            ))}
         </div>
-        <div className="wp-panel-head-right">
-          <button type="button" className="wp-icon-btn" title="新增待办 (Ctrl+N)" aria-label="新增待办" aria-expanded={tool === 'add'}
-            onClick={() => select('add')}><Plus aria-hidden="true" size={18}/></button>
-          <button type="button" className="wp-icon-btn" title="筛选待办 (Ctrl+F)" aria-label="筛选待办" aria-expanded={tool === 'search'}
-            onClick={() => select('search')}><Search aria-hidden="true" size={16}/></button>
-          <button type="button" className="wp-icon-btn" title={tool === 'articles' ? '返回待办' : '公众号文章'} aria-label={tool === 'articles' ? '返回待办' : '公众号文章'}
-            aria-expanded={tool === 'articles'} onClick={() => select('articles')}><Newspaper aria-hidden="true" size={16}/></button>
-          <button type="button" className="wp-icon-btn" title="立即读取" aria-label="立即读取" disabled={read?.running}
-            onClick={props.onReadNow}><RefreshCw aria-hidden="true" className={read?.running ? 'wp-spin' : ''} size={16}/></button>
-          <button type="button" className="wp-icon-btn" title={UI.settings} aria-label={UI.settings} onClick={props.onOpenSettings}><Settings2 aria-hidden="true" size={17}/></button>
-          <button type="button" className="wp-icon-btn wp-icon-btn--close" title="收起清单" aria-label="收起清单" onClick={onCollapse}><X aria-hidden="true" size={17}/></button>
+
+        <div className="wp-panel-head-right" role="toolbar" aria-label="清单工具">
+          <button
+            type="button"
+            className="wp-icon-btn"
+            data-tip="新增待办"
+            data-kbd="Ctrl+N"
+            aria-label="新增待办"
+            aria-expanded={addOpen}
+            onClick={() => select('add')}
+          >
+            <Plus aria-hidden="true" size={18} />
+          </button>
+          <button
+            type="button"
+            className="wp-icon-btn"
+            data-tip="搜索全部"
+            data-kbd="Ctrl+F"
+            aria-label="搜索待办"
+            aria-expanded={searchOpen}
+            onClick={() => select('search')}
+          >
+            <Search aria-hidden="true" size={16} />
+          </button>
+          <button
+            type="button"
+            className="wp-icon-btn"
+            data-tip="更多工具"
+            aria-label="更多工具与视图"
+            aria-haspopup="menu"
+            onClick={() => moreDialogRef.current?.showModal()}
+          >
+            <MoreHorizontal aria-hidden="true" size={17} />
+          </button>
+          <button
+            type="button"
+            className="wp-icon-btn wp-icon-btn--close"
+            data-tip="收起清单"
+            data-kbd="Esc"
+            aria-label="收起清单"
+            onClick={onCollapse}
+          >
+            <X aria-hidden="true" size={17} />
+          </button>
         </div>
+
+        {/* 收纳低频项：详细视图 / 展开全项目宽窗 / 今日简报 / 立即读取 / 公众号文章 / 皮肤 / 设置 */}
+        <dialog
+          ref={moreDialogRef}
+          className="wp-more wp-panel-more"
+          aria-label="更多工具"
+          onClick={(e) => {
+            const target = e.target as Element;
+            if (target.closest('button')) {
+              moreDialogRef.current?.close();
+              return;
+            }
+            if (e.target !== e.currentTarget) return;
+            const r = e.currentTarget.getBoundingClientRect();
+            if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) {
+              moreDialogRef.current?.close();
+            }
+          }}
+        >
+          <button type="button" className="wp-menu-item" onClick={toggleDetailed}>
+            <ListTree aria-hidden="true" size={15} />
+            {prefs.detailed ? '切换极简视图' : '切换详细视图'}
+            <small>D</small>
+          </button>
+          <button
+            type="button"
+            className="wp-menu-item"
+            onClick={() => {
+              const next = !pm.panelExpanded;
+              setPanelExpanded(next);
+              if (next && lens === 'all') onLensChange('projects');
+            }}
+          >
+            {pm.panelExpanded ? <Minimize2 aria-hidden="true" size={15} /> : <Maximize2 aria-hidden="true" size={15} />}
+            {pm.panelExpanded ? '收回桌面小窗' : '展开全部项目宽窗'}
+          </button>
+          <button
+            type="button"
+            className="wp-menu-item"
+            onClick={() => select(tool === 'briefing' ? null : 'briefing')}
+          >
+            <FileSpreadsheet aria-hidden="true" size={15} />
+            {tool === 'briefing' ? '返回待办清单' : '生成今日进展简报'}
+          </button>
+          <button type="button" className="wp-menu-item" disabled={read?.running} onClick={props.onReadNow}>
+            <RefreshCw aria-hidden="true" className={read?.running ? 'wp-spin' : ''} size={15} />
+            {read?.running ? '正在读取…' : '立即读取微信'}
+          </button>
+          <button
+            type="button"
+            className="wp-menu-item"
+            onClick={() => select(tool === 'articles' ? null : 'articles')}
+          >
+            <Newspaper aria-hidden="true" size={15} />
+            {tool === 'articles' ? '返回待办清单' : '公众号文章'}
+          </button>
+          <button type="button" className="wp-menu-item" onClick={() => setSkinMenu((v) => !v)}>
+            <Palette aria-hidden="true" size={15} />
+            快速切换皮肤（{skins[prefs.skin].name}）
+          </button>
+          <div className="wp-menu-sep" />
+          <button type="button" className="wp-menu-item" onClick={() => props.onOpenSettings('wechat')}>
+            <Settings2 aria-hidden="true" size={15} />
+            {UI.settings}
+          </button>
+        </dialog>
       </header>
 
-      {state.banner ? <div className={`wp-banner wp-banner--${state.banner.tone}`} role="status"
-          title={[state.banner.text, state.banner.nextAction].filter(Boolean).join(' ')}><span>{state.banner.text} {state.banner.nextAction}</span>
-          <button type="button" className="wp-icon-btn" aria-label="关闭提示" onClick={props.onDismissBanner}>×</button></div> : null}
+      {skinMenu && (
+        <div className="wp-skin-bar" role="group" aria-label="快速切换皮肤">
+          {names.map((id) => (
+            <button
+              key={id}
+              type="button"
+              data-swatch={id}
+              aria-pressed={prefs.skin === id}
+              onClick={() => {
+                saveAppearance({ ...prefs, skin: id });
+                setSkinMenu(false);
+              }}
+            >
+              <i aria-hidden="true" />
+              <span>{skins[id].name}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {state.banner ? (
+        <div
+          className={`wp-banner wp-banner--${state.banner.tone}`}
+          role="status"
+          title={[state.banner.text, state.banner.nextAction].filter(Boolean).join(' ')}
+        >
+          <span>
+            {state.banner.text} {state.banner.nextAction}
+          </span>
+          {state.banner.actionLabel && state.banner.actionTodoId && (
+            <button
+              type="button"
+              className="wp-btn wp-btn--ghost wp-btn--tiny"
+              onClick={() => {
+                const targetId = state.banner!.actionTodoId!;
+                props.onDismissBanner();
+                props.onOpenDetail(targetId);
+              }}
+            >
+              {state.banner.actionLabel}
+            </button>
+          )}
+          <button type="button" className="wp-icon-btn" aria-label="关闭提示" onClick={props.onDismissBanner}>
+            ×
+          </button>
+        </div>
+      ) : null}
+
       <div className="wp-notices">
-        {problem && <button type="button" onClick={props.onOpenSettings} className="wp-connection-link">
-          <ConnLamp conn={problem.conn} reading={problem.reading} paused={problem.paused} modelPending={problem.modelPending} />
-          <span>打开设置</span>
-        </button>}
-        {read?.running ? <ReadProgress read={read} onCancel={props.onCancelRead}/>
-        : !detailOpen && tool !== 'articles' && (props.onboardEntry && !state.todos.length ?
-          <div className="wp-onboard-entry">
-            <button type="button" onClick={props.onboardEntry.onOpen}>选择群聊或私聊，自动整理待办</button>
-            <button type="button" aria-label={props.onboardEntry.dismiss} onClick={props.onboardEntry.onDismiss}><X aria-hidden="true" size={13}/></button>
+        {/* 实时到点提醒卡（短时提醒与跟进提醒均可在清单内即时确认） */}
+        {state.toast && (
+          <ToastCard
+            key={`panel-toast-${state.toast.todoId}`}
+            {...state.toast}
+            onOpen={() => {
+              const id = state.toast?.todoId;
+              props.onDismissToast();
+              if (id) props.onOpenDetail(id);
+            }}
+            onDone={props.onToastDone}
+            onLater={props.onToastLater}
+            onIgnore={props.onDismissToast}
+            onDismiss={props.onDismissToast}
+          />
+        )}
+
+        {props.updateNotice && (
+          <div className="wp-update-bar" role="status" title={props.updateNotice.body || undefined}>
+            <div className="wp-update-bar-row">
+              <span className="wp-update-bar-title">
+                <ArrowDownCircle aria-hidden="true" size={14} />
+                <span>
+                  {props.updateNotice.phase === 'available'
+                    ? `发现新版本 v${props.updateNotice.version}`
+                    : props.updateNotice.phase === 'error'
+                      ? `更新 v${props.updateNotice.version} 失败`
+                      : props.updateNotice.progressText}
+                </span>
+              </span>
+              {props.updateNotice.phase === 'available' ? (
+                <span className="wp-update-bar-actions">
+                  <button type="button" className="wp-update-act wp-update-act--primary" onClick={props.updateNotice.onInstall}>
+                    立即更新
+                  </button>
+                  <button type="button" className="wp-update-act" onClick={props.updateNotice.onIgnore} title="不再提示这个版本">
+                    忽略
+                  </button>
+                  <button type="button" className="wp-update-close" aria-label="暂不更新" title="暂不更新" onClick={props.updateNotice.onDismissOnce}>
+                    <X aria-hidden="true" size={12} />
+                  </button>
+                </span>
+              ) : props.updateNotice.phase === 'error' ? (
+                <span className="wp-update-bar-actions">
+                  <button type="button" className="wp-update-act wp-update-act--primary" onClick={props.updateNotice.onInstall}>
+                    重试
+                  </button>
+                  <button type="button" className="wp-update-close" aria-label="关闭" onClick={props.updateNotice.onDismissOnce}>
+                    <X aria-hidden="true" size={12} />
+                  </button>
+                </span>
+              ) : null}
+            </div>
+            {props.updateNotice.phase === 'error' && props.updateNotice.error ? (
+              <div className="wp-update-bar-sub">{props.updateNotice.error}</div>
+            ) : props.updateNotice.phase === 'available' && props.updateNotice.body ? (
+              <div className="wp-update-bar-sub">{props.updateNotice.body.split('\n')[0]}</div>
+            ) : props.updateNotice.phase === 'downloading' || props.updateNotice.phase === 'installing' ? (
+              <div className="wp-update-bar-track" aria-hidden="true">
+                <div
+                  className={`wp-update-bar-fill ${props.updateNotice.ratio == null ? 'wp-update-bar-fill--indeterminate' : ''}`}
+                  style={props.updateNotice.ratio != null ? { transform: `scaleX(${props.updateNotice.ratio})` } : undefined}
+                />
+              </div>
+            ) : null}
           </div>
-        : coverageIssues.length > 0 && <button type="button" className="wp-coverage-alert" onClick={props.onOpenSettings}>
-          <AlertCircle aria-hidden="true" size={14}/>{coverageIssues.length} 个会话尚未查完 · 查看设置
-        </button>)}
+        )}
+
+        {problem && (
+          <button type="button" onClick={() => props.onOpenSettings('wechat')} className="wp-connection-link">
+            <ConnLamp
+              conn={problem.conn}
+              reading={problem.reading}
+              paused={problem.paused}
+              modelPending={problem.modelPending}
+            />
+            <span>打开设置</span>
+          </button>
+        )}
+
+        {read?.running ? (
+          <ReadProgress read={read} onCancel={props.onCancelRead} />
+        ) : !detailOpen && tool !== 'articles' && tool !== 'briefing' && primaryIssue ? (
+          hasUnackedGap ? (
+            <div className="wp-coverage-alert wp-coverage-alert--expanded" role="status">
+              <div className="wp-coverage-alert-main">
+                <AlertCircle aria-hidden="true" size={14} />
+                <span>
+                  {formatGapHeadline(primaryIssue, primaryGap)}
+                  {primaryGap ? `（${formatDateTime(primaryGap.from)}–${formatDateTime(primaryGap.to)}）` : ''}
+                  {coverageIssues.length > 1 ? `，另有 ${coverageIssues.length - 1} 个群` : ''}
+                </span>
+              </div>
+              <div className="wp-coverage-alert-acts">
+                <button
+                  type="button"
+                  className="wp-text-act"
+                  onClick={() => setInspectingGap(primaryIssue)}
+                >
+                  补查这段
+                </button>
+                <button
+                  type="button"
+                  className="wp-text-act wp-text-act--muted"
+                  onClick={() => ackGapKeys(currentGapKeys)}
+                >
+                  知道了
+                </button>
+              </div>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="wp-coverage-whisper"
+              onClick={() => setInspectingGap(primaryIssue)}
+            >
+              <AlertCircle aria-hidden="true" size={12} />
+              <span>
+                {primaryIssue.groupName} · {coverageIssues.length} 段未核对
+                {primaryGap ? `（${formatGapDuration(primaryGap.from, primaryGap.to)}）` : ''}
+              </span>
+            </button>
+          )
+        ) : (
+          !detailOpen &&
+          tool !== 'articles' &&
+          tool !== 'briefing' &&
+          props.onboardEntry &&
+          !state.todos.length && (
+            <div className="wp-onboard-entry">
+              <button type="button" onClick={props.onboardEntry.onOpen}>
+                选择群聊或私聊，自动整理待办
+              </button>
+              <button type="button" aria-label={props.onboardEntry.dismiss} onClick={props.onboardEntry.onDismiss}>
+                <X aria-hidden="true" size={13} />
+              </button>
+            </div>
+          )
+        )}
+
+        {/* 缺口直达补查抽屉（无需进设置绕三层） */}
+        {inspectingGap && (
+          <div className="wp-gap-drawer" role="region" aria-label="未核对时段处理">
+            <div className="wp-gap-drawer-head">
+              <strong>{inspectingGap.groupName} · 未核对时段</strong>
+              <button
+                type="button"
+                className="wp-icon-btn wp-icon-btn--tiny"
+                aria-label="关闭缺口面板"
+                onClick={() => setInspectingGap(null)}
+              >
+                <X aria-hidden="true" size={13} />
+              </button>
+            </div>
+            {inspectingGap.gaps.map((g, idx) => (
+              <div key={idx} className="wp-gap-drawer-body">
+                <div className="wp-gap-range">
+                  时段：{formatDateTime(g.from)} 至 {formatDateTime(g.to)}（共 {formatGapDuration(g.from, g.to)}）
+                </div>
+                <div className="wp-gap-reason">
+                  {g.reason || '本机未同步到这段聊天记录，未核对时段不能视为项目没有新进展。'}
+                </div>
+                <div className="wp-gap-drawer-acts">
+                  <button
+                    type="button"
+                    className="wp-btn wp-btn--primary wp-btn--tiny"
+                    disabled={read?.running}
+                    onClick={() => {
+                      props.onBackfillGap(inspectingGap.groupId, g.from, g.to);
+                    }}
+                  >
+                    直接补查这段
+                  </button>
+                  <button
+                    type="button"
+                    className="wp-btn wp-btn--ghost wp-btn--tiny"
+                    onClick={() => {
+                      void writeClipboard(`${inspectingGap.groupName}（${formatDateTime(g.from)}–${formatDateTime(g.to)}）`).then(
+                        () => flashHint('已复制群名与缺口时段，可直接去微信核对', 2800),
+                      );
+                    }}
+                  >
+                    <Copy aria-hidden="true" size={12} />
+                    复制去微信核对
+                  </button>
+                  <button
+                    type="button"
+                    className="wp-text-act"
+                    onClick={() => {
+                      ackGapKeys([gapSignature(inspectingGap.groupId, g.from, g.to)]);
+                      setInspectingGap(null);
+                    }}
+                  >
+                    已核对，收起
+                  </button>
+                  <button
+                    type="button"
+                    className="wp-text-act"
+                    onClick={() => {
+                      setInspectingGap(null);
+                      props.onOpenGapInSettings(inspectingGap.groupId, g.from, g.to);
+                    }}
+                  >
+                    设置中查看全部
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
-      {/* 主体：详情或清单 */}
-      {tool === 'articles' ? <div className="wp-panel-body"><ArticlesView /></div> : detailOpen ? (
+      {/* 主体：公众号 / 简报 / 详情 / 清单 */}
+      {tool === 'articles' ? (
         <div className="wp-panel-body">
+          <ArticlesView />
+        </div>
+      ) : tool === 'briefing' ? (
+        <div className="wp-panel-body">
+          <section className="wp-briefing" aria-label="今日项目进展简报">
+            <div className="wp-briefing-head">
+              <div>
+                <div className="wp-briefing-lead">明天第一件事优先找：{briefingSummary.tomorrowFirstTarget}</div>
+                <div className="wp-briefing-sub">
+                  已汇总活跃项目、待核实证据与 {briefingSummary.unverifiedCount} 段未核对消息，可直接修改后复制去开会。
+                </div>
+              </div>
+            </div>
+            <textarea
+              className="wp-input wp-briefing-editor"
+              rows={11}
+              aria-label="可编辑进展简报"
+              value={briefingDraft}
+              onChange={(e) => {
+                setBriefingDraft(e.target.value);
+                setBriefingCopied(false);
+              }}
+            />
+            <div className="wp-briefing-actions">
+              <button
+                type="button"
+                className="wp-btn wp-btn--primary wp-btn--tiny"
+                onClick={() => {
+                  void writeClipboard(briefingDraft).then((ok) => {
+                    setBriefingCopied(ok);
+                    flashHint(ok ? '进展简报已复制' : UI.copyFailed, 2400);
+                  });
+                }}
+              >
+                {briefingCopied ? <Check aria-hidden="true" size={13} /> : <Copy aria-hidden="true" size={13} />}
+                {briefingCopied ? '已复制简报' : '复制简报'}
+              </button>
+              <button
+                type="button"
+                className="wp-btn wp-btn--ghost wp-btn--tiny"
+                onClick={() => {
+                  setBriefingDraft(briefingSummary.text);
+                  setBriefingCopied(false);
+                }}
+              >
+                重新生成
+              </button>
+              <button type="button" className="wp-btn wp-btn--ghost wp-btn--tiny" onClick={() => select(null)}>
+                返回清单
+              </button>
+            </div>
+          </section>
+        </div>
+      ) : detailOpen ? (
+        <div className="wp-panel-body wp-panel-body--detail">
           {state.detail.kind === 'loading' ? (
             <div className="wp-muted wp-loading">正在打开…</div>
           ) : null}
@@ -184,80 +916,233 @@ export function Panel(props: PanelProps): React.ReactElement {
               onNotMine={props.onNotMine}
               onIgnoreKind={props.onIgnoreKind}
               onPinNote={props.onPinNote}
+              onTransferToFollowUp={props.onTransferToFollowUp}
+              onDropTransfer={props.onDropTransfer}
+              onRejectTransfer={props.onRejectTransfer}
+              onLogUrge={props.onLogUrge}
               onUpdate={props.onUpdate}
             />
           ) : null}
         </div>
       ) : (
         <>
-          <GroupTabs active={state.bucket} counts={state.counts} onChange={props.onBucketChange} />
-          {tool === 'add' && <QuickAdd draft={state.draft} onDraftChange={props.onDraftChange}
-            onSubmit={async title => {
-              const saved = await props.onQuickAdd(title);
-              if (saved) setTool(current => current === 'add' ? null : current);
-              return saved;
-            }} />}
-          {search != null && <div className="wp-find">
-            <Search aria-hidden="true" size={15} />
-            <input autoFocus aria-label="筛选当前分组" placeholder="搜索标题、会话或负责人"
-              value={search} onChange={e => onSearch(e.currentTarget.value)} maxLength={120} />
-            <span role="status">{rows.length} 条</span>
-            <button type="button" className="wp-icon-btn" aria-label="关闭筛选" onClick={() => select(null)}><X aria-hidden="true" size={15}/></button>
-          </div>}
-          <div className="wp-panel-body">
-            {state.bucket === 'mine' && !query && <InitialReview />}
-            {state.loading && state.todos.length === 0 ? (
-              <div className="wp-muted wp-loading" role="status">
-                {slow ? <>读取用时较长 <button type="button" className="wp-btn wp-btn--ghost" onClick={props.onRetry}>重新加载</button></> : '正在读取清单…'}
+          {/* 快速工作视角：全部逾期 / 等我拍板 / 等别人交付 / 客户在催 / 按项目 + 阻断优先排序 */}
+          <div className="wp-triage" role="toolbar" aria-label="快捷视图">
+            <div className="wp-triage-chips">
+              {overdueAll.length > 0 && (
+                <button
+                  type="button"
+                  className={`wp-lens-chip wp-lens-chip--danger ${lens === 'overdue' ? 'wp-lens-chip--active' : ''}`}
+                  aria-pressed={lens === 'overdue'}
+                  onClick={() => onLensChange(lens === 'overdue' ? 'all' : 'overdue')}
+                >
+                  已过期 {overdueAll.length}
+                </button>
+              )}
+              <button
+                type="button"
+                className={`wp-lens-chip ${lens === 'decision' ? 'wp-lens-chip--active' : ''}`}
+                aria-pressed={lens === 'decision'}
+                onClick={() => onLensChange(lens === 'decision' ? 'all' : 'decision')}
+              >
+                等我拍板{decisionAll.length ? ` ${decisionAll.length}` : ''}
+              </button>
+              <button
+                type="button"
+                className={`wp-lens-chip ${lens === 'followUp' ? 'wp-lens-chip--active' : ''}`}
+                aria-pressed={lens === 'followUp'}
+                onClick={() => onLensChange(lens === 'followUp' ? 'all' : 'followUp')}
+              >
+                等别人交付{followUpAll.length ? ` ${followUpAll.length}` : ''}
+              </button>
+              <button
+                type="button"
+                className={`wp-lens-chip ${lens === 'client' ? 'wp-lens-chip--active' : ''}`}
+                aria-pressed={lens === 'client'}
+                onClick={() => onLensChange(lens === 'client' ? 'all' : 'client')}
+              >
+                客户在催{clientAll.length ? ` ${clientAll.length}` : ''}
+              </button>
+              <button
+                type="button"
+                className={`wp-lens-chip ${lens === 'projects' ? 'wp-lens-chip--active' : ''}`}
+                aria-pressed={lens === 'projects'}
+                onClick={() => onLensChange(lens === 'projects' ? 'all' : 'projects')}
+              >
+                按项目
+              </button>
+            </div>
+            <button
+              type="button"
+              className={`wp-sort-btn ${pm.sortMode === 'blockingFirst' ? 'wp-sort-btn--active' : ''}`}
+              aria-pressed={pm.sortMode === 'blockingFirst'}
+              title={pm.sortMode === 'blockingFirst' ? '当前：阻断与截止优先' : '切换为阻断下游优先排序'}
+              onClick={() => setSortMode(pm.sortMode === 'blockingFirst' ? 'default' : 'blockingFirst')}
+            >
+              <ArrowUpDown aria-hidden="true" size={12} />
+              <span>{pm.sortMode === 'blockingFirst' ? '阻断优先' : '排序'}</span>
+            </button>
+          </div>
+
+          {lens === 'all' && !query && (
+            <GroupTabs active={state.bucket} counts={state.counts} onChange={props.onBucketChange} />
+          )}
+
+          {/* 同步高度折叠的新增抽屉（无单帧跳位，半途可反向） */}
+          <div className="wp-collapse-drawer" data-open={addOpen ? 'true' : 'false'} aria-hidden={!addOpen}>
+            <div className="wp-collapse-inner">
+              {addOpen && (
+                <QuickAdd
+                  draft={state.draft}
+                  onDraftChange={props.onDraftChange}
+                  onSubmit={async (title, options) => {
+                    const saved = await props.onQuickAdd(title, options);
+                    if (saved) setTool((current) => (current === 'add' ? null : current));
+                    return saved;
+                  }}
+                />
+              )}
+            </div>
+          </div>
+
+          {/* 同步高度折叠的全局搜索抽屉：输入框与列表同步展开收回，半途反向无跳位 */}
+          <div className="wp-collapse-drawer" data-open={searchOpen ? 'true' : 'false'} aria-hidden={!searchOpen}>
+            <div className="wp-collapse-inner">
+              <div className="wp-find">
+                <Search aria-hidden="true" size={15} />
+                <input
+                  ref={searchInputRef}
+                  tabIndex={searchOpen ? 0 : -1}
+                  aria-label="搜索全部待办"
+                  placeholder={searchScope === 'all' ? '搜全部群、项目、交付物或负责人' : '仅搜当前分组'}
+                  value={search ?? ''}
+                  onChange={(e) => onSearch(e.currentTarget.value)}
+                  maxLength={120}
+                />
+                <button
+                  type="button"
+                  className="wp-scope-toggle"
+                  tabIndex={searchOpen ? 0 : -1}
+                  onClick={() => setSearchScope((s) => (s === 'all' ? 'bucket' : 'all'))}
+                  title="默认搜全部分组，可缩小到当前分组"
+                >
+                  {searchScope === 'all' ? '全部' : '当前组'}
+                </button>
+                <span role="status" className="wp-find-count">
+                  {baseList.length} 条
+                </span>
+                <button
+                  type="button"
+                  className="wp-icon-btn"
+                  tabIndex={searchOpen ? 0 : -1}
+                  aria-label="关闭筛选"
+                  onClick={() => select(null)}
+                >
+                  <X aria-hidden="true" size={15} />
+                </button>
               </div>
-            ) : state.listError ? (
+            </div>
+          </div>
+
+          <div className="wp-panel-body">
+            {!props.localOnly && state.bucket === 'mine' && lens === 'all' && !query && <InitialReview />}
+            {delayedLoading && baseList.length === 0 ? (
+              <div className="wp-muted wp-loading" role="status">
+                {slow ? (
+                  <>
+                    读取用时较长{' '}
+                    <button type="button" className="wp-btn wp-btn--ghost" onClick={props.onRetry}>
+                      重新加载
+                    </button>
+                  </>
+                ) : (
+                  '正在读取清单…'
+                )}
+              </div>
+            ) : state.listError && baseList.length === 0 ? (
               <div className="wp-error" role="alert">
                 <p>{state.listError.userMessage || '暂时无法读取清单'}</p>
                 <p>{state.listError.nextAction}</p>
-                <button type="button" className="wp-btn wp-btn--ghost" onClick={props.onRetry}>重新加载</button>
+                <button type="button" className="wp-btn wp-btn--ghost" onClick={props.onRetry}>
+                  重新加载
+                </button>
               </div>
-            ) : query && !rows.length ? (
-              <div className="wp-loading">当前分组没有匹配项
-                <button type="button" className="wp-btn wp-btn--ghost" onClick={() => select(null)}>清除筛选</button>
+            ) : query && !baseList.length ? (
+              <div className="wp-loading">
+                {searchScope === 'bucket' ? '当前分组没有匹配项' : '全部分组均未找到匹配项'}
+                <div className="wp-empty-acts">
+                  {searchScope === 'bucket' && (
+                    <button type="button" className="wp-btn wp-btn--primary wp-btn--tiny" onClick={() => setSearchScope('all')}>
+                      搜全部分组
+                    </button>
+                  )}
+                  <button type="button" className="wp-btn wp-btn--ghost wp-btn--tiny" onClick={() => select(null)}>
+                    清除筛选
+                  </button>
+                </div>
               </div>
-            ) : state.todos.length === 0 ? (
-              <EmptyState
-                bucket={state.bucket}
-                localOnly={props.localOnly}
-                view={state.view}
-                coverages={props.coverages}
-                onReadNow={props.onReadNow}
-                onOpenSettings={props.onOpenSettings}
-              />
+            ) : baseList.length === 0 ? (
+              lens !== 'all' ? (
+                <div className="wp-loading">
+                  当前视角暂无事项
+                  <div className="wp-empty-acts">
+                    <button type="button" className="wp-btn wp-btn--ghost wp-btn--tiny" onClick={() => onLensChange('all')}>
+                      返回全部分组
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <EmptyState
+                  bucket={state.bucket}
+                  localOnly={props.localOnly}
+                  view={state.view}
+                  coverages={props.coverages}
+                  onReadNow={props.onReadNow}
+                  onOpenSettings={() => props.onOpenSettings('wechat')}
+                />
+              )
             ) : (
               <TodoList
-                key={state.bucket}
-                items={rows}
+                items={baseList}
                 searching={!!query}
-                onPin={props.onPinNote}
                 bucket={state.bucket}
+                lens={lens}
+                coverages={props.coverages}
+                showBucketBadge={Boolean(query && searchScope === 'all') || lens !== 'all'}
+                onInspectGap={(cov) => setInspectingGap(cov)}
+                onPin={props.onPinNote}
                 onOpen={props.onOpenDetail}
                 onComplete={props.onComplete}
                 onPostpone={props.onPostpone}
                 onConfirmDone={props.onComplete}
                 onStillDoing={(id) => props.onReopen(id)}
-                onAcceptTransfer={props.onAcceptTransfer}
+                onTransferToFollowUp={props.onTransferToFollowUp}
+                onDropTransfer={props.onDropTransfer}
                 onRejectTransfer={props.onRejectTransfer}
                 onIsMine={props.onIsMine}
                 onNotMine={props.onNotMine}
+                onBriefHoldClick={() => flashHint('长按圆圈完成，也可在设置中改为单击', 2600)}
               />
             )}
           </div>
         </>
       )}
 
-      <UndoBar undo={state.undo} onUndo={props.onUndo} onDismiss={props.onDismissUndo} />
-
+      {hint && !state.undo && !state.banner && (
+        <div className="wp-skin-hint" role="status">
+          {hint}
+        </div>
+      )}
+      <UndoBar
+        undo={state.undo}
+        stackCount={props.undoStackCount}
+        onUndo={props.onUndo}
+        onDismiss={props.onDismissUndo}
+      />
     </div>
   );
 }
 
-/** 供 IslandShell 计算面板内容高度 */
 export function panelItemsCount(items: TodoItem[]): number {
   return items.length;
 }

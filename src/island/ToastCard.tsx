@@ -1,7 +1,5 @@
 /**
- * 临时通知卡态：高时效提醒到达时胶囊原地撑开，不抢焦点。
- *
- * 三个按钮：完成 / 稍后 / 忽略。停留时间由 IslandShell 管理。
+ * 临时通知卡：高时效/短时/跟进提醒到达时展示，明确列出提醒对象、群名与事项内容。
  */
 
 import React, { useEffect, useState } from 'react';
@@ -13,6 +11,9 @@ import { StatusLamp } from '../components/StatusLamp';
 export interface ToastCardProps {
   todoId: string;
   title: string;
+  groupName?: string;
+  ownerName?: string;
+  targetSummary?: string;
   dueText?: string;
   onDone: (id: string) => Promise<boolean>;
   onLater: (id: string) => Promise<boolean>;
@@ -21,12 +22,14 @@ export interface ToastCardProps {
   onDismiss: () => void;
 }
 
-/** 无操作自动缩回时间（毫秒） */
 export { TOAST_TTL_MS } from './dwell';
 
 export function ToastCard({
   todoId,
   title,
+  groupName,
+  ownerName,
+  targetSummary,
   dueText,
   onDone,
   onLater,
@@ -43,33 +46,71 @@ export function ToastCard({
     setResult(ok ? 'saved' : 'failed');
   };
 
-  // 已被新卡或清单替换时，旧请求的结果不能再收起当前窗口。
   useEffect(() => {
-    if (result === 'saved') { onDismiss(); return; }
+    if (result === 'saved') {
+      onDismiss();
+    }
   }, [onDismiss, todoId, result]);
 
   const due = dueText ? formatDue(dueText, true) : '';
+  const headText =
+    result === 'failed'
+      ? '未确认保存，请重试'
+      : saving
+        ? '正在保存…'
+        : targetSummary || '高时效提醒';
+  const contextMeta = [groupName, ownerName ? `对象：${ownerName}` : ''].filter(Boolean).join(' · ');
 
   return (
     <div className="wp-toast" role="alertdialog" aria-label={`${UI.appName} 提醒`}>
       <header className="wp-toast-head">
-        {result === 'failed'
-          ? <span role="alert"><StatusLamp tone="danger" text="未确认保存，请重试" /></span>
-          : <StatusLamp tone="warn" text={saving ? '正在保存…' : '高时效待办'} />}
+        {result === 'failed' ? (
+          <span role="alert">
+            <StatusLamp tone="danger" text={headText} />
+          </span>
+        ) : (
+          <StatusLamp tone="warn" text={headText} />
+        )}
         {due ? <span className="wp-toast-due">{due}</span> : null}
-        <button type="button" className="wp-icon-btn wp-icon-btn--tiny wp-icon-btn--close" aria-label="关闭提醒" onClick={e => { e.stopPropagation(); onDismiss(); }}><X aria-hidden="true" size={14} /></button>
+        <button
+          type="button"
+          className="wp-icon-btn wp-icon-btn--tiny wp-icon-btn--close"
+          aria-label="关闭提醒"
+          onClick={(e) => {
+            e.stopPropagation();
+            onDismiss();
+          }}
+        >
+          <X aria-hidden="true" size={14} />
+        </button>
       </header>
       <button type="button" className="wp-toast-title" onClick={onOpen} title={title}>
         {title}
       </button>
+      {contextMeta && <div className="wp-toast-meta">{contextMeta}</div>}
       <div className="wp-toast-actions">
-        <button type="button" className="wp-btn wp-btn--primary wp-btn--tiny" disabled={saving} onClick={() => void save(onDone)}>
+        <button
+          type="button"
+          className="wp-btn wp-btn--primary wp-btn--tiny"
+          disabled={saving}
+          onClick={() => void save(onDone)}
+        >
           {UI.done}
         </button>
-        <button type="button" className="wp-btn wp-btn--ghost wp-btn--tiny" disabled={saving} onClick={() => void save(onLater)}>
+        <button
+          type="button"
+          className="wp-btn wp-btn--ghost wp-btn--tiny"
+          disabled={saving}
+          onClick={() => void save(onLater)}
+        >
           1小时后
         </button>
-        <button type="button" className="wp-btn wp-btn--ghost wp-btn--tiny" disabled={saving} onClick={() => onIgnore(todoId)}>
+        <button
+          type="button"
+          className="wp-btn wp-btn--ghost wp-btn--tiny"
+          disabled={saving}
+          onClick={() => onIgnore(todoId)}
+        >
           忽略
         </button>
       </div>

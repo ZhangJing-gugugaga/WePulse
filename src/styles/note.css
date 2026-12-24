@@ -37,6 +37,11 @@
   overflow-wrap: anywhere;
 }
 .wp-note button { text-shadow: none; }
-.wp-note .wp-tag { background: var(--wp-surface-1); text-shadow: none; padding-inline: 6px; }
+.wp-note .wp-tag {
+  background: color-mix(in oklch, var(--sk-fg, var(--wp-text-1)) 8%, var(--sk-base, var(--wp-surface-1)));
+  border: 1px solid var(--wp-hairline);
+  text-shadow: none;
+  padding-inline: 7px;
+}
 .wp-note-actions { margin-top: auto; padding-top: 0; justify-content: flex-end; gap: 6px; }
 .wp-note-actions .wp-tag { margin-right: auto; }

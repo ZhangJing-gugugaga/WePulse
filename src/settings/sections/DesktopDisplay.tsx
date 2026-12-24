@@ -4,6 +4,7 @@
 
 import React, { useState } from 'react';
 import type { Anchor, ConfigView } from '../../ipc/contract';
+import { AppearanceSettings } from '../../skins/AppearanceSettings';
 import { StartupPreference } from './StartupPreference';
 import { invokeCmd } from '../../ipc/client';
 import { toAppError } from '../../lib/labels';
@@ -42,6 +43,7 @@ export function DesktopDisplay({ cfg, onChanged }: DesktopDisplayProps): React.R
   return (
     <section className="wp-section">
       <h2 className="wp-section-title">桌面显示</h2>
+      <AppearanceSettings reduce={d.reduceMotion} />
       {error ? <div className="wp-error" role="alert">{error}</div> : null}
       {tip ? <div className="wp-banner wp-banner--neutral" role="status">{tip}</div> : null}
 

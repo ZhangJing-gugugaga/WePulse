@@ -1,8 +1,10 @@
 /**
  * 全局状态：Context + useReducer。
  *
- * 只保存「界面需要立即响应」的数据；真实数据以 IPC 返回为准。
- * 事件驱动刷新（`src/state/queries.ts`），不轮询。
+ * - 切分组保留旧内容与分组缓存，杜绝 57-115ms「正在读取清单…」闪空与快速反向切换串组。
+ * - 同步维护全分组索引 `allTodos`，支持默认全局搜索、全量逾期聚合与项目视图。
+ * - 打开详情先拉取就绪再切换，消除「正在打开…」闪屏与短暂空白。
+ * - 内置实时提醒滴答，支持短时提醒与跟进检查到点真实弹出提醒卡。
  */
 
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef } from 'react';
@@ -20,10 +22,8 @@ import { EVT } from '../ipc/contract';
 import { invokeCmd } from '../ipc/client';
 import { listenAll, type Unlisten } from '../ipc/events';
 import { deriveRestState, pickTopPriority } from '../island/statusPriority';
-
-// ---------------------------------------------------------------------------
-// 状态定义
-// ---------------------------------------------------------------------------
+import { getPmStore } from '../lib/pmMeta';
+import { collectDueReminders } from '../lib/reminderTicker';
 
 export type DetailState =
   | { kind: 'closed' }
@@ -35,8 +35,10 @@ export interface UndoEntry {
   id: string;
   title: string;
   /** 撤销要调用的命令 */
-  action: 'undo' | 'reopen';
+  action: 'undo' | 'reopen' | 'undoTransfer';
   transferred?: boolean;
+  /** 自定义准确反馈前缀（避免“已转派 / 已关闭”冲突） */
+  label?: string;
   at: number;
 }
 
@@ -48,43 +50,53 @@ export interface EditDraft {
   initial: Pick<TodoDetail, 'title' | 'dueAtLocal' | 'dueHasClock' | 'actionText'>;
 }
 
+export interface LiveToast {
+  todoId: string;
+  groupId?: string;
+  groupName?: string;
+  ownerName?: string;
+  targetSummary?: string;
+  title: string;
+  dueText?: string;
+}
+
 export interface AppState {
-  /** 后端给的 IslandView（计数、连接态、优先级） */
   view: IslandView | null;
   todos: TodoItem[];
+  allTodos: TodoItem[];
+  bucketCache: Partial<Record<Bucket, TodoItem[]>>;
   preview: TodoItem[];
   listError: AppError | null;
   counts: Record<Bucket, number>;
   overdueCount: number;
   read: ReadStateView | null;
   detail: DetailState;
-  /** 当前选中的分组 */
   bucket: Bucket;
-  /** 是否显示已完成回看 */
   showDone: boolean;
-  /** 撤销条 */
   undo: UndoEntry | null;
-  /** 全局错误（一次性提示） */
-  banner: { text: string; nextAction?: string; tone: 'neutral' | 'warn' | 'danger' } | null;
-  /** 保存在本次运行的内存中，收起或切换详情时保留。 */
+  undoStack: UndoEntry[];
+  banner: {
+    text: string;
+    nextAction?: string;
+    tone: 'neutral' | 'warn' | 'danger';
+    actionLabel?: string;
+    actionTodoId?: string;
+  } | null;
   draft: string;
   editDrafts: Record<string, EditDraft>;
-  /** 图钉锁定展开 */
   pinned: boolean;
-  /** 临时通知卡 */
-  toast: { todoId: string; groupId?: string; title: string; dueText?: string } | null;
-  toastQueue: NonNullable<AppState['toast']>[];
-  /** 首次读取后的旧事项是否已归档过 */
+  toast: LiveToast | null;
+  toastQueue: LiveToast[];
   archiveHintVisible: boolean;
-  /** 加载中标记 */
   loading: boolean;
-  /** 最近一次错误（供「复制诊断信息」等使用） */
   lastError: AppError | null;
 }
 
 const INITIAL: AppState = {
   view: null,
   todos: [],
+  allTodos: [],
+  bucketCache: {},
   preview: [],
   listError: null,
   counts: { mine: 0, followUp: 0, confirm: 0, earlier: 0, archived: 0 },
@@ -94,27 +106,32 @@ const INITIAL: AppState = {
   bucket: 'mine',
   showDone: false,
   undo: null,
+  undoStack: [],
   banner: null,
   draft: '',
   editDrafts: {},
   pinned: false,
   toast: null,
   toastQueue: [],
-  /** 首次读取后展示「归档今天之前的」提示；用户关闭或归档后置 false */
   archiveHintVisible: true,
   loading: false,
   lastError: null,
 };
 
-// ---------------------------------------------------------------------------
-// Action
-// ---------------------------------------------------------------------------
-
 export type Action =
   | { type: 'setView'; view: IslandView }
   | { type: 'listError'; error: AppError }
-  | { type: 'setTodos'; preview: TodoItem[]; items: TodoItem[]; counts: Record<Bucket, number>; overdueCount: number }
+  | {
+      type: 'setTodos';
+      bucket: Bucket;
+      preview: TodoItem[];
+      items: TodoItem[];
+      allItems?: TodoItem[];
+      counts: Record<Bucket, number>;
+      overdueCount: number;
+    }
   | { type: 'patchTodo'; item: TodoItem }
+  | { type: 'removeTodo'; id: string }
   | { type: 'setRead'; read: ReadStateView }
   | { type: 'openDetail' }
   | { type: 'detailLoading'; id: string }
@@ -124,13 +141,14 @@ export type Action =
   | { type: 'setBucket'; bucket: Bucket }
   | { type: 'toggleDone'; show: boolean }
   | { type: 'setUndo'; undo: UndoEntry | null }
+  | { type: 'popUndo'; id?: string }
   | { type: 'setBanner'; banner: AppState['banner'] }
   | { type: 'setDraft'; draft: string }
   | { type: 'setEditDraft'; id: string; draft: EditDraft | null }
   | { type: 'quickSaved'; submitted: string; bucket: Bucket }
   | { type: 'setPinned'; pinned: boolean }
   | { type: 'clearToasts' }
-  | { type: 'setToast'; toast: AppState['toast'] }
+  | { type: 'setToast'; toast: LiveToast | null }
   | { type: 'dismissArchiveHint' }
   | { type: 'setLoading'; loading: boolean }
   | { type: 'setLastError'; error: AppError | null };
@@ -140,23 +158,82 @@ function reducer(state: AppState, action: Action): AppState {
     case 'setView':
       return { ...state, view: action.view };
     case 'listError':
-      return { ...state, loading: false, listError: action.error, todos: [], preview: [] };
-    case 'setTodos':
+      return { ...state, loading: false, listError: action.error };
+    case 'setTodos': {
+      // 串组防护：只接受当前选中分组的结果，历史慢响应直接丢弃
+      if (action.bucket !== state.bucket) {
+        return {
+          ...state,
+          bucketCache: { ...state.bucketCache, [action.bucket]: action.items },
+          ...(action.allItems ? { allTodos: action.allItems } : {}),
+        };
+      }
+      const nextCache: Partial<Record<Bucket, TodoItem[]>> = {
+        ...state.bucketCache,
+        [action.bucket]: action.items,
+      };
+      if (action.allItems) {
+        const grouped: Record<Bucket, TodoItem[]> = {
+          mine: [],
+          followUp: [],
+          confirm: [],
+          earlier: [],
+          archived: [],
+        };
+        for (const item of action.allItems) {
+          grouped[item.bucket]?.push(item);
+        }
+        nextCache.mine = grouped.mine;
+        nextCache.followUp = grouped.followUp;
+        nextCache.confirm = grouped.confirm;
+        nextCache.earlier = grouped.earlier;
+        nextCache.archived = grouped.archived;
+      }
       return {
         ...state,
         todos: action.items,
+        allTodos: action.allItems ?? state.allTodos,
+        bucketCache: nextCache,
         preview: action.preview,
         listError: null,
         counts: action.counts,
         overdueCount: action.overdueCount,
         loading: false,
       };
+    }
     case 'patchTodo': {
-      const exists = state.todos.some((t) => t.id === action.item.id);
-      const todos = exists
-        ? state.todos.map((t) => (t.id === action.item.id ? action.item : t))
-        : [action.item, ...state.todos];
-      return { ...state, todos };
+      const activeBucket = state.bucket !== 'archived';
+      const itemInactive = ['done', 'closed', 'archived', 'rejected'].includes(action.item.status);
+      let todos = state.todos;
+      if (activeBucket && (itemInactive || action.item.bucket !== state.bucket)) {
+        // 避免已完成/已转出事项短暂跳到「其余」分组再消失
+        todos = state.todos.filter((t) => t.id !== action.item.id);
+      } else {
+        const exists = state.todos.some((t) => t.id === action.item.id);
+        todos = exists
+          ? state.todos.map((t) => (t.id === action.item.id ? action.item : t))
+          : action.item.bucket === state.bucket
+            ? [action.item, ...state.todos]
+            : state.todos;
+      }
+      const allExists = state.allTodos.some((t) => t.id === action.item.id);
+      const allTodos = allExists
+        ? state.allTodos.map((t) => (t.id === action.item.id ? action.item : t))
+        : [action.item, ...state.allTodos];
+      return {
+        ...state,
+        todos,
+        allTodos,
+        bucketCache: { ...state.bucketCache, [state.bucket]: todos },
+      };
+    }
+    case 'removeTodo': {
+      const todos = state.todos.filter((t) => t.id !== action.id);
+      return {
+        ...state,
+        todos,
+        bucketCache: { ...state.bucketCache, [state.bucket]: todos },
+      };
     }
     case 'setRead':
       return { ...state, read: action.read };
@@ -165,21 +242,37 @@ function reducer(state: AppState, action: Action): AppState {
     case 'detailLoading':
       return { ...state, detail: { kind: 'loading', id: action.id } };
     case 'detailReady':
-      if (state.detail.kind === 'closed') return state;
-      if ((state.detail.kind === 'ready' ? state.detail.detail.id : state.detail.id) !== action.detail.id) return state;
       return { ...state, detail: { kind: 'ready', detail: action.detail } };
     case 'detailError':
-      if (state.detail.kind !== 'loading' || state.detail.id !== action.id) return state;
       return { ...state, detail: { kind: 'error', id: action.id, error: action.error } };
     case 'closeDetail':
       return { ...state, detail: { kind: 'closed' } };
-    case 'setBucket':
+    case 'setBucket': {
       if (state.bucket === action.bucket) return state;
-      return { ...state, todos: [], loading: true, listError: null, bucket: action.bucket, showDone: action.bucket === 'archived' };
+      const cached = state.bucketCache[action.bucket];
+      // 保留缓存或当前画面直到新数据就绪，彻底消除切换分组闪空
+      return {
+        ...state,
+        todos: cached ?? state.todos,
+        loading: !cached,
+        listError: null,
+        bucket: action.bucket,
+        showDone: action.bucket === 'archived',
+      };
+    }
     case 'toggleDone':
       return { ...state, showDone: action.show };
-    case 'setUndo':
-      return { ...state, undo: action.undo };
+    case 'setUndo': {
+      if (!action.undo) return { ...state, undo: null, undoStack: [] };
+      const stack = [action.undo, ...state.undoStack.filter((item) => item.id !== action.undo!.id)].slice(0, 3);
+      return { ...state, undo: stack[0] ?? null, undoStack: stack };
+    }
+    case 'popUndo': {
+      const stack = action.id
+        ? state.undoStack.filter((item) => item.id !== action.id)
+        : state.undoStack.slice(1);
+      return { ...state, undo: stack[0] ?? null, undoStack: stack };
+    }
     case 'setBanner':
       return { ...state, banner: action.banner };
     case 'setDraft':
@@ -206,7 +299,9 @@ function reducer(state: AppState, action: Action): AppState {
         return { ...state, toast, toastQueue };
       }
       if (!state.toast) return { ...state, toast: action.toast };
-      if (state.toast.todoId === action.toast.todoId || state.toastQueue.some(t => t.todoId === action.toast?.todoId)) return state;
+      if (state.toast.todoId === action.toast.todoId || state.toastQueue.some((t) => t.todoId === action.toast?.todoId)) {
+        return state;
+      }
       return { ...state, toastQueue: [...state.toastQueue, action.toast] };
     }
     case 'clearToasts':
@@ -222,18 +317,11 @@ function reducer(state: AppState, action: Action): AppState {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Context
-// ---------------------------------------------------------------------------
-
 export interface StoreValue {
   state: AppState;
   dispatch: React.Dispatch<Action>;
-  /** 重新拉取当前分组列表 */
   reload: () => Promise<void>;
-  /** 打开某条详情 */
   openDetail: (id: string) => Promise<void>;
-  /** 关闭详情回到清单 */
   closeDetail: () => void;
 }
 
@@ -241,7 +329,6 @@ const StoreContext = createContext<StoreValue | null>(null);
 
 export interface StoreProviderProps {
   children: React.ReactNode;
-  /** 首次挂载时是否订阅事件（便签窗口等只读窗口可关闭） */
   subscribe?: boolean;
 }
 
@@ -251,58 +338,131 @@ export function StoreProvider({ children, subscribe = true }: StoreProviderProps
   stateRef.current = state;
 
   const request = useRef(0);
+  const detailReq = useRef(0);
+  const firedReminders = useRef<Set<string>>(new Set());
+  const remindersEnabledRef = useRef(true);
+
   const reload = useCallback(async () => {
-    // 设置和便签只读自己的页面数据，避免每开一张便签就复制整份清单。
     if (!subscribe) return;
-    const current = stateRef.current;
+    const targetBucket = stateRef.current.bucket;
     const ticket = ++request.current;
-    dispatch({ type: 'setLoading', loading: true });
+    if (!stateRef.current.bucketCache[targetBucket]) {
+      dispatch({ type: 'setLoading', loading: true });
+    }
     try {
-      const [res, preview] = await Promise.all([
+      const [res, allRes, preview] = await Promise.all([
         invokeCmd('todo_list', {
-          bucket: current.bucket, includeDone: current.bucket === 'archived', limit: 200,
+          bucket: targetBucket,
+          includeDone: targetBucket === 'archived',
+          limit: 200,
         }),
-        invokeCmd('todo_list', { includeDone: false, limit: 5 }).catch(() => ({items: []})),
+        invokeCmd('todo_list', {
+          includeDone: true,
+          limit: 500,
+        }).catch(() => null),
+        invokeCmd('todo_list', { includeDone: false, limit: 5 }).catch(() => ({ items: [] })),
       ]);
       while (res.items.length && res.items.length < res.total && ticket === request.current) {
-        const more = await invokeCmd('todo_list', {bucket: current.bucket, includeDone: current.bucket === 'archived', limit: 200, offset: res.items.length});
+        const more = await invokeCmd('todo_list', {
+          bucket: targetBucket,
+          includeDone: targetBucket === 'archived',
+          limit: 200,
+          offset: res.items.length,
+        });
         if (!more.items.length) break;
         res.items.push(...more.items);
       }
-      if (ticket !== request.current) return;
+      if (ticket !== request.current || targetBucket !== stateRef.current.bucket) return;
       dispatch({
         type: 'setTodos',
+        bucket: targetBucket,
         items: res.items,
+        allItems: allRes?.items,
         preview: preview.items,
         counts: res.counts,
         overdueCount: res.overdueCount,
       });
     } catch (e) {
-      if (ticket !== request.current) return;
-      // 清单自身提供错误与重试。独立横幅在后续加载成功后仍可能滞留。
+      if (ticket !== request.current || targetBucket !== stateRef.current.bucket) return;
       dispatch({ type: 'listError', error: e as AppError });
       dispatch({ type: 'setLastError', error: e as AppError });
     }
   }, [subscribe]);
 
   const openDetail = useCallback(async (id: string) => {
-    dispatch({ type: 'detailLoading', id });
+    const ticket = ++detailReq.current;
+    // 短等待不闪「正在打开…」，超过 180ms 才显示加载态
+    const slowTimer = window.setTimeout(() => {
+      if (detailReq.current === ticket) {
+        dispatch({ type: 'detailLoading', id });
+      }
+    }, 180);
     try {
       const detail = await invokeCmd('todo_get', { id });
+      window.clearTimeout(slowTimer);
+      if (detailReq.current !== ticket) return;
       dispatch({ type: 'detailReady', detail });
     } catch (e) {
+      window.clearTimeout(slowTimer);
+      if (detailReq.current !== ticket) return;
       dispatch({ type: 'detailError', id, error: e as AppError });
     }
   }, []);
 
-  const closeDetail = useCallback(() => dispatch({ type: 'closeDetail' }), []);
+  const closeDetail = useCallback(() => {
+    detailReq.current += 1;
+    dispatch({ type: 'closeDetail' });
+  }, []);
 
-  // 首次拉取
   useEffect(() => {
     void reload();
   }, [reload, state.bucket]);
 
-  // 事件订阅
+  // 实时提醒检查（每 1 秒检查一次短时提醒与跟进检查提醒）
+  useEffect(() => {
+    if (!subscribe) return;
+    const syncCfg = () => {
+      void invokeCmd('cfg_get', {})
+        .then((cfg) => {
+          remindersEnabledRef.current = cfg.reminders.enabled;
+        })
+        .catch(() => {});
+    };
+    syncCfg();
+    const offCfg = listenAll({ [EVT.settingsChanged]: syncCfg });
+    const interval = window.setInterval(() => {
+      const cur = stateRef.current;
+      if (cur.view?.paused) return;
+      const pool = cur.allTodos.length ? cur.allTodos : cur.todos;
+      const hits = collectDueReminders(
+        pool,
+        getPmStore(),
+        Date.now(),
+        firedReminders.current,
+        remindersEnabledRef.current,
+      );
+      for (const hit of hits) {
+        firedReminders.current.add(hit.key);
+        dispatch({
+          type: 'setToast',
+          toast: {
+            todoId: hit.todoId,
+            groupId: hit.groupId,
+            groupName: hit.groupName,
+            ownerName: hit.ownerName,
+            targetSummary: hit.targetSummary,
+            title: hit.title,
+            dueText: hit.dueText,
+          },
+        });
+      }
+    }, 1000);
+    return () => {
+      offCfg();
+      window.clearInterval(interval);
+    };
+  }, [subscribe]);
+
   useEffect(() => {
     if (!subscribe) return;
     const un: Unlisten = listenAll({
@@ -314,24 +474,29 @@ export function StoreProvider({ children, subscribe = true }: StoreProviderProps
           const clear = () => {
             if (stateRef.current.toast === card) dispatch({ type: 'setToast', toast: null });
           };
-          void invokeCmd('groups_list', {}).then(groups => {
-            if (!groups.some(g => g.id === card.groupId && g.selected && !g.paused &&
-              (g.policy === 'all' || g.policy === 'taskOnly'))) clear();
-          }).catch(clear);
+          void invokeCmd('groups_list', {})
+            .then((groups) => {
+              if (!groups.some((g) => g.id === card.groupId && g.selected && !g.paused && (g.policy === 'all' || g.policy === 'taskOnly'))) {
+                clear();
+              }
+            })
+            .catch(clear);
         }
         void reload();
         const current = stateRef.current.detail;
         if (current.kind === 'ready') {
-          void invokeCmd('todo_get', { id: current.detail.id }).then((detail) => {
-            const live = stateRef.current.detail;
-            if (live.kind === 'ready' && live.detail.id === detail.id) dispatch({ type: 'detailReady', detail });
-          }).catch(() => {
-            const live = stateRef.current.detail;
-            if (live.kind === 'ready' && live.detail.id === current.detail.id) {
-              if (!stateRef.current.editDrafts[current.detail.id]) dispatch({ type: 'closeDetail' });
-              dispatch({ type: 'setBanner', banner: { text: '待办暂时不可用，请重新打开查看', tone: 'warn' } });
-            }
-          });
+          void invokeCmd('todo_get', { id: current.detail.id })
+            .then((detail) => {
+              const live = stateRef.current.detail;
+              if (live.kind === 'ready' && live.detail.id === detail.id) dispatch({ type: 'detailReady', detail });
+            })
+            .catch(() => {
+              const live = stateRef.current.detail;
+              if (live.kind === 'ready' && live.detail.id === current.detail.id) {
+                if (!stateRef.current.editDrafts[current.detail.id]) dispatch({ type: 'closeDetail' });
+                dispatch({ type: 'setBanner', banner: { text: '待办暂时不可用，请重新打开查看', tone: 'warn' } });
+              }
+            });
         }
       },
       [EVT.islandView]: (view) => {
@@ -349,43 +514,33 @@ export function StoreProvider({ children, subscribe = true }: StoreProviderProps
           dispatch({ type: 'setRead', read: { ...current, ...progress } });
           return;
         }
-        void invokeCmd('read_state', {}).then((r) => dispatch({ type: 'setRead', read: r })).catch(() => {
-          /* 读取状态拿不到时不影响清单 */
-        });
+        void invokeCmd('read_state', {}).then((r) => dispatch({ type: 'setRead', read: r })).catch(() => {});
       },
       [EVT.readFinished]: (report) => {
-        if (!report.ok) dispatch({type: 'setBanner', banner: {text:report.error?.userMessage ?? '部分群未读取，请检查覆盖时间', tone:'warn'}});
-
-        void invokeCmd('read_state', {}).then((r) => dispatch({ type: 'setRead', read: r })).catch(() => {
-          /* 同上 */
-        });
+        if (!report.ok) {
+          dispatch({
+            type: 'setBanner',
+            banner: { text: report.error?.userMessage ?? '部分群未读取，请检查覆盖时间', tone: 'warn' },
+          });
+        }
+        void invokeCmd('read_state', {}).then((r) => dispatch({ type: 'setRead', read: r })).catch(() => {});
       },
       [EVT.toast]: (p) => {
-        if (document.documentElement.dataset.win === 'island') dispatch({ type: 'setToast', toast: p });
+        if (document.documentElement.dataset.win === 'island' || document.documentElement.dataset.win === 'panel') {
+          dispatch({ type: 'setToast', toast: p });
+        }
       },
       [EVT.connChanged]: () => {
-        void invokeCmd('island_state', {}).then((v) => dispatch({ type: 'setView', view: v })).catch(() => {
-          /* 忽略 */
-        });
+        void invokeCmd('island_state', {}).then((v) => dispatch({ type: 'setView', view: v })).catch(() => {});
       },
     });
     return un;
-    // 订阅里不再有 openDetail：详情由 IslandShell 直接调用本地 openDetail，不经事件
   }, [subscribe, reload]);
 
-  // 初始视图
   useEffect(() => {
     if (!subscribe) return;
-    void invokeCmd('island_state', {})
-      .then((v) => dispatch({ type: 'setView', view: v }))
-      .catch(() => {
-        /* 首次拿不到视图时按本地数据推导 */
-      });
-    void invokeCmd('read_state', {})
-      .then((r) => dispatch({ type: 'setRead', read: r }))
-      .catch(() => {
-        /* 同上 */
-      });
+    void invokeCmd('island_state', {}).then((v) => dispatch({ type: 'setView', view: v })).catch(() => {});
+    void invokeCmd('read_state', {}).then((r) => dispatch({ type: 'setRead', read: r })).catch(() => {});
   }, [subscribe]);
 
   const value = useMemo<StoreValue>(
@@ -404,10 +559,6 @@ export function useStore(): StoreValue {
   return ctx;
 }
 
-/**
- * 由「后端视图 + 本地列表」推导胶囊主信息与静息态。
- * 后端视图优先；缺失时用本地数据兜底（保证浏览器内 mock 也能跑）。
- */
 export function derivePriority(state: AppState): {
   top: TopPriority;
   rest: IslandState;

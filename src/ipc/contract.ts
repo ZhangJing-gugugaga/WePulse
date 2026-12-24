@@ -151,6 +151,7 @@ export interface TodoItem {
   modelConfirmed: boolean;
   confidence?: number;
   pinnedNote: boolean;
+  pinnedTop?: boolean;
   createdAt: IsoUtc;
   updatedAt: IsoUtc;
   doneAt?: IsoUtc;
@@ -299,6 +300,12 @@ export interface AdvancedSettings {
   baseUrl: string;
   /** 密钥来源；后端未提供时按「未填写」处理 */
   keySource?: KeySource;
+  /** 当前生效的在线更新地址（支持逗号或换行填多个备用地址） */
+  updateUrl?: string;
+  /** 编译期预置的默认更新地址 */
+  defaultUpdateUrl?: string;
+  /** 用户点击「忽略此版本」记住的版本号 */
+  updateIgnoredVersion?: string;
 }
 
 export interface ConfigView {
@@ -326,8 +333,8 @@ export interface ConfigPatch {
   reminders?: Partial<ReminderSettings>;
   display?: Partial<DisplaySettings>;
   privacy?: Partial<PrivacySettings>;
-  /** 只允许改服务地址与默认设置；`keySource` 由后端报告，前端不可写 */
-  advanced?: Partial<Pick<AdvancedSettings, 'model' | 'baseUrl'>>;
+  /** 只允许改服务地址、更新地址与默认设置；`keySource` 由后端报告，前端不可写 */
+  advanced?: Partial<Pick<AdvancedSettings, 'model' | 'baseUrl' | 'updateUrl' | 'updateIgnoredVersion'>>;
   /** 用量上限可调（真实余额以服务商返回为准，这里只是本机估算上限） */
   usage?: Partial<Pick<UsageSettings, 'capDailyCalls' | 'capMonthlyCalls'>>;
 }
@@ -338,6 +345,22 @@ export interface AppInfo {
   winVersion: string;
   mode: DisplayMode;
   firstRun: boolean;
+}
+
+export interface UpdateCheckView {
+  currentVersion: string;
+  available: boolean;
+  version?: string;
+  date?: string;
+  body?: string;
+  ignored: boolean;
+  endpoint: string;
+}
+
+export interface UpdateProgressPayload {
+  phase: 'downloading' | 'installing';
+  downloaded: number;
+  total?: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -646,6 +669,7 @@ export interface EventMap {
   'wp://tray-open-todos': object;
   'wp://select-bucket': { bucket: Bucket };
   'wp://onboard-step': OnboardStepPayload;
+  'wp://update-progress': UpdateProgressPayload;
 }
 
 export type EventName = keyof EventMap;
@@ -667,6 +691,7 @@ export const EVT = {
   articlesChanged: 'wp://articles-changed',
   selectBucket: 'wp://select-bucket',
   onboardStep: 'wp://onboard-step',
+  updateProgress: 'wp://update-progress',
 } as const satisfies Record<string, EventName>;
 
 // ---------------------------------------------------------------------------
@@ -708,6 +733,8 @@ export interface CommandMap {
   cfg_get: { args: Record<string, never>; result: ConfigView };
   cfg_patch: { args: { patch: ConfigPatch }; result: ConfigView };
   app_info: { args: Record<string, never>; result: AppInfo };
+  update_check: { args: { manual?: boolean }; result: UpdateCheckView };
+  update_install: { args: Record<string, never>; result: void };
 
   // 微信连接与密钥
   wx_detect: { args: Record<string, never>; result: WxDetect };
@@ -849,6 +876,8 @@ export const CMD = {
   cfgGet: 'cfg_get',
   cfgPatch: 'cfg_patch',
   appInfo: 'app_info',
+  updateCheck: 'update_check',
+  updateInstall: 'update_install',
   wxDetect: 'wx_detect',
   wxSetStorageRoot: 'wx_set_storage_root',
   keyStatus: 'key_status',

@@ -10,7 +10,7 @@ import { ArticlesView } from '../components/ArticlesView';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { Bucket, ConfigView } from '../ipc/contract';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { Activity, Bell, Check, ChevronRight, History, KeyRound, ListChecks, MessageCircle, Monitor, ShieldCheck, SlidersHorizontal, UserRound } from 'lucide-react';
+import { Activity, ArrowDownCircle, Bell, Check, ChevronRight, History, KeyRound, ListChecks, MessageCircle, Monitor, ShieldCheck, SlidersHorizontal, UserRound } from 'lucide-react';
 import { invokeCmd, USE_MOCK } from '../ipc/client';
 import { useStore } from '../state/store';
 import { listenEvent } from '../ipc/events';
@@ -82,6 +82,7 @@ export function SettingsShell({ initialSection }: SettingsShellProps): React.Rea
   const [articles, setArticles] = useState(false);
   const [section, setSection] = useState<SectionId>('wechat');
   const [error, setError] = useState('');
+  const [appVersion, setAppVersion] = useState('');
   const [mode, setMode] = useState<'loading' | 'onboard' | 'settings'>('loading');
   const latestLoad = useRef(0);
 
@@ -110,6 +111,7 @@ export function SettingsShell({ initialSection }: SettingsShellProps): React.Rea
 
   useEffect(() => {
     void loadCfg();
+    void invokeCmd('app_info', {}).then((info) => setAppVersion(info.version)).catch(() => {});
     const refresh = () => void loadCfg();
     window.addEventListener('focus', refresh);
     return () => { latestLoad.current++; window.removeEventListener('focus', refresh); };
@@ -289,6 +291,15 @@ export function SettingsShell({ initialSection }: SettingsShellProps): React.Rea
           <SlidersHorizontal aria-hidden="true" size={16}/>高级设置
         </button>
         <div className="wp-settings-nav-foot">
+          <button
+            type="button"
+            className="wp-nav-version"
+            onClick={() => setSection('advanced')}
+            title="查看版本并检查更新"
+          >
+            <ArrowDownCircle aria-hidden="true" size={14} />
+            <span>{appVersion ? `v${appVersion}` : '版本'} · 检查更新</span>
+          </button>
           <DiagnosticCopy />
         </div>
       </nav>

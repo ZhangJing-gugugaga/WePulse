@@ -101,7 +101,7 @@ textarea {
   user-select: text;
 }
 
-/* 减弱动效：全局降到 0ms，但元素仍然显式可见（不做 opacity:0 隐藏） */
+/* 减弱动效：关闭位移/弹性等前庭刺激，但保留倒计时与蓄力等功能性进度指示 */
 @media (prefers-reduced-motion: reduce) {
   :root {
     --wp-dur-fast: 0ms;
@@ -109,12 +109,15 @@ textarea {
     --wp-dur-slow: 0ms;
   }
 
-  *,
+  *:not(.wp-dwell-fill, .wp-undo-fill, .wp-read-bar-fill, .wp-usage-bar-fill),
   *::before,
   *::after {
     animation-duration: 0.001ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.001ms !important;
+  }
+  .wp-check[data-pressing] .wp-check-box::before {
+    animation-duration: var(--sk-hold, 650ms) !important;
   }
 }
 
@@ -123,10 +126,38 @@ select, option { background: var(--wp-surface-2); color: var(--wp-text-1); }
 select.wp-input {
   appearance: none;
   padding-right: 28px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238896AA' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23d2dde6' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
   background-position: right 9px center;
   background-size: 13px 13px;
+}
+:root[data-pale="true"] select.wp-input {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23263442' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+}
+.wp-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+.wp-kbd {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  margin-left: 4px;
+  border-radius: 4px;
+  font-family: var(--wp-font-mono);
+  font-size: 10.5px;
+  line-height: 1.3;
+  letter-spacing: 0;
+  color: var(--wp-text-2);
+  background: var(--wp-muted-soft);
+  border: 1px solid var(--wp-hairline);
 }
 
 h1,h2,h3 { text-wrap: balance; }
@@ -250,7 +281,7 @@ input, select { accent-color: var(--wp-primary); }
 input, textarea { caret-color: var(--wp-accent-strong); }
 input::placeholder, textarea::placeholder { color: var(--wp-text-3); }
 summary { cursor: pointer; }
-button:not(:disabled):active { transform: scale(.97); }
+button:not(:disabled):active { transform: scale(.97); transition-duration: 0ms; }
 @media (prefers-reduced-motion: reduce) {
   button:not(:disabled):active { transform: none; }
 }

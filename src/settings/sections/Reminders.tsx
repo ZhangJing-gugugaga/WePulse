@@ -7,6 +7,7 @@ import type { ConfigView, NotifyStatus } from '../../ipc/contract';
 import { invokeCmd } from '../../ipc/client';
 import { toAppError, UI } from '../../lib/labels';
 import { formatDateTime } from '../../lib/format';
+import { setFollowUpReminders, usePmStore } from '../../lib/pmMeta';
 
 export interface RemindersProps {
   cfg: ConfigView;
@@ -14,6 +15,7 @@ export interface RemindersProps {
 }
 
 export function Reminders({ cfg, onChanged }: RemindersProps): React.ReactElement {
+  const pm = usePmStore();
   const [status, setStatus] = useState<NotifyStatus | null>(null);
   const [error, setError] = useState('');
   const [tip, setTip] = useState('');
@@ -114,7 +116,19 @@ export function Reminders({ cfg, onChanged }: RemindersProps): React.ReactElemen
               }
             }}
           />
-          <span className="wp-field-hint">只对有明确钟点的「待我处理」生效；过期后只在清单置顶，不重复弹窗。</span>
+          <span className="wp-field-hint">对有明确钟点的「待我处理」与已设定时间的提醒生效；过期后只在清单置顶，不重复弹窗。</span>
+        </label>
+        <label className="wp-switch">
+          <input
+            type="checkbox"
+            checked={pm.followUpReminders}
+            disabled={!r.enabled}
+            onChange={(e) => {
+              setFollowUpReminders(e.target.checked);
+              setTip(e.target.checked ? '已开启跟进与催办到点提醒（交付时间与下次检查时间各自保留）。' : '已关闭跟进事项到点提醒。');
+            }}
+          />
+          <span>开启跟进与催办提醒（对「需跟进」的交付时间与下次检查时间分别生效）</span>
         </label>
         <label className="wp-switch">
           <input

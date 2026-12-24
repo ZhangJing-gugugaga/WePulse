@@ -8,31 +8,76 @@ import { UI } from '../lib/labels';
 
 export interface UndoBarProps {
   undo: UndoEntry | null;
+  stackCount?: number;
   onUndo: (id: string, action: UndoEntry['action']) => void;
   onDismiss: () => void;
 }
 
-/** 撤销条自动消失时间（毫秒） */
-export const UNDO_TTL_MS = 8000;
+export const UNDO_TTL_MS = 6000;
 
-export function UndoBar({ undo, onUndo, onDismiss }: UndoBarProps): React.ReactElement | null {
+export function UndoBar({ undo, stackCount = 1, onUndo, onDismiss }: UndoBarProps): React.ReactElement | null {
+  const node = React.useRef<HTMLDivElement>(null);
+  const dismiss = React.useRef(onDismiss);
+  const [paused, setPaused] = React.useState(false);
+  dismiss.current = onDismiss;
+
   useEffect(() => {
-    if (!undo) return;
-    const timer = setTimeout(onDismiss, Math.max(0, undo.at + UNDO_TTL_MS - Date.now()));
-    return () => clearTimeout(timer);
-  }, [undo, onDismiss]);
+    const bar = node.current;
+    setPaused(false);
+    if (!undo || !bar) return;
+    let left = UNDO_TTL_MS;
+    let start = 0;
+    let timer: number | undefined;
+    const pause = () => {
+      setPaused(true);
+      if (timer === undefined) return;
+      clearTimeout(timer);
+      timer = undefined;
+      left -= performance.now() - start;
+    };
+    const resume = () => {
+      if (timer !== undefined || bar.matches(':hover,:focus-within')) return;
+      setPaused(false);
+      start = performance.now();
+      timer = window.setTimeout(() => dismiss.current(), Math.max(0, left));
+    };
+    resume();
+    bar.addEventListener('pointerenter', pause);
+    bar.addEventListener('pointerleave', resume);
+    bar.addEventListener('focusin', pause);
+    bar.addEventListener('focusout', resume);
+    return () => {
+      if (timer !== undefined) clearTimeout(timer);
+      bar.removeEventListener('pointerenter', pause);
+      bar.removeEventListener('pointerleave', resume);
+      bar.removeEventListener('focusin', pause);
+      bar.removeEventListener('focusout', resume);
+    };
+  }, [undo]);
 
   if (!undo) return null;
 
+  const prefix =
+    undo.label ??
+    (undo.action === 'undo' ? '已完成' : undo.transferred ? '已转派' : '已关闭');
+
   return (
-    <div key={undo.at} className="wp-undo" role="status" aria-live="polite">
-      <span className="wp-undo-text">{undo.action === 'undo' ? '已完成' : undo.transferred ? '已转派' : '已关闭'}「{undo.title}」</span>
+    <div ref={node} key={undo.at} className="wp-undo" role="status" aria-live="polite">
+      <span className="wp-undo-text">
+        {prefix}：{undo.title}
+      </span>
+      {stackCount > 1 && (
+        <span className="wp-undo-stack" aria-label={`共有 ${stackCount} 条可撤销`}>
+          +{stackCount - 1}
+        </span>
+      )}
       <button
         type="button"
-        className="wp-btn wp-btn--ghost wp-btn--tiny"
+        className="wp-btn wp-btn--ghost wp-btn--tiny wp-undo-btn"
         onClick={() => onUndo(undo.id, undo.action)}
       >
         {UI.undo}
+        <kbd className="wp-kbd" aria-hidden="true">Ctrl+Z</kbd>
       </button>
       <button
         type="button"
@@ -42,6 +87,12 @@ export function UndoBar({ undo, onUndo, onDismiss }: UndoBarProps): React.ReactE
       >
         ×
       </button>
+      <span className="wp-undo-track" aria-hidden="true">
+        <span
+          className="wp-undo-fill"
+          style={{ animationDuration: `${UNDO_TTL_MS}ms`, animationPlayState: paused ? 'paused' : 'running' }}
+        />
+      </span>
     </div>
   );
 }

@@ -15,6 +15,7 @@ import { listenEvent } from '../../ipc/events';
 import { backfillGroupIds, enabledForTasks, groupLabels, retryGroupIds, splitAliases } from '../onboarding/groupRules';
 import { CoverageList } from '../CoverageList';
 import { EVT } from '../../ipc/contract';
+import { consumeSettingsGap } from '../../island/focusBridge';
 
 export interface WeChatReadProps {
   cfg: ConfigView;
@@ -71,6 +72,15 @@ export function WeChatRead({ cfg, onChanged, onAuthorize, onUsage }: WeChatReadP
 
   useEffect(() => {
     void load();
+    const pendingGap = consumeSettingsGap();
+    if (pendingGap) {
+      setBackfillGroups([pendingGap.groupId]);
+      setBackfillFrom(toLocalInput(pendingGap.from));
+      const end = Math.min(Date.now(), Math.ceil(Date.parse(pendingGap.to) / 60_000) * 60_000);
+      setBackfillTo(toLocalInput(toIsoLocal(new Date(end))));
+      setTip('已自动带入未核对会话与起止时间，可直接点「开始回溯」补查。');
+      requestAnimationFrame(() => fromInput.current?.focus());
+    }
     const refresh = () => void load();
     const progress = listenEvent(EVT.readProgress, () => {
       const id = ++statusRequest.current;

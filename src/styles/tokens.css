@@ -90,6 +90,8 @@
   --wp-dur-normal: 180ms;
   --wp-dur-slow: 240ms;
   --wp-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --wp-ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --wp-ease-spring: cubic-bezier(0.23, 0.82, 0.34, 1.18);
   --wp-strip-w: 120px;
   --wp-strip-h: 6px;
   --wp-capsule-w: 260px;

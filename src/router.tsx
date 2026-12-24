@@ -11,6 +11,8 @@
  */
 
 import React, { useEffect, useState } from 'react';
+import { usePaint } from './skins/appearance';
+import './skins/skins.css';
 import { ChatDraftDialog } from './ChatDraftDialog';
 import { StoreProvider } from './state/store';
 import { USE_MOCK } from './ipc/client';
@@ -46,6 +48,7 @@ async function loadStyles(win: WinKind): Promise<void> {
 
 export function AppRouter(): React.ReactElement | null {
   const [win] = useState<WinKind>(() => readWinKind());
+  usePaint(win);
   const [ready, setReady] = useState(false);
 
   useEffect(() => {

@@ -1,23 +1,28 @@
 /**
  * 轻胶囊态：左侧状态灯 + 右侧单一主信息。
  *
- * - 悬停时可用左右小箭头或滚轮切换预览（预览只影响胶囊文本，不改清单）。
- * - 鼠标移开后若为 0 条待办则自动缩回细条（由 IslandShell 决定）。
+ * 确定性点击规则：
+ * - 主体单击始终打开待办清单（若当前主状态为「已过期」，直达全量已过期聚合视图）。
+ * - 悬停展示临时预览与左右切换，同时提供独立「查看详情」按钮打开当前预览项，
+ *   绝不在悬停 200ms 后悄悄偷换主体点击目标，保证手快手慢结果一致。
  */
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { TodoItem, TopPriority } from '../ipc/contract';
+import type { TriageLens } from './focusBridge';
 import { UI } from '../lib/labels';
 import { formatDue } from '../lib/format';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { ArrowUpRight, ChevronLeft, ChevronRight } from 'lucide-react';
 import { StatusLamp } from '../components/StatusLamp';
+import { useAppearance } from '../skins/appearance';
+import { getLook } from '../skins/model';
+import { playRimOrbit } from '../skins/glassOptics';
 
 export interface CapsuleProps {
   top: TopPriority;
-  /** 可预览的待办（最多取前 5 条） */
   preview: TodoItem[];
   anchor: 'top' | 'left' | 'right' | 'bottom';
-  onClick: () => void;
+  onClick: (todoId?: string, lens?: TriageLens) => void;
   onInteract: () => void;
   onDragStart?: (e: React.PointerEvent<HTMLDivElement>) => void;
 }
@@ -32,15 +37,23 @@ export function Capsule({
 }: CapsuleProps): React.ReactElement {
   const [index, setIndex] = useState(0);
   const [previewing, setPreviewing] = useState(false);
+  const prefs = useAppearance();
+  const capRef = useRef<HTMLDivElement>(null);
+  const rimRef = useRef<HTMLCanvasElement>(null);
+  const glassLight = prefs.skin === 'glass' && getLook(prefs, 'island').light > 0;
+
+  useEffect(() => {
+    if (!glassLight) return;
+    return playRimOrbit(capRef.current, rimRef.current, true);
+  }, [glassLight, top.text]);
 
   const [inside, setInside] = useState(false);
   useEffect(() => {
     if (!inside) return;
-    const timer = window.setTimeout(() => setPreviewing(true), 200);
+    const timer = window.setTimeout(() => setPreviewing(true), 220);
     return () => window.clearTimeout(timer);
   }, [inside]);
 
-  // 列表更新时保持鼠标的当前预览意图。
   useEffect(() => {
     setIndex(0);
   }, [preview.length, top.text]);
@@ -50,12 +63,22 @@ export function Capsule({
 
   const due = showPreview ? formatDue(current.dueAtLocal, current.dueHasClock) : '';
   const text = showPreview ? [current.title, due].filter(Boolean).join(' · ') : top.text;
-  const tone = showPreview ? (current.overdueMinutes ? 'danger' : current.urgency === 'high' ? 'warn' : 'neutral') : top.tone;
+  const tone = showPreview
+    ? current.overdueMinutes
+      ? 'danger'
+      : current.urgency === 'high'
+        ? 'warn'
+        : 'neutral'
+    : top.tone;
 
   const step = (delta: number): void => {
     onInteract();
     if (preview.length === 0) return;
-    if (!previewing) { setIndex(delta > 0 ? 0 : preview.length - 1); setPreviewing(true); return; }
+    if (!previewing) {
+      setIndex(delta > 0 ? 0 : preview.length - 1);
+      setPreviewing(true);
+      return;
+    }
     setIndex((prev) => {
       const next = prev + delta;
       if (next < 0) return preview.length - 1;
@@ -64,17 +87,28 @@ export function Capsule({
     });
   };
 
+  // 主体单击永远打开清单；已过期状态直达全量已过期视图
+  const openList = (): void => {
+    onClick(undefined, top.kind === 'overdue' ? 'overdue' : undefined);
+  };
+
   return (
     <div
+      ref={capRef}
       className={`wp-capsule wp-capsule--${anchor} wp-capsule--${tone}`}
-      onPointerEnter={() => { setInside(true); }}
+      onPointerEnter={() => {
+        setInside(true);
+      }}
       onPointerLeave={() => {
         setInside(false);
         setIndex(0);
         setPreviewing(false);
       }}
       onPointerDown={onDragStart}
-      onPointerCancel={() => { setInside(false); setPreviewing(false); }}
+      onPointerCancel={() => {
+        setInside(false);
+        setPreviewing(false);
+      }}
       onWheel={(e) => {
         if (e.deltaY) step(e.deltaY > 0 ? 1 : -1);
       }}
@@ -88,34 +122,55 @@ export function Capsule({
         }
       }}
     >
-      <button type="button" className="wp-preview" onFocus={() => setPreviewing(true)}
-        aria-label={`${UI.appName}：${text}。点击展开清单`}
-        onClick={onClick}
-        >
+      {glassLight && <canvas ref={rimRef} className="wp-rim-canvas" aria-hidden="true" />}
+      <button
+        type="button"
+        className="wp-preview"
+        onFocus={() => setPreviewing(true)}
+        aria-label={`${UI.appName}：${top.text}。${top.kind === 'overdue' ? '点击查看全部已过期事项' : '点击展开待办清单'}`}
+        onClick={openList}
+      >
         <StatusLamp tone={tone} pulsing={top.kind === 'reading'} />
-        <span key={text} className="wp-capsule-text" title={text}>
-          <span>{showPreview ? current.title : text}</span>
-          {showPreview && <small>{due && `${due} · `}{index + 1} / {preview.length}</small>}
+        <span key={showPreview ? current.id : top.text} className="wp-capsule-text wp-capsule-tick" title={text}>
+          <span>{showPreview ? current.title : top.text}</span>
+          {showPreview && (
+            <small>
+              {[current.groupName, due, `${index + 1}/${preview.length}`].filter(Boolean).join(' · ')}
+            </small>
+          )}
         </span>
       </button>
-      {preview.length > 1 && showPreview ? (
+      {showPreview && current ? (
         <span className="wp-capsule-arrows" onClick={(e) => e.stopPropagation()}>
           <button
             type="button"
             className="wp-icon-btn wp-icon-btn--tiny"
-            aria-label="上一条"
-            onClick={() => step(-1)}
+            aria-label={`打开「${current.title}」详情`}
+            title="打开此待办详情"
+            onClick={() => onClick(current.id)}
           >
-            <ChevronLeft aria-hidden="true" size={15}/>
+            <ArrowUpRight aria-hidden="true" size={14} />
           </button>
-          <button
-            type="button"
-            className="wp-icon-btn wp-icon-btn--tiny"
-            aria-label="下一条"
-            onClick={() => step(1)}
-          >
-            <ChevronRight aria-hidden="true" size={15}/>
-          </button>
+          {preview.length > 1 && (
+            <>
+              <button
+                type="button"
+                className="wp-icon-btn wp-icon-btn--tiny"
+                aria-label="上一条"
+                onClick={() => step(-1)}
+              >
+                <ChevronLeft aria-hidden="true" size={15} />
+              </button>
+              <button
+                type="button"
+                className="wp-icon-btn wp-icon-btn--tiny"
+                aria-label="下一条"
+                onClick={() => step(1)}
+              >
+                <ChevronRight aria-hidden="true" size={15} />
+              </button>
+            </>
+          )}
         </span>
       ) : null}
     </div>
