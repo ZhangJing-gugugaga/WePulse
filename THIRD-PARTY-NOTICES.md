@@ -91,6 +91,44 @@ SOFTWARE.
 - dynamic-island-4win：仅参考 Windows 浮层尺寸与贴边行为。
 - TrendRadar：仅参考「聚合 → 归并」的信息组织思路。
 
+### 3.3 Glasswork（Lumno 液态玻璃材质、边缘折射 lens 与背景自适应算法）
+
+- 上游仓库：[kubai087/glasswork](https://github.com/kubai087/glasswork)，工具站点 <https://www.kubai.design/glasswork/>。
+- 固定版本依据：
+  - `glass.css` 与 `adapt.js` 取自标签 `v1.1.0`（提交 `2fb84e9cda31b83c83ec325dcc1451324b352c2e`）。
+  - `lens.js` 取自提交 `4f0b6744b898b3a9b98fbd913ab24fdb83c53162`（比 `v1.1.0` 多出尺寸连续变化期间沿用旧滤镜避免掉折射的补丁）。
+- 本地移植与适配文件（均保留来源与 MIT 版权注释）：
+  - `src/skins/liquidLens.ts`：九宫格边缘位移图、圆角/超椭圆法线弯折、PNG tile 解码缓存与 RGB 三通道色散 `feDisplacementMap` 滤镜；适配 TypeScript 类型与 React 生命周期清理。
+  - `src/skins/liquidAdapt.ts`：5×3 去极值采样均值、墨色滞回 `pickInk`、密度与饱和自适应 `adapt`、WCAG 对比度下限 `tintFloor`；本项目的扩展是增加 `tintFloorExact`（按真实三通道 tint 在 sRGB 下精确合成混色计算 α，并增加内倒角光吸收余量）与 85/15 分位最不利背景色采样。
+  - `src/skins/liquidGlass.css`：四声明（`background` / `backdrop-filter` / `box-shadow` / `color`）、`@property` 平滑过渡、9 层内倒角 bevel 与 tint floor 公式源自 `glass.css`（MIT）；连续曲率圆角与缓动曲线参考其设计规则独立编写。
+- 未随包引入运行时外部依赖：不通过 CDN 加载脚本，不使用 macOS Tahoe 等 Apple 版权壁纸（浏览器预览的模拟壁纸由 `src/skins/mockWallpaper.ts` 代码自行绘制）。
+
+MIT License 原文（Copyright (c) 2026 Kubai087）：
+
+```text
+MIT License
+
+Copyright (c) 2026 Kubai087
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## 4. 资源与字体
 
 - 界面字体使用系统字体（Microsoft YaHei UI / Segoe UI），不打包第三方字体文件，无字体授权问题。

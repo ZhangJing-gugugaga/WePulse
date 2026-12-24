@@ -1,5 +1,16 @@
 # WePulse 变更记录
 
+## 透光玻璃极致液态玻璃升级（2026-12-24，未升版）
+
+基于 kubai.design 的 **Glasswork** 工具与 **Kubai Design Tips** Skill（`kubai-liquid-glass` 等 010/004/011/020/032/018 与 popover-origin 规则）对「透光玻璃」做物理级材质升级；版本号保持 `0.2.1`，未 push、未重新打包发版。
+
+- **边缘真折射 + 彩虹色散**：移植 Glasswork `lens.js`（MIT）为 `src/skins/liquidLens.ts`——九宫格位移图只在边缘弯折、按超椭圆法线方向计算、RGB 三通道 `scale` 分离色散，`@property` 与 ResizeObserver 支持连续平滑过渡。仅挂在外层厚玻璃板（清单面板、灵动岛胶囊、Pin 便签、设置实时样片），列表行、嵌套卡片、菜单不挂 SVG filter 保 60fps。
+- **清透而非奶雾的材质公式**：废弃旧版 28–38px 大模糊 + 62% 深灰盖底的亚克力做法，按 Glasswork 改为薄 tint + `blur(5px)` 清透水玻（`saturate(1.85) brightness(0.9)`）+ 9 层内倒角 bevel 高光；悬停态改为「更亮的一层玻璃」而非灰底；清单内部去掉头部条与内嵌灰框的分隔，呈现一整块连续玻璃。
+- **三档物理材质**：`清透水玻`（薄 tint + 折射色散）、`柔雾磨砂`（22px 雾化、官方 Frosted 预设无折射、开关自动禁用）、`厚切棱镜`（62px 宽棱镜、edge 1.45、±24% 色散、1.7 倍倒角光）；新增「边缘折射与色散」「随背景自动调浓淡，并始终保证文字清晰」「玻璃浓淡（0–100% 映射 tint 强度）」专属控件，文案全部白话。
+- **背景自适应与舒适对比度**：移植 `adapt.js` 并升级为 `tintFloorExact`（按真实三通道 tint 做逐通道 sRGB 合成 + 85/15 分位最不利背景色 + 内倒角光吸收安全余量），目标对比度从 AA 及格线 4.5 提至舒适线 5.8；模拟壁纸改为代码绘制的 Canvas 位图（含锐利光丝带与模拟桌面窗口，用 Blob URL `<img>` 挂载，绕开 Chromium 2MB CSS token 上限），支持 5×3 像素采样真实驱动每个玻璃表面各自的浓淡。
+- **曲率、浮层原点、追光与无障碍**：非胶囊玻璃采用 `corner-shape: superellipse(1.4)` 连续曲率圆角（胶囊保持 `round` 不压扁）与 `r = R − p` 同心圆角；菜单从触发点/鼠标点生长（150–170ms `ease-out`）；镜面追光改为 `inset: 0` + `@property` 光心平滑移动（不产生 `scrollWidth` 横向溢出）；`prefers-reduced-transparency` / `forced-colors` / `prefers-reduced-motion` 全套回退。
+- **修复两个关键底层问题**：① 灵动岛与清单 mock 父容器 `.wp-island--panel` 的 `filter: drop-shadow` 创建透明离屏组，导致内部 `backdrop-filter`（含 blur 与 `url()` 折射）采不到壁纸完全失效——玻璃下清除祖先 `filter`，投影交由玻璃本体 `box-shadow`；② 设置窗口真机此前 `transparent: false` 不透桌面——改为 `transparent: true` 并新增 `win32::apply_settings_acrylic`（Win10/11 通用 Acrylic + 淡玻璃色温，不走吞 `WM_NCPAINT` 的子类、不破坏原生标题栏；非玻璃皮肤用不透明 `--wp-canvas` 盖住零影响），真机未重打包验证已如实登记。
+
 ## 0.2.1 未升版体验重构与六套皮肤全维度定制（2026-12-24）
 
 按用户反馈针对设置页、清单、文章与六套皮肤做系统重构；遵循版本号纪律保持 `0.2.1` 不变，未重新发布安装包。
