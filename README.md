@@ -6,7 +6,7 @@ WePulse 是一张常驻 Windows 桌面的个人群待办清单：从你勾选的
 
 ## 当前状态
 
-在「设置 → 外观与皮肤」选择透光玻璃、纸质书签、机械翻牌、黑胶唱片、山水手卷或套色海报（六套各自定制材质、字体、动效与专属细节，清单/灵动岛/便签/设置联动换肤）。默认极简视图只看最要紧的 6 件事（底部「展开其余 N 条」只在极简内展开，不切换视图），点标题旁「极简 / 全部」或按 D 切换全部视图。默认点一下圆圈立即完成，也可在外观设置改为长按圆圈（可看六套皮肤专属蓄力/飞走/撤销时光倒流仪式）或横划标题，Ctrl + Z 撤销。清单滚动条默认隐藏，可在外观设置开启。
+在「设置 → 外观与皮肤」选择透光玻璃、纸质书签、机械翻牌、黑胶唱片、山水手卷或套色海报（六套各自定制材质、字体、动效与专属细节，清单/灵动岛/便签/设置联动换肤）。默认极简视图只看最要紧的 6 件事（底部「展开其余 N 条」只在极简内展开，不切换视图），点标题旁「极简 / 全部」或按 D 切换全部视图。默认点一下圆圈立即完成，也可在外观设置改为长按圆圈（玻璃冰纹铺满全片碎裂金缮、纸卷全卷入筒飞旋、翻牌扣合「✓ 已归档」导轨滑出、黑胶收拢成碟飞回唱片架、手卷墨晕钤印收轴、海报套色合版钤印斜揭）或横划标题；完成先播原地特写再平滑收槽补位，撤销从原路飞回、时光倒流复原，Ctrl + Z 撤销。清单滚动条默认隐藏，可在外观设置开启。
 
 - **独立直读微信 4.x（无 WeFlow）**：`Weixin.exe 4.2.1.53` 上自动识别 517 个会话（群聊 + 私聊）、14 天读取 55,298 条混合消息（`gaps=0`）、发现并抓取真实 `mp.weixin.qq.com` 文章，由 `Hy4-Flash` 完成群聊/私聊与文章摘要；DPAPI 密钥保存在本机。
 - **双独立窗口毛玻璃体验**：灵动岛（`island`）与透明毛玻璃待办清单（`panel`）可同时共存；脱离吸附热区后自由悬停至少 20 秒；新增收敛至顶栏 `+` 按钮（`Ctrl+N`），内置公众号文章视图。
@@ -28,6 +28,8 @@ WePulse 是一张常驻 Windows 桌面的个人群待办清单：从你勾选的
 | 浏览器 mock 预览 | `npm run mock` |
 | 类型检查 + 前端构建 | `npm run build` |
 | 前端单测 | `npm run test:fe` |
+| 动效时序/覆盖与立刻撤销验收（真实 Chrome + 实时录屏） | `NODE_PATH=$(dirname $(which node))/node_modules/@playwright/cli/node_modules node scripts/ritual-choreography-acceptance.cjs` |
+| 动效 30fps 逐帧步进录制 + 帧级硬断言 | `NODE_PATH=$(dirname $(which node))/node_modules/@playwright/cli/node_modules node scripts/ritual-frame-record.cjs` |
 | 后端编译检查 | `cargo check --manifest-path src-tauri/Cargo.toml --all-targets --target x86_64-pc-windows-msvc` |
 | 后端全量测试 | `cargo test --manifest-path src-tauri/Cargo.toml --tests --target x86_64-pc-windows-msvc` |
 | 开发态运行 | `npm run app:dev` |

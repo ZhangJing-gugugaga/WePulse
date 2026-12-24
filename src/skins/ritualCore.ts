@@ -142,6 +142,20 @@ export function paperRollState(progress: number, rowW: number): PaperRollState {
   };
 }
 
+/**
+ * 翻牌角度折叠（不依赖 preserve-3d / backface-visibility，软件与 GPU 渲染完全一致）：
+ * 真实转角 angleDeg ∈ [-180, 0]（上片）或 [0, 180]（下片）；
+ * 超过 90° 后映射回 [0, 90] 显示角并切换背面可见性，使牌片始终留在本半格槽位内、背面文字正向可读。
+ */
+export function foldFlapAngle(angleDeg: number): { deg: number; showBack: boolean } {
+  const mag = Math.min(180, Math.max(0, Math.abs(angleDeg)));
+  const sign = angleDeg < 0 ? -1 : 1;
+  const showBack = mag > 90;
+  const folded = showBack ? 180 - mag : mag;
+  const deg = folded === 0 ? 0 : sign * folded;
+  return { deg, showBack };
+}
+
 /** 机械翻牌蓄力顿挫角：阶梯式步进，不平滑漂移（模拟棘轮一格一格咬合） */
 export function gearRatchetAngle(progress: number, steps = 8, maxDeg = -22): number {
   const p = clamp01(progress);
@@ -297,21 +311,91 @@ export function voronoiCrackMesh(
   return cells;
 }
 
-/** 重力碎裂轨迹位姿：先微迸开再向下坠落（像玻璃碴掉到桌下），用于离场与逆向归来。 */
+export interface CrackSegment {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
+/**
+ * 玻璃蓄力裂纹推进：按径向波前从按压点向整张玻璃蔓延。
+ * - p=0 无裂纹；p 增大时绘制长度覆盖率单调不减；
+ * - ratio 到 1（p >= 0.94）时所有 Voronoi 内部裂缝 100% 画完（coverage = 1），绝不留半边无裂纹就碎。
+ */
+export function crackSegmentsAt(
+  mesh: number[][][],
+  origin: Pt,
+  w: number,
+  h: number,
+  pRaw: number,
+): { ratio: number; segments: CrackSegment[]; coverage: number } {
+  const raw = interiorEdges(mesh, w, h).map(([a, b]) => ({
+    a,
+    b,
+    da: Math.hypot(a[0] - origin[0], a[1] - origin[1]),
+    db: Math.hypot(b[0] - origin[0], b[1] - origin[1]),
+    len: Math.hypot(b[0] - a[0], b[1] - a[1]),
+  }));
+  const maxR = raw.reduce((m, e) => Math.max(m, e.da, e.db), 40);
+  const totalLen = raw.reduce((s, e) => s + e.len, 0) || 1;
+  const ratio = clamp01(pRaw / 0.94);
+  const reach = ratio * (maxR + 26);
+  const segments: CrackSegment[] = [];
+  let drawnLen = 0;
+
+  if (ratio > 0.01) {
+    for (const s of raw) {
+      const { a, b, da, db } = s;
+      if (Math.min(da, db) > reach) continue;
+      let t = 1;
+      if (Math.max(da, db) > reach) {
+        const steps = 16;
+        for (let k = 1; k <= steps; k++) {
+          const tk = k / steps;
+          const px = a[0] + (b[0] - a[0]) * tk;
+          const py = a[1] + (b[1] - a[1]) * tk;
+          if (Math.hypot(px - origin[0], py - origin[1]) > reach) {
+            t = (k - 1) / steps;
+            break;
+          }
+        }
+      }
+      const x2 = a[0] + (b[0] - a[0]) * t;
+      const y2 = a[1] + (b[1] - a[1]) * t;
+      segments.push({ x1: a[0], y1: a[1], x2, y2 });
+      drawnLen += s.len * t;
+    }
+  }
+  return { ratio, segments, coverage: drawnLen / totalLen };
+}
+
+/** 套色海报蓄力压印状态：错版压力与墨量随蓄力递增（取消 p→0 时归零复原，绝不反向收敛消失） */
+export function printPressState(pRaw: number): { sep: number; alpha: number; rollerXNorm: number; litCells: number } {
+  const p = clamp01(pRaw);
+  return {
+    sep: p * 3.2,
+    alpha: p <= 0.002 ? 0 : Math.min(0.78, p * 1.25),
+    rollerXNorm: p,
+    litCells: Math.min(8, Math.floor(p * 8 + 0.001)),
+  };
+}
+
+/** 重力碎裂轨迹位姿：先向两侧微迸开再加速坠向桌面下方；只用 2D 旋转与位移避免 3D 翻面重栅格化掉帧。 */
 export function gravityShardPose(v: ShardVector, t: number, w: number, _h: number): ShardPose {
   const s = clamp01(t);
   const cx = v.x - w / 2;
-  const scatterX = (cx / Math.max(1, w)) * 44 + v.dx * 0.45;
-  const x = scatterX * s;
-  const y = (s * 12) + (s * s * 210) + v.dy * 0.4 * s; // 重力加速下落
+  const scatterX = (cx / Math.max(1, w)) * 52 + v.dx * 0.7;
+  const x = scatterX * Math.sqrt(s);
+  const y = s * 26 + s * s * 290 + v.dy * 0.45 * s;
   const z = (n: number) => (n === 0 ? 0 : n);
   return {
     x: z(x),
     y: z(y),
-    rx: v.spinX * s * 1.4,
-    ry: v.spinY * s * 1.6,
-    rz: v.spinZ * s * 0.45,
-    scale: 1 - 0.08 * s,
-    opacity: s < 0.45 ? 1 : Math.max(0, 1 - (s - 0.45) / 0.5),
+    rx: 0,
+    ry: 0,
+    rz: z(v.spinZ * s * 0.55),
+    scale: 1 - 0.14 * s,
+    opacity: s < 0.72 ? 1 : Math.max(0, 1 - (s - 0.72) / 0.26),
   };
 }

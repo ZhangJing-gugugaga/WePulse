@@ -11,7 +11,7 @@
   pointer-events: none;
   z-index: 99970;
   overflow: hidden;
-  contain: strict;
+  contain: layout style paint;
 }
 
 #wp-ritual-stage * {
@@ -19,9 +19,11 @@
   user-select: none;
 }
 
-/* 长按与归来时：真实行保留占位、隐藏视觉内容（由舞台替身无缝接管） */
+/* 长按与归来时：真实行保留占位、隐藏视觉内容（由舞台替身无缝接管，归来时严禁提前放开真实行造成叠字） */
 .wp-row[data-ritual-holding="1"],
-.wp-row[data-ritual-returning="1"] {
+.wp-row[data-ritual-returning="1"],
+.wp-live-row[data-ritual-holding="1"],
+.wp-live-row[data-ritual-returning="1"] {
   background: transparent !important;
   background-image: none !important;
   box-shadow: none !important;
@@ -29,10 +31,14 @@
 }
 .wp-row[data-ritual-holding="1"] > *,
 .wp-row[data-ritual-returning="1"] > *,
+.wp-live-row[data-ritual-holding="1"] > *,
+.wp-live-row[data-ritual-returning="1"] > *,
 .wp-row[data-ritual-holding="1"]::before,
 .wp-row[data-ritual-holding="1"]::after,
 .wp-row[data-ritual-returning="1"]::before,
-.wp-row[data-ritual-returning="1"]::after {
+.wp-row[data-ritual-returning="1"]::after,
+.wp-live-row[data-ritual-holding="1"]::before,
+.wp-live-row[data-ritual-returning="1"]::after {
   opacity: 0 !important;
   transition: none !important;
   animation: none !important;
@@ -251,12 +257,12 @@
   position: absolute;
   background: radial-gradient(
     ellipse at center,
-    rgba(18, 34, 40, 0.8) 0%,
-    rgba(26, 48, 54, 0.46) 42%,
-    rgba(34, 54, 60, 0.08) 62%,
-    rgba(34, 54, 60, 0) 74%
+    rgba(16, 32, 38, 0.88) 0%,
+    rgba(22, 44, 50, 0.64) 42%,
+    rgba(34, 56, 62, 0.22) 68%,
+    rgba(34, 56, 62, 0) 86%
   );
-  filter: blur(1.6px);
+  filter: blur(1.4px);
 }
 .rt-ink-brush-svg {
   position: absolute;
@@ -346,7 +352,9 @@
 @media (prefers-reduced-motion: reduce) {
   #wp-ritual-stage { display: none !important; }
   .wp-row[data-ritual-holding="1"] > *,
-  .wp-row[data-ritual-returning="1"] > * { opacity: 1 !important; }
+  .wp-row[data-ritual-returning="1"] > *,
+  .wp-live-row[data-ritual-holding="1"] > *,
+  .wp-live-row[data-ritual-returning="1"] > * { opacity: 1 !important; }
 }
 
 /* 玻璃碎片 3D 透视舞台：翻面折射更立体 */

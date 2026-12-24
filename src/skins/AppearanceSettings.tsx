@@ -49,6 +49,7 @@ function LiveSampleRow({
         {...gesture.check}
         onClick={(e) => {
           e.stopPropagation();
+          if (gesture.shouldIgnoreCheckClick(e)) return;
           if (done || gesture.method !== 'hold' || e.detail === 0) gesture.finish();
         }}
       >

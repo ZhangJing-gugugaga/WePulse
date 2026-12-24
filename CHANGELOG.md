@@ -1,5 +1,28 @@
 # WePulse 变更记录
 
+## 完成动效时序根治与逐帧视频验收（2026-12-24 晚间，未升版）
+
+按反馈「长按特效还没覆盖到就结束了、其他动效也有类似断档；不要仅凭静态图判断，要录屏逐帧观察」，通过受控时钟 30fps 逐帧录制与真实时钟 `.webm` 录屏逐帧复盘根治；版本号保持 `0.2.1`，仅本地提交、未 push。本条取代下午条目中的「完成立即删数据后台播替身」与「420ms 内拦截 `.wp-panel-body` 残余 click」两条旧规则。
+
+- **逐帧复盘出的真实根因**：
+  - 玻璃裂纹按固定半径（24+92px）推进，长按 700ms 到点裂纹横向只盖 **36% 行宽**就爆碎；其余皮肤也各有断档：纸卷卷完删掉原纸筒换另一个元素瞬移到行尾、海报蓄力错版反向收敛（越按越对齐，特效消失）、水墨触发即删掉墨团换白纸、黑胶离场文字从 0.45 跳回 1.0、归来文字透明度写反。
+  - 替身行脱离 `.wp-panel .wp-simple` 祖先导致 compact 行高与隐藏按钮规则失效，替身行高从 42.2px 变 48px 并冒出「确认完成 / 未确认继续跟进」按钮残影。
+  - 触发即 `complete()` 让下方行一帧瞬移 42~50px 撞穿舞台；撤销先 `patchTodo` 把恢复项插到列表下标 0 再 `reload` 跳回原位。
+  - 420ms 全局 click 拦截在行先移除后收不到松手 click 时残留 2.2s，导致紧接着点「撤销」的 click 被吞掉（真机「待办消不掉/撤销失灵」根源之一）。
+  - 玻璃碎裂克隆 21 份完整行 DOM 做 3D `rotateX/Y` 翻转导致严重掉帧；多段 `await tween` 串接在软渲染下段间各多等一帧造成 ~1.5s 才播完；离场未中止归来又叠上造成双舞台。
+- **架构与时序重构**：
+  - **单时间轴相位层叠**（`ritualMotion.ts` `runTimeline`）：每场仪式一个 rAF 时间轴，每帧顺序渲染所有已开始相位（前序相位固定 `u=1`、当前相位取实时 `u`），段间零空帧、总时长严格等于设计值；`onCloseSlot` 在原地特写播完那一帧才提交 `complete()` 移除数据。
+  - **长按满覆盖蓄力**：玻璃径向波前推进全部 Voronoi 内缝（`crackSegmentsAt`，`p≥0.94` 100% 画满）+ 冰雾受压层；纸卷纹理随滚动平移、右端纸圈截面无替换连续飞旋；翻牌上半片棘轮预翻 `-52°`；水墨五团浓墨交叠浸透整行；海报压印滚筒从左向右推进、套色压力递增（`printPressState` 纯函数，取消归零复原）。
+  - **无缝接力与归来零叠字**：`takeOver` 交出同一批 DOM 节点与 `renderHold` 续用（水墨保留墨层与柔雾、翻牌预翻角直接续翻 `-180°`、黑胶中心窗口收缩成碟）；翻牌改用 `perspective() rotateX()` + `foldFlapAngle` 过 90° 切正背面 `visibility`（不依赖 `preserve-3d`/`backface-visibility`，软渲染与 GPU 同像素、纯实色不透底）；归来立即 `markReturning` 隐藏真实行、舞台全程跟随 `realRow` 位置、末尾 95ms 交叉淡化交棒；印章期淡去镜像 `.wp-due` 防印章压住红字，提印后恢复。
+  - **替身祖先上下文复原**：`cloneRowNode` 用 `display:contents` 包装复刻 `.wp-panel` / `.wp-list` 祖先类、`data-*` 与行内 CSS 变量，替身行高/padding/隐藏子项与真实行像素级一致。玻璃碎片用轻量纯文本/圆点快照 + 2D 旋转位移与折射描边替代 21 份完整 DOM 克隆与 3D 翻面。
+  - **平滑收槽 FLIP（新增 `src/skins/ritualFlip.ts`）**：`MutationObserver` 在浏览器 paint 前同步补偿 + rAF 缓动衰减，transform 写在外层 `.wp-row-slot`（避开 `.wp-row` 的 transform transition 与入场 CSS 动画），测量扣除自身位移防正反馈震荡，按 `data-todo-id` 跟踪，全局单实例。`store.tsx` `patchTodo` 插入改为按 `allTodos` 相对顺序定位不再盲目插下标 0，`queries.ts` `undoTodo` 不再 reload 前先 `patchTodo`。
+  - **精确防连消与即时中止**：`shouldIgnoreCheckClick` 只在圆圈 `onClick` 内忽略长按完成后 420ms 内落在原按压点 28px 内的那一次鼠标 click，绝不注册全局 click 拦截；离场用 `owned` 集合登记舞台全部节点，撤销或同 id 重来时 `abortFn` **同步清空**旧离场所有节点，杜绝双舞台同屏；修复 `LiveSampleRow` 完成后 `firedRef` 不复位只能体验一次的问题（`data-ritual-holding` CSS 同步覆盖 `.wp-live-row`）。
+- **验收与逐帧视频证据（全部独立复跑通过）**：
+  - 前端单测 **100/100**（新增裂纹单调铺满、海报压印递增归零、重力碎片起点不透明、`foldFlapAngle` 折叠换面共 4 组纯函数测试）；`npm run build`、`cargo check --all-targets --target x86_64-pc-windows-msvc` 通过。
+  - 新增 `scripts/ritual-choreography-acceptance.cjs`（真实 Chrome + 全程实时 `.webm` 录屏，6/6 通过）：硬断言蓄力覆盖度、移除不早于特写、补位无瞬移、立刻撤销不叠舞台不吞点击、多按松手不误消下一行。实时录屏在 `.workbuddy/ritual-choreo-verify/videos/`。
+  - 新增 `scripts/ritual-frame-record.cjs`（受控虚拟时钟 30fps 一帧不落录制 + 帧级硬断言，18/18 场景通过）：覆盖取消回弹、特写后移除与单帧位移 ≤13.7px、玻璃裂纹横向覆盖 90%、归来隐藏真行且播完舞台清零；30fps `.webm` 在 `.workbuddy/ritual-frame-verify/`。
+  - 原四套验收复跑全绿：`ui-acceptance.cjs` 18/18、`glass-acceptance.cjs` 8/8（G2 将固定 `sleep(600)` 改为 `waitForFunction` 等 560ms `--m-blur` 过渡落定，阈值 `>=26px` 不变）、`menu-interaction-acceptance.cjs` 6/6、`ritual-acceptance.cjs` 7/7（`ui-acceptance` C1 行数选择器限定为 `.wp-panel-body` 真实行、不计舞台 aria-hidden 镜像，并等待归来交棒完成核对）。
+
 ## 菜单统一、交互根治与六套可逆物理动效（2026-12-24 下午，未升版）
 
 按真实预览反馈集中修复设置与清单交互、去除装饰彩条、重做玻璃水光质感与六套可逆动效；版本号保持 `0.2.1`，未 push、未重新打包。

@@ -443,7 +443,7 @@ async function main() {
       await page.reload({ waitUntil: 'networkidle' });
       await page.locator('.wp-simple .wp-check').first().waitFor();
       await sleep(250);
-      const beforeCount = await page.locator('.wp-simple .wp-row').count();
+      const beforeCount = await page.locator('.wp-panel .wp-panel-body .wp-row').count();
       const check = page.locator('.wp-simple .wp-check').first();
       const box = await check.boundingBox();
       assert.ok(box, '找不到勾选圆圈');
@@ -459,10 +459,10 @@ async function main() {
       await page.locator('.wp-undo').waitFor({ state: 'visible', timeout: 5000 });
       await sleep(450);
       await shot(page, 'C03-完成动效后撤销条');
-      // 点撤销恢复
+      // 点撤销恢复（等待归来交棒彻底完成后再核对真实列表行数与零隐藏残留）
       await page.locator('.wp-undo').getByRole('button', { name: /撤销/ }).first().click();
-      await sleep(450);
-      const afterCount = await page.locator('.wp-simple .wp-row').count();
+      await page.waitForFunction(() => (document.getElementById('wp-ritual-stage')?.children.length ?? 0) === 0 && document.querySelectorAll('[data-ritual-returning],[data-ritual-holding]').length === 0, { timeout: 5000 });
+      const afterCount = await page.locator('.wp-panel .wp-panel-body .wp-row').count();
       assert.equal(afterCount, beforeCount, `撤销后行数应回到 ${beforeCount}，实际 ${afterCount}`);
     });
 

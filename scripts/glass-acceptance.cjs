@@ -145,7 +145,12 @@ async function main() {
     assert.ok(clear.lens.includes('url('), '清透水玻应开折射');
 
     await page.locator('.wp-choice', { hasText: '玻璃质感' }).getByRole('button', { name: '柔雾磨砂' }).click();
-    await sleep(600);
+    // --m-blur 走 560ms CSS 自定义属性过渡（依赖绘制帧推进），软件渲染下用条件等待替代固定 sleep(600)，断言阈值不变
+    await page.waitForFunction(() => {
+      const el = document.querySelector('.wp-live-card');
+      const m = el ? getComputedStyle(el).backdropFilter.match(/blur\(([\d.]+)px\)/) : null;
+      return m ? Number(m[1]) >= 29 : false;
+    }, { timeout: 4000 });
     const frosted = await readMaterial();
     assert.equal(frosted.lens, '', '柔雾磨砂不应挂 lens');
     assert.ok(frosted.blurPx >= 26 && frosted.blurPx > clear.blurPx + 8, '柔雾磨砂模糊度应显著高于清透水玻（>=26px），实际 ' + frosted.blurPx + ' vs 水玻 ' + clear.blurPx);

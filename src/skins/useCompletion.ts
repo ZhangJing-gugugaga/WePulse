@@ -2,14 +2,31 @@ import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import { getLook } from './model';
 import { useAppearance } from './appearance';
 import { motionOff } from './motion';
-import { startHoldRig, type RigHandle } from './ritualRig';
+import { startHoldRig, markSourceHolding, type RigHandle } from './ritualRig';
 import { playExit, rememberRitualTitle } from './ritualMotion';
+import { observeListReflow } from './ritualFlip';
+
+/** 最近一次「长按到点自动完成」的坐标与时刻，仅用于忽略随后那一次落在圆圈上的松手 click */
+let holdReleaseGuard: { at: number; x: number; y: number } | null = null;
+
+function markHoldReleaseGuard(x: number, y: number): void {
+  holdReleaseGuard = { at: performance.now(), x, y };
+}
+
+function shouldIgnoreCheckClick(ev: { detail: number; clientX: number; clientY: number }): boolean {
+  if (!holdReleaseGuard || ev.detail === 0) return false;
+  const g = holdReleaseGuard;
+  if (performance.now() - g.at > 420) return false;
+  if (Math.hypot(ev.clientX - g.x, ev.clientY - g.y) > 28) return false;
+  holdReleaseGuard = null; // 最多只吞一次
+  return true;
+}
 
 /**
  * 完成手势统一 Hook（六套皮肤可逆物理动效）：
- * - 默认「点一下圆圈」立即完成；可选「长按圆圈」（可看蓄力与卷起/碎裂仪式）和「横划标题」。
- * - 去卡点原则：完成一旦触发立即调用 complete() 移除数据、下方条目自然补位；
- *   飞行仪式在 Fixed 舞台层独立播完，不延迟删数据、不把真实行设透明长时间留白条。
+ * - 默认「点一下圆圈」立即完成；可选「长按圆圈」和「横划标题」。
+ * - 新时序：触发完成先播「原位完成特写」（纸卷卷满/裂纹满网/落印合版，约 70~300ms），特写到位那一帧才 complete()
+ *   移除数据；舞台在收槽的同时飞走，下方行由 observeListReflow 平滑 FLIP 补位，绝不瞬移撞穿特效。
  * - 长按提前松手：HoldRig 弹性摊开 / 裂纹平复复原，任务不消失。
  */
 export function useCompletion(
@@ -36,6 +53,13 @@ export function useCompletion(
   const suppress = useRef(false);
   const briefRef = useRef(onBriefClick);
   briefRef.current = onBriefClick;
+  const completeRef = useRef(complete);
+  completeRef.current = complete;
+
+  // 样片试体验完成后 900ms 恢复未完成态时，必须允许再次体验（否则 firedRef 永远锁死）
+  useEffect(() => {
+    if (!done) firedRef.current = false;
+  }, [done]);
 
   function resetButtonVisual(btn: HTMLElement) {
     delete btn.dataset.pressing;
@@ -70,6 +94,8 @@ export function useCompletion(
 
   useEffect(
     () => () => {
+      const g = pointer.current;
+      if (g?.rig) g.rig.disposeNow();
       cancel(false);
     },
     [],
@@ -78,6 +104,7 @@ export function useCompletion(
   function finish(reverse = false) {
     if (firedRef.current || completing || collapsing) return;
     if (!done) firedRef.current = true;
+
     const g = pointer.current;
     if (g) {
       window.clearTimeout(g.timer);
@@ -88,59 +115,69 @@ export function useCompletion(
     const row = title.current?.closest<HTMLElement>('.wp-row, .wp-live-row') ?? null;
     const still = motionOff();
 
-    if (!done && row && !still) {
-      const look = getLook(p, 'panel');
-      const id = todoId ?? `__row__${Date.now()}`;
-      const text = row.querySelector('.wp-row-title, .wp-live-row-title')?.textContent ?? '';
-      rememberRitualTitle(id, text);
+    if (done || !row || still) {
+      completeRef.current();
+      return;
+    }
 
-      let takeover = g?.rig?.takeOver();
-      if (!takeover) {
-        const rig = startHoldRig(row, p.skin, look, 120, false);
-        if (rig) {
-          rig.setProgress(0.35);
-          takeover = rig.takeOver();
-        }
-      }
-      if (takeover) {
-        void playExit({
-          todoId: id,
-          skin: p.skin,
-          look,
-          slash: p.method === 'swipe' || reverse,
-          takeover,
-          sourceRow: row,
-        }).catch(() => {
-          takeover?.host.remove();
-        });
+    const look = getLook(p, 'panel');
+    const id = todoId ?? `__row__${Date.now()}`;
+    const text = row.querySelector('.wp-row-title, .wp-live-row-title')?.textContent ?? '';
+    rememberRitualTitle(id, text);
+
+    // 立刻在原行上建立/接管蓄力舞台并隐藏真实行视觉内容
+    let takeover = g?.rig?.takeOver();
+    if (!takeover) {
+      const rig = startHoldRig(row, p.skin, look, 160, true);
+      if (rig) {
+        rig.setProgress(p.method === 'swipe' ? 0.55 : 0.32);
+        takeover = rig.takeOver();
       }
     }
 
-    // 防连消：长按/手势到点在计时器内完成时，用户鼠标随后松开会落在刚补位的新一行上产生残余 click；
-    // 捕获阶段拦截完成后 420ms 内落在列表行上的 click（最多只吞一次），确保一次只完成一条。
-    if (p.method !== 'click') {
-      const doneAt = performance.now();
-      const swallow = (ev: MouseEvent) => {
-        const now = performance.now();
-        const target = ev.target as HTMLElement | null;
-        window.removeEventListener('click', swallow, true);
-        if (now - doneAt < 420 && target && target.closest('.wp-row, .wp-panel-body')) {
-          ev.preventDefault();
-          ev.stopPropagation();
-        }
-      };
-      window.addEventListener('click', swallow, true);
-      window.setTimeout(() => window.removeEventListener('click', swallow, true), 450);
+    // 监听整个离场窗口内的列表位移，把 React 移除行引起的跳变转为平滑 FLIP
+    observeListReflow(1900);
+
+    if (takeover && p.method === 'hold') markSourceHolding(row, true);
+
+    // 长按定时器到点自动完成时鼠标往往还按着，稍后松手可能落在补位的新一行圆圈上。
+    // 只记录本次手势位置与时间，由圆圈按钮自身的 onClick 判定忽略（绝不注册全局 click 拦截，绝不误吞撤销）。
+    if (p.method === 'hold' && g) {
+      markHoldReleaseGuard(g.x, g.y);
     }
-    // 立即提交完成，不等待动画结束——待办马上消得掉
-    complete();
+
+    if (!takeover) {
+      completeRef.current();
+      return;
+    }
+
+    void playExit({
+      todoId: id,
+      skin: p.skin,
+      look,
+      slash: p.method === 'swipe' || reverse,
+      takeover,
+      sourceRow: row,
+      fast: p.method !== 'hold',
+      onCloseSlot: () => {
+        completeRef.current();
+      },
+    }).catch((err) => {
+      console.error('[wepulse] exit ritual failed:', err);
+      takeover?.dispose();
+      completeRef.current();
+    });
   }
 
   function down(e: PointerEvent<HTMLButtonElement>) {
     suppress.current = false;
     if (e.button !== 0 || !e.isPrimary || done || firedRef.current || p.method === 'click') return;
     const button = e.currentTarget;
-    button.setPointerCapture(e.pointerId);
+    try {
+      button.setPointerCapture(e.pointerId);
+    } catch {
+      // 某些自动化合成事件不支持 capture，忽略即可
+    }
     const g = (pointer.current = {
       id: e.pointerId,
       x: e.clientX,
@@ -198,10 +235,9 @@ export function useCompletion(
     const elapsed = performance.now() - g.started;
 
     if (p.method === 'hold') {
-      const partialHold = elapsed >= 120;
       const moved = g.moved;
       const btn = g.button;
-      cancel(partialHold);
+      cancel(elapsed >= 120);
       if (!moved && elapsed < 170) {
         btn.dataset.nudge = 'true';
         window.setTimeout(() => {
@@ -238,6 +274,7 @@ export function useCompletion(
   return {
     title,
     finish: () => finish(false),
+    shouldIgnoreCheckClick,
     suppress,
     completing,
     collapsing,

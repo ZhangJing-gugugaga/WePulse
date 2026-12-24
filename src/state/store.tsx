@@ -210,11 +210,18 @@ function reducer(state: AppState, action: Action): AppState {
         todos = state.todos.filter((t) => t.id !== action.item.id);
       } else {
         const exists = state.todos.some((t) => t.id === action.item.id);
-        todos = exists
-          ? state.todos.map((t) => (t.id === action.item.id ? action.item : t))
-          : action.item.bucket === state.bucket
-            ? [action.item, ...state.todos]
-            : state.todos;
+        if (exists) {
+          todos = state.todos.map((t) => (t.id === action.item.id ? action.item : t));
+        } else if (action.item.bucket === state.bucket) {
+          // 按 allTodos 相对顺序插入对应位置，绝不盲目 prepend 到下标 0 造成「先跳顶部再跳回原位」
+          const relIdx = state.allTodos.findIndex((t) => t.id === action.item.id);
+          let insertAt = state.todos.length;
+          if (relIdx >= 0) {
+            const beforeIds = new Set(state.allTodos.slice(0, relIdx).map((t) => t.id));
+            insertAt = state.todos.filter((t) => beforeIds.has(t.id)).length;
+          }
+          todos = [...state.todos.slice(0, insertAt), action.item, ...state.todos.slice(insertAt)];
+        }
       }
       const allExists = state.allTodos.some((t) => t.id === action.item.id);
       const allTodos = allExists

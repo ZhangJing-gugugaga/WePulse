@@ -213,6 +213,7 @@ export function TodoRow({
             title={checkLabel}
             onClick={(e) => {
               e.stopPropagation();
+              if (gesture.shouldIgnoreCheckClick(e)) return;
               if (isDone || gesture.method !== 'hold' || e.detail === 0) gesture.finish();
             }}
           >

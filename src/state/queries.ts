@@ -97,10 +97,18 @@ export async function undoTodo(deps: ActionDeps, id: string, action: UndoEntry['
       patchTodoMeta(id, { handoff: undefined });
       detail = await invokeCmd('todo_reopen', { id });
     }
-    dispatch({ type: 'patchTodo', item: toItem(detail) });
+    if (action !== 'undo') {
+      // 非撤销完成类（如撤销转派）即时同步；「撤销完成」不在 reload 前 patchTodo，
+      // 避免 reducer 把恢复项先插到列表头部闪现、reload 后再瞬移回真实排序位
+      dispatch({ type: 'patchTodo', item: toItem(detail) });
+    }
     dispatch({ type: 'popUndo', id });
     if (action !== 'undo' || state.undoStack.length <= 1) flash(dispatch, action === 'reopen' ? FEEDBACK.reopened : FEEDBACK.undone);
     await deps.reload();
+    if (action === 'undo') {
+      // 确保还原字段同步，但 reload 已把该行放到正确排序位（此处已存在则只原地更新字段，不换位）
+      dispatch({ type: 'patchTodo', item: toItem(detail) });
+    }
     // 撤销时光倒流：完成飞走的纸卷/玻璃碎片/唱片/手卷/海报从原路飞回复原
     if (action === 'undo' && typeof window !== 'undefined' && typeof document !== 'undefined') {
       try {
