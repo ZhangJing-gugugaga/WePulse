@@ -175,11 +175,10 @@
   letter-spacing: .03em;
 }
 :root[data-skin="paper"] .wp-settings .wp-card:not(.wp-card--warn, .wp-card--ok) {
-  background: rgba(255, 252, 244, 0.5) !important;
-  border: 0 !important;
+  background: rgba(255, 252, 244, 0.56) !important;
+  border: 1px solid rgba(120, 88, 42, 0.13) !important;
   border-radius: 3px !important;
-  box-shadow: 0 1px 0 rgba(120, 88, 42, 0.12) !important;
-  border-left: 2px solid color-mix(in srgb, var(--sk-accent) 45%, transparent) !important;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.55) inset, 0 2px 6px -4px rgba(70, 45, 18, 0.12) !important;
   padding: 16px 18px !important;
 }
 :root[data-skin="paper"][data-pale="false"] .wp-settings .wp-card:not(.wp-card--warn, .wp-card--ok) {
@@ -453,16 +452,7 @@
   isolation: isolate;
 }
 /* 封套左缘书脊压痕 */
-:root[data-skin="vinyl"][data-ornament="true"] :is(.wp-panel, .wp-settings)::before {
-  content: '';
-  position: absolute;
-  left: 7px; top: 0; bottom: 0;
-  width: 4px;
-  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--v-ink) 20%, transparent) 45%, rgba(255,255,255,0.25) 55%, transparent);
-  pointer-events: none;
-  z-index: 0;
-  opacity: calc(.4 + var(--sk-density) * .006);
-}
+
 :root[data-skin="vinyl"] .wp-panel-head { padding-left: 18px !important; }
 :root[data-skin="vinyl"] .wp-title-label,
 :root[data-skin="vinyl"] .wp-list-heading,
@@ -580,8 +570,7 @@
   background: color-mix(in srgb, var(--sk-base) 88%, #fff6ec) !important;
   border: 1px solid color-mix(in srgb, var(--v-ink) 18%, transparent) !important;
   border-radius: 16px !important;
-  box-shadow: 0 4px 14px rgba(90, 40, 20, 0.08) !important;
-  border-top: 3px solid var(--v-ink) !important;
+  box-shadow: 0 4px 14px rgba(90, 40, 20, 0.06), inset 0 1px 0 rgba(255, 250, 244, 0.5) !important;
 }
 :root[data-skin="vinyl"][data-pale="false"] .wp-settings .wp-card:not(.wp-card--warn, .wp-card--ok) {
   background: rgba(255, 220, 195, 0.04) !important;
@@ -706,11 +695,9 @@
 :root[data-skin="ink"] .wp-capsule {
   background: var(--sk-grain), var(--sk-base) !important;
   color: var(--sk-fg) !important;
-  border: 0 !important;
-  border-top: 3px solid #3d2413 !important;
-  border-bottom: 3px solid #3d2413 !important;
+  border: 1px solid rgba(90, 72, 45, 0.18) !important;
   border-radius: 3px !important;
-  box-shadow: 0 5px 14px rgba(25, 40, 36, 0.2) !important;
+  box-shadow: 0 6px 18px -6px rgba(25, 40, 36, 0.18), inset 0 1px 0 rgba(255,255,255,0.5) !important;
   margin: 4px 0;
   height: calc(100% - 8px) !important;
   padding-inline: 16px !important;
@@ -728,16 +715,7 @@
   padding-top: 6px;
   padding-bottom: 6px;
 }
-:root[data-skin="ink"][data-ornament="true"] .wp-settings::before {
-  content: '';
-  position: absolute;
-  left: -5px; right: -5px; top: 0; height: 7px;
-  background: var(--i-wood);
-  border-radius: 4px;
-  box-shadow: 0 1px 0 rgba(30,18,8,0.2);
-  z-index: 20;
-  pointer-events: none;
-}
+
 :root[data-skin="ink"] .wp-settings-nav {
   background: color-mix(in srgb, var(--sk-base) 88%, #b9c8b4) !important;
   border-right: 1px solid rgba(60, 85, 78, 0.16) !important;
@@ -758,10 +736,10 @@
   letter-spacing: .12em;
 }
 :root[data-skin="ink"] .wp-nav-item--active {
-  background: rgba(168, 44, 28, 0.09) !important;
+  background: rgba(168, 44, 28, 0.07) !important;
   color: var(--sk-accent) !important;
-  border-left: 3px solid var(--sk-accent) !important;
-  padding-left: 8px;
+  border-left: 0 !important;
+  padding-left: 10px;
 }
 :root[data-skin="ink"] .wp-open-list-btn { border-radius: 3px !important; letter-spacing: .12em; font-family: 'KaiTi','STKaiti',serif; font-size: 16px; }
 :root[data-skin="ink"] .wp-section-title { font-size: 27px !important; font-weight: 400 !important; letter-spacing: .12em; color: var(--sk-fg) !important; }
@@ -779,8 +757,7 @@
 :root[data-skin="ink"] .wp-postpone {
   background: var(--sk-base) !important;
   color: var(--sk-fg) !important;
-  border: 1px solid rgba(60,85,78,0.25) !important;
-  border-top: 4px solid #3d2413 !important;
+  border: 1px solid rgba(60,85,78,0.22) !important;
   border-radius: 4px !important;
   backdrop-filter: none !important;
 }

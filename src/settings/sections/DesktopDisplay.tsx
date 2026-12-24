@@ -5,6 +5,7 @@
 import React, { useState } from 'react';
 import type { Anchor, ConfigView } from '../../ipc/contract';
 import { AppearanceSettings } from '../../skins/AppearanceSettings';
+import { SkinSelect } from '../../components/SkinSelect';
 import { StartupPreference } from './StartupPreference';
 import { invokeCmd } from '../../ipc/client';
 import { toAppError } from '../../lib/labels';
@@ -70,17 +71,13 @@ export function DesktopDisplay({ cfg, onChanged }: DesktopDisplayProps): React.R
         <div className="wp-form-row wp-anchor-row">
           <label className="wp-field">
             <span className="wp-field-label">贴在哪条边</span>
-            <select
+            <SkinSelect
               className="wp-input"
+              aria-label="贴在哪条边"
               value={d.anchor}
-              onChange={(e) => void patch({ anchor: e.target.value as Anchor })}
-            >
-              {(Object.keys(ANCHOR_LABEL) as Anchor[]).map((a) => (
-                <option key={a} value={a}>
-                  {ANCHOR_LABEL[a]}
-                </option>
-              ))}
-            </select>
+              onChange={(v) => void patch({ anchor: v as Anchor })}
+              options={(Object.keys(ANCHOR_LABEL) as Anchor[]).map((a) => ({ value: a, label: ANCHOR_LABEL[a] }))}
+            />
           </label>
           <label className="wp-field">
             <span className="wp-field-label">沿边微调（可不填）</span>

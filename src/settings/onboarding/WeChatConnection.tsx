@@ -23,6 +23,8 @@ export function WeChatConnection({ onDetect, onboarding }: Props): React.ReactEl
   const [saveError, setSaveError] = useState('');
   const [notice, setNotice] = useState('');
   const request = useRef(0);
+  const onDetectRef = useRef(onDetect);
+  onDetectRef.current = onDetect;
 
   const check = useCallback(async (path?: string) => {
     const id = ++request.current;
@@ -32,7 +34,7 @@ export function WeChatConnection({ onDetect, onboarding }: Props): React.ReactEl
     setSaveError('');
     setNotice('');
     setResult(null);
-    onDetect(null);
+    onDetectRef.current(null);
     try {
       if (path !== undefined) {
         try {
@@ -48,7 +50,7 @@ export function WeChatConnection({ onDetect, onboarding }: Props): React.ReactEl
       if (id !== request.current) return;
       setResult(next);
       setShowGuide(connectionStatus(next).action === 'guide');
-      if (connectionStatus(next).action === 'continue') onDetect(next);
+      if (connectionStatus(next).action === 'continue') onDetectRef.current(next);
     } catch {
       if (id !== request.current) return;
       setResult(null);
@@ -56,7 +58,7 @@ export function WeChatConnection({ onDetect, onboarding }: Props): React.ReactEl
     } finally {
       if (id === request.current) setBusy(false);
     }
-  }, [onDetect]);
+  }, []);
 
   useEffect(() => {
     void check();
@@ -75,6 +77,7 @@ export function WeChatConnection({ onDetect, onboarding }: Props): React.ReactEl
   const diagnose = state?.action === 'diagnose';
   const offerImport = diagnose && (result?.reason?.code === 'WX_KEY_UNAVAILABLE' || (result?.accountCount ?? 0) > 1);
   const importMessages = () => window.dispatchEvent(new Event('wepulse:paste-chat'));
+  const showPasteFallback = !busy && ((!onboarding && !offerImport) || (!offerImport && !available));
   return (
     <div className="wp-card wp-connection" aria-busy={busy}>
       <div className="wp-connection-summary" role="status" data-ready={available || busy}>
@@ -92,31 +95,29 @@ export function WeChatConnection({ onDetect, onboarding }: Props): React.ReactEl
           )}
         </div>
       </div>
-      <div className="wp-card-actions">
-        {offerImport && !busy && <button type="button" className="wp-btn wp-btn--primary" onClick={importMessages}>
-          <ClipboardPaste aria-hidden="true" size={15}/>导入或粘贴群消息
-        </button>}
-        <button type="button" className={state?.action === 'retry' || error ? 'wp-btn wp-btn--primary' : 'wp-btn'}
-          disabled={busy} onClick={() => void check()}><RefreshCw aria-hidden="true" size={14}/>重新检测</button>
-        <button type="button" className="wp-btn wp-btn--ghost" aria-expanded={showGuide} disabled={busy}
-          onClick={() => setShowGuide(!showGuide)}>
-          {showGuide ? '收起图解' : '查看存储位置图解'}<ChevronDown aria-hidden="true" size={14}/>
-        </button>
-        {(diagnose || (onboarding && !available && !busy && state?.action !== 'guide')) &&
-          <DiagnosticCopy variant={diagnose && !offerImport ? 'primary' : 'ghost'} />}
-      </div>
-      {offerImport && !busy && <p>仅在本机整理，勾选后加入清单。不会开启自动读取。</p>}
+      {!busy && (
+        <div className="wp-card-actions wp-connection-actions">
+          <button type="button" className={state?.action === 'retry' || error ? 'wp-btn wp-btn--primary' : 'wp-btn'}
+            onClick={() => void check()}><RefreshCw aria-hidden="true" size={14}/>重新检测</button>
+          <button type="button" className="wp-btn wp-btn--ghost" aria-expanded={showGuide}
+            onClick={() => setShowGuide(!showGuide)}>
+            {showGuide ? '收起图解' : '查看存储位置图解'}
+            <ChevronDown aria-hidden="true" size={14} className={showGuide ? 'is-flip' : ''}/>
+          </button>
+          {(offerImport || showPasteFallback) && (
+            <button type="button" className="wp-btn wp-btn--ghost" onClick={importMessages} title="在本机粘贴或导入群消息整理待办，不会开启自动读取">
+              <ClipboardPaste aria-hidden="true" size={14}/>导入或粘贴群消息
+            </button>
+          )}
+          {(diagnose || (onboarding && !available && state?.action !== 'guide')) &&
+            <DiagnosticCopy variant="ghost" />}
+        </div>
+      )}
       {showGuide && <>
         {result?.storageRoot && <p className="wp-storage-current">当前检测位置 <bdi>{result.storageRoot}</bdi></p>}
         <PathSetupGuide busy={busy} onSave={path => void check(path)} error={saveError}
           resetError={() => setSaveError('')}/>
       </>}
-      {(!onboarding || !available) && !offerImport && !busy && <div className="wp-paste-fallback">
-        <button type="button" className="wp-btn wp-btn--ghost" onClick={importMessages}>
-          <ClipboardPaste aria-hidden="true" size={15}/>导入或粘贴群消息
-        </button>
-        <span>仅在本机整理，勾选后加入清单。不会开启自动读取。</span>
-      </div>}
     </div>
   );
 }

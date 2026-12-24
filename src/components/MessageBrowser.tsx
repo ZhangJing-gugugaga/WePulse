@@ -5,6 +5,7 @@
  */
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { SkinSelect } from './SkinSelect';
 import { Search, MessageSquarePlus, Check, LoaderCircle } from 'lucide-react';
 import '../styles/deskExtras.css';
 import type { GroupView, MsgItem } from '../ipc/contract';
@@ -141,14 +142,13 @@ export function MessageBrowser({ groups, onRebuilt }: MessageBrowserProps): Reac
         <fieldset className="wp-msgbrowser-filters" disabled={rebuilding !== null}>
         <label className="wp-field">
           <span className="wp-field-label">群</span>
-          <select className="wp-input" value={groupId} onChange={(e) => setGroupId(e.target.value)}>
-            <option value="">全部启用群</option>
-            {enabled.map((g) => (
-              <option key={g.id} value={g.id}>
-                {g.name}
-              </option>
-            ))}
-          </select>
+          <SkinSelect
+            className="wp-input"
+            aria-label="按会话筛选"
+            value={groupId}
+            onChange={setGroupId}
+            options={[{ value: '', label: '全部启用群', text: '全部启用群' }, ...enabled.map((g) => ({ value: g.id, label: g.name, text: g.name }))]}
+          />
         </label>
         <div className="wp-date-range">
         <label className="wp-field">

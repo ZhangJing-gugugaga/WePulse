@@ -1,0 +1,472 @@
+/* ==========================================================================
+ * 皮肤化表单控件：SkinSelect 下拉菜单、自绘勾选框、拨动开关材质、原生日期图标 color-scheme
+ * 原则：任何菜单绝不弹出系统黑底蓝条；绝不超出屏幕；菜单背景不透明/高模糊保证文字不叠影。
+ * ========================================================================== */
+
+:root {
+  --wp-color-scheme: dark;
+}
+:root[data-pale="true"] {
+  --wp-color-scheme: light;
+}
+:root {
+  color-scheme: var(--wp-color-scheme);
+}
+:root input[type="datetime-local"],
+:root input[type="date"],
+:root input[type="time"],
+:root input[type="number"] {
+  color-scheme: inherit;
+}
+:root input[type="datetime-local"]::-webkit-calendar-picker-indicator,
+:root input[type="date"]::-webkit-calendar-picker-indicator {
+  opacity: 0.65;
+  cursor: pointer;
+  border-radius: 4px;
+  transition: opacity 150ms ease, background-color 150ms ease;
+}
+:root input[type="datetime-local"]:hover::-webkit-calendar-picker-indicator {
+  opacity: 1;
+  background-color: var(--wp-accent-soft);
+}
+
+/* ---------- SkinSelect 触发器 ---------- */
+button.wp-sselect {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  text-align: left;
+  cursor: pointer;
+  position: relative;
+  font-family: inherit;
+  font-size: 13px;
+  color: var(--wp-text-1);
+  max-width: 100%;
+  min-width: 0;
+  background-image: none;
+}
+button.wp-sselect .wp-sselect-value {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+button.wp-sselect .wp-sselect-caret {
+  flex: none;
+  opacity: 0.66;
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease;
+}
+button.wp-sselect.is-open .wp-sselect-caret {
+  transform: rotate(180deg);
+  opacity: 1;
+}
+button.wp-sselect:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+button.wp-sselect.wp-input--tiny {
+  min-height: 28px;
+  padding: 3px 9px !important;
+  font-size: 12px !important;
+  gap: 6px;
+}
+/* 群列表右侧行内紧凑下拉：按内容宽度自适应，绝不撑破 380px 行 */
+.wp-group-policy button.wp-sselect {
+  min-width: 116px;
+  width: auto;
+  max-width: 100%;
+}
+
+/* ---------- SkinSelect 弹层（Portal 到 body，用不透明材质底） ---------- */
+.wp-sselect-pop {
+  position: fixed;
+  z-index: 99990;
+  padding: 5px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  box-sizing: border-box;
+  font-family: var(--wp-font);
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--wp-text-1);
+  background: var(--wp-reading-pane, #16283b);
+  border: 1px solid var(--wp-hairline-strong, rgba(255, 255, 255, 0.14));
+  border-radius: 12px;
+  box-shadow: 0 16px 40px -10px rgba(0, 0, 0, 0.45), 0 2px 8px rgba(0, 0, 0, 0.2);
+  scrollbar-width: thin;
+  scrollbar-color: var(--wp-hairline-strong) transparent;
+  opacity: 0;
+  transform: scale(0.97) translateY(-3px);
+  pointer-events: none;
+  transition: opacity 140ms cubic-bezier(0.2, 0.9, 0.3, 1), transform 160ms cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+.wp-sselect-pop.is-ready {
+  opacity: 1;
+  transform: scale(1) translateY(0);
+  pointer-events: auto;
+}
+.wp-sselect-pop.is-up:not(.is-ready) {
+  transform: scale(0.97) translateY(3px);
+}
+
+.wp-sselect-opt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 6px 10px 6px 6px;
+  border-radius: 8px;
+  cursor: pointer;
+  color: var(--wp-text-1);
+  user-select: none;
+  transition: background-color 110ms ease, transform 110ms ease;
+}
+.wp-sselect-check {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  color: var(--wp-accent);
+}
+.wp-sselect-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wp-sselect-opt.is-active:not(.is-disabled) {
+  background: var(--wp-accent-soft);
+}
+.wp-sselect-opt.is-selected {
+  font-weight: 600;
+  color: var(--wp-text-1);
+}
+.wp-sselect-opt.is-disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+/* 六套皮肤的下拉菜单材质（全部高不透明底，绝不透出底层文字） */
+:root[data-skin="glass"] .wp-sselect-pop[data-skin="glass"] {
+  background: color-mix(in srgb, var(--sk-base, #0b2434) 86%, #0d2c3e) !important;
+  backdrop-filter: blur(26px) saturate(1.7) !important;
+  -webkit-backdrop-filter: blur(26px) saturate(1.7) !important;
+  border: 1px solid rgba(205, 245, 255, 0.26) !important;
+  border-radius: 14px !important;
+  box-shadow:
+    0 20px 48px -12px rgba(0, 10, 24, 0.62),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.06) !important;
+}
+:root[data-skin="glass"][data-pale="true"] .wp-sselect-pop[data-skin="glass"] {
+  background: rgba(247, 253, 252, 0.96) !important;
+  border-color: rgba(255, 255, 255, 0.95) !important;
+  box-shadow: 0 18px 42px -12px rgba(10, 45, 70, 0.26), 0 0 0 1px rgba(14, 52, 68, 0.1) !important;
+}
+:root[data-skin="glass"][data-pale="true"] .wp-sselect-opt.is-selected {
+  color: #0b3c3a !important;
+}
+
+:root[data-skin="paper"] .wp-sselect-pop[data-skin="paper"] {
+  background: var(--sk-base, #f9f1dc) !important;
+  background-image: var(--sk-grain) !important;
+  color: var(--sk-fg, #29251f) !important;
+  border: 1px solid rgba(110, 80, 40, 0.26) !important;
+  border-radius: 3px !important;
+  box-shadow: 2px 6px 0 rgba(80, 52, 20, 0.08), 0 14px 28px -10px rgba(60, 36, 12, 0.24) !important;
+}
+:root[data-skin="paper"] .wp-sselect-opt {
+  font-family: var(--p-hand, var(--wp-font)) !important;
+  font-size: 15px;
+  border-radius: 2px !important;
+}
+:root[data-skin="paper"] .wp-sselect-opt.is-active:not(.is-disabled) {
+  background: color-mix(in srgb, var(--sk-accent) 12%, transparent) !important;
+}
+:root[data-skin="paper"] .wp-sselect-check { color: var(--sk-accent) !important; }
+
+:root[data-skin="board"] .wp-sselect-pop[data-skin="board"] {
+  background: #1b1e23 !important;
+  color: #f3e5c3 !important;
+  border: 1px solid rgba(255, 191, 59, 0.35) !important;
+  border-radius: 5px !important;
+  box-shadow: inset 0 0 0 2px #111317, 0 16px 34px rgba(0, 0, 0, 0.65) !important;
+  font-family: var(--wp-font-mono) !important;
+}
+:root[data-skin="board"] .wp-sselect-opt {
+  border-radius: 2px !important;
+  border-top: 1px solid rgba(255, 255, 255, 0.04);
+}
+:root[data-skin="board"] .wp-sselect-opt.is-active:not(.is-disabled) {
+  background: rgba(255, 191, 59, 0.16) !important;
+}
+:root[data-skin="board"] .wp-sselect-check { color: #ffbf3b !important; }
+
+:root[data-skin="vinyl"] .wp-sselect-pop[data-skin="vinyl"] {
+  background: #f6e3d4 !important;
+  color: #3a1d1a !important;
+  border: 1px solid rgba(120, 42, 32, 0.28) !important;
+  border-radius: 12px !important;
+  box-shadow: 0 14px 30px -8px rgba(70, 24, 20, 0.28) !important;
+  font-family: Georgia, 'Songti SC', 'SimSun', serif !important;
+}
+:root[data-skin="vinyl"] .wp-sselect-opt.is-active:not(.is-disabled) {
+  background: rgba(154, 43, 35, 0.12) !important;
+}
+:root[data-skin="vinyl"] .wp-sselect-check { color: #9a2b23 !important; }
+
+:root[data-skin="ink"] .wp-sselect-pop[data-skin="ink"] {
+  background: var(--sk-base, #eef1e9) !important;
+  background-image: var(--sk-grain) !important;
+  color: var(--sk-fg, #1c2b30) !important;
+  border: 1px solid rgba(45, 70, 64, 0.22) !important;
+  border-radius: 4px !important;
+  box-shadow: 0 12px 28px -10px rgba(25, 45, 40, 0.24) !important;
+}
+:root[data-skin="ink"] .wp-sselect-opt {
+  font-family: 'KaiTi', 'STKaiti', serif !important;
+  font-size: 15px;
+}
+:root[data-skin="ink"] .wp-sselect-opt.is-active:not(.is-disabled) {
+  background: rgba(168, 44, 28, 0.08) !important;
+}
+:root[data-skin="ink"] .wp-sselect-check { color: var(--sk-accent, #a52d1d) !important; }
+
+:root[data-skin="print"] .wp-sselect-pop[data-skin="print"] {
+  background: var(--sk-base, #fff3cc) !important;
+  color: #172a8c !important;
+  border: 2px solid #172a8c !important;
+  border-radius: 0 !important;
+  box-shadow: 5px 5px 0 var(--sk-red, #ee4729) !important;
+  font-weight: 700;
+}
+:root[data-skin="print"] .wp-sselect-opt {
+  border-radius: 0 !important;
+  border-bottom: 1px solid rgba(23, 42, 140, 0.14);
+}
+:root[data-skin="print"] .wp-sselect-opt.is-active:not(.is-disabled) {
+  background: #172a8c !important;
+  color: #fff3cc !important;
+}
+:root[data-skin="print"] .wp-sselect-opt.is-active:not(.is-disabled) .wp-sselect-check {
+  color: #fff3cc !important;
+}
+:root[data-skin="print"] .wp-sselect-check { color: var(--sk-red, #ee4729) !important; }
+
+/* ---------- 自绘勾选框（排除已是滑块开关的 .wp-switch input） ---------- */
+input[type="checkbox"]:not(.wp-switch input) {
+  -webkit-appearance: none !important;
+  appearance: none !important;
+  width: 16px !important;
+  height: 16px !important;
+  min-width: 16px;
+  margin: 0 !important;
+  padding: 0 !important;
+  flex: none;
+  display: inline-grid !important;
+  place-content: center !important;
+  position: relative;
+  cursor: pointer;
+  vertical-align: -3px;
+  border: 1.5px solid color-mix(in srgb, var(--wp-text-2, #b8c4d0) 65%, transparent) !important;
+  border-radius: 4px !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  transition: background-color 140ms ease, border-color 140ms ease, transform 120ms cubic-bezier(0.3, 1.5, 0.5, 1) !important;
+}
+input[type="checkbox"]:not(.wp-switch input)::before {
+  content: "";
+  width: 8px;
+  height: 4.5px;
+  border-left: 2px solid #ffffff;
+  border-bottom: 2px solid #ffffff;
+  transform: rotate(-45deg) scale(0) translate(1px, -1px);
+  transform-origin: center;
+  transition: transform 160ms cubic-bezier(0.3, 1.6, 0.5, 1) 20ms;
+  margin-top: -1px;
+}
+input[type="checkbox"]:not(.wp-switch input):checked {
+  border-color: var(--sk-accent, var(--wp-primary)) !important;
+  background: var(--sk-accent, var(--wp-primary)) !important;
+}
+input[type="checkbox"]:not(.wp-switch input):checked::before {
+  transform: rotate(-45deg) scale(1) translate(0.5px, -0.5px);
+}
+input[type="checkbox"]:not(.wp-switch input):active:not(:disabled) {
+  transform: scale(0.88);
+}
+input[type="checkbox"]:not(.wp-switch input):focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--sk-accent, var(--wp-primary)) 55%, transparent);
+  outline-offset: 2px;
+}
+input[type="checkbox"]:not(.wp-switch input):disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+input[type="checkbox"]:indeterminate:not(.wp-switch input)::before {
+  width: 8px;
+  height: 0;
+  border-left: 0;
+  border-bottom: 2px solid #fff;
+  transform: none;
+}
+
+/* 六套皮肤各自的勾选框性格 */
+:root[data-skin="glass"] input[type="checkbox"]:not(.wp-switch input) {
+  border-radius: 5px !important;
+  border-color: rgba(210, 246, 255, 0.42) !important;
+  background: rgba(255, 255, 255, 0.07) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2) !important;
+}
+:root[data-skin="glass"][data-pale="true"] input[type="checkbox"]:not(.wp-switch input) {
+  border-color: rgba(11, 60, 80, 0.34) !important;
+  background: rgba(255, 255, 255, 0.55) !important;
+}
+:root[data-skin="glass"] input[type="checkbox"]:not(.wp-switch input):checked {
+  background: linear-gradient(160deg, color-mix(in srgb, var(--sk-accent) 75%, #fff), var(--sk-accent)) !important;
+  border-color: rgba(255, 255, 255, 0.65) !important;
+}
+:root[data-skin="glass"] input[type="checkbox"]:not(.wp-switch input):checked::before {
+  border-color: var(--sk-check-ink, #062a26);
+}
+:root[data-skin="glass"][data-pale="false"] { --sk-check-ink: #052b27; }
+:root[data-skin="glass"][data-pale="true"] { --sk-check-ink: #ffffff; }
+
+:root[data-skin="paper"] input[type="checkbox"]:not(.wp-switch input) {
+  border-radius: 2px !important;
+  border: 1.5px solid color-mix(in srgb, var(--sk-fg) 52%, transparent) !important;
+  background: rgba(255, 255, 255, 0.3) !important;
+  transform: rotate(-3deg);
+}
+:root[data-skin="paper"] input[type="checkbox"]:not(.wp-switch input):checked {
+  background: transparent !important;
+  border-color: transparent !important;
+}
+:root[data-skin="paper"] input[type="checkbox"]:not(.wp-switch input)::before {
+  width: 11px;
+  height: 6px;
+  border-left: 2.4px solid var(--sk-accent) !important;
+  border-bottom: 2.4px solid var(--sk-accent) !important;
+  border-radius: 1px;
+}
+:root[data-skin="paper"] input[type="checkbox"]:not(.wp-switch input):checked::before {
+  transform: rotate(-48deg) scale(1.15) translate(0, 0);
+}
+
+:root[data-skin="board"] input[type="checkbox"]:not(.wp-switch input) {
+  border-radius: 2px !important;
+  background: #101215 !important;
+  border: 1.5px solid rgba(255, 191, 59, 0.4) !important;
+  box-shadow: inset 0 2px 3px rgba(0, 0, 0, 0.8) !important;
+}
+:root[data-skin="board"] input[type="checkbox"]:not(.wp-switch input):checked {
+  background: #ffbf3b !important;
+  border-color: #ffbf3b !important;
+  box-shadow: 0 0 8px rgba(255, 191, 59, 0.4) !important;
+}
+:root[data-skin="board"] input[type="checkbox"]:not(.wp-switch input):checked::before {
+  border-color: #141519 !important;
+}
+
+:root[data-skin="vinyl"] input[type="checkbox"]:not(.wp-switch input) {
+  border-radius: 50% !important;
+  width: 17px !important;
+  height: 17px !important;
+  border-color: color-mix(in srgb, var(--v-ink, #9a2b23) 45%, transparent) !important;
+}
+:root[data-skin="vinyl"] input[type="checkbox"]:not(.wp-switch input):checked {
+  background: radial-gradient(circle, #f6e3d4 0 26%, var(--v-ink, #9a2b23) 28%) !important;
+  border-color: var(--v-ink, #9a2b23) !important;
+}
+:root[data-skin="vinyl"] input[type="checkbox"]:not(.wp-switch input)::before { content: none !important; }
+
+:root[data-skin="ink"] input[type="checkbox"]:not(.wp-switch input) {
+  border-radius: 2px !important;
+  border-color: color-mix(in srgb, var(--sk-fg) 40%, transparent) !important;
+}
+:root[data-skin="ink"] input[type="checkbox"]:not(.wp-switch input):checked {
+  background: var(--sk-accent, #a52d1d) !important;
+  border-color: var(--sk-accent, #a52d1d) !important;
+  transform: rotate(-4deg);
+}
+
+:root[data-skin="print"] input[type="checkbox"]:not(.wp-switch input) {
+  border-radius: 0 !important;
+  border: 2px solid var(--sk-fg, #172a8c) !important;
+  box-shadow: 2px 2px 0 var(--sk-fg, #172a8c) !important;
+}
+:root[data-skin="print"] input[type="checkbox"]:not(.wp-switch input):checked {
+  background: var(--sk-red, #ee4729) !important;
+  border-color: var(--sk-fg, #172a8c) !important;
+  transform: translate(1px, 1px);
+}
+:root[data-skin="print"] input[type="checkbox"]:not(.wp-switch input):checked::before {
+  border-color: #fff3cc !important;
+}
+
+/* ---------- 拨动开关材质细化（保留原 38×22 滑轨与 ::after 滑珠结构） ---------- */
+.wp-switch input[type="checkbox"] {
+  transition: background-color 180ms ease, border-color 180ms ease, transform 140ms ease !important;
+}
+.wp-switch input[type="checkbox"]::after {
+  transition: transform 220ms cubic-bezier(0.3, 1.4, 0.5, 1) !important;
+}
+:root[data-skin="glass"] .wp-switch input[type="checkbox"] {
+  background: rgba(10, 32, 50, 0.32) !important;
+  border: 1px solid rgba(205, 245, 255, 0.24) !important;
+  box-shadow: inset 0 1px 3px rgba(0, 10, 24, 0.4), inset 0 -1px 0 rgba(255, 255, 255, 0.12) !important;
+}
+:root[data-skin="glass"] .wp-switch input[type="checkbox"]::after {
+  background: radial-gradient(circle at 35% 30%, #ffffff 0%, #dff6ff 70%, #bfe8f5 100%) !important;
+  box-shadow: 0 2px 5px rgba(0, 14, 30, 0.35), inset 0 1px 0 #ffffff !important;
+}
+:root[data-skin="glass"][data-pale="true"] .wp-switch input[type="checkbox"] {
+  background: rgba(14, 52, 68, 0.16) !important;
+  border-color: rgba(255, 255, 255, 0.8) !important;
+}
+:root[data-skin="glass"] .wp-switch input[type="checkbox"]:checked {
+  background: color-mix(in srgb, var(--sk-accent) 62%, rgba(20, 60, 80, 0.6)) !important;
+}
+:root[data-skin="board"] .wp-switch input[type="checkbox"] {
+  border-radius: 3px !important;
+  height: 20px !important;
+  padding: 1px !important;
+}
+:root[data-skin="board"] .wp-switch input[type="checkbox"]::after {
+  border-radius: 2px !important;
+  width: 15px !important;
+  height: 16px !important;
+}
+:root[data-skin="board"] .wp-switch input[type="checkbox"]:checked::after { transform: translateX(17px); }
+:root[data-skin="print"] .wp-switch input[type="checkbox"] {
+  border-radius: 0 !important;
+  border: 2px solid var(--sk-fg) !important;
+  background: #fff3cc !important;
+}
+:root[data-skin="print"] .wp-switch input[type="checkbox"]::after {
+  border-radius: 0 !important;
+  background: var(--sk-fg) !important;
+  box-shadow: none !important;
+}
+:root[data-skin="print"] .wp-switch input[type="checkbox"]:checked {
+  background: var(--sk-accent) !important;
+}
+:root[data-skin="print"] .wp-switch input[type="checkbox"]:checked::after {
+  background: #172a8c !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wp-sselect-pop,
+  .wp-sselect-opt,
+  input[type="checkbox"]:not(.wp-switch input),
+  input[type="checkbox"]:not(.wp-switch input)::before {
+    transition: none !important;
+  }
+}
+
+:root[data-skin] button.wp-sselect:focus-visible { outline: 2px solid color-mix(in srgb, var(--sk-accent) 55%, transparent); outline-offset: 2px; }

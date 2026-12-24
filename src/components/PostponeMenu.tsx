@@ -6,6 +6,7 @@
  */
 
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { CalendarClock, Clock3, Moon, Sunrise, X } from 'lucide-react';
 import { invokeCmd } from '../ipc/client';
 import type { ReminderSettings } from '../ipc/contract';
@@ -18,45 +19,51 @@ export interface PostponeMenuProps {
   onPreset: (preset: PostponePreset) => void;
   onCustom: (untilLocal: string) => void;
   onClose: () => void;
+  /** 从右键菜单等任意位置打开时传入鼠标坐标，菜单原地展开而非跳到行尾闹钟按钮 */
+  anchorPoint?: { x: number; y: number } | null;
 }
 
-export function PostponeMenu({ onPreset, onCustom, onClose }: PostponeMenuProps): React.ReactElement {
+export function PostponeMenu({ onPreset, onCustom, onClose, anchorPoint }: PostponeMenuProps): React.ReactElement {
   const [customOpen, setCustomOpen] = useState(false);
   const [value, setValue] = useState('');
 
   const dialog = useRef<HTMLDialogElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const prevCustom = useRef(false);
+  const customOpenRef = useRef(false);
+  customOpenRef.current = customOpen;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const anchorRef = useRef<HTMLElement | null>(null);
   const [hours, setHours] = useState<ReminderSettings>();
   const [now, setNow] = useState(Date.now);
 
+  // 只挂载一次 showModal，绝不因 customOpen 切换 close/reopen 弹窗（防闪烁与焦点丢失）
   useLayoutEffect(() => {
     const node = dialog.current!;
     const trigger = document.activeElement;
-    const anchor = node.parentElement?.querySelector('button[aria-expanded=true]') ?? trigger;
-    node.showModal();
+    const fallback = node.parentElement?.querySelector<HTMLElement>('button[aria-expanded=true]') ?? (trigger instanceof HTMLElement ? trigger : null);
+    anchorRef.current = fallback;
+    if (!node.open) node.showModal();
     const position = () => {
-      const rect = anchor?.getBoundingClientRect();
+      if (!node.open) return;
+      const rect = anchorPoint
+        ? { left: anchorPoint.x, right: anchorPoint.x, top: anchorPoint.y, bottom: anchorPoint.y, width: 0, height: 0 }
+        : anchorRef.current?.getBoundingClientRect();
       const topLimit = 8;
       const bottomLimit = window.innerHeight - 8;
       const needed = node.scrollHeight + 4;
       const above = (rect?.top ?? topLimit) - topLimit - 6;
       const below = bottomLimit - (rect?.bottom ?? topLimit) - 6;
 
-      // 优先放在能完整容纳菜单且不出现内部滚动条的一侧
       const preferUp = below < needed && above > below;
-      let y: number;
-      if (preferUp) {
-        y = (rect?.top ?? bottomLimit) - node.offsetHeight - 6;
-      } else {
-        y = (rect?.bottom ?? topLimit) + 6;
-      }
-      // 若仍靠近边沿，微调使其完整落在可视区内（而非强压 maxHeight 制造双层滚动）
+      const y = preferUp
+        ? (rect?.top ?? bottomLimit) - node.offsetHeight - 6
+        : (rect?.bottom ?? topLimit) + 6;
       const clampedY = Math.max(topLimit, Math.min(y, bottomLimit - node.offsetHeight));
-      const maxH = bottomLimit - topLimit;
-      node.style.maxHeight = `${maxH}px`;
-      const x = Math.max(
-        8,
-        Math.min((rect?.right ?? window.innerWidth) - node.offsetWidth, window.innerWidth - node.offsetWidth - 8),
-      );
+      node.style.maxHeight = `${bottomLimit - topLimit}px`;
+      const rawX = anchorPoint ? anchorPoint.x - 24 : (rect?.right ?? window.innerWidth) - node.offsetWidth;
+      const x = Math.max(8, Math.min(rawX, window.innerWidth - node.offsetWidth - 8));
       node.style.left = `${x}px`;
       node.style.top = `${clampedY}px`;
       const origin = Math.max(0, Math.min(node.offsetWidth, (rect?.left ?? x) - x));
@@ -69,10 +76,36 @@ export function PostponeMenu({ onPreset, onCustom, onClose }: PostponeMenuProps)
     return () => {
       observer.disconnect();
       window.removeEventListener('resize', position);
-      node.close();
-      if (anchor instanceof HTMLElement) anchor.focus({ preventScroll: true });
+      if (node.open) node.close();
+      if (anchorRef.current?.isConnected) anchorRef.current.focus({ preventScroll: true });
     };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 切换「自定义时间」只挪菜单位置并聚焦输入框，不关闭重开 dialog
+  useLayoutEffect(() => {
+    if (prevCustom.current !== customOpen) {
+      prevCustom.current = customOpen;
+      window.dispatchEvent(new Event('resize'));
+      if (customOpen) {
+        requestAnimationFrame(() => {
+          inputRef.current?.focus({ preventScroll: true });
+          inputRef.current?.select();
+        });
+      }
+    }
   }, [customOpen]);
+
+  useEffect(() => {
+    const onEscCapture = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (customOpenRef.current) setCustomOpen(false);
+      else onCloseRef.current();
+    };
+    window.addEventListener('keydown', onEscCapture, true);
+    return () => window.removeEventListener('keydown', onEscCapture, true);
+  }, []);
 
   useEffect(() => {
     void invokeCmd('cfg_get', {}).then((cfg) => setHours(cfg.reminders)).catch(() => {});
@@ -85,7 +118,7 @@ export function PostponeMenu({ onPreset, onCustom, onClose }: PostponeMenuProps)
   const afterHours = hours && hours.offWork <= time;
   const valid = Date.parse(value) > now;
 
-  return (
+  return createPortal(
     <dialog
       ref={dialog}
       className="wp-postpone"
@@ -135,7 +168,7 @@ export function PostponeMenu({ onPreset, onCustom, onClose }: PostponeMenuProps)
           }}
         >
           <input
-            autoFocus
+            ref={inputRef}
             type="datetime-local"
             className="wp-input"
             value={value}
@@ -175,6 +208,7 @@ export function PostponeMenu({ onPreset, onCustom, onClose }: PostponeMenuProps)
           </button>
         </>
       )}
-    </dialog>
+    </dialog>,
+    document.body,
   );
 }

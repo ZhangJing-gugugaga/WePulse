@@ -1,4 +1,5 @@
 import { ChatFilters } from '../../components/ChatFilters';
+import { SkinSelect } from '../../components/SkinSelect';
 import { chatKind, filterChats, type ChatFilter } from '../../lib/conversations';
 /**
  * 引导第 4 步：选群、确认本人昵称、选择首次读取范围（默认最近 3 天）。
@@ -158,15 +159,18 @@ export function StepGroups({
 
       <label className="wp-field">
         <span className="wp-field-label">{UI.firstReadRange}</span>
-        <select
+        <SkinSelect
           className="wp-input"
-          value={String(days)} disabled={busy}
-          onChange={e => setDays(Number(e.target.value))}
-        >
-          <option value="1">{UI.firstReadDays.replace('{n}', '1')}</option>
-          <option value="3">{UI.firstReadDays.replace('{n}', '3')}（默认）</option>
-          <option value="7">{UI.firstReadDays.replace('{n}', '7')}</option>
-        </select>
+          aria-label={UI.firstReadRange}
+          value={String(days)}
+          disabled={busy}
+          onChange={v => setDays(Number(v))}
+          options={[
+            { value: '1', label: UI.firstReadDays.replace('{n}', '1') },
+            { value: '3', label: `${UI.firstReadDays.replace('{n}', '3')}（默认）` },
+            { value: '7', label: UI.firstReadDays.replace('{n}', '7') },
+          ]}
+        />
       </label>
 
       <div className="wp-step-actions">

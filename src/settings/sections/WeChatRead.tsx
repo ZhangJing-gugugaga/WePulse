@@ -1,3 +1,4 @@
+import { SkinSelect } from '../../components/SkinSelect';
 import { AlertTriangle } from 'lucide-react';
 import { ChatFilters } from '../../components/ChatFilters';
 import { chatKind, filterChats, type ChatFilter } from '../../lib/conversations';
@@ -207,14 +208,16 @@ export function WeChatRead({ cfg, onChanged, onAuthorize, onUsage }: WeChatReadP
         <div className="wp-card-title">自动整理</div>
         <label className="wp-field">
           <span className="wp-field-label">什么时候整理</span>
-          <select
+          <SkinSelect
             className="wp-input"
+            aria-label="什么时候整理"
             value={cfg.read.mode}
-            onChange={(e) => void patchRead({mode: e.target.value as ConfigView['read']['mode']})}
-          >
-            <option value="manual">手动整理（点按钮才读取）</option>
-            <option value="scheduled" disabled={!readable}>定时自动整理</option>
-          </select>
+            onChange={(v) => void patchRead({ mode: v as ConfigView['read']['mode'] })}
+            options={[
+              { value: 'manual', label: '手动整理（点按钮才读取）' },
+              { value: 'scheduled', label: '定时自动整理', disabled: !readable },
+            ]}
+          />
         </label>
         {cfg.read.mode === 'scheduled' ? (
           <label className="wp-field">
@@ -277,18 +280,20 @@ export function WeChatRead({ cfg, onChanged, onAuthorize, onUsage }: WeChatReadP
                 <span className="wp-group-name">{names.get(g.id)}</span>
               </label>
               <label className="wp-group-policy">
-                <select
+                <SkinSelect
                   className="wp-input wp-input--tiny"
-                  aria-label={names.get(g.id) + " 的整理方式"}
-                  value={g.paused ? 'paused' : g.policy} disabled={changing || discovering || !g.selected || (!readable && (g.paused || g.policy === 'paused'))}
-                  onChange={(e) =>
-                    void apply([{ groupId: g.id, paused: e.target.value === 'paused', policy: e.target.value as GroupView['policy'] }])
+                  aria-label={names.get(g.id) + ' 的整理方式'}
+                  value={g.paused ? 'paused' : g.policy}
+                  disabled={changing || discovering || !g.selected || (!readable && (g.paused || g.policy === 'paused'))}
+                  onChange={(v) =>
+                    void apply([{ groupId: g.id, paused: v === 'paused', policy: v as GroupView['policy'] }])
                   }
-                >
-                  <option disabled={!readable} value="all">自动整理</option>
-                  <option disabled={!readable} value="taskOnly">只挑明确的任务</option>
-                  <option value="paused">暂停整理</option>
-                </select>
+                  options={[
+                    { value: 'all', label: '自动整理', disabled: !readable },
+                    { value: 'taskOnly', label: '只挑明确的任务', disabled: !readable },
+                    { value: 'paused', label: '暂停整理' },
+                  ]}
+                />
               </label>
               <input
                 className="wp-input wp-input--tiny wp-group-alias"
