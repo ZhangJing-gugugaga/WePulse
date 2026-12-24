@@ -75,27 +75,13 @@ function rimContext(el: HTMLElement, canvas: HTMLCanvasElement) {
     ctx.shadowColor = '#b7f3ff';
     ctx.lineCap = 'round';
     if (moving) {
-      for (let i = 1; i <= 12; i++) {
-        const t = i / 12;
-        stroke(152 * t, 68 * t, 2.4, '#eaffff', 0.22 * (1 - t) + 0.012);
+      // 纤细的光线掠过边缘，不画 63px 大光晕球（避免灵动岛像吹泡泡发光）
+      for (let i = 1; i <= 10; i++) {
+        const t = i / 10;
+        stroke(110 * t, 48 * t, 1.2, '#eaffff', 0.2 * (1 - t) + 0.01);
       }
-      stroke(90, 42, 3, '#87dcff', 0.25, 10);
-      stroke(28, 19, 3.6, '#e0ffff', 0.51, 8);
-      stroke(12, 9, 3, '#fff', 0.9, 5);
-      ctx.globalAlpha = clamp(power, 0, 1);
-      ctx.save();
-      ctx.translate(cx, cy);
-      const [nx, ny] = point(s + 1);
-      ctx.rotate(Math.atan2(ny - cy, nx - cx));
-      ctx.scale(1.12, 0.25);
-      const halo = ctx.createRadialGradient(0, 0, 0, 0, 0, 63);
-      halo.addColorStop(0, '#f1ffff95');
-      halo.addColorStop(0.32, '#9deeff45');
-      halo.addColorStop(1, '#6aadff00');
-      ctx.fillStyle = halo;
-      ctx.shadowBlur = 0;
-      ctx.fillRect(-63, -63, 126, 126);
-      ctx.restore();
+      stroke(72, 32, 1.4, '#bfefff', 0.32, 3);
+      stroke(24, 16, 1.3, '#ffffff', 0.85, 2);
     } else {
       const span = Math.min(125, total * 0.185);
       const fade = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.max(1, span * 0.84));

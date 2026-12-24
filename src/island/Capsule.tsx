@@ -40,7 +40,7 @@ export function Capsule({
   const prefs = useAppearance();
   const capRef = useRef<HTMLDivElement>(null);
   const rimRef = useRef<HTMLCanvasElement>(null);
-  const glassLight = prefs.skin === 'glass' && getLook(prefs, 'island').light > 0;
+  const glassLight = prefs.skin === 'glass' && getLook(prefs, 'island').ornament !== false;
 
   useEffect(() => {
     if (!glassLight) return;

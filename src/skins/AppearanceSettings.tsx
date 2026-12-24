@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check } from 'lucide-react';
-import { defaults, editLook, getLook, linkWindows, names, skins, windows, type Look, type Method, type Skin, type Surface } from './model';
+import { defaults, editLook, getLook, linkWindows, names, skins, windows, type Look, type Skin, type Surface } from './model';
 import { saveAppearance, useAppearance } from './appearance';
 import { updateGlassRowRay, useGlassRim } from './glassOptics';
-import { departure } from './motion';
+import { playPreviewRitual } from './ritualMotion';
+import { SkinSelect } from '../components/SkinSelect';
+import { USE_MOCK } from '../ipc/client';
+import { applyMockWallpaper, getSavedWallpaperVariant, type WallpaperVariant } from './mockWallpaper';
 import { useCompletion } from './useCompletion';
 
 function LiveSampleRow({
@@ -113,6 +116,9 @@ export function AppearanceSettings({ reduce }: { reduce: boolean }) {
   const { skin, linked } = p;
   const spec = skins[skin];
   const [target, setTarget] = useState<Surface>('panel');
+  const [wallVariant, setWallVariant] = useState<WallpaperVariant>(() =>
+    typeof window !== 'undefined' ? getSavedWallpaperVariant() : 'aurora',
+  );
   const [failed, setFailed] = useState(false);
   const sampleRow = useRef<HTMLDivElement>(null);
   const sampleTitle = useRef<HTMLSpanElement>(null);
@@ -130,12 +136,11 @@ export function AppearanceSettings({ reduce }: { reduce: boolean }) {
     if (currentSkin === 'glass' && sampleRow.current) {
       sampleRow.current.animate([{ opacity: 0 }, { opacity: 0, offset: 0.76 }, { opacity: 1 }], { duration: 440 });
     }
-    departure(el, currentSkin, look, p.method === 'swipe', false, { flashCrack: true });
+    playPreviewRitual(el, currentSkin, look, p.method === 'swipe');
   };
 
   const list = linked || target === 'panel';
   const update = (patch: Partial<Look>) => save(editLook(p, target, patch));
-  const methods: Method[] = ['hold', 'swipe', 'click'];
 
   function range(
     key: 'density' | 'pen' | 'gap' | 'sun' | 'offset' | 'height' | 'light' | 'size' | 'hold',
@@ -257,18 +262,13 @@ export function AppearanceSettings({ reduce }: { reduce: boolean }) {
           清单、灵动岛、便签和设置页统一用这套风格
         </label>
         {!linked && (
-          <select
+          <SkinSelect
             className="wp-input"
             aria-label="调整窗口"
             value={target}
-            onChange={(e) => setTarget(e.target.value as Surface)}
-          >
-            {Object.entries(windows).map(([id, name]) => (
-              <option key={id} value={id}>
-                {name}
-              </option>
-            ))}
-          </select>
+            onChange={(v) => setTarget(v as Surface)}
+            options={Object.entries(windows).map(([id, name]) => ({ value: id, label: name }))}
+          />
         )}
       </div>
 
@@ -288,7 +288,7 @@ export function AppearanceSettings({ reduce }: { reduce: boolean }) {
                     disabled={o.style === 1}
                     onChange={(e) => update({ lens: e.target.checked })}
                   />
-                  边缘折射与色散
+                  边缘折射（玻璃厚边弯折背景）
                 </label>
               )}
               {(linked || target !== 'settings') && (
@@ -298,14 +298,28 @@ export function AppearanceSettings({ reduce }: { reduce: boolean }) {
                     checked={o.guard}
                     onChange={(e) => update({ guard: e.target.checked })}
                   />
-                  随背景自动调浓淡，并始终保证文字清晰
+                  随背景自动调浓淡，保证文字清晰
                 </label>
               )}
               <p className="wp-glass-tip">
                 {o.style === 1
-                  ? '「柔雾磨砂」靠柔化背景来出质感，不会开启边缘折射。想要边缘弯折效果，切换到「清透水玻」或「厚切棱镜」。'
-                  : '「边缘折射与色散」让玻璃厚边把背后的景折弯、泛出彩虹边。玻璃浓淡往左拉更清澈如水，往右拉颜色更浓；文字清晰度始终有底线保护。'}
+                  ? '「柔雾磨砂」靠柔化背景出质感，不开边缘折射。想看边缘把背景折弯的效果，切到「清透水玻」或「厚切棱镜」。'
+                  : '好玻璃像一片薄透镜：中间清澈、只有厚边把背后的字和光弯折一下，外沿一圈极细的折光亮边。浓淡往左拉更清澈如水，文字清晰度始终有底线保护。'}
               </p>
+              {USE_MOCK && (
+                <div className="wp-wallpaper-preview">
+                  <Choices
+                    label="预览桌面背景（仅预览生效）"
+                    values={['极光桌面', '白昼浅底', '墨夜工作台']}
+                    index={wallVariant === 'daylight' ? 1 : wallVariant === 'night' ? 2 : 0}
+                    choose={(i) => {
+                      const v: WallpaperVariant = i === 1 ? 'daylight' : i === 2 ? 'night' : 'aurora';
+                      setWallVariant(v);
+                      applyMockWallpaper(v);
+                    }}
+                  />
+                </div>
+              )}
             </>
           )}
           {skin === 'paper' && (
@@ -383,7 +397,7 @@ export function AppearanceSettings({ reduce }: { reduce: boolean }) {
               onChange={(e) => update({ ornament: e.target.checked })}
             />
             {{
-              glass: '保留镜面追光与玻璃内高光细节',
+              glass: '保留弹出时一缕细光掠过玻璃边缘',
               paper: '保留铅笔屑与小胶带',
               board: '保留四角螺丝与牌轴金属细节',
               vinyl: '保留唱片露出与封套书脊细节',
@@ -412,18 +426,26 @@ export function AppearanceSettings({ reduce }: { reduce: boolean }) {
         <div>
           <Choices
             label="完成方式"
-            values={['长按', '划掉', '单击']}
-            index={methods.indexOf(p.method)}
-            choose={(i) => save({ ...p, method: methods[i]! })}
+            values={['点一下圆圈', '长按圆圈', '横划标题']}
+            index={p.method === 'click' ? 0 : p.method === 'hold' ? 1 : 2}
+            choose={(i) => save({ ...p, method: i === 0 ? 'click' : i === 1 ? 'hold' : 'swipe' })}
           />
-          {p.method === 'hold' && range('hold', '长按时长', 350, 1200, ' 毫秒')}
+          {p.method === 'hold' && range('hold', '长按多久算完成', 300, 1200, ' 毫秒')}
+          <label className="wp-switch">
+            <input
+              type="checkbox"
+              checked={p.showScrollbar}
+              onChange={(e) => save({ ...p, showScrollbar: e.target.checked })}
+            />
+            在清单边缘显示滚动条（默认隐藏，滚轮照样滑）
+          </label>
           <p>
             {p.method === 'swipe'
-              ? '横划标题完成，点击查看详情。'
+              ? '在行标题上横划一下即完成，点标题看详情。'
               : p.method === 'hold'
-                ? '按住圆圈完成，提前松手会退回，防止误完成。'
-                : '单击圆圈完成。'}
-            按 D 切换视图，Ctrl + Z 撤销。
+                ? '按住圆圈慢慢卷起/蓄力，到点飞走；中途松手会摊开复原，防止误完成。'
+                : '点一下圆圈立刻完成，点行标题看详情。'}
+            撤销按 Ctrl + Z。
           </p>
         </div>
       </div>

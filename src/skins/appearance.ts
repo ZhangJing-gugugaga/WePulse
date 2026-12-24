@@ -49,6 +49,7 @@ export function usePaint(windowName:Surface|'history') {
       ornament:String(o.ornament !== false),
       method:p.method,
       view:p.detailed?'full':'simple',
+      scrollbar:p.showScrollbar?'on':'off',
     });
     root.style.colorScheme=light?'light':'dark';
     const vars:Record<string,string|number>={

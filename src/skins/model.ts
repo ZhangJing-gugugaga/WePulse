@@ -39,8 +39,9 @@ export interface Preferences {
   method:Method;
   hold:number;
   detailed:boolean;
+  showScrollbar:boolean;
 }
-export const initial: Preferences = {skin:'glass', profiles:{}, linked:true, size:0, method:'hold', hold:650, detailed:false};
+export const initial: Preferences = {skin:'glass', profiles:{}, linked:true, size:0, method:'click', hold:520, detailed:false, showScrollbar:false};
 export function getLook(p:Preferences, target:Surface) {
   const profile=p.profiles[p.skin];
   return profile?.[p.linked?'panel':target] ?? profile?.panel ?? defaults(p.skin);
@@ -67,10 +68,10 @@ export function readPrefs(raw:string|null):Preferences {
   try {
     const data=JSON.parse(raw);
     if (!names.includes(data.skin)) return initial;
-    const p:Preferences={...initial,skin:data.skin, profiles:{}, linked:data.linked!==false, detailed:data.detailed===true};
+    const p:Preferences={...initial,skin:data.skin, profiles:{}, linked:data.linked!==false, detailed:data.detailed===true, showScrollbar:data.showScrollbar===true};
     if (['click','swipe','hold'].includes(data.method)) p.method=data.method;
     if (Number.isInteger(data.size) && data.size>=-1 && data.size<=6) p.size=data.size;
-    if (Number.isInteger(data.hold) && data.hold>=350 && data.hold<=1200) p.hold=data.hold;
+    if (Number.isInteger(data.hold) && data.hold>=300 && data.hold<=1200) p.hold=data.hold;
     for(const skin of names) {
       for(const target of Object.keys(windows) as Surface[]) {
         const saved=data.profiles?.[skin]?.[target];

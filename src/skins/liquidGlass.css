@@ -45,8 +45,8 @@
   /* 深烟玻璃（浅墨白字） */
   --m-tint: color-mix(in srgb, var(--sk-base, #0b2434) 78%, #0b2c3d);
   --m-k: calc(0.2 + var(--sk-density, 0.58) * 1.3);
-  --m-thin: 0.1;
-  --m-dense: 0.26;
+  --m-thin: 0.11;
+  --m-dense: 0.24;
   --m-blur: 5px;
   --m-sat: 1.85;
   --m-bri: 0.9;
@@ -134,12 +134,12 @@
 
 /* 三档质感 */
 :root[data-skin="glass"][data-finish="0"] {
-  --m-blur: 5px;
+  --m-blur: 12px;
   --m-bevel: 1;
 }
 :root[data-skin="glass"][data-finish="1"] {
-  /* Frosted 官方参数：雾面扩散，不折射（lens 在控制器里关闭） */
-  --m-blur: 22px;
+  /* Frosted：高模糊雾面扩散，不折射 */
+  --m-blur: 30px;
   --m-bevel: 0.45;
   --m-thin: 0.26;
   --m-dense: 0.45;
@@ -157,8 +157,8 @@
   --m-floor-min: 0.22;
 }
 :root[data-skin="glass"][data-finish="2"] {
-  /* Thick slab + Vivid：更宽更猛的边缘折射、更强色散、更强倒角高光 */
-  --m-blur: 4px;
+  /* Thick slab：宽厚折射棱镜，适度色散 */
+  --m-blur: 8px;
   --m-thin: 0.06;
   --m-dense: 0.2;
   --m-sat: 2.05;
@@ -183,7 +183,7 @@
 :root[data-skin="glass"],
 :root[data-skin="glass"] :is(
   .wp-panel, .wp-capsule, .wp-note, .wp-toast, .wp-live-card, .wp-settings, .wp-settings--onboard,
-  dialog.wp-more, dialog.wp-row-menu, .wp-postpone, .wp-settings .wp-card
+  dialog.wp-more, dialog.wp-row-menu, .wp-postpone
 ) {
   --veil-k: min(1, var(--m-k));
   --tint-a: min(0.95, max(var(--floor, 0), var(--m-floor-min), calc((var(--m-thin) + (var(--m-dense) - var(--m-thin)) * var(--density, 0.38)) * var(--m-k))));
@@ -195,32 +195,31 @@
     saturate(var(--keep, 1));
 }
 
-/* 边缘倒角与高光：Glasswork 9 层 bevel（按 catch / bevel / shadow / veil-k 缩放） */
+/* 双层菲涅尔亮边（Levi 5.0）：极细 1px 内侧亮线 + 下内侧折射暗细线 + 外侧 0.5px 接触暗线 + 干净落影。
+   不用 7px 宽柔光晕、不用外发光霓虹圈——那些是「肥皂泡厚膜感」的来源。 */
 :root[data-skin="glass"] {
   --m-edge-dark:
-    inset 1.5px 1.5px 1px -1px rgba(255, 255, 255, calc(0.82 * var(--m-catch))),
-    inset -1.5px -1.5px 1px -1px rgba(215, 248, 255, calc(0.42 * var(--m-catch))),
-    inset 0 0 0 0.5px rgba(255, 255, 255, calc(0.24 * var(--m-catch))),
-    0 0 0 0.5px rgba(0, 8, 18, calc(0.32 * var(--m-shadow))),
-    0 18px 42px -14px rgba(0, 10, 26, calc(0.46 * var(--m-shadow))),
-    0 3px 10px -4px rgba(0, 10, 26, calc(0.24 * var(--m-shadow))),
-    inset 0 7px 9px -7px rgba(220, 250, 255, calc(0.55 * var(--veil-k) * var(--m-bevel))),
-    inset 5px 0 9px -7px rgba(220, 250, 255, calc(0.26 * var(--veil-k) * var(--m-bevel))),
-    inset -5px 0 9px -7px rgba(200, 245, 255, calc(0.16 * var(--veil-k) * var(--m-bevel))),
-    inset 0 -7px 9px -7px rgba(0, 12, 26, calc(0.18 * var(--veil-k) * var(--m-bevel)));
+    inset 0 1px 0.5px 0 rgba(255, 255, 255, calc(0.6 * var(--m-catch))),
+    inset 0 -1px 0.5px 0 rgba(215, 248, 255, calc(0.22 * var(--m-catch))),
+    inset 1px 0 0.5px 0 rgba(235, 252, 255, calc(0.24 * var(--m-catch))),
+    inset -1px 0 0.5px 0 rgba(235, 252, 255, calc(0.24 * var(--m-catch))),
+    inset 0 0 0 0.5px rgba(255, 255, 255, calc(0.16 * var(--m-catch))),
+    inset 0 -2px 2px -1px rgba(3, 14, 26, calc(0.42 * var(--m-bevel))),
+    0 0 0 0.5px rgba(4, 14, 28, calc(0.34 * var(--m-shadow))),
+    0 18px 40px -18px rgba(0, 10, 26, calc(0.44 * var(--m-shadow))),
+    0 3px 8px -4px rgba(0, 10, 26, calc(0.22 * var(--m-shadow)));
 }
 :root[data-skin="glass"][data-pale="true"] {
   --m-edge-dark:
-    inset 1.5px 1.5px 1px -1px rgba(255, 255, 255, calc(0.98 * var(--m-catch))),
-    inset -1.5px -1.5px 1px -1px rgba(255, 255, 255, calc(0.72 * var(--m-catch))),
-    inset 0 0 0 0.5px rgba(255, 255, 255, calc(0.42 * var(--m-catch))),
-    0 0 0 0.5px rgba(10, 40, 62, calc(0.13 * var(--m-shadow))),
-    0 18px 42px -16px rgba(12, 46, 72, calc(0.24 * var(--m-shadow))),
-    0 2px 6px -3px rgba(12, 46, 72, calc(0.12 * var(--m-shadow))),
-    inset 0 7px 9px -7px rgba(255, 255, 255, calc(0.85 * var(--veil-k) * var(--m-bevel))),
-    inset 5px 0 9px -7px rgba(255, 255, 255, calc(0.42 * var(--veil-k) * var(--m-bevel))),
-    inset -5px 0 9px -7px rgba(255, 255, 255, calc(0.24 * var(--veil-k) * var(--m-bevel))),
-    inset 0 -7px 9px -7px rgba(18, 60, 80, calc(0.08 * var(--veil-k) * var(--m-bevel)));
+    inset 0 1px 0.5px 0 rgba(255, 255, 255, calc(0.98 * var(--m-catch))),
+    inset 0 -1px 0.5px 0 rgba(255, 255, 255, calc(0.68 * var(--m-catch))),
+    inset 1px 0 0.5px 0 rgba(255, 255, 255, calc(0.72 * var(--m-catch))),
+    inset -1px 0 0.5px 0 rgba(255, 255, 255, calc(0.72 * var(--m-catch))),
+    inset 0 0 0 0.5px rgba(255, 255, 255, calc(0.55 * var(--m-catch))),
+    inset 0 -1.5px 2px -1px rgba(16, 50, 70, calc(0.16 * var(--m-bevel))),
+    0 0 0 0.5px rgba(10, 40, 62, calc(0.16 * var(--m-shadow))),
+    0 16px 36px -16px rgba(12, 46, 72, calc(0.22 * var(--m-shadow))),
+    0 2px 6px -3px rgba(12, 46, 72, calc(0.1 * var(--m-shadow)));
 }
 
 /* ---------- 外层悬浮厚玻璃板（折射 lens 挂载面） ---------- */
@@ -241,45 +240,28 @@
     --density 500ms ease, --keep 500ms ease, --floor 500ms ease, box-shadow 420ms ease;
 }
 
-/* 静态室内主光（左上 34%,22% 灯位） */
-:root[data-skin="glass"] :is(.wp-panel, .wp-capsule, .wp-note, .wp-toast, .wp-live-card)::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  border-radius: inherit;
-  pointer-events: none;
-  background:
-    radial-gradient(ellipse 58% 46% at 22% 8%, var(--m-lamp), transparent 72%);
-  box-shadow: none;
-  opacity: var(--m-catch);
-}
-
-/* 鼠标跟随镜面反光：inset:0 不溢出 scrollWidth，@property 平滑追踪光心 */
-@property --glare-cx { syntax: '<percentage>'; inherits: false; initial-value: 34%; }
-@property --glare-cy { syntax: '<percentage>'; inherits: false; initial-value: 22%; }
-:root[data-skin="glass"] :is(.wp-panel, .wp-capsule, .wp-note, .wp-live-card)::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  border-radius: inherit;
-  pointer-events: none;
-  background: radial-gradient(circle 210px at var(--glare-cx, 34%) var(--glare-cy, 22%), var(--m-glare), transparent 72%);
-  opacity: var(--glare-on, 0);
-  transform: none;
-  transition:
-    opacity 420ms var(--g-ease-out),
-    --glare-cx 260ms var(--g-ease-out),
-    --glare-cy 260ms var(--g-ease-out);
-}
-:root[data-skin="glass"][data-ornament="false"] :is(.wp-panel, .wp-capsule, .wp-note, .wp-live-card)::after {
-  display: none;
-}
-
+/* 玻璃表面本身不发光、不放灯斑或鼠标白雾团；通透感只来自环境透射、边缘折射与菲涅尔细边 */
 /* 面板圆角与连续曲率：胶囊保持正圆防止两端压扁 */
 :root[data-skin="glass"] .wp-panel { border-radius: 24px; }
-:root[data-skin="glass"] .wp-capsule { border-radius: 999px !important; }
+:root[data-skin="glass"] .wp-capsule {
+  border-radius: 999px !important;
+  --m-blur: 8.5px;
+  --m-sat: 1.6;
+  --m-bri: 0.96;
+  --m-thin: 0.1;
+  --m-dense: 0.22;
+  --m-filter:
+    blur(var(--m-blur)) saturate(var(--m-sat)) brightness(var(--m-bri)) saturate(var(--keep, 1));
+}
+:root[data-skin="glass"][data-pale="true"] .wp-capsule {
+  --m-sat: 1.45;
+  --m-bri: 1.03;
+  --m-thin: 0.14;
+  --m-dense: 0.28;
+}
+:root[data-skin="glass"][data-finish="1"] .wp-capsule {
+  --m-blur: 14px;
+}
 :root[data-skin="glass"] .wp-note,
 :root[data-skin="glass"] .wp-toast { border-radius: 20px; }
 :root[data-skin="glass"] .wp-live-card { border-radius: 18px !important; }
@@ -293,7 +275,7 @@
 
 /* 灵动岛胶囊内的扫光收敛为更克制的柔光，避免与折射叠成白条 */
 :root[data-skin="glass"] .wp-capsule .wp-preview::after {
-  background: linear-gradient(105deg, transparent 38%, rgba(255, 255, 255, 0.16) 50%, transparent 60%);
+  background: none !important;
 }
 :root[data-skin="glass"] .wp-rim-canvas { z-index: 10; border-radius: inherit; pointer-events: none; }
 
@@ -454,8 +436,11 @@
   position: relative;
   isolation: isolate;
   background: color-mix(in srgb, var(--m-tint) calc(var(--tint-a) * 100%), transparent) !important;
-  backdrop-filter: var(--m-filter) !important;
-  -webkit-backdrop-filter: var(--m-filter) !important;
+  position: relative;
+  border: 0 !important;
+  box-shadow: var(--m-edge-dark) !important;
+  backdrop-filter: var(--m-filter) var(--glass-lens,) !important;
+  -webkit-backdrop-filter: var(--m-filter) var(--glass-lens,) !important;
   color: var(--m-ink);
   border-radius: 0;
 }
@@ -464,29 +449,19 @@
   background: transparent !important;
 }
 /* 极轻的环境极光底层：给内层玻璃卡片柔和的颜色梯度，不靠模糊雾块 */
-:root[data-skin="glass"] .wp-settings::before,
-:root[data-skin="glass"] .wp-settings--onboard::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  pointer-events: none;
-  background:
-    radial-gradient(ellipse 50% 36% at 84% 4%, color-mix(in srgb, var(--sk-accent) 18%, transparent), transparent 72%),
-    radial-gradient(ellipse 46% 40% at 28% 96%, color-mix(in srgb, var(--sk-accent) 12%, transparent), transparent 74%);
-}
+
 :root[data-skin="glass"] :is(.wp-settings-nav, .wp-settings-main, .wp-onboard-head, .wp-onboard-body, .wp-onboard-foot) {
   position: relative;
   z-index: 1;
 }
 :root[data-skin="glass"] .wp-settings-nav {
-  background: color-mix(in srgb, #ffffff 5%, transparent) !important;
+  background: transparent !important;
   border-right: 0.5px solid var(--m-sep) !important;
   backdrop-filter: none !important;
   box-shadow: none !important;
 }
 :root[data-skin="glass"][data-pale="true"] .wp-settings-nav {
-  background: color-mix(in srgb, #ffffff 24%, transparent) !important;
+  background: transparent !important;
 }
 :root[data-skin="glass"] .wp-settings-brand,
 :root[data-skin="glass"] .wp-settings h2,
@@ -497,16 +472,16 @@
 /* 凸起玻璃卡：更亮一层玻璃 + 静态内高光，不叠嵌套毛玻璃（保 60fps 与纯净度） */
 :root[data-skin="glass"] .wp-settings .wp-card:not(.wp-card--warn, .wp-card--ok) {
   position: relative;
-  background: var(--m-card-sheen), linear-gradient(var(--m-card-veil), var(--m-card-veil)), var(--m-card-fill) !important;
+  background: rgba(255, 255, 255, 0.055) !important;
   backdrop-filter: none !important;
   border: 1px solid transparent !important;
-  border-radius: 20px !important;
-  box-shadow:
-    inset 1px 1px 0 var(--m-card-lip),
-    inset 0 0 0 1px var(--m-card-ring),
-    0 12px 28px -14px rgba(0, 14, 28, 0.34),
-    0 2px 6px -3px rgba(0, 14, 28, 0.12) !important;
-  transition: box-shadow 260ms var(--g-ease-out);
+  border-radius: 14px !important;
+  box-shadow: inset 0 0 0 1px rgba(205, 245, 255, 0.11) !important;
+  transition: background-color 200ms ease, box-shadow 200ms ease;
+}
+:root[data-skin="glass"][data-pale="true"] .wp-settings .wp-card:not(.wp-card--warn, .wp-card--ok) {
+  background: rgba(255, 255, 255, 0.42) !important;
+  box-shadow: inset 0 0 0 1px rgba(14, 52, 68, 0.08) !important;
 }
 @supports (corner-shape: superellipse(1.4)) {
   :root[data-skin="glass"] .wp-settings .wp-card { corner-shape: superellipse(1.4); }
@@ -1002,4 +977,564 @@
   --wp-pane-warn: #8a4704;
   --wp-tone-danger: #b42323;
   --wp-pane-danger: #b42323;
+}
+
+/* ==========================================================================
+ * 水光玻璃最终定稿（去墨色翻转、去套框白补丁、圆润水光灵动岛、零透字叠字）
+ * ========================================================================== */
+:root[data-skin="glass"] {
+  --m-tint: color-mix(in srgb, var(--sk-base, #0b2434) 64%, #1b6b82);
+  --m-thin: 0.16;
+  --m-dense: 0.27;
+  --m-blur: 24px;
+  --m-sat: 1.95;
+  --m-bri: 1.12;
+  --m-con: 1;
+  --m-floor-min: 0.2;
+  --m-ink: #f5fbff;
+  --m-ink-solid: #f5fbff;
+  --m-ink-2: #dff2fa;
+  --m-ink-3: #c3e2ee;
+  --m-row-hover: rgba(255, 255, 255, 0.07);
+  --m-row-selected: rgba(255, 255, 255, 0.11);
+  --m-seg-thumb: linear-gradient(180deg, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0.14));
+  --m-seg-ink: #f5fbff;
+  --m-seg-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32), 0 1px 4px rgba(0, 14, 28, 0.18);
+  --m-track: rgba(255, 255, 255, 0.08);
+  --wp-tone-danger: #ffb5aa;
+  --wp-tone-warn: #ffd38a;
+}
+:root[data-skin="glass"][data-pale="true"] {
+  --m-tint: rgba(250, 254, 253, 0.96);
+  --m-thin: 0.36;
+  --m-dense: 0.48;
+  --m-blur: 24px;
+  --m-sat: 1.8;
+  --m-bri: 1.05;
+  --m-floor-min: 0.3;
+  --m-seg-thumb: rgba(255, 255, 255, 0.95);
+  --m-seg-ink: #0d2632;
+  --m-seg-shadow: 0 1px 5px rgba(10, 40, 60, 0.12), inset 0 1px 0 #ffffff;
+  --m-track: rgba(14, 52, 68, 0.06);
+  --wp-tone-danger: #b42323;
+  --wp-tone-warn: #8a4704;
+}
+:root[data-skin="glass"][data-finish="0"] { --m-blur: 15px; }
+:root[data-skin="glass"][data-finish="2"] { --m-blur: 20px; }
+
+/* 极简/全部开关：只有一层极淡滑轨，不套灰框也不套白胶囊 */
+:root[data-skin="glass"] .wp-view-switch {
+  background: var(--m-track) !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  padding: 2px !important;
+  border-radius: 999px !important;
+}
+:root[data-skin="glass"] .wp-view-switch span {
+  border: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  color: var(--m-ink-2) !important;
+}
+:root[data-skin="glass"] .wp-view-switch span.is-on {
+  color: var(--m-seg-ink) !important;
+}
+
+/* 标题/标题拖拽区彻底去框 */
+:root[data-skin="glass"] :is(.wp-title-label, .wp-title-grip) {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  color: var(--m-ink) !important;
+}
+
+/* 行 hover / 选中绝不落白补丁 */
+:root[data-skin="glass"] .wp-row:hover,
+:root[data-skin="glass"] .wp-row:focus-within,
+:root[data-skin="glass"] .wp-row--selected {
+  background: var(--m-row-hover) !important;
+  box-shadow: none !important;
+}
+:root[data-skin="glass"] .wp-row-title,
+:root[data-skin="glass"] .wp-live-row-title { color: var(--m-ink) !important; text-shadow: none !important; }
+:root[data-skin="glass"] :is(.wp-row-context, .wp-row-byline, .wp-due, .wp-list-heading, .wp-tab:not([aria-selected="true"]):not(.wp-tab--active)) {
+  color: var(--m-ink-2) !important;
+}
+:root[data-skin="glass"] .wp-simple-more,
+:root[data-skin="glass"] .wp-simple-foot button {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  color: var(--m-ink-2) !important;
+  font-size: 12px !important;
+  padding: 4px 8px !important;
+  border-radius: 8px !important;
+}
+:root[data-skin="glass"] .wp-simple-more:hover {
+  color: var(--m-ink) !important;
+  background: var(--m-row-hover) !important;
+}
+:root[data-skin="glass"] .wp-simple-foot { padding: 2px 0 6px !important; }
+
+/* 撤销条与提示条：窄水光玻璃胶囊 */
+:root[data-skin="glass"] .wp-undo,
+:root[data-skin="glass"] .wp-banner,
+:root[data-skin="glass"] .wp-skin-hint {
+  background: color-mix(in srgb, var(--m-tint) 88%, transparent) !important;
+  backdrop-filter: blur(26px) saturate(1.8) !important;
+  -webkit-backdrop-filter: blur(26px) saturate(1.8) !important;
+  color: var(--m-ink) !important;
+  border: 1px solid transparent !important;
+  box-shadow: inset 0 0 0 1px var(--m-sep), 0 8px 20px -8px rgba(0, 14, 28, 0.24) !important;
+  border-radius: 999px !important;
+  padding: 5px 10px 5px 13px !important;
+  font-size: 12px !important;
+}
+:root[data-skin="glass"] .wp-banner { border-radius: 12px !important; margin: 4px 10px !important; }
+:root[data-skin="glass"] .wp-undo .wp-undo-btn { color: var(--sk-accent) !important; background: transparent !important; }
+:root[data-skin="glass"][data-pale="true"] .wp-undo .wp-undo-btn { color: #0b5f57 !important; }
+:root[data-skin="glass"] .wp-undo .wp-icon-btn { color: var(--m-ink-2) !important; }
+
+/* 缺口抽屉：内联展开 + 高不透明底，绝不透底字 */
+:root[data-skin="glass"] .wp-gap-drawer {
+  position: relative !important;
+  left: auto !important;
+  right: auto !important;
+  top: auto !important;
+  z-index: 1 !important;
+  max-height: none !important;
+  overflow: visible !important;
+  margin: 6px 10px 4px !important;
+  background: rgba(18, 50, 68, 0.96) !important;
+  color: #f5fbff !important;
+  border: 1px solid rgba(200, 242, 255, 0.2) !important;
+  border-radius: 14px !important;
+  box-shadow: none !important;
+  padding: 10px 12px !important;
+}
+:root[data-skin="glass"][data-pale="true"] .wp-gap-drawer {
+  background: rgba(250, 254, 253, 0.98) !important;
+  color: #0d2632 !important;
+  border-color: rgba(14, 52, 68, 0.12) !important;
+}
+:root[data-skin="glass"] .wp-gap-drawer :is(.wp-gap-range, .wp-gap-reason, strong, p) { color: inherit !important; }
+:root[data-skin="glass"] .wp-gap-drawer .wp-text-act { color: var(--sk-accent) !important; background: rgba(255,255,255,0.08) !important; }
+:root[data-skin="glass"][data-pale="true"] .wp-gap-drawer .wp-text-act { color: #0b5f57 !important; background: rgba(11, 95, 87, 0.08) !important; }
+
+/* 顶部单行内联提醒条 */
+:root[data-skin] .wp-inline-remind {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 10px 2px;
+  padding: 5px 10px 5px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--wp-text-1);
+  border: 1px solid var(--wp-hairline);
+}
+:root[data-skin="glass"] .wp-inline-remind {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: transparent;
+  box-shadow: inset 0 0 0 1px var(--m-sep);
+  color: var(--m-ink);
+}
+.wp-inline-remind-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--wp-tone-warn, #f5b94c); flex: none; }
+.wp-inline-remind-title {
+  flex: 1 1 auto; min-width: 0; text-align: left;
+  background: transparent; border: 0; color: inherit; font: inherit;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer;
+}
+.wp-inline-remind-acts { display: inline-flex; align-items: center; gap: 8px; flex: none; }
+.wp-inline-remind-acts .wp-text-act { padding: 2px 6px !important; font-size: 12px !important; }
+:root[data-skin="glass"] .wp-inline-remind-acts .wp-text-act { color: var(--sk-accent) !important; background: transparent !important; }
+:root[data-skin="glass"][data-pale="true"] .wp-inline-remind-acts .wp-text-act { color: #0b5f57 !important; }
+
+/* 简报页：去灰框去外盒 */
+:root[data-skin="glass"] .wp-briefing {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  padding: 6px 12px 10px !important;
+}
+:root[data-skin="glass"] .wp-briefing-lead { color: var(--m-ink) !important; font-size: 13.5px !important; font-weight: 700 !important; line-height: 1.6 !important; }
+:root[data-skin="glass"] .wp-briefing-sub { color: var(--m-ink-3) !important; font-size: 11.5px !important; }
+:root[data-skin="glass"] textarea.wp-briefing-editor {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  outline: none !important;
+  resize: none !important;
+  overflow: hidden !important;
+  color: var(--m-ink) !important;
+  font-size: 12.5px !important;
+  line-height: 1.8 !important;
+  padding: 4px 0 !important;
+  min-height: 180px;
+}
+:root[data-skin] textarea.wp-briefing-editor { resize: none !important; scrollbar-width: none; }
+:root[data-skin] textarea.wp-briefing-editor::-webkit-scrollbar { display: none !important; }
+
+/* 输入框与快捷抽屉去厚灰框 */
+:root[data-skin="glass"] :is(.wp-quickadd, .wp-find) {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  padding-inline: 10px !important;
+}
+:root[data-skin="glass"] .wp-quickadd input,
+:root[data-skin="glass"] .wp-find input {
+  background: rgba(255, 255, 255, 0.07) !important;
+  border: 0 !important;
+  box-shadow: inset 0 0 0 1px var(--m-sep) !important;
+  color: var(--m-ink) !important;
+  border-radius: 999px !important;
+}
+:root[data-skin="glass"][data-pale="true"] .wp-quickadd input,
+:root[data-skin="glass"][data-pale="true"] .wp-find input {
+  background: rgba(255, 255, 255, 0.5) !important;
+}
+
+/* ---------- 灵动岛：圆润饱满的水光玻璃胶囊 ---------- */
+:root[data-skin="glass"] .wp-capsule {
+  height: 58px !important;
+  min-height: 58px !important;
+  max-height: 58px !important;
+  border-radius: 999px !important;
+  padding: 0 9px 0 14px !important;
+  display: flex !important;
+  align-items: center !important;
+  gap: 8px !important;
+  --m-blur: 18px;
+  --m-sat: 1.95;
+  --m-bri: 1.14;
+  --m-thin: 0.14;
+  --m-dense: 0.24;
+  --m-floor-min: 0.18;
+  --m-filter: blur(var(--m-blur)) saturate(var(--m-sat)) brightness(var(--m-bri));
+  box-shadow:
+    inset 0 1.2px 0.8px 0 rgba(255, 255, 255, calc(0.72 * var(--m-catch))),
+    inset 0 -1px 0.8px 0 rgba(215, 250, 255, calc(0.28 * var(--m-catch))),
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.22),
+    0 0 0 0.5px rgba(4, 18, 34, 0.24),
+    inset 0 -3px 6px -4px rgba(4, 24, 40, 0.32),
+    0 10px 26px -12px rgba(0, 18, 36, 0.34),
+    0 2px 6px -2px rgba(0, 18, 36, 0.16) !important;
+}
+:root[data-skin="glass"][data-pale="true"] .wp-capsule {
+  --m-bri: 1.05;
+  --m-sat: 1.75;
+  --m-thin: 0.32;
+  --m-dense: 0.44;
+  box-shadow:
+    inset 0 1.2px 1px 0 rgba(255, 255, 255, 0.96),
+    inset 0 -1px 1px 0 rgba(255, 255, 255, 0.7),
+    0 0 0 0.5px rgba(14, 52, 68, 0.14),
+    0 10px 24px -12px rgba(12, 46, 72, 0.24),
+    0 2px 5px -2px rgba(12, 46, 72, 0.1) !important;
+}
+:root[data-skin="glass"] .wp-capsule .wp-preview {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+  text-align: left;
+}
+:root[data-skin="glass"] .wp-capsule .wp-preview::before,
+:root[data-skin="glass"] .wp-capsule .wp-preview::after { content: none !important; }
+:root[data-skin="glass"] .wp-capsule-text {
+  display: flex !important;
+  flex-direction: column !important;
+  justify-content: center !important;
+  gap: 1px !important;
+  min-width: 0;
+  line-height: 1.25 !important;
+  color: var(--m-ink) !important;
+  text-shadow: none !important;
+}
+:root[data-skin="glass"] .wp-capsule-text > span {
+  font-size: 13px !important;
+  font-weight: 600 !important;
+  line-height: 18px !important;
+  color: var(--m-ink) !important;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+:root[data-skin="glass"] .wp-capsule-text small {
+  font-size: 11px !important;
+  line-height: 14px !important;
+  color: var(--m-ink-2) !important;
+  opacity: 0.88 !important;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+:root[data-skin="glass"] .wp-capsule-arrows {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  background: transparent !important;
+  border: 0 !important;
+}
+:root[data-skin="glass"] .wp-capsule-arrows .wp-icon-btn {
+  width: 24px !important;
+  height: 24px !important;
+  min-height: 24px !important;
+  padding: 0 !important;
+  border-radius: 50% !important;
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  color: var(--m-ink-2) !important;
+  opacity: 0.85 !important;
+}
+:root[data-skin="glass"] .wp-capsule-arrows .wp-icon-btn:hover {
+  background: rgba(255, 255, 255, 0.14) !important;
+  color: var(--m-ink) !important;
+  opacity: 1 !important;
+}
+:root[data-skin="glass"][data-pale="true"] .wp-capsule-arrows .wp-icon-btn:hover {
+  background: rgba(255, 255, 255, 0.65) !important;
+}
+
+/* ---------- 收尾：简报 flex 固定底栏、裸图标、胶囊水滴玻璃 ---------- */
+:root[data-skin] .wp-panel-body:has(> .wp-briefing) {
+  display: flex !important;
+  flex-direction: column !important;
+  overflow: hidden !important;
+  padding: 4px 0 8px !important;
+}
+:root[data-skin] .wp-briefing {
+  flex: 1 1 auto !important;
+  min-height: 0 !important;
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 8px !important;
+  overflow: hidden !important;
+  margin: 0 !important;
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+}
+:root[data-skin] .wp-briefing-head { flex: none; }
+:root[data-skin] textarea.wp-briefing-editor {
+  flex: 1 1 auto !important;
+  height: auto !important;
+  min-height: 0 !important;
+  max-height: none !important;
+  overflow-y: auto !important;
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  outline: none !important;
+  resize: none !important;
+  color: var(--wp-text-1) !important;
+  padding: 6px 2px !important;
+  line-height: 1.8 !important;
+}
+:root[data-skin="glass"] textarea.wp-briefing-editor,
+:root[data-skin="glass"] textarea.wp-briefing-editor:focus {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  color: var(--m-ink) !important;
+}
+:root[data-skin] .wp-briefing-actions {
+  flex: none !important;
+  display: flex !important;
+  align-items: center !important;
+  gap: 8px !important;
+  padding: 8px 2px 2px !important;
+  margin: 0 !important;
+}
+:root[data-skin="glass"] .wp-briefing-lead { font-size: 13px !important; color: var(--m-ink) !important; font-weight: 600 !important; }
+
+/* 玻璃行 hover 内嵌 Pin/闹钟按钮去方框底（裸图标） */
+:root[data-skin="glass"] .wp-row-side .wp-icon-btn {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  color: var(--m-ink-2) !important;
+}
+:root[data-skin="glass"] .wp-row-side .wp-icon-btn:hover { color: var(--m-ink) !important; }
+/* 玻璃选中 tab 里的数字提亮可读 */
+:root[data-skin="glass"] .wp-tab[aria-selected="true"],
+:root[data-skin="glass"] .wp-tab--active,
+:root[data-skin="glass"] .wp-tab[aria-selected="true"] * {
+  color: var(--m-ink) !important;
+}
+/* 菜单内皮肤小圆点选中态：一圈干净细白环（无大绿圈） */
+:root[data-skin] .wp-more-skins button[aria-pressed="true"] {
+  background: transparent !important;
+  box-shadow: none !important;
+}
+:root[data-skin] .wp-more-skins button[aria-pressed="true"] i {
+  box-shadow: 0 0 0 1.5px var(--wp-text-1, #ffffff) !important;
+  outline: 0 !important;
+}
+
+/* 灵动岛「水滴玻璃」：按胶囊正下方亮度平滑切换浅白纱黑字 / 清亮海水玻璃白字（局部自洽闭环） */
+:root[data-skin="glass"] .wp-capsule[data-cap-ink] {
+  --tint-a: min(0.88, max(var(--floor, 0), calc((var(--m-thin) + (var(--m-dense) - var(--m-thin)) * var(--density, 0.3)) * var(--m-k))));
+}
+:root[data-skin="glass"] .wp-capsule[data-cap-ink="dark"] {
+  /* 亮壁纸上的清透水滴玻璃：薄薄白纱 + 深海青黑字，圆润如水珠 */
+  --m-tint: rgba(252, 254, 255, 0.95);
+  --m-thin: 0.26;
+  --m-dense: 0.38;
+  --m-blur: 18px;
+  --m-sat: 1.85;
+  --m-bri: 1.06;
+  --m-filter: blur(var(--m-blur)) saturate(var(--m-sat)) brightness(var(--m-bri));
+  --m-ink: #0c2532;
+  --m-ink-2: #274c5c;
+  color: #0c2532 !important;
+  box-shadow:
+    inset 0 1.5px 1px 0 rgba(255, 255, 255, 0.96),
+    inset 0 -1px 1px 0 rgba(255, 255, 255, 0.78),
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.8),
+    0 0 0 0.5px rgba(12, 45, 65, 0.14),
+    0 10px 24px -10px rgba(10, 40, 65, 0.22),
+    0 2px 6px -2px rgba(10, 40, 65, 0.1) !important;
+}
+:root[data-skin="glass"] .wp-capsule[data-cap-ink="light"] {
+  /* 暗壁纸上的清透海水玻璃：低浓度青蓝 tint + 亮白字，清亮不发黑 */
+  --m-tint: color-mix(in srgb, var(--sk-base, #0b2434) 55%, #2c8ca4);
+  --m-thin: 0.14;
+  --m-dense: 0.24;
+  --m-blur: 18px;
+  --m-sat: 2.0;
+  --m-bri: 1.16;
+  --m-filter: blur(var(--m-blur)) saturate(var(--m-sat)) brightness(var(--m-bri));
+  --m-ink: #f7fdff;
+  --m-ink-2: #e2f4fc;
+  color: #f7fdff !important;
+  box-shadow:
+    inset 0 1.4px 1px 0 rgba(255, 255, 255, 0.75),
+    inset 0 -1px 1px 0 rgba(215, 250, 255, 0.35),
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.3),
+    0 0 0 0.5px rgba(6, 30, 50, 0.22),
+    0 10px 24px -10px rgba(0, 22, 44, 0.3),
+    0 2px 6px -2px rgba(0, 22, 44, 0.14) !important;
+}
+:root[data-skin="glass"] .wp-capsule[data-cap-ink] .wp-capsule-text,
+:root[data-skin="glass"] .wp-capsule[data-cap-ink] .wp-capsule-text > span { color: var(--m-ink) !important; }
+:root[data-skin="glass"] .wp-capsule[data-cap-ink] .wp-capsule-text small { color: var(--m-ink-2) !important; }
+:root[data-skin="glass"] .wp-capsule[data-cap-ink] .wp-capsule-arrows .wp-icon-btn { color: var(--m-ink-2) !important; }
+
+/* ==========================================================================
+ * 珍珠水光终极配方：通透斜向珠光膜 + 薄 tint + 高饱和提亮 + 细水光边（去石板灰与厚白圈）
+ * ========================================================================== */
+:root[data-skin="glass"] {
+  --m-thin: 0.14;
+  --m-dense: 0.24;
+  --m-blur: 15px;
+  --m-sat: 2.0;
+  --m-bri: 1.16;
+}
+:root[data-skin="glass"] :is(.wp-panel, .wp-note, .wp-live-card) {
+  background:
+    linear-gradient(145deg, rgba(255, 255, 255, 0.09) 0%, rgba(255, 255, 255, 0.01) 36%, rgba(130, 225, 255, 0.04) 70%, rgba(255, 255, 255, 0.05) 100%),
+    color-mix(in srgb, var(--m-tint) calc(var(--tint-a) * 100%), transparent) !important;
+}
+:root[data-skin="glass"][data-pale="true"] :is(.wp-panel, .wp-note, .wp-live-card) {
+  --m-thin: 0.3;
+  --m-dense: 0.42;
+  background:
+    linear-gradient(145deg, rgba(255, 255, 255, 0.42) 0%, rgba(255, 255, 255, 0.14) 42%, rgba(200, 245, 255, 0.22) 100%),
+    color-mix(in srgb, var(--m-tint) calc(var(--tint-a) * 100%), transparent) !important;
+}
+
+/* 水滴灵动岛：极薄珍珠膜 + 同色辉光托字（底色保持水光透明，不糊灰白厚纱、不套白圈） */
+:root[data-skin="glass"] .wp-capsule[data-cap-ink="dark"] {
+  --m-tint: rgba(255, 255, 255, 0.92);
+  --m-thin: 0.16;
+  --m-dense: 0.26;
+  --m-blur: 13px;
+  --m-sat: 2.15;
+  --m-bri: 1.12;
+  --m-filter: blur(var(--m-blur)) saturate(var(--m-sat)) brightness(var(--m-bri));
+  --m-ink: #0a2635;
+  --m-ink-2: #21485b;
+  background:
+    linear-gradient(135deg, rgba(255, 255, 255, 0.42), rgba(255, 255, 255, 0.08) 48%, rgba(185, 240, 255, 0.26)),
+    color-mix(in srgb, var(--m-tint) calc(var(--tint-a) * 100%), transparent) !important;
+  box-shadow:
+    inset 0 1px 0.6px 0 rgba(255, 255, 255, 0.88),
+    inset 0 -1px 1px 0 rgba(255, 255, 255, 0.42),
+    0 0 0 0.5px rgba(255, 255, 255, 0.38),
+    0 12px 26px -12px rgba(8, 36, 58, 0.26),
+    0 2px 5px -2px rgba(8, 36, 58, 0.1) !important;
+}
+:root[data-skin="glass"] .wp-capsule[data-cap-ink="dark"] .wp-capsule-text > span {
+  color: #0a2635 !important;
+  text-shadow: 0 0 10px rgba(255, 255, 255, 0.72), 0 1px 2px rgba(255, 255, 255, 0.5) !important;
+}
+:root[data-skin="glass"] .wp-capsule[data-cap-ink="dark"] .wp-capsule-text small {
+  color: #1d4457 !important;
+  text-shadow: 0 0 8px rgba(255, 255, 255, 0.75) !important;
+}
+
+:root[data-skin="glass"] .wp-capsule[data-cap-ink="light"] {
+  --m-tint: color-mix(in srgb, var(--sk-base, #0b2434) 46%, #2ea4c4);
+  --m-thin: 0.1;
+  --m-dense: 0.2;
+  --m-blur: 13px;
+  --m-sat: 2.25;
+  --m-bri: 1.22;
+  --m-filter: blur(var(--m-blur)) saturate(var(--m-sat)) brightness(var(--m-bri));
+  --m-ink: #f7fdff;
+  --m-ink-2: #e4f7ff;
+  background:
+    linear-gradient(135deg, rgba(255, 255, 255, 0.2), rgba(255, 255, 255, 0.02) 48%, rgba(140, 230, 255, 0.14)),
+    color-mix(in srgb, var(--m-tint) calc(var(--tint-a) * 100%), transparent) !important;
+  box-shadow:
+    inset 0 1px 0.6px 0 rgba(255, 255, 255, 0.68),
+    inset 0 -1px 1px 0 rgba(215, 250, 255, 0.26),
+    0 0 0 0.5px rgba(255, 255, 255, 0.24),
+    0 12px 26px -12px rgba(0, 22, 44, 0.3),
+    0 2px 5px -2px rgba(0, 22, 44, 0.12) !important;
+}
+:root[data-skin="glass"] .wp-capsule[data-cap-ink="light"] .wp-capsule-text > span {
+  color: #f7fdff !important;
+  text-shadow: 0 0 10px rgba(0, 40, 70, 0.4), 0 1px 2px rgba(0, 30, 55, 0.35) !important;
+}
+:root[data-skin="glass"] .wp-capsule[data-cap-ink="light"] .wp-capsule-text small {
+  color: #e4f7ff !important;
+  text-shadow: 0 0 8px rgba(0, 40, 70, 0.45) !important;
+}
+
+/* 水滴玻璃终极通透度：tint 上限 0.24 硬钳制，薄模糊让背景光影真正透进来 */
+:root[data-skin="glass"] .wp-capsule[data-cap-ink="dark"] {
+  --tint-a: min(0.3, var(--floor, 0.12)) !important;
+  --m-thin: 0.12;
+  --m-dense: 0.16;
+  --m-blur: 8.5px;
+  --m-sat: 2.25;
+  --m-bri: 1.15;
+  --m-filter: blur(var(--m-blur)) saturate(var(--m-sat)) brightness(var(--m-bri)) !important;
+  background:
+    linear-gradient(135deg, rgba(255, 255, 255, 0.36), rgba(255, 255, 255, 0.06) 45%, rgba(175, 238, 255, 0.22)),
+    color-mix(in srgb, var(--m-tint) calc(var(--tint-a) * 100%), transparent) !important;
+}
+:root[data-skin="glass"] .wp-capsule[data-cap-ink="light"] {
+  --tint-a: min(0.32, var(--floor, 0.14)) !important;
+  --m-thin: 0.08;
+  --m-dense: 0.14;
+  --m-blur: 8.5px;
+  --m-sat: 2.4;
+  --m-bri: 1.24;
+  --m-filter: blur(var(--m-blur)) saturate(var(--m-sat)) brightness(var(--m-bri)) !important;
+  background:
+    linear-gradient(135deg, rgba(255, 255, 255, 0.24), rgba(255, 255, 255, 0.03) 45%, rgba(140, 230, 255, 0.16)),
+    color-mix(in srgb, var(--m-tint) calc(var(--tint-a) * 100%), transparent) !important;
 }

@@ -49,7 +49,6 @@ import { UndoBar } from '../components/UndoBar';
 import { EmptyState } from '../components/EmptyState';
 import { ReadProgress } from '../components/ReadProgress';
 import { ConnLamp, StatusLamp } from '../components/StatusLamp';
-import { ToastCard } from './ToastCard';
 import type { PostponePreset } from '../components/PostponeMenu';
 
 export interface PanelProps {
@@ -121,6 +120,7 @@ export function Panel(props: PanelProps): React.ReactElement {
   const [peek, setPeek] = React.useState(false);
   const [searchScope, setSearchScope] = React.useState<'all' | 'bucket'>('all');
   const [inspectingGap, setInspectingGap] = React.useState<CoverageView | null>(null);
+  const [simpleExpanded, setSimpleExpanded] = React.useState(false);
   const [briefingDraft, setBriefingDraft] = React.useState('');
   const [briefingCopied, setBriefingCopied] = React.useState(false);
   const [hint, setHint] = React.useState('');
@@ -140,6 +140,13 @@ export function Panel(props: PanelProps): React.ReactElement {
   }, []);
 
   React.useEffect(() => () => window.clearTimeout(hintTimer.current), []);
+
+  // 纯文字成功确认提示（如「已撤销」）2.6s 自动消退；错误/警告与带操作按钮的横幅保持常驻
+  React.useEffect(() => {
+    if (!state.banner || state.banner.tone !== 'neutral' || state.banner.actionLabel) return;
+    const t = window.setTimeout(() => props.onDismissBanner(), 2600);
+    return () => window.clearTimeout(t);
+  }, [state.banner, props.onDismissBanner]);
   // 不再在每次进清单时自动弹出底部教学浮条：右上角已有明面「极简 / 全部」切换，减少打扰。
 
   const [tool, setTool] = React.useState<PanelTool>(() => {
@@ -224,10 +231,10 @@ export function Panel(props: PanelProps): React.ReactElement {
       lens === 'decision' ? decisionAll :
       lens === 'followUp' ? followUpAll :
       lens === 'client' ? clientAll : allPool;
-    return pickFocusItems(source, pm, 6);
-  }, [query, baseList, lens, overdueAll, decisionAll, followUpAll, clientAll, allPool, pm]);
+    return pickFocusItems(source, pm, simpleExpanded ? 999 : 6);
+  }, [query, baseList, lens, overdueAll, decisionAll, followUpAll, clientAll, allPool, pm, simpleExpanded]);
 
-  const simpleRest = query
+  const simpleRest = query || simpleExpanded
     ? 0
     : Math.max(0, activeCount(lens === 'all' ? allPool : baseList) - simpleItems.length);
 
@@ -317,8 +324,12 @@ export function Panel(props: PanelProps): React.ReactElement {
 
   React.useEffect(() => {
     function key(e: KeyboardEvent) {
-      if (e.defaultPrevented || e.isComposing || e.repeat || document.querySelector('dialog[open]')) return;
+      if (e.defaultPrevented || e.isComposing || e.repeat) return;
       const target = e.target as HTMLElement;
+      // 下拉选择器、右键菜单、推迟菜单等自绘浮层打开时，快捷键交由浮层自身处理，绝不穿透误触清单
+      if (target.closest('button.wp-sselect, dialog.wp-row-menu, dialog.wp-postpone') || document.querySelector('dialog.wp-import[open]')) return;
+      // 任何弹窗菜单/下拉打开时，快捷键与 Esc 全部交给浮层自身处理，绝不截胡原生 Esc 关弹窗或穿透改清单
+      if (document.querySelector('dialog[open]') || document.querySelector('.wp-sselect-pop')) return;
       const editing = target.closest('input,textarea,select,[contenteditable=true]');
       if (!editing && !e.ctrlKey && !e.metaKey && e.key === 'Alt' && !detailOpen && tool !== 'articles' && tool !== 'briefing') {
         setPeek(true);
@@ -443,7 +454,7 @@ export function Panel(props: PanelProps): React.ReactElement {
             className="wp-ribbon"
             aria-label="书签切换视图"
             title="拨动书签切换极简 / 全部 (D)"
-            onClick={toggleDetailed}
+            onClick={() => { setSimpleExpanded(false); toggleDetailed(); }}
           />
         )}
         <div className="wp-title-grip" onPointerDown={props.onDragStart} title="按住这里拖动清单">
@@ -645,19 +656,27 @@ export function Panel(props: PanelProps): React.ReactElement {
       <div className="wp-notices">
         {/* 实时到点提醒卡（短时提醒与跟进提醒均可在清单内即时确认） */}
         {state.toast && (
-          <ToastCard
-            key={`panel-toast-${state.toast.todoId}`}
-            {...state.toast}
-            onOpen={() => {
-              const id = state.toast?.todoId;
-              props.onDismissToast();
-              if (id) props.onOpenDetail(id);
-            }}
-            onDone={props.onToastDone}
-            onLater={props.onToastLater}
-            onIgnore={props.onDismissToast}
-            onDismiss={props.onDismissToast}
-          />
+          <div className="wp-inline-remind" role="status">
+            <span className="wp-inline-remind-dot" aria-hidden="true" />
+            <button
+              type="button"
+              className="wp-inline-remind-title"
+              onClick={() => {
+                const id = state.toast?.todoId;
+                props.onDismissToast();
+                if (id) props.onOpenDetail(id);
+              }}
+            >
+              {state.toast.title}
+            </button>
+            <span className="wp-inline-remind-acts">
+              <button type="button" className="wp-text-act" onClick={() => void props.onToastDone(state.toast!.todoId)}>完成</button>
+              <button type="button" className="wp-text-act wp-text-act--muted" onClick={() => void props.onToastLater(state.toast!.todoId)}>1小时后再提</button>
+              <button type="button" className="wp-icon-btn wp-icon-btn--tiny" aria-label="关闭提醒" onClick={props.onDismissToast}>
+                <X aria-hidden="true" size={12} />
+              </button>
+            </span>
+          </div>
         )}
 
         {props.updateNotice && (
@@ -829,9 +848,9 @@ export function Panel(props: PanelProps): React.ReactElement {
               </div>
             </div>
             <textarea
-              className="wp-input wp-briefing-editor"
-              rows={11}
-              aria-label="可编辑进展简报"
+              className="wp-briefing-editor"
+              rows={6}
+              aria-label="可编辑进展简报" 
               value={briefingDraft}
               onChange={(e) => {
                 setBriefingDraft(e.target.value);
@@ -861,9 +880,6 @@ export function Panel(props: PanelProps): React.ReactElement {
                 }}
               >
                 重新生成
-              </button>
-              <button type="button" className="wp-btn wp-btn--ghost wp-btn--tiny" onClick={() => select(null)}>
-                返回清单
               </button>
             </div>
           </section>
@@ -916,7 +932,7 @@ export function Panel(props: PanelProps): React.ReactElement {
           )}
 
           {prefs.detailed && lens === 'all' && !query && (
-            <GroupTabs active={state.bucket} counts={state.counts} onChange={props.onBucketChange} />
+            <GroupTabs active={state.bucket} counts={state.counts} onChange={(b) => { setSimpleExpanded(false); props.onBucketChange(b); }} />
           )}
 
           {/* 同步高度折叠的新增抽屉（无单帧跳位，半途可反向） */}
@@ -1052,18 +1068,18 @@ export function Panel(props: PanelProps): React.ReactElement {
                 onRejectTransfer={props.onRejectTransfer}
                 onIsMine={props.onIsMine}
                 onNotMine={props.onNotMine}
-                onBriefHoldClick={() => flashHint('长按圆圈完成，也可在设置里改成单击或划线', 2600)}
+                onBriefHoldClick={() => flashHint('现在是长按模式：按住圆圈片刻即完成；想点一下完成可在设置→外观里改', 2800)}
               />
             )}
-            {!prefs.detailed && !query && lens === 'all' && simpleItems.length > 0 && (
+            {!prefs.detailed && !query && lens === 'all' && simpleItems.length > 0 && (simpleRest > 0 || simpleExpanded) && (
               <div className="wp-simple-foot">
                 {simpleRest > 0 ? (
-                  <button type="button" className="wp-simple-more" onClick={toggleDetailed}>
-                    还有 {simpleRest} 条 · 看全部待办
+                  <button type="button" className="wp-simple-more" onClick={() => setSimpleExpanded(true)}>
+                    展开其余 {simpleRest} 条
                   </button>
                 ) : (
-                  <button type="button" className="wp-simple-more wp-simple-more--quiet" onClick={toggleDetailed}>
-                    展开分组与来源
+                  <button type="button" className="wp-simple-more wp-simple-more--quiet" onClick={() => setSimpleExpanded(false)}>
+                    收起，只看最要紧的 6 条
                   </button>
                 )}
               </div>

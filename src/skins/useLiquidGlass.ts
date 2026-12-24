@@ -1,35 +1,40 @@
 /**
- * 液态玻璃运行时控制器（Glasswork lens + adapt + Kubai 光源光泽层）。
+ * 液态玻璃运行时控制器（Glasswork lens + adapt）。
  *
- * 分层原则（遵循 kubai-liquid-glass skill）：
- * - 折射 lens 只挂在独立悬浮的厚玻璃外板（清单面板、灵动岛胶囊、便签、设置实时样片），
- *   且仅在 Chromium 支持 backdrop-filter:url()、处于浏览器页面内壁纸环境（USE_MOCK）、
- *   用户未关折射且非「柔雾磨砂」档时启用；列表行、按钮、嵌套卡片、菜单不挂 SVG filter（省 GPU、不串 map）。
- * - 真机桌面壁纸浏览器无法读取像素：由原生 Acrylic 模糊桌面，前端使用 tintFloor 在极端白/黑背景下的安全下限。
- * - 光源跟随：只更新悬停表面自身的 --glare-dx / --glare-dy / --glare-on，由 200% 伪元素用 transform 移动，
- *   不重排文字、不给父级写继承变量（参考 holo-card §8 性能约束）。
+ * 材质哲学（参考 Levi 卧云 5.0 凸透镜演示与 Apple HIG）：
+ * - 玻璃是「薄、平、低着色」的透镜，不是「气泡」：折射集中在窄窄的边缘弧带，中心保持清澈低模糊；
+ *   色散只在最外缘留极细一丝（0.04~0.08），绝不做彩虹描边；表面不放斜向油膜光纹与鼠标大白雾团。
+ * - 折射 lens 只挂在独立悬浮的玻璃外板（清单面板、灵动岛胶囊、便签、设置窗、实时样片），
+ *   内层卡片/行/按钮不挂 lens 也不各自采样变浓淡——避免「玻璃套玻璃」和「深浅补丁感」。
+ * - 真机桌面壁纸浏览器无法读取像素：由原生 Acrylic 模糊桌面，前端用 tintFloor 给极端白/黑背景的安全下限。
  */
 
 import { useEffect } from 'react';
 import { USE_MOCK } from '../ipc/client';
 import { liquidGlass, isLensSupported, type LensInstance, type LensOptions } from './liquidLens';
-import { computeSurfaceTone, tintFloorExact, summarizeGrid, type RGB, type InkKind } from './liquidAdapt';
+import { computeSurfaceTone, tintFloorExact, summarizeGrid, pickInk, type RGB, type InkKind } from './liquidAdapt';
 import { useAppearance } from './appearance';
 import { getLook } from './model';
-import { motionOff } from './motion';
 
-const LENS_SELECTOR = '.wp-panel, .wp-capsule, .wp-note, .wp-live-card';
-const ADAPT_SELECTOR =
-  '.wp-panel, .wp-capsule, .wp-note, .wp-toast, .wp-live-card, .wp-settings, .wp-settings .wp-card';
-const GLARE_SELECTOR =
-  '.wp-panel, .wp-capsule, .wp-note, .wp-settings .wp-card, .wp-live-card, dialog.wp-more, dialog.wp-row-menu';
+const LENS_SELECTOR = '.wp-panel, .wp-capsule, .wp-note, .wp-settings, .wp-settings--onboard, .wp-live-card';
+const ADAPT_SELECTOR = '.wp-panel, .wp-capsule, .wp-note, .wp-toast, .wp-live-card, .wp-settings, .wp-settings--onboard';
 
 const XS = [0.18, 0.34, 0.5, 0.66, 0.82];
 const YS = [0.24, 0.5, 0.76];
 
-function lensParamsForStyle(style: number): Partial<LensOptions> {
-  if (style === 2) return { rim: 62, edge: 1.45, power: 2.2, dispersion: 0.24 };
-  return { rim: 44, edge: 1.15, power: 2.6, dispersion: 0.15 };
+/**
+ * 透镜参数：胶囊高度小，rim 必须窄（约 20px）才能只弯折上下弧边、留出平坦清澈的中带；
+ * 色散严格克制，避免变成肥皂泡彩虹圈。
+ */
+export function lensParamsForStyle(style: number, capsule = false): Partial<LensOptions> {
+  if (style === 2) {
+    return capsule
+      ? { rim: 22, edge: 1.18, power: 2.3, dispersion: 0.09 }
+      : { rim: 52, edge: 1.32, power: 2.2, dispersion: 0.13 };
+  }
+  return capsule
+    ? { rim: 20, edge: 1.0, power: 2.5, dispersion: 0.04 }
+    : { rim: 40, edge: 1.08, power: 2.5, dispersion: 0.06 };
 }
 
 /** 用离屏小画布缓存模拟壁纸的 cover 布局像素，供 5×3 网格快速采样。 */
@@ -84,8 +89,7 @@ export function useLiquidGlassController(): void {
   // 1) 折射 lens 生命周期（MutationObserver 跟进设置样片等动态出现的表面）
   useEffect(() => {
     const instances = new Map<Element, LensInstance>();
-    const active =
-      prefs.skin === 'glass' && USE_MOCK && lensOn && style !== 1 && isLensSupported();
+    const active = prefs.skin === 'glass' && USE_MOCK && lensOn && style !== 1 && isLensSupported();
 
     const destroyAll = () => {
       for (const inst of instances.values()) inst.destroy();
@@ -100,7 +104,10 @@ export function useLiquidGlassController(): void {
     let queued = 0;
     const sync = () => {
       queued = 0;
-      const params = lensParamsForStyle(style);
+      const paramsByKind = {
+        board: lensParamsForStyle(style, false),
+        capsule: lensParamsForStyle(style, true),
+      };
       const targets = new Set<HTMLElement>(
         Array.from(document.querySelectorAll<HTMLElement>(LENS_SELECTOR)),
       );
@@ -111,9 +118,19 @@ export function useLiquidGlassController(): void {
         }
       }
       for (const el of targets) {
-        const existing = instances.get(el);
-        if (existing) existing.update(params);
-        else instances.set(el, liquidGlass(el, params));
+        const params = el.classList.contains('wp-capsule') ? paramsByKind.capsule : paramsByKind.board;
+        const key = `${params.rim}|${params.edge}|${params.power}|${params.dispersion}`;
+        const existing = instances.get(el) as (LensInstance & { __paramsKey?: string }) | undefined;
+        if (existing) {
+          if (existing.__paramsKey !== key) {
+            existing.update(params);
+            existing.__paramsKey = key;
+          }
+        } else {
+          const inst = liquidGlass(el, params) as LensInstance & { __paramsKey?: string };
+          inst.__paramsKey = key;
+          instances.set(el, inst);
+        }
       }
     };
     const schedule = () => {
@@ -121,8 +138,16 @@ export function useLiquidGlassController(): void {
     };
 
     sync();
-    const mo = new MutationObserver(schedule);
-    mo.observe(document.body, { childList: true, subtree: true });
+    const mo = new MutationObserver((records) => {
+      // 仅在外部改动 style 且丢了 lens 变量、或子节点增删时触发 sync，避免自写属性死循环
+      const needSync = records.some((r) => {
+        if (r.type === 'childList') return true;
+        const el = r.target as HTMLElement;
+        return el.classList?.contains('wp-panel') || el.classList?.contains('wp-capsule') || el.classList?.contains('wp-live-card') || el.classList?.contains('wp-settings') || el.classList?.contains('wp-note');
+      });
+      if (needSync) schedule();
+    });
+    mo.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['style'] });
     return () => {
       mo.disconnect();
       cancelAnimationFrame(queued);
@@ -130,7 +155,7 @@ export function useLiquidGlassController(): void {
     };
   }, [prefs.skin, style, lensOn]);
 
-  // 2) 每个玻璃表面按自己背后的景物独立调节浓度、饱和保留与 --floor 对比度下限
+  // 2) 每个外层玻璃板按自己背后的景物独立调节浓度、饱和保留与 --floor 对比度下限
   useEffect(() => {
     if (prefs.skin !== 'glass') return;
     const root = document.documentElement;
@@ -139,9 +164,9 @@ export function useLiquidGlassController(): void {
     let timer: ReturnType<typeof setInterval> | undefined;
     let lastSig = new WeakMap<HTMLElement, string>();
 
-    const run = async () => {
+    const run = async (rebuildSampler = false) => {
       if (stop || prefs.skin !== 'glass') return;
-      if (USE_MOCK && !sampler) {
+      if (USE_MOCK && (!sampler || rebuildSampler)) {
         const { getMockWallpaper } = await import('./mockWallpaper');
         if (stop) return;
         sampler = createWallpaperSampler(getMockWallpaper().canvas);
@@ -149,34 +174,52 @@ export function useLiquidGlassController(): void {
       if (USE_MOCK && sampler) sampler.capture();
 
       const pale = root.dataset.pale === 'true';
-      const ink: InkKind = pale ? 'dark' : 'light';
       const baseHex = root.style.getPropertyValue('--sk-base').trim() || '#0b2434';
       const mix = (a: string, b: string, t: number): RGB => {
         const pa = [1, 3, 5].map((i) => parseInt(a.slice(i, i + 2), 16));
         const pb = [1, 3, 5].map((i) => parseInt(b.slice(i, i + 2), 16));
         return [0, 1, 2].map((i) => pa[i]! * (1 - t) + pb[i]! * t) as RGB;
       };
-      // 与 CSS --m-tint 公式一致：深玻璃 base*78% + #0b2c3d*22%；浅玻璃 #fff*86% + base*14%
-      const tintRGB = pale ? mix('#ffffff', baseHex, 0.14) : mix(baseHex, '#0b2c3d', 0.22);
-      const briFactor = style === 1 ? (pale ? 1.15 : 0.74) : pale ? 1.07 : 0.9;
       const surfaces = document.querySelectorAll<HTMLElement>(ADAPT_SELECTOR);
       surfaces.forEach((el) => {
         const sample = USE_MOCK && sampler ? sampler.sampleAt(el.getBoundingClientRect()) : null;
+        // 面板等大块面统一锁定配色墨色（稳定不花）；灵动岛胶囊因内部只有两行字与图标，按正下方亮度独立选水滴浅玻/烟玻
+        let ink: InkKind = pale ? 'dark' : 'light';
+        if (el.classList.contains('wp-capsule') && panelLook.guard && sample) {
+          const prevCap = el.dataset.capInk as InkKind | undefined;
+          ink = pickInk(sample.luminance, prevCap ?? null, 0.46, 0.06);
+        } else if (el.classList.contains('wp-capsule')) {
+          ink = pale ? 'dark' : 'light';
+        }
+        if (el.classList.contains('wp-capsule')) {
+          if (el.dataset.capInk !== ink) el.dataset.capInk = ink;
+        }
+        if (el.dataset.glassInk) delete el.dataset.glassInk;
+        const tintRGB = ink === 'dark'
+          ? mix('#ffffff', baseHex, 0.06)
+          : mix(baseHex, '#1b6b82', 0.34);
+        const briFactor = style === 1 ? (ink === 'dark' ? 1.08 : 0.86) : ink === 'dark' ? 1.06 : 1.12;
+        // 灵动岛胶囊文字带同色辉光托底，底色目标对比度取 4.6 即可让 tint 极薄如水光
+        const isCap = el.classList.contains('wp-capsule');
+        const capFloor = sample
+          ? tintFloorExact(ink === 'dark' ? sample.lowColor ?? sample.color : sample.highColor ?? sample.color, ink, tintRGB, briFactor, 4.6)
+          : tintFloorExact(ink === 'dark' ? [0, 0, 0] : [255, 255, 255], ink, tintRGB, briFactor, 4.6);
         const tone =
-          sample !== null
+          isCap && sample !== null
+            ? { density: computeSurfaceTone({ sample, ink, tintRGB, briFactor, autoDensity: panelLook.guard, fallbackDensity: 0.3 }).density, keep: 1, floor: capFloor }
+            : sample !== null
             ? computeSurfaceTone({
                 sample,
                 ink,
                 tintRGB,
                 briFactor,
                 autoDensity: panelLook.guard,
-                fallbackDensity: 0.42,
+                fallbackDensity: 0.36,
               })
             : {
-                // 真机读不到桌面壁纸像素：按极端纯白/纯黑背景 + 真实 tintRGB 精确求安全底线
-                density: panelLook.guard ? 0.42 : 0.45,
+                density: panelLook.guard ? 0.36 : 0.4,
                 keep: 1,
-                floor: tintFloorExact(pale ? [0, 0, 0] : [255, 255, 255], ink, tintRGB, briFactor),
+                floor: tintFloorExact(ink === 'dark' ? [0, 0, 0] : [255, 255, 255], ink, tintRGB, briFactor),
               };
         const sig = `${tone.density.toFixed(2)}|${tone.keep.toFixed(2)}|${tone.floor.toFixed(3)}`;
         if (lastSig.get(el) === sig) return;
@@ -190,69 +233,26 @@ export function useLiquidGlassController(): void {
     void run();
     timer = setInterval(() => void run(), 900);
     const onScrollOrResize = () => void run();
+    const onWallpaperChange = () => {
+      void run(true);
+    };
     window.addEventListener('resize', onScrollOrResize, { passive: true });
     window.addEventListener('scroll', onScrollOrResize, { passive: true, capture: true });
+    window.addEventListener('wepulse:wallpaper-change', onWallpaperChange);
     return () => {
       stop = true;
       clearInterval(timer);
       window.removeEventListener('resize', onScrollOrResize);
       window.removeEventListener('scroll', onScrollOrResize, true);
+      window.removeEventListener('wepulse:wallpaper-change', onWallpaperChange);
       document.querySelectorAll<HTMLElement>(ADAPT_SELECTOR).forEach((el) => {
         el.style.removeProperty('--density');
         el.style.removeProperty('--keep');
         el.style.removeProperty('--floor');
+        delete el.dataset.glassInk;
+        delete el.dataset.capInk;
       });
       lastSig = new WeakMap();
     };
   }, [prefs.skin, panelLook.guard, panelLook.tone, panelLook.colors, style]);
-
-  // 3) 光源跟随镜面反光（transform-only，reduced-motion 与关闭装饰时停用）
-  useEffect(() => {
-    if (prefs.skin !== 'glass' || panelLook.ornament === false || motionOff()) return;
-    let current: HTMLElement | null = null;
-    let raf = 0;
-    let pending: { el: HTMLElement; cx: number; cy: number } | null = null;
-
-    const reset = (el: HTMLElement | null) => {
-      if (el) el.style.setProperty('--glare-on', '0');
-    };
-    const flush = () => {
-      raf = 0;
-      if (!pending) return;
-      pending.el.style.setProperty('--glare-cx', `${pending.cx.toFixed(2)}%`);
-      pending.el.style.setProperty('--glare-cy', `${pending.cy.toFixed(2)}%`);
-      pending = null;
-    };
-    const onMove = (e: PointerEvent) => {
-      if (e.pointerType === 'touch') return;
-      const target = e.target as Element | null;
-      const surface = target?.closest?.<HTMLElement>(GLARE_SELECTOR) ?? null;
-      if (surface !== current) {
-        reset(current);
-        current = surface;
-      }
-      if (!surface) return;
-      const r = surface.getBoundingClientRect();
-      if (r.width <= 0 || r.height <= 0) return;
-      const cx = Math.max(-10, Math.min(110, ((e.clientX - r.left) / r.width) * 100));
-      const cy = Math.max(-10, Math.min(110, ((e.clientY - r.top) / r.height) * 100));
-      surface.style.setProperty('--glare-on', '1');
-      pending = { el: surface, cx, cy };
-      if (!raf) raf = requestAnimationFrame(flush);
-    };
-    const onLeave = () => {
-      reset(current);
-      current = null;
-    };
-    document.addEventListener('pointermove', onMove, { passive: true });
-    document.documentElement.addEventListener('pointerleave', onLeave);
-    window.addEventListener('blur', onLeave);
-    return () => {
-      cancelAnimationFrame(raf);
-      reset(current);
-      document.removeEventListener('pointermove', onMove);
-      document.documentElement.removeEventListener('pointerleave', onLeave);
-      window.removeEventListener('blur', onLeave);
-    };
-  }, [prefs.skin, panelLook.ornament]);
 }

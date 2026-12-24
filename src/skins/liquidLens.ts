@@ -342,6 +342,11 @@ export function liquidGlass(el: HTMLElement, options: Partial<LensOptions> = {})
   async function fit() {
     frame = 0;
     if (destroyed || !el.isConnected) return;
+    // 自愈：React 重设内联 style 时可能把命令式写入的 --glass-lens 覆盖掉；
+    // 若实例仍持有有效 filter 但变量丢失，立即补回（仅缺失时写，配合 observer 自收敛不循环）。
+    if (current && opts.enabled && el.style.getPropertyValue(opts.property) !== `url(#${current.lens.id})`) {
+      el.style.setProperty(opts.property, `url(#${current.lens.id})`);
+    }
     const width = Math.round(el.offsetWidth);
     const height = Math.round(el.offsetHeight);
     if (!opts.enabled || width < LENS_MIN_PX || height < LENS_MIN_PX) {

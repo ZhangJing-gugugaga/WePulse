@@ -539,7 +539,7 @@ async function main() {
 
         // 关闭专属细节装饰 ornament
         await page.locator('.wp-switch input').filter({ has: page.locator('..') });
-        const ornLabel = page.locator('label.wp-switch', { hasText: /保留.*细节|保留铅笔屑|保留木轴|保留网点/ });
+        const ornLabel = page.locator('label.wp-switch', { hasText: /^\s*保留/ }).first();
         await ornLabel.locator('input').check({ force: true }).catch(async () => {});
         if (await ornLabel.locator('input').isChecked()) await ornLabel.click();
         await page.waitForFunction(() => document.documentElement.dataset.ornament === 'false');

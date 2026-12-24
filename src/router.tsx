@@ -49,6 +49,8 @@ async function loadStyles(win: WinKind): Promise<void> {
   await import('./skins/layoutRefine.css');
   await import('./skins/skinThemes.css');
   await import('./skins/liquidGlass.css');
+  await import('./skins/controlsSkin.css');
+  await import('./skins/ritual.css');
 }
 
 function LiquidGlassRuntime(): null {

@@ -110,6 +110,7 @@ export function TodoRow({
   }, [at]);
 
   const [menuOpen, setMenuOpen] = useState(false);
+  const [postponeAnchor, setPostponeAnchor] = useState<{ x: number; y: number } | null>(null);
 
   const dueText = formatDue(item.dueAtLocal, item.dueHasClock);
   const long = isLongTitle(item.title);
@@ -130,7 +131,7 @@ export function TodoRow({
           : undefined;
   const accessibleTime = dueText || (item.origin === 'manual' ? '' : item.dueRaw || UI.timeUnknown);
 
-  const gesture = useCompletion(isDone, () => onComplete(item.id), onBriefHoldClick);
+  const gesture = useCompletion(isDone, () => onComplete(item.id), onBriefHoldClick, item.id);
   const checkLabel = isDone
     ? '重新打开'
     : isFollow
@@ -255,7 +256,16 @@ export function TodoRow({
                 查看详情
               </button>
               {!isDone && (
-                <button type="button" onClick={() => setMenuOpen(true)}>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    // 在鼠标右键原地展开推迟菜单，而不是跳到行尾闹钟按钮处
+                    setPostponeAnchor({ x: at?.x ?? e.clientX, y: at?.y ?? e.clientY });
+                    setAt(null);
+                    setMenuOpen(true);
+                  }}
+                >
                   <AlarmClock aria-hidden="true" size={15} />
                   {isFollow ? '设置下次检查' : '推迟提醒'}
                 </button>
@@ -540,21 +550,31 @@ export function TodoRow({
                 aria-label={isFollow ? '设置下次检查' : UI.postpone}
                 title={isFollow ? '设置下次检查时间' : '推迟提醒'}
                 aria-expanded={menuOpen}
-                onClick={() => setMenuOpen((v) => !v)}
+                onClick={(e) => {
+                  const r = e.currentTarget.getBoundingClientRect();
+                  setPostponeAnchor({ x: r.left, y: r.bottom });
+                  setMenuOpen((v) => !v);
+                }}
               >
                 <AlarmClock aria-hidden="true" size={16} />
               </button>
               {menuOpen ? (
                 <PostponeMenu
+                  anchorPoint={postponeAnchor}
                   onPreset={(p) => {
                     setMenuOpen(false);
+                    setPostponeAnchor(null);
                     onPostpone(item.id, p);
                   }}
                   onCustom={(until) => {
                     setMenuOpen(false);
+                    setPostponeAnchor(null);
                     onPostpone(item.id, undefined, until);
                   }}
-                  onClose={() => setMenuOpen(false)}
+                  onClose={() => {
+                    setMenuOpen(false);
+                    setPostponeAnchor(null);
+                  }}
                 />
               ) : null}
             </div>

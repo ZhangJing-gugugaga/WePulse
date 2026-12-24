@@ -787,7 +787,7 @@
 :root[data-skin] .wp-more-skins button[data-swatch="vinyl"] i { background: radial-gradient(circle, #e6a88b 0 35%, #1a1417 38%); }
 :root[data-skin] .wp-more-skins button[data-swatch="ink"] i { background: radial-gradient(circle at 70% 32%, #c43828 0 22%, transparent 24%), #edf0e8; }
 :root[data-skin] .wp-more-skins button[data-swatch="print"] i { background: linear-gradient(135deg, #1f36b5 50%, #ee4729 50%); }
-:root[data-skin] .wp-more-skins button[aria-pressed="true"] { outline: 1.5px solid var(--wp-accent); outline-offset: 1px; }
+:root[data-skin] .wp-more-skins button[aria-pressed="true"] { outline: 0 !important; background: rgba(255,255,255,0.12) !important; }
 @media (hover: hover) {
   :root[data-skin] .wp-more-skins button:hover { transform: scale(1.15); }
 }
@@ -795,20 +795,18 @@
 
 /* 缺口处理抽屉：点击小圆点后才浮出的覆盖卡片 */
 :root[data-skin] .wp-gap-drawer {
-  position: absolute;
-  left: 10px;
-  right: 10px;
-  top: 52px;
-  z-index: 12;
-  max-height: calc(100% - 64px);
-  overflow-y: auto;
+  position: relative;
+  left: auto;
+  right: auto;
+  top: auto;
+  z-index: 1;
+  margin: 6px 10px 4px;
   padding: 12px 14px;
   border-radius: var(--wp-radius-md);
-  background: var(--wp-surface-2);
+  background: var(--wp-reading-pane, var(--wp-surface-3));
   border: 1px solid var(--wp-hairline-strong);
-  box-shadow: var(--wp-shadow-panel);
+  box-shadow: none;
   color: var(--wp-text-1);
-  animation: wp-refine-pop 180ms var(--wp-ease);
 }
 :root[data-skin] .wp-gap-drawer-head { display: flex; align-items: center; justify-content: space-between; font-size: 13px; }
 :root[data-skin] .wp-gap-range, :root[data-skin] .wp-gap-reason { font-size: 12px; color: var(--wp-text-2); line-height: 1.6; margin-top: 6px; }
@@ -851,3 +849,30 @@
 
 :root[data-skin] .wp-more-skins button i::before,
 :root[data-skin] .wp-more-skins button i::after { content: none !important; display: none !important; }
+
+/* 清单滚动条默认隐藏（滚轮照常滚动），设置里开启才显示 5px 极细材质细条 */
+:root[data-skin] .wp-panel,
+:root[data-skin] .wp-panel * {
+  scrollbar-width: none !important;
+  scrollbar-color: transparent transparent !important;
+}
+:root[data-skin] .wp-panel ::-webkit-scrollbar {
+  width: 0 !important;
+  height: 0 !important;
+  display: none !important;
+}
+:root[data-skin][data-scrollbar="on"] .wp-panel-body {
+  scrollbar-width: thin !important;
+  scrollbar-color: var(--wp-hairline-strong) transparent !important;
+}
+:root[data-skin][data-scrollbar="on"] .wp-panel-body::-webkit-scrollbar {
+  width: 5px !important;
+  display: block !important;
+}
+:root[data-skin][data-scrollbar="on"] .wp-panel-body::-webkit-scrollbar-thumb {
+  background: var(--wp-hairline-strong);
+  border-radius: 99px;
+}
+:root[data-skin][data-scrollbar="on"] .wp-panel-body::-webkit-scrollbar-track {
+  background: transparent;
+}
