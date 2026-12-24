@@ -2,7 +2,7 @@
 
 ## 当前状态
 
-当前为个人自用 Windows x64 未签名构建（当前正式里程碑版本为 `0.2.0`，按 [版本号纪律](../AGENTS.md#核心纪律) 仅在重大里程碑确认后升版）。必须通过 `npm run app:build`（Tauri CLI 内嵌前端）产出可运行包；不要用裸 `cargo build --release` 作为安装源。
+当前为个人自用 Windows x64 未签名构建（当前正式里程碑版本为 `0.2.1`，按 [版本号纪律](../AGENTS.md#核心纪律) 仅在重大里程碑确认后升版）。必须通过 `npm run app:build`（Tauri CLI 内嵌前端）产出可运行包；不要用裸 `cargo build --release` 作为安装源。
 
 ## Windows 打包与分发
 
