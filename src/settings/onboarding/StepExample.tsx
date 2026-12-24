@@ -127,7 +127,7 @@ export function StepExample({ onNext }: { onNext: () => void }): React.ReactElem
       </div>
 
       <div className="wp-step-actions">
-        <span className="wp-card-note">本机清单无需连接微信。开启自动整理前，下一步会明确说明读取与外发范围。</span>
+        <span className="wp-card-note">不用连微信也能手动记待办。下一步可以连接微信，让 AI 帮你自动挑待办。</span>
         <button type="button" className="wp-btn wp-btn--primary" onClick={onNext}>
           连接微信 <ArrowRight aria-hidden="true" size={16} />
         </button>

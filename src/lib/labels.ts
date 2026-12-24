@@ -56,7 +56,7 @@ export const ERR_TEXT: Record<ErrCode, { userMessage: string; nextAction: string
   },
   MODEL_NO_KEY: {
     userMessage: '还没有填写密钥',
-    nextAction: '到「密钥与用量」粘贴密钥并点「测试」',
+    nextAction: '到「AI 与密钥」粘贴密钥并点「测试并保存」',
   },
   MODEL_AUTH: {
     userMessage: '密钥不对',
@@ -262,7 +262,7 @@ export const UI = {
   resume: '恢复提醒',
   pauseRemind: '暂停提醒',
   quit: '退出',
-  settings: '连接与设置',
+  settings: '设置',
   openTodos: '打开待办',
 } as const;
 

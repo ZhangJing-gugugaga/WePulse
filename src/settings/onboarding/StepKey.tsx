@@ -77,30 +77,27 @@ export function StepKey({
 
   return (
     <div className="wp-step">
-      <h2 className="wp-step-title">确认读取与外发范围</h2>
+      <h2 className="wp-step-title">设置 AI 密钥，让 AI 帮你挑待办</h2>
       <p className="wp-step-desc">
-        开启自动整理前，先确认下面四件事。如果你不需要自动识别，可随时点左下角「先用本机清单」或手动导入，完全只在本机使用。
+        连接方式是 <strong>OpenAI 兼容接口（Chat Completions）</strong>。选好服务商、粘贴后台领到的密钥即可；不想用 AI 可点左下角「先手动记待办」。
       </p>
 
-      {/* 一屏讲清四件事，无需业务人员自行判断技术细节 */}
       <dl className="wp-scope-summary">
         <div>
-          <dt>会读取什么</dt>
-          <dd>只读取你下一步主动勾选的群聊或私聊记录，未勾选的群绝不读取。</dd>
+          <dt>读哪些群</dt>
+          <dd>只读下一步你主动勾选的会话，没勾的群绝不读取。</dd>
         </div>
         <div>
-          <dt>发给谁处理</dt>
-          <dd>
-            仅所选群的必要消息片段会发往当前配置的服务地址（<code>{cfg.advanced.baseUrl}</code>）。涉及机密合同或客户敏感群，请先确认是否属于公司允许范围。
-          </dd>
+          <dt>发给哪个 AI</dt>
+          <dd>只把你勾选会话的文字片段发给下面选定的服务（<code>{cfg.advanced.baseUrl}</code>）。</dd>
         </div>
         <div>
-          <dt>能否只在本机用</dt>
-          <dd>可以。随时点「先用本机清单」或通过粘贴/导入记录整理待办，不外发任何聊天内容。</dd>
+          <dt>密钥放哪</dt>
+          <dd>密钥只加密保存在这台电脑上，不会写进日志或备份文件。</dd>
         </div>
         <div>
-          <dt>暂停后会留下什么</dt>
-          <dd>暂停后立即停止读取与外发；已生成的待办和本机记录保留在这台电脑上，可在「隐私与备份」随时清理。</dd>
+          <dt>不想用 AI</dt>
+          <dd>随时可关闭 AI 自动整理，改用手动记待办或粘贴文字整理，聊天内容不出本机。</dd>
         </div>
       </dl>
 
@@ -110,55 +107,51 @@ export function StepKey({
         </div>
       ) : null}
 
-      <div className={fromEnv ? 'wp-card wp-card--ok' : 'wp-card'}>
-        <div className="wp-card-title">
-          {fromEnv ? '团队/公司已预配识别服务（推荐，无需你手动填密钥）' : sourceText.status}
+      {fromEnv ? (
+        <div className="wp-card wp-card--ok">
+          <div className="wp-card-title">这台电脑已预配密钥</div>
+          <div className="wp-card-note">团队已统一配置好服务地址和密钥，无需手动填写，点下方按钮直接去选群。</div>
         </div>
-        <div className="wp-card-note">
-          {fromEnv
-            ? '服务地址、额度与密钥已由团队统一配置。你只需确认上面的外发说明，下一步直接选群和核对昵称。'
-            : keySource === 'dpapi' && !result && !busy
-              ? '尚未核实当前服务。请重新粘贴密钥并测试，或联系管理员获取统一配置。'
-              : '若公司未统一配置，可将团队发放的密钥粘贴到下方并测试。'}
-        </div>
-      </div>
-
-      {!fromEnv && (
+      ) : (
         <>
-          <label className="wp-field">
-            <span className="wp-field-label">服务密钥</span>
-            <input
-              className="wp-input"
-              type="password"
-              value={secret}
-              placeholder={keySource === 'dpapi' ? '已保存，重新粘贴可覆盖' : '粘贴团队发放的密钥'}
-              disabled={busy}
-              onChange={(e) => {
-                setSecret(e.target.value);
-                setResult(null);
-                setError('');
-              }}
-              autoComplete="off"
-              spellCheck={false}
-            />
-          </label>
+          <ServiceConfigCard cfg={cfg} busy={busy} onChanged={onChanged} onDirty={setDirty} />
 
-          <div className="wp-step-inline">
-            <button
-              type="button"
-              className="wp-btn wp-btn--ghost"
-              onClick={() => void test()}
-              disabled={!canTestService(dirty, busy, secret)}
-            >
-              {busy ? (secret ? '正在测试…' : '正在核实…') : result && !ok ? '重试' : '测试并保存'}
-            </button>
+          <div className="wp-card">
+            <div className="wp-card-title">粘贴密钥并测试</div>
+            <div className="wp-card-note">
+              {keySource === 'dpapi'
+                ? '本机已保存过密钥，状态：' + sourceText.status + '。重新粘贴可替换。'
+                : sourceText.status + '。密钥一般在服务商后台「API Keys」页面生成，是一串以 sk- 开头的字符。'}
+            </div>
+            <label className="wp-field">
+              <span className="wp-field-label">API 密钥</span>
+              <input
+                className="wp-input"
+                type="password"
+                value={secret}
+                placeholder={keySource === 'dpapi' ? '已保存，重新粘贴可覆盖' : '粘贴密钥（形如 sk-...）'}
+                disabled={busy}
+                onChange={(e) => {
+                  setSecret(e.target.value);
+                  setResult(null);
+                  setError('');
+                }}
+                autoComplete="off"
+                spellCheck={false}
+              />
+            </label>
+            {dirty && <p role="status" className="wp-card-note">请先保存上方手动修改的接口配置，再测试密钥。</p>}
+            <div className="wp-step-inline">
+              <button
+                type="button"
+                className="wp-btn wp-btn--primary"
+                onClick={() => void test()}
+                disabled={!canTestService(dirty, busy, secret)}
+              >
+                {busy ? '正在测试…' : result && !ok ? '重新测试' : '测试并保存'}
+              </button>
+            </div>
           </div>
-
-          <details>
-            <summary>管理员选项：更改服务地址与名称</summary>
-            <ServiceConfigCard cfg={cfg} busy={busy} onChanged={onChanged} onDirty={setDirty} />
-          </details>
-          {dirty && <p role="status">请先保存服务配置，再测试密钥。</p>}
         </>
       )}
 
@@ -176,7 +169,7 @@ export function StepKey({
           上一步
         </button>
         <button type="button" className="wp-btn wp-btn--primary" onClick={onNext} disabled={!canNext}>
-          确认范围，去选群
+          下一步，去选群
         </button>
       </div>
     </div>

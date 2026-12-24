@@ -153,7 +153,7 @@ export function StepDone({ firstDays, groups, onFinish, onBack }: StepDoneProps)
     <div className="wp-step">
       <h2 className="wp-step-title">{completed ? '核对首批结果' : partial ? '核对未完成的会话' : '开始读取'}</h2>
       <p className="wp-step-desc">
-        {completed ? '读取已结束。请核对各会话记录的时间范围，缺失的时段可在设置中回溯。'
+        {completed ? '读取已结束。可以到设置里核对各会话读到的时间段，漏掉的地方支持手动补读。'
           : '我们会读取你选中的会话最近 ' + firstDays + ' 天的消息，找出需要你处理的事。'}
       </p>
 

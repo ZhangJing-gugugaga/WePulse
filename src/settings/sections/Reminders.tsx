@@ -81,11 +81,12 @@ export function Reminders({ cfg, onChanged }: RemindersProps): React.ReactElemen
   return (
     <section className="wp-section">
       <h2 className="wp-section-title">提醒</h2>
+      <p className="wp-section-sub">到点提醒、免打扰和临时暂停都集中在这里，急事仍以微信本身为准。</p>
       {error ? <div className="wp-error" role="alert">{error}</div> : null}
       {tip ? <div className="wp-banner wp-banner--neutral" role="status">{tip}</div> : null}
 
       <div className="wp-card">
-        <div className="wp-card-title">提醒节奏</div>
+        <div className="wp-card-title">什么时候提醒我</div>
         {status && <p className={status.systemAllowed === false || status.lastFailure ? 'wp-error' : 'wp-card-note'}>
           {status.systemAllowed === false ? 'Windows 已关闭通知。请前往系统设置 → 系统 → 通知，允许 WePulse 发送通知。'
             : status.systemAllowed ? 'Windows 允许通知。系统免打扰或专注模式仍可能隐藏横幅。'
@@ -128,7 +129,7 @@ export function Reminders({ cfg, onChanged }: RemindersProps): React.ReactElemen
               setTip(e.target.checked ? '已开启跟进与催办到点提醒（交付时间与下次检查时间各自保留）。' : '已关闭跟进事项到点提醒。');
             }}
           />
-          <span>开启跟进与催办提醒（对「需跟进」的交付时间与下次检查时间分别生效）</span>
+          <span>等别人交付的事，到约定时间或下次检查时间也提醒我</span>
         </label>
         <label className="wp-switch">
           <input

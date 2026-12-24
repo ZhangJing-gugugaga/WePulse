@@ -88,27 +88,28 @@ export function IdentityRules({ cfg, onChanged }: IdentityRulesProps): React.Rea
 
   return (
     <section className="wp-section">
-      <h2 className="wp-section-title">身份与规则</h2>
+      <h2 className="wp-section-title">昵称与规则</h2>
+      <p className="wp-section-sub">告诉我别人怎么称呼你，以及哪些事不用再提醒。</p>
       {error ? <div className="wp-error" role="alert">{error}</div> : null}
       {tip ? <div className="wp-banner wp-banner--neutral" role="status">{tip}</div> : null}
 
       <div className="wp-card">
         <div className="wp-card-title">{UI.myNickname}</div>
-        <p className="wp-card-note">多个称呼用顿号分开。群里的昵称也可以在「微信与读取」里按群单独设置。</p>
+        <p className="wp-card-note">同事在群里 @ 你或喊你名字时，AI 才知道这事是找你的。有几个常用叫法就用顿号隔开，例如「阿远、张敬」。每个群单独的叫法可以在「微信与群聊」里填。</p>
         <label className="wp-field">
-          <span className="wp-field-label">称呼</span>
+          <span className="wp-field-label">别人在群里怎么叫我</span>
           <input className="wp-input" disabled={saving} value={aliasDraft} onChange={(e) => { setTip(''); setAliasDraft(e.target.value); }} />
         </label>
         <div className="wp-card-actions">
           <button type="button" className="wp-btn wp-btn--primary" disabled={saving} onClick={() => void saveAliases()}>
-            保存
+            保存称呼
           </button>
         </div>
       </div>
 
       <div className="wp-card">
-        <div className="wp-card-title">已记住的规则</div>
-        <p className="wp-card-note">「非我任务」「忽略此类」都会记在这里，随时可以撤销。</p>
+        <div className="wp-card-title">不再提醒的事项</div>
+        <p className="wp-card-note">你在清单里标过「不是我的事」或「忽略此类」后，我会记住并跳过同类消息。如果标错了，点「撤销」就能恢复。</p>
         {ruleError ? <div className="wp-error" role="alert">{ruleError} <button type="button" className="wp-btn" onClick={() => void loadRules()}>重新加载规则</button></div>
           : loading ? <p role="status" className="wp-muted">正在加载规则…</p> : rules.length === 0 ? (
           <div className="wp-muted">还没有规则。在清单里点「非我任务」或「忽略此类」后会出现在这里。</div>

@@ -1,16 +1,16 @@
 import { settingsEntry } from '../island/onboardingLogic';
 import { ArticlesView } from '../components/ArticlesView';
 /**
- * 设置外壳：首次引导（五步）与日常设置（六个分组 + 单独的高级设置 + 本地历史）。
+ * 设置外壳：首次引导（五步）与日常设置（按用户心智组织的日常分组 + 关于与更新）。
  *
+ * - 不出现面向开发者的「高级设置 / 自定义更新地址 / 本机文件校验」。
  * - 引导步骤持久化在 `cfg.onboardStep`，中途关闭后从未完成的那一步继续。
- * - 关闭设置窗口不退出进程（由宿主拦截关闭事件，这里不做退出动作）。
  */
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { Bucket, ConfigView } from '../ipc/contract';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { Activity, ArrowDownCircle, Bell, Check, ChevronRight, History, KeyRound, ListChecks, MessageCircle, Monitor, ShieldCheck, SlidersHorizontal, UserRound } from 'lucide-react';
+import { Activity, ArrowDownCircle, Bell, Check, ChevronRight, History, KeyRound, ListChecks, MessageCircle, Palette, ShieldCheck, UserRound } from 'lucide-react';
 import { invokeCmd, USE_MOCK } from '../ipc/client';
 import { useStore } from '../state/store';
 import { listenEvent } from '../ipc/events';
@@ -27,7 +27,7 @@ import { IdentityRules } from './sections/IdentityRules';
 import { Reminders } from './sections/Reminders';
 import { DesktopDisplay } from './sections/DesktopDisplay';
 import { PrivacyBackup } from './sections/PrivacyBackup';
-import { Advanced } from './sections/Advanced';
+import { AboutUpdate } from './sections/AboutUpdate';
 import { MessageBrowser } from '../components/MessageBrowser';
 import { DiagnosticCopy } from '../components/DiagnosticCopy';
 
@@ -39,17 +39,23 @@ type SectionId =
   | 'display'
   | 'privacy'
   | 'history'
-  | 'advanced';
+  | 'about';
 
 const SECTIONS: { id: SectionId; label: string; icon: typeof Activity }[] = [
-  { id: 'wechat', label: '微信与读取', icon: MessageCircle },
-  { id: 'key', label: '密钥与用量', icon: KeyRound },
-  { id: 'identity', label: '身份与规则', icon: UserRound },
+  { id: 'display', label: '外观与皮肤', icon: Palette },
+  { id: 'wechat', label: '微信与群聊', icon: MessageCircle },
+  { id: 'key', label: 'AI 与密钥', icon: KeyRound },
   { id: 'reminders', label: '提醒', icon: Bell },
-  { id: 'display', label: '桌面显示', icon: Monitor },
+  { id: 'identity', label: '昵称与规则', icon: UserRound },
   { id: 'privacy', label: '隐私与备份', icon: ShieldCheck },
-  { id: 'history', label: '本地历史', icon: History },
+  { id: 'history', label: '历史与文章', icon: History },
 ];
+
+function resolveSection(input?: string | null): SectionId {
+  if (input === 'advanced' || input === 'about') return 'about';
+  if (SECTIONS.some((s) => s.id === input)) return input as SectionId;
+  return 'display';
+}
 
 export interface SettingsShellProps {
   /** URL 上的 section 参数（托盘可直接定位） */
@@ -80,7 +86,7 @@ function SettingsFeedback({ onOpen }: { onOpen: () => void }) {
 export function SettingsShell({ initialSection }: SettingsShellProps): React.ReactElement {
   const [cfg, setCfg] = useState<ConfigView | null>(null);
   const [articles, setArticles] = useState(false);
-  const [section, setSection] = useState<SectionId>('wechat');
+  const [section, setSection] = useState<SectionId>(() => resolveSection(initialSection));
   const [error, setError] = useState('');
   const [appVersion, setAppVersion] = useState('');
   const [mode, setMode] = useState<'loading' | 'onboard' | 'settings'>('loading');
@@ -118,11 +124,7 @@ export function SettingsShell({ initialSection }: SettingsShellProps): React.Rea
   }, [loadCfg]);
 
   useEffect(() => {
-    if (initialSection) {
-      const found = SECTIONS.find((s) => s.id === initialSection);
-      if (found) setSection(found.id);
-      if (initialSection === 'advanced') setSection('advanced');
-    }
+    if (initialSection) setSection(resolveSection(initialSection));
   }, [initialSection]);
 
   useEffect(() => {
@@ -147,8 +149,9 @@ export function SettingsShell({ initialSection }: SettingsShellProps): React.Rea
         setCfg(await invokeCmd('cfg_patch', {patch: {localList: true}}));
       }
       await invokeCmd('island_show_panel', bucket ? { bucket } : {});
+      if (USE_MOCK) return;
       setMode('settings');
-      if (!USE_MOCK) await getCurrentWindow().hide();
+      await getCurrentWindow().hide();
     } catch (e) { setError(toAppError(e).userMessage); }
   };
 
@@ -252,7 +255,7 @@ export function SettingsShell({ initialSection }: SettingsShellProps): React.Rea
           <div className="wp-onboard-foot-left">{step !== 1 && <DiagnosticCopy />}</div>
           <button type="button" className="wp-btn wp-btn--ghost" onClick={() => setMode('settings')}>所有设置</button>
           <button type="button" className="wp-btn wp-btn--ghost" onClick={() => void showList()}>
-            先用本机清单
+            先手动记待办
           </button>
         </footer>
       </div>
@@ -264,14 +267,16 @@ export function SettingsShell({ initialSection }: SettingsShellProps): React.Rea
       <SettingsFeedback onOpen={() => void showList()} />
       <nav className="wp-settings-nav" aria-label="设置导航">
         <div className="wp-settings-brand"><Activity aria-hidden="true" size={20}/> WePulse</div>
-        {settingsEntry(mode, cfg, initialSection).resume && <button type="button" className="wp-nav-item wp-nav-resume" onClick={() => setMode('onboard')}><span>继续首次设置</span><ChevronRight aria-hidden="true" size={14} /></button>}
-        <button type="button" className="wp-nav-item wp-open-list" onClick={() => void showList(!!cfg.onboardDone)}><ListChecks aria-hidden="true" size={16}/>打开待办清单</button>
+        <button type="button" className="wp-open-list-btn" onClick={() => void showList(!!cfg.onboardDone)}>
+          <ListChecks aria-hidden="true" size={16}/><span>打开待办清单</span>
+        </button>
+        {settingsEntry(mode, cfg, initialSection).resume && (
+          <button type="button" className="wp-nav-item wp-nav-resume" onClick={() => setMode('onboard')}>
+            <span>继续首次引导</span><ChevronRight aria-hidden="true" size={14} />
+          </button>
+        )}
         <div className="wp-nav-divider" role="separator" />
         {SECTIONS.map((s) => (
-          <React.Fragment key={s.id}>
-          {s.id === 'wechat' && <h3>连接与读取</h3>}
-          {s.id === 'identity' && <h3>偏好</h3>}
-          {s.id === 'privacy' && <h3>数据与历史</h3>}
           <button
             key={s.id}
             type="button"
@@ -280,27 +285,18 @@ export function SettingsShell({ initialSection }: SettingsShellProps): React.Rea
             onClick={() => setSection(s.id)}
           >
             <s.icon aria-hidden="true" size={16}/>{s.label}
-          </button></React.Fragment>
+          </button>
         ))}
-        <button
-          type="button"
-          className={`wp-nav-item wp-nav-item--advanced ${section === 'advanced' ? 'wp-nav-item--active' : ''}`}
-          aria-current={section === 'advanced' ? 'page' : undefined}
-          onClick={() => setSection('advanced')}
-        >
-          <SlidersHorizontal aria-hidden="true" size={16}/>高级设置
-        </button>
         <div className="wp-settings-nav-foot">
           <button
             type="button"
-            className="wp-nav-version"
-            onClick={() => setSection('advanced')}
+            className={`wp-nav-version ${section === 'about' ? 'is-active' : ''}`}
+            onClick={() => setSection('about')}
             title="查看版本并检查更新"
           >
             <ArrowDownCircle aria-hidden="true" size={14} />
-            <span>{appVersion ? `v${appVersion}` : '版本'} · 检查更新</span>
+            <span>{appVersion ? `v${appVersion.replace(/-.*$/, '')}` : '版本'} · 关于与更新</span>
           </button>
-          <DiagnosticCopy />
         </div>
       </nav>
 
@@ -316,15 +312,16 @@ export function SettingsShell({ initialSection }: SettingsShellProps): React.Rea
         {section === 'privacy' ? <PrivacyBackup cfg={cfg} onChanged={loadCfg} /> : null}
         {section === 'history' ? (
           <section className="wp-section">
-            <h2 className="wp-section-title">本地历史</h2>
+            <h2 className="wp-section-title">历史与文章</h2>
+            <p className="wp-section-sub">回头找原话，或看看群里分享过的公众号文章。</p>
             <div className="wp-segmented" role="group" aria-label="历史类型">
-              <button type="button" aria-pressed={!articles} onClick={() => setArticles(false)}>消息记录</button>
+              <button type="button" aria-pressed={!articles} onClick={() => setArticles(false)}>聊天原话</button>
               <button type="button" aria-pressed={articles} onClick={() => setArticles(true)}>公众号文章</button>
             </div>
             {articles ? <ArticlesView /> : <MessageBrowser groups={cfg.groups} />}
           </section>
         ) : null}
-        {section === 'advanced' ? <Advanced cfg={cfg} onChanged={loadCfg} /> : null}
+        {section === 'about' ? <AboutUpdate cfg={cfg} onChanged={loadCfg} /> : null}
       </main>
     </div>
   );

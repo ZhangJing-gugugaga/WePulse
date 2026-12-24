@@ -1,5 +1,5 @@
 /**
- * 设置 · 桌面显示：灵动岛 / 仅托盘、位置、减少动效。
+ * 设置 · 外观与皮肤：皮肤定制 + 灵动岛摆放 + 清单与窗口偏好。
  */
 
 import React, { useState } from 'react';
@@ -33,8 +33,7 @@ export function DesktopDisplay({ cfg, onChanged }: DesktopDisplayProps): React.R
     try {
       await invokeCmd('cfg_patch', { patch: { display: p } });
       await onChanged();
-      if (p.mode) setTip(p.mode === 'trayOnly' ? '已切换为仅托盘，右键托盘图标即可找回清单。' : '已切换为灵动岛。');
-      else if (p.offset !== undefined) setTip('偏移位置已保存。');
+      if (p.mode) setTip(p.mode === 'trayOnly' ? '已隐藏灵动岛。右键任务栏托盘图标可随时打开清单。' : '已开启灵动岛。');
     } catch (e) {
       setError(toAppError(e).userMessage);
     }
@@ -42,13 +41,14 @@ export function DesktopDisplay({ cfg, onChanged }: DesktopDisplayProps): React.R
 
   return (
     <section className="wp-section">
-      <h2 className="wp-section-title">桌面显示</h2>
+      <h2 className="wp-section-title">外观与皮肤</h2>
+      <p className="wp-section-sub">选一套喜欢的材质，从灵动岛、待办清单到设置页都会一起换。</p>
       <AppearanceSettings reduce={d.reduceMotion} />
       {error ? <div className="wp-error" role="alert">{error}</div> : null}
       {tip ? <div className="wp-banner wp-banner--neutral" role="status">{tip}</div> : null}
 
       <div className="wp-card">
-        <div className="wp-card-title">显示方式</div>
+        <div className="wp-card-title">灵动岛放在哪</div>
         <label className="wp-radio">
           <input
             type="radio"
@@ -56,7 +56,7 @@ export function DesktopDisplay({ cfg, onChanged }: DesktopDisplayProps): React.R
             checked={d.mode === 'island'}
             onChange={() => void patch({mode: 'island'})}
           />
-          <span>灵动岛 · 悬停临时预览，点击打开清单</span>
+          <span>显示灵动岛（悬停看一眼，点一下打开清单）</span>
         </label>
         <label className="wp-radio">
           <input
@@ -65,73 +65,66 @@ export function DesktopDisplay({ cfg, onChanged }: DesktopDisplayProps): React.R
             checked={d.mode === 'trayOnly'}
             onChange={() => void patch({mode: 'trayOnly'})}
           />
-          <span>仅托盘 · 隐藏灵动岛，清单从托盘打开</span>
+          <span>只藏在任务栏托盘（桌面更干净，右键托盘打开清单）</span>
         </label>
+        <div className="wp-form-row wp-anchor-row">
+          <label className="wp-field">
+            <span className="wp-field-label">贴在哪条边</span>
+            <select
+              className="wp-input"
+              value={d.anchor}
+              onChange={(e) => void patch({ anchor: e.target.value as Anchor })}
+            >
+              {(Object.keys(ANCHOR_LABEL) as Anchor[]).map((a) => (
+                <option key={a} value={a}>
+                  {ANCHOR_LABEL[a]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="wp-field">
+            <span className="wp-field-label">沿边微调（可不填）</span>
+            <input
+              className="wp-input"
+              type="number"
+              disabled={savingOffset}
+              min={-2000}
+              max={2000}
+              key={d.offset}
+              defaultValue={d.offset}
+              onBlur={e => {
+                const value = e.target.valueAsNumber;
+                if (!Number.isInteger(value) || Math.abs(value) > 2000) {
+                  e.target.value = String(d.offset);
+                  setError('微调请输入 −2000 至 2000 之间的整数，已保留原位置。');
+                } else if (value !== d.offset) {
+                  setSavingOffset(true);
+                  void patch({ offset: value }).finally(() => setSavingOffset(false));
+                }
+              }}
+            />
+          </label>
+        </div>
+        <p className="wp-card-note">也可以直接拖动灵动岛到屏幕边缘，松手会自动贴边。微调 0 表示居中。</p>
       </div>
 
       <StartupPreference />
 
       <div className="wp-card">
-        <div className="wp-card-title">位置</div>
-        <p className="wp-card-note">也可以直接把灵动岛拖到屏幕边缘，它会自动贴边。</p>
-        <label className="wp-field">
-          <span className="wp-field-label">贴边方向</span>
-          <select
-            className="wp-input"
-            value={d.anchor}
-            onChange={(e) => void patch({ anchor: e.target.value as Anchor })}
-          >
-            {(Object.keys(ANCHOR_LABEL) as Anchor[]).map((a) => (
-              <option key={a} value={a}>
-                {ANCHOR_LABEL[a]}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="wp-field">
-          <span className="wp-field-label">距屏幕中点的偏移（像素）</span>
-          <input
-            className="wp-input"
-            type="number"
-            disabled={savingOffset}
-            min={-2000}
-            max={2000}
-            key={d.offset}
-            defaultValue={d.offset}
-            onBlur={e => {
-              const value = e.target.valueAsNumber;
-              if (!Number.isInteger(value) || Math.abs(value) > 2000) {
-                e.target.value = String(d.offset);
-                setError('请输入 −2000 至 2000 之间的整数，已保留原位置。');
-              } else if (value !== d.offset) {
-                setSavingOffset(true);
-                void patch({ offset: value }).finally(() => setSavingOffset(false));
-              }
-            }}
-          />
-          <span className="wp-field-hint">0 表示居中。正数向右或向下，负数向左或向上。</span>
-        </label>
-      </div>
-
-      <div className="wp-card">
-        <div className="wp-card-title">独立清单</div>
-        <p className="wp-card-note">首次在左上角打开。拖动清单或调整大小后，下次会恢复上次的布局。切换应用时保持展开，点收起回到灵动岛或托盘。</p>
+        <div className="wp-card-title">清单与隐私小开关</div>
         <label className="wp-switch">
           <input
             type="checkbox"
             checked={d.reduceMotion}
             onChange={(e) => void patch({ reduceMotion: e.target.checked })}
           />
-          <span>减少动态效果（展开与收起改为直接切换）</span>
+          <span>减少动画效果（不喜欢动效或看着晕时开启）</span>
         </label>
         <label className="wp-switch">
           <input type="checkbox" checked={d.protect ?? false} onChange={e => void patch({protect: e.target.checked})} />
-          <span>请求 Windows 隐藏截图和录屏中的清单、便签与设置</span>
+          <span>分享屏幕或录屏时，尽量不让对方看到清单与便签</span>
         </label>
-        <p className="wp-card-note">保护效果取决于系统和采集方式；若当前环境未能生效，清单仍照常显示并温和提示，不会锁死界面。共享敏感内容前请留意屏幕预览。</p>
-        <p className="wp-card-note">
-          全屏看视频或放映时会自动让位隐藏；普通窗口最大化时保持可见。
-        </p>
+        <p className="wp-card-note">开会共享屏幕前建议开启；不同录屏软件效果略有差异，共享前扫一眼预览最稳妥。全屏看视频时清单会自动让开。</p>
       </div>
     </section>
   );

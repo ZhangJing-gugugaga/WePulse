@@ -130,7 +130,7 @@ export function MessageBrowser({ groups, onRebuilt }: MessageBrowserProps): Reac
       <div className="wp-card wp-history-empty">
         <Search aria-hidden="true" size={24} />
         <h3>还没有可查看的群</h3>
-        <p className="wp-card-note">在「微信与读取」选择项目群并完成首次读取后，就能在这里按时间查找原话。暂停的群不会显示。</p>
+        <p className="wp-card-note">在「微信与群聊」勾选群并完成一次读取后，就能在这里按时间查找原话。暂停的群不会显示。</p>
       </div>
     );
   }
