@@ -13,6 +13,11 @@ import './styles/base.css';
 import './styles/articles.css';
 
 import { AppRouter } from './router';
+import { USE_MOCK } from './ipc/client';
+
+if (USE_MOCK) {
+  document.documentElement.dataset.mock = '1';
+}
 
 interface BoundaryState {
   message: string;

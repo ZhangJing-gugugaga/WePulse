@@ -34,7 +34,8 @@ export function useWindowDrag(mode: IslandState, motionOff: boolean, onDrop?: ()
     if (e.button !== 0 || !e.isPrimary || (e.target as Element).closest('button:not(.wp-preview),input,textarea,select,a')) return;
     suppressClick.current = false;
     const edge = e.currentTarget.dataset.edge as IslandLayoutArgs['resizeEdge'];
-    ((e.target as Element).closest('.wp-preview') ?? e.currentTarget).setPointerCapture(e.pointerId);
+    // 不在 pointerdown 立即 setPointerCapture：捕获会把 pointerup 劫持到按钮而内部 span 又可能因状态更新卸载，
+    // 导致浏览器不合成 click（真机点胶囊文字无反应的根因）。pointermove/pointerup 已监听在 window 上，足以跟踪拖动。
     draggingRef.current = {
       startX: e.screenX, startY: e.screenY, started: false,
       grabX: edge?.includes('e') ? window.innerWidth - e.clientX : e.clientX,

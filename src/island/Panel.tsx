@@ -9,18 +9,13 @@
 
 import React from 'react';
 import {
-  AlertCircle,
   ArrowDownCircle,
-  ArrowUpDown,
   Check,
   Copy,
   FileSpreadsheet,
-  ListTree,
-  Maximize2,
-  Minimize2,
+  Layers,
   MoreHorizontal,
   Newspaper,
-  Palette,
   Plus,
   RefreshCw,
   Search,
@@ -43,7 +38,8 @@ import type { QuickAddOptions } from '../state/queries';
 import { formatDateTime } from '../lib/format';
 import { buildDailyBriefing, formatGapDuration, formatGapHeadline } from '../lib/briefing';
 import { writeClipboard } from '../lib/clipboard';
-import { ackGapKeys, gapSignature, setPanelExpanded, setSortMode, usePmStore } from '../lib/pmMeta';
+import { ackGapKeys, gapSignature, usePmStore } from '../lib/pmMeta';
+import { activeCount, pickFocusItems } from '../lib/focusPick';
 import { InitialReview } from '../components/InitialReview';
 import { GroupTabs } from '../components/GroupTabs';
 import { TodoList } from '../components/TodoList';
@@ -123,7 +119,6 @@ export function Panel(props: PanelProps): React.ReactElement {
   const prefs = useAppearance();
   const pm = usePmStore();
   const [peek, setPeek] = React.useState(false);
-  const [skinMenu, setSkinMenu] = React.useState(false);
   const [searchScope, setSearchScope] = React.useState<'all' | 'bucket'>('all');
   const [inspectingGap, setInspectingGap] = React.useState<CoverageView | null>(null);
   const [briefingDraft, setBriefingDraft] = React.useState('');
@@ -145,31 +140,17 @@ export function Panel(props: PanelProps): React.ReactElement {
   }, []);
 
   React.useEffect(() => () => window.clearTimeout(hintTimer.current), []);
+  // 不再在每次进清单时自动弹出底部教学浮条：右上角已有明面「极简 / 全部」切换，减少打扰。
 
-  React.useEffect(() => {
-    const key = 'wepulse.hint.' + prefs.skin;
-    const show = () => {
-      if (document.hidden) return;
-      try {
-        if (localStorage.getItem(key)) return;
-        localStorage.setItem(key, '1');
-      } catch {
-        return;
+  const [tool, setTool] = React.useState<PanelTool>(() => {
+    if (typeof window !== 'undefined') {
+      const viewParam = new URLSearchParams(window.location.search).get('view');
+      if (viewParam === 'articles' || viewParam === 'briefing' || viewParam === 'search' || viewParam === 'add') {
+        return viewParam;
       }
-      flashHint(skins[prefs.skin].hint, 3600);
-    };
-    setHint('');
-    const frame = requestAnimationFrame(show);
-    document.addEventListener('visibilitychange', show);
-    return () => {
-      cancelAnimationFrame(frame);
-      document.removeEventListener('visibilitychange', show);
-    };
-  }, [prefs.skin, flashHint]);
-
-  const [tool, setTool] = React.useState<PanelTool>(() =>
-    USE_MOCK && new URLSearchParams(location.search).get('mock') === 'articles' ? 'articles' : null,
-  );
+    }
+    return USE_MOCK && new URLSearchParams(location.search).get('mock') === 'articles' ? 'articles' : null;
+  });
   const detailOpen =
     state.detail.kind === 'ready' || state.detail.kind === 'loading' || state.detail.kind === 'error';
 
@@ -235,6 +216,30 @@ export function Panel(props: PanelProps): React.ReactElement {
     return state.todos;
   }, [query, searchScope, allPool, state.todos, pm.todos, lens, overdueAll, decisionAll, followUpAll, clientAll]);
 
+  // 极简视图跨分组挑最要紧的 6 件事；搜索时显示全部匹配项
+  const simpleItems = React.useMemo(() => {
+    if (query) return baseList;
+    const source =
+      lens === 'overdue' ? overdueAll :
+      lens === 'decision' ? decisionAll :
+      lens === 'followUp' ? followUpAll :
+      lens === 'client' ? clientAll : allPool;
+    return pickFocusItems(source, pm, 6);
+  }, [query, baseList, lens, overdueAll, decisionAll, followUpAll, clientAll, allPool, pm]);
+
+  const simpleRest = query
+    ? 0
+    : Math.max(0, activeCount(lens === 'all' ? allPool : baseList) - simpleItems.length);
+
+  const LENS_LABEL: Record<TriageLens, string> = {
+    all: '',
+    overdue: '已过期',
+    decision: '等我拍板',
+    followUp: '等别人交付',
+    client: '客户在催',
+    projects: '按项目汇总',
+  };
+
   // 短等待不闪「正在读取清单…」：仅在确实空列表且超过 220ms 时才展示加载文案
   const [delayedLoading, setDelayedLoading] = React.useState(false);
   const [slow, setSlow] = React.useState(false);
@@ -290,6 +295,10 @@ export function Panel(props: PanelProps): React.ReactElement {
       if (detailOpen) onCloseDetail();
       setTool(next);
       onSearch(next === 'search' ? search ?? '' : null);
+      // 抽屉收起后焦点若仍留在折叠隐藏的 input 内，会把后续 D / N / 方向键当成输入文字吞掉，必须主动交还焦点
+      if (next === null && document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur();
+      }
       if (next === 'search') {
         requestAnimationFrame(() => searchInputRef.current?.focus());
       } else if (next === 'add') {
@@ -364,7 +373,6 @@ export function Panel(props: PanelProps): React.ReactElement {
       } else if (e.key === 'Escape') {
         e.preventDefault();
         if (inspectingGap) setInspectingGap(null);
-        else if (skinMenu) setSkinMenu(false);
         else if (detailOpen) onCloseDetail();
         else if (tool) select(null);
         else if (lens !== 'all') onLensChange('all');
@@ -377,7 +385,6 @@ export function Panel(props: PanelProps): React.ReactElement {
     };
     const blur = () => {
       setPeek(false);
-      setSkinMenu(false);
     };
     window.addEventListener('keyup', release);
     window.addEventListener('blur', blur);
@@ -411,8 +418,7 @@ export function Panel(props: PanelProps): React.ReactElement {
       className={
         'wp-panel' +
         (!prefs.detailed && !peek ? ' wp-simple' : '') +
-        (peek ? ' wp-peeking' : '') +
-        (pm.panelExpanded ? ' wp-panel--expanded' : '')
+        (peek ? ' wp-peeking' : '')
       }
       onPointerMove={(e) => {
         if (prefs.skin === 'glass' && e.pointerType !== 'touch') updateGlassRowRay(e.target, e.clientX);
@@ -422,13 +428,13 @@ export function Panel(props: PanelProps): React.ReactElement {
     >
       {prefs.skin === 'glass' && <canvas ref={rimRef} className="wp-rim-canvas" aria-hidden="true" />}
 
-      {/* 精简顶栏：左侧标题 + 状态灯，右侧仅常驻 4 个高频图标（新增 / 搜索 / 更多 / 收起） */}
+      {/* 精简顶栏：标题 + 显眼的极简/全部切换 + 4 个小图标 */}
       <header
         className="wp-panel-head"
         onContextMenu={(e) => {
           if ((e.target as HTMLElement).closest('button')) return;
           e.preventDefault();
-          setSkinMenu((v) => !v);
+          moreDialogRef.current?.showModal();
         }}
       >
         {prefs.skin === 'paper' && (
@@ -436,12 +442,37 @@ export function Panel(props: PanelProps): React.ReactElement {
             type="button"
             className="wp-ribbon"
             aria-label="书签切换视图"
-            title="切换视图 (D)"
+            title="拨动书签切换极简 / 全部 (D)"
             onClick={toggleDetailed}
           />
         )}
-        <div className="wp-title-grip" onPointerDown={props.onDragStart} title="拖动清单 · 右键换肤">
+        <div className="wp-title-grip" onPointerDown={props.onDragStart} title="按住这里拖动清单">
+          {(tool === 'articles' || tool === 'briefing') && !detailOpen && (
+            <button
+              type="button"
+              className="wp-back-chip"
+              aria-label="返回待办清单"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={() => select(null)}
+            >
+              ‹ 返回
+            </button>
+          )}
           <span className="wp-title-label">{headerTitle}</span>
+          {!detailOpen && tool !== 'articles' && tool !== 'briefing' && (
+            <button
+              type="button"
+              className="wp-view-switch"
+              role="group"
+              aria-label="切换极简视图或全部视图"
+              title="极简只看最要紧的几件，全部看完整清单（快捷键 D）"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={toggleDetailed}
+            >
+              <span className={!prefs.detailed ? 'is-on' : ''} aria-pressed={!prefs.detailed}>极简</span>
+              <span className={prefs.detailed ? 'is-on' : ''} aria-pressed={prefs.detailed}>全部</span>
+            </button>
+          )}
           {!problem &&
             (state.view && !props.localOnly ? (
               <ConnLamp
@@ -454,45 +485,61 @@ export function Panel(props: PanelProps): React.ReactElement {
               <span className="wp-conn" data-normal={!read?.running && !state.view?.paused}>
                 <StatusLamp
                   tone="neutral"
-                  text={read?.running ? '读取中' : state.view?.paused ? '已暂停' : props.localOnly ? '本机' : '连接中'}
+                  text={read?.running ? '读取中' : state.view?.paused ? '已暂停' : ''}
                 />
               </span>
             ))}
+          {!detailOpen && tool !== 'articles' && tool !== 'briefing' && primaryIssue && hasUnackedGap && (
+            <button
+              type="button"
+              className="wp-gap-bead"
+              aria-label={`有未核对的消息时段，点击查看补查`}
+              title={`${formatGapHeadline(primaryIssue, primaryGap)} · 点击处理`}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={() => setInspectingGap(primaryIssue)}
+            >
+              <span aria-hidden="true" />
+            </button>
+          )}
         </div>
 
         <div className="wp-panel-head-right" role="toolbar" aria-label="清单工具">
-          <button
-            type="button"
-            className="wp-icon-btn"
-            data-tip="新增待办"
-            data-kbd="Ctrl+N"
-            aria-label="新增待办"
-            aria-expanded={addOpen}
-            onClick={() => select('add')}
-          >
-            <Plus aria-hidden="true" size={18} />
-          </button>
-          <button
-            type="button"
-            className="wp-icon-btn"
-            data-tip="搜索全部"
-            data-kbd="Ctrl+F"
-            aria-label="搜索待办"
-            aria-expanded={searchOpen}
-            onClick={() => select('search')}
-          >
-            <Search aria-hidden="true" size={16} />
-          </button>
-          <button
-            type="button"
-            className="wp-icon-btn"
-            data-tip="更多工具"
-            aria-label="更多工具与视图"
-            aria-haspopup="menu"
-            onClick={() => moreDialogRef.current?.showModal()}
-          >
-            <MoreHorizontal aria-hidden="true" size={17} />
-          </button>
+          {!detailOpen && tool !== 'articles' && tool !== 'briefing' ? (
+            <>
+              <button
+                type="button"
+                className="wp-icon-btn"
+                data-tip="新增待办"
+                data-kbd="Ctrl+N"
+                aria-label="新增待办"
+                aria-expanded={addOpen}
+                onClick={() => select('add')}
+              >
+                <Plus aria-hidden="true" size={18} />
+              </button>
+              <button
+                type="button"
+                className="wp-icon-btn"
+                data-tip="搜索全部"
+                data-kbd="Ctrl+F"
+                aria-label="搜索待办"
+                aria-expanded={searchOpen}
+                onClick={() => select('search')}
+              >
+                <Search aria-hidden="true" size={16} />
+              </button>
+              <button
+                type="button"
+                className="wp-icon-btn"
+                data-tip="更多工具"
+                aria-label="更多工具与视图"
+                aria-haspopup="menu"
+                onClick={() => moreDialogRef.current?.showModal()}
+              >
+                <MoreHorizontal aria-hidden="true" size={17} />
+              </button>
+            </>
+          ) : null}
           <button
             type="button"
             className="wp-icon-btn wp-icon-btn--close"
@@ -505,14 +552,14 @@ export function Panel(props: PanelProps): React.ReactElement {
           </button>
         </div>
 
-        {/* 收纳低频项：详细视图 / 展开全项目宽窗 / 今日简报 / 立即读取 / 公众号文章 / 皮肤 / 设置 */}
+        {/* 低频工具统一收纳：简报 / 文章 / 手动读取 / 视角与汇总 / 换肤圆点 / 设置 */}
         <dialog
           ref={moreDialogRef}
           className="wp-more wp-panel-more"
           aria-label="更多工具"
           onClick={(e) => {
             const target = e.target as Element;
-            if (target.closest('button')) {
+            if (target.closest('button') && !target.closest('[data-keep-open]')) {
               moreDialogRef.current?.close();
               return;
             }
@@ -523,74 +570,49 @@ export function Panel(props: PanelProps): React.ReactElement {
             }
           }}
         >
-          <button type="button" className="wp-menu-item" onClick={toggleDetailed}>
-            <ListTree aria-hidden="true" size={15} />
-            {prefs.detailed ? '切换极简视图' : '切换详细视图'}
-            <small>D</small>
-          </button>
-          <button
-            type="button"
-            className="wp-menu-item"
-            onClick={() => {
-              const next = !pm.panelExpanded;
-              setPanelExpanded(next);
-              if (next && lens === 'all') onLensChange('projects');
-            }}
-          >
-            {pm.panelExpanded ? <Minimize2 aria-hidden="true" size={15} /> : <Maximize2 aria-hidden="true" size={15} />}
-            {pm.panelExpanded ? '收回桌面小窗' : '展开全部项目宽窗'}
-          </button>
-          <button
-            type="button"
-            className="wp-menu-item"
-            onClick={() => select(tool === 'briefing' ? null : 'briefing')}
-          >
+          <button type="button" className="wp-menu-item" onClick={() => select(tool === 'briefing' ? null : 'briefing')}>
             <FileSpreadsheet aria-hidden="true" size={15} />
-            {tool === 'briefing' ? '返回待办清单' : '生成今日进展简报'}
+            {tool === 'briefing' ? '返回待办清单' : '今日小结'}
           </button>
-          <button type="button" className="wp-menu-item" disabled={read?.running} onClick={props.onReadNow}>
-            <RefreshCw aria-hidden="true" className={read?.running ? 'wp-spin' : ''} size={15} />
-            {read?.running ? '正在读取…' : '立即读取微信'}
-          </button>
-          <button
-            type="button"
-            className="wp-menu-item"
-            onClick={() => select(tool === 'articles' ? null : 'articles')}
-          >
+          <button type="button" className="wp-menu-item" onClick={() => select(tool === 'articles' ? null : 'articles')}>
             <Newspaper aria-hidden="true" size={15} />
             {tool === 'articles' ? '返回待办清单' : '公众号文章'}
           </button>
-          <button type="button" className="wp-menu-item" onClick={() => setSkinMenu((v) => !v)}>
-            <Palette aria-hidden="true" size={15} />
-            快速切换皮肤（{skins[prefs.skin].name}）
+          <button type="button" className="wp-menu-item" disabled={read?.running} onClick={props.onReadNow}>
+            <RefreshCw aria-hidden="true" className={read?.running ? 'wp-spin' : ''} size={15} />
+            {read?.running ? '正在读取…' : '手动读一次微信'}
           </button>
+          <button type="button" className="wp-menu-item" onClick={() => onLensChange(lens === 'projects' ? 'all' : 'projects')}>
+            <Layers aria-hidden="true" size={15} />
+            {lens === 'projects' ? '返回普通列表' : '按群看看进度'}
+          </button>
+          <div className="wp-more-skins" data-keep-open="true" role="group" aria-label="换个皮肤">
+            <span>皮肤</span>
+            <div>
+              {names.map((id) => (
+                <button
+                  key={id}
+                  type="button"
+                  data-swatch={id}
+                  aria-pressed={prefs.skin === id}
+                  title={skins[id].name}
+                  aria-label={'换成' + skins[id].name}
+                  onClick={() => {
+                    saveAppearance({ ...prefs, skin: id });
+                  }}
+                >
+                  <i aria-hidden="true" />
+                </button>
+              ))}
+            </div>
+          </div>
           <div className="wp-menu-sep" />
-          <button type="button" className="wp-menu-item" onClick={() => props.onOpenSettings('wechat')}>
+          <button type="button" className="wp-menu-item" onClick={() => props.onOpenSettings('display')}>
             <Settings2 aria-hidden="true" size={15} />
-            {UI.settings}
+            外观与设置
           </button>
         </dialog>
       </header>
-
-      {skinMenu && (
-        <div className="wp-skin-bar" role="group" aria-label="快速切换皮肤">
-          {names.map((id) => (
-            <button
-              key={id}
-              type="button"
-              data-swatch={id}
-              aria-pressed={prefs.skin === id}
-              onClick={() => {
-                saveAppearance({ ...prefs, skin: id });
-                setSkinMenu(false);
-              }}
-            >
-              <i aria-hidden="true" />
-              <span>{skins[id].name}</span>
-            </button>
-          ))}
-        </div>
-      )}
 
       {state.banner ? (
         <div
@@ -689,7 +711,7 @@ export function Panel(props: PanelProps): React.ReactElement {
           </div>
         )}
 
-        {problem && (
+        {problem && !detailOpen && (
           <button type="button" onClick={() => props.onOpenSettings('wechat')} className="wp-connection-link">
             <ConnLamp
               conn={problem.conn}
@@ -697,69 +719,26 @@ export function Panel(props: PanelProps): React.ReactElement {
               paused={problem.paused}
               modelPending={problem.modelPending}
             />
-            <span>打开设置</span>
+            <span>去设置里看看</span>
           </button>
         )}
 
-        {read?.running ? (
-          <ReadProgress read={read} onCancel={props.onCancelRead} />
-        ) : !detailOpen && tool !== 'articles' && tool !== 'briefing' && primaryIssue ? (
-          hasUnackedGap ? (
-            <div className="wp-coverage-alert wp-coverage-alert--expanded" role="status">
-              <div className="wp-coverage-alert-main">
-                <AlertCircle aria-hidden="true" size={14} />
-                <span>
-                  {formatGapHeadline(primaryIssue, primaryGap)}
-                  {primaryGap ? `（${formatDateTime(primaryGap.from)}–${formatDateTime(primaryGap.to)}）` : ''}
-                  {coverageIssues.length > 1 ? `，另有 ${coverageIssues.length - 1} 个群` : ''}
-                </span>
-              </div>
-              <div className="wp-coverage-alert-acts">
-                <button
-                  type="button"
-                  className="wp-text-act"
-                  onClick={() => setInspectingGap(primaryIssue)}
-                >
-                  补查这段
-                </button>
-                <button
-                  type="button"
-                  className="wp-text-act wp-text-act--muted"
-                  onClick={() => ackGapKeys(currentGapKeys)}
-                >
-                  知道了
-                </button>
-              </div>
-            </div>
-          ) : (
-            <button
-              type="button"
-              className="wp-coverage-whisper"
-              onClick={() => setInspectingGap(primaryIssue)}
-            >
-              <AlertCircle aria-hidden="true" size={12} />
-              <span>
-                {primaryIssue.groupName} · {coverageIssues.length} 段未核对
-                {primaryGap ? `（${formatGapDuration(primaryGap.from, primaryGap.to)}）` : ''}
-              </span>
-            </button>
-          )
-        ) : (
-          !detailOpen &&
+        {read?.running ? <ReadProgress read={read} onCancel={props.onCancelRead} /> : null}
+
+        {!detailOpen &&
           tool !== 'articles' &&
           tool !== 'briefing' &&
           props.onboardEntry &&
           !state.todos.length && (
             <div className="wp-onboard-entry">
               <button type="button" onClick={props.onboardEntry.onOpen}>
-                选择群聊或私聊，自动整理待办
+                选择群聊，让 AI 自动整理待办
               </button>
               <button type="button" aria-label={props.onboardEntry.dismiss} onClick={props.onboardEntry.onDismiss}>
                 <X aria-hidden="true" size={13} />
               </button>
             </div>
-          )
-        )}
+          )}
 
         {/* 缺口直达补查抽屉（无需进设置绕三层） */}
         {inspectingGap && (
@@ -926,65 +905,17 @@ export function Panel(props: PanelProps): React.ReactElement {
         </div>
       ) : (
         <>
-          {/* 快速工作视角：全部逾期 / 等我拍板 / 等别人交付 / 客户在催 / 按项目 + 阻断优先排序 */}
-          <div className="wp-triage" role="toolbar" aria-label="快捷视图">
-            <div className="wp-triage-chips">
-              {overdueAll.length > 0 && (
-                <button
-                  type="button"
-                  className={`wp-lens-chip wp-lens-chip--danger ${lens === 'overdue' ? 'wp-lens-chip--active' : ''}`}
-                  aria-pressed={lens === 'overdue'}
-                  onClick={() => onLensChange(lens === 'overdue' ? 'all' : 'overdue')}
-                >
-                  已过期 {overdueAll.length}
-                </button>
-              )}
-              <button
-                type="button"
-                className={`wp-lens-chip ${lens === 'decision' ? 'wp-lens-chip--active' : ''}`}
-                aria-pressed={lens === 'decision'}
-                onClick={() => onLensChange(lens === 'decision' ? 'all' : 'decision')}
-              >
-                等我拍板{decisionAll.length ? ` ${decisionAll.length}` : ''}
-              </button>
-              <button
-                type="button"
-                className={`wp-lens-chip ${lens === 'followUp' ? 'wp-lens-chip--active' : ''}`}
-                aria-pressed={lens === 'followUp'}
-                onClick={() => onLensChange(lens === 'followUp' ? 'all' : 'followUp')}
-              >
-                等别人交付{followUpAll.length ? ` ${followUpAll.length}` : ''}
-              </button>
-              <button
-                type="button"
-                className={`wp-lens-chip ${lens === 'client' ? 'wp-lens-chip--active' : ''}`}
-                aria-pressed={lens === 'client'}
-                onClick={() => onLensChange(lens === 'client' ? 'all' : 'client')}
-              >
-                客户在催{clientAll.length ? ` ${clientAll.length}` : ''}
-              </button>
-              <button
-                type="button"
-                className={`wp-lens-chip ${lens === 'projects' ? 'wp-lens-chip--active' : ''}`}
-                aria-pressed={lens === 'projects'}
-                onClick={() => onLensChange(lens === 'projects' ? 'all' : 'projects')}
-              >
-                按项目
+          {/* 外部带入的视角（如从灵动岛「已过期」点进来）只给一行可关闭的轻提示，不铺满筛选按钮 */}
+          {lens !== 'all' && (
+            <div className="wp-lens-notice">
+              <span>只看：{LENS_LABEL[lens]}</span>
+              <button type="button" onClick={() => onLensChange('all')} aria-label="取消视角筛选">
+                返回全部 <X aria-hidden="true" size={12} />
               </button>
             </div>
-            <button
-              type="button"
-              className={`wp-sort-btn ${pm.sortMode === 'blockingFirst' ? 'wp-sort-btn--active' : ''}`}
-              aria-pressed={pm.sortMode === 'blockingFirst'}
-              title={pm.sortMode === 'blockingFirst' ? '当前：阻断与截止优先' : '切换为阻断下游优先排序'}
-              onClick={() => setSortMode(pm.sortMode === 'blockingFirst' ? 'default' : 'blockingFirst')}
-            >
-              <ArrowUpDown aria-hidden="true" size={12} />
-              <span>{pm.sortMode === 'blockingFirst' ? '阻断优先' : '排序'}</span>
-            </button>
-          </div>
+          )}
 
-          {lens === 'all' && !query && (
+          {prefs.detailed && lens === 'all' && !query && (
             <GroupTabs active={state.bucket} counts={state.counts} onChange={props.onBucketChange} />
           )}
 
@@ -1045,7 +976,7 @@ export function Panel(props: PanelProps): React.ReactElement {
           </div>
 
           <div className="wp-panel-body">
-            {!props.localOnly && state.bucket === 'mine' && lens === 'all' && !query && <InitialReview />}
+            {prefs.detailed && !props.localOnly && state.bucket === 'mine' && lens === 'all' && !query && <InitialReview />}
             {delayedLoading && baseList.length === 0 ? (
               <div className="wp-muted wp-loading" role="status">
                 {slow ? (
@@ -1081,13 +1012,13 @@ export function Panel(props: PanelProps): React.ReactElement {
                   </button>
                 </div>
               </div>
-            ) : baseList.length === 0 ? (
+            ) : (prefs.detailed ? baseList.length === 0 : simpleItems.length === 0) ? (
               lens !== 'all' ? (
                 <div className="wp-loading">
-                  当前视角暂无事项
+                  这个视角下暂时没有事项
                   <div className="wp-empty-acts">
                     <button type="button" className="wp-btn wp-btn--ghost wp-btn--tiny" onClick={() => onLensChange('all')}>
-                      返回全部分组
+                      看全部待办
                     </button>
                   </div>
                 </div>
@@ -1103,12 +1034,12 @@ export function Panel(props: PanelProps): React.ReactElement {
               )
             ) : (
               <TodoList
-                items={baseList}
+                items={prefs.detailed ? baseList : simpleItems}
                 searching={!!query}
                 bucket={state.bucket}
                 lens={lens}
                 coverages={props.coverages}
-                showBucketBadge={Boolean(query && searchScope === 'all') || lens !== 'all'}
+                showBucketBadge={prefs.detailed && (Boolean(query && searchScope === 'all') || lens !== 'all')}
                 onInspectGap={(cov) => setInspectingGap(cov)}
                 onPin={props.onPinNote}
                 onOpen={props.onOpenDetail}
@@ -1121,8 +1052,21 @@ export function Panel(props: PanelProps): React.ReactElement {
                 onRejectTransfer={props.onRejectTransfer}
                 onIsMine={props.onIsMine}
                 onNotMine={props.onNotMine}
-                onBriefHoldClick={() => flashHint('长按圆圈完成，也可在设置中改为单击', 2600)}
+                onBriefHoldClick={() => flashHint('长按圆圈完成，也可在设置里改成单击或划线', 2600)}
               />
+            )}
+            {!prefs.detailed && !query && lens === 'all' && simpleItems.length > 0 && (
+              <div className="wp-simple-foot">
+                {simpleRest > 0 ? (
+                  <button type="button" className="wp-simple-more" onClick={toggleDetailed}>
+                    还有 {simpleRest} 条 · 看全部待办
+                  </button>
+                ) : (
+                  <button type="button" className="wp-simple-more wp-simple-more--quiet" onClick={toggleDetailed}>
+                    展开分组与来源
+                  </button>
+                )}
+              </div>
             )}
           </div>
         </>

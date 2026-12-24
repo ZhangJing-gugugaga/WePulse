@@ -1,17 +1,17 @@
 /** 复用 WePulse.html 的配色、材质和运动参数。只保存外观，不存任务数据。 */
 export const skins = {
-  glass: {name:'透光玻璃', base:16, height:48, tones:['烟晶','浅青'], colors:[['#071f2a','#94ffe4'],['#c6eee9','#00382f']],
-    surface:'玻璃', styles:['通透','柔雾','切面'], density:'不透明度', motion:'碎片飞散', steps:['微裂','散落','迸开'], hint:'按住 Alt 暂看时间与来源'},
-  paper: {name:'纸质书签', base:18, height:51, tones:['原浆','牛皮'], colors:[['#f9f1dc','#a33a24'],['#29251f','#ffc181']],
-    surface:'内页', styles:['横线','方格','点阵'], density:'纸纹浓度', motion:'纸张厚度', steps:['薄笺','书纸','厚卡'], hint:'点书签切换视图'},
-  board: {name:'机械翻牌', base:16, height:47, tones:['炭黑','铝灰'], colors:[['#1d2023','#ffbf3b'],['#d5d4c8','#873004']],
-    surface:'机壳', styles:['磨砂','拉丝','烤漆'], density:'金属反光', motion:'翻牌节拍', steps:['齐翻','连翻','逐格'], hint:'方向键换行'},
-  vinyl: {name:'黑胶唱片', base:16, height:45, tones:['蜜桃','波尔多'], colors:[['#f3d2bd','#972c26'],['#321e26','#ffac77']],
-    surface:'唱标', styles:['条纹','同心','半月'], density:'封套纹理', motion:'转速 · RPM', steps:['33⅓','45','78'], hint:'在唱盘上滚动选曲，点击打开'},
-  ink: {name:'山水手卷', base:18, height:54, tones:['雨青','夜泊'], colors:[['#eef1e9','#a52d1d'],['#122b32','#ffaf8a']],
-    surface:'山景', styles:['左岸','右岸','空山'], density:'山色浓淡', motion:'墨迹晕染', steps:['干笔','润墨','泼墨'], hint:'少条短标题自动竖排，滚轮可横翻'},
-  print: {name:'套色海报', base:17, height:80, tones:['群青','明黄'], colors:[['#fff3cc','#2337b9'],['#14227c','#ffdc68']],
-    surface:'网版', styles:['圆点','斜线','棋格'], density:'网点墨量', motion:'分色方向', steps:['横向','斜向','纵向'], hint:'宽窗自动双栏，方向键跨栏'}
+  glass: {name:'透光玻璃', base:16, height:48, tones:['烟晶蓝','浅青白'], colors:[['#0b2434','#8ff5dc'],['#d4f1ec','#0b5f57']],
+    surface:'玻璃质感', styles:['通透','柔雾','切面'], density:'玻璃浓度', motion:'碎片飞散', steps:['微裂','散落','迸开'], hint:'按住 Alt 暂看时间与来源'},
+  paper: {name:'纸质书签', base:18, height:48, tones:['原浆白纸','牛皮手账'], colors:[['#f8efd9','#a83a24'],['#efe0c2','#7a351c']],
+    surface:'纸张格纹', styles:['横线','方格','点阵'], density:'纸纹浓度', motion:'纸张厚度', steps:['薄笺','书纸','厚卡'], hint:'点左上角红书签或右上角切换视图'},
+  board: {name:'机械翻牌', base:16, height:46, tones:['炭黑机壳','铝灰机壳'], colors:[['#1b1e22','#ffbf3b'],['#cfd2d6','#8a2b0a']],
+    surface:'机壳质感', styles:['磨砂','拉丝','烤漆'], density:'金属光泽', motion:'翻牌节拍', steps:['齐翻','连翻','逐格'], hint:'方向键换行，像翻站牌一样干脆'},
+  vinyl: {name:'黑胶唱片', base:16, height:48, tones:['蜜桃封套','波尔多红'], colors:[['#f5dcc8','#9a2b23'],['#2f1a22','#ffab7a']],
+    surface:'封套纹样', styles:['条纹','同心','半月'], density:'封套纹理', motion:'转速 · RPM', steps:['33⅓','45','78'], hint:'左侧唱片滚轮选曲，点击直接听这张「片」'},
+  ink: {name:'山水手卷', base:18, height:52, tones:['雨青宣纸','夜泊墨色'], colors:[['#f0f2ea','#a82c1c'],['#142d34','#f2b294']],
+    surface:'远山构图', styles:['左岸','右岸','空山'], density:'墨色浓淡', motion:'墨迹晕染', steps:['干笔','润墨','泼墨'], hint:'点击右上角「全部 / 极简」或按 D 换视图'},
+  print: {name:'套色海报', base:17, height:56, tones:['米黄群青','深蓝明黄'], colors:[['#fff2c8','#1f36b5'],['#172a8c','#ffdc62']],
+    surface:'网点形状', styles:['圆点','斜线','棋格'], density:'网点墨量', motion:'套印方向', steps:['横向','斜向','纵向'], hint:'红蓝套印错位是它的脾气，用 D 键切视图'}
 } as const;
 
 export type Skin = keyof typeof skins;
@@ -23,9 +23,10 @@ export type Method = 'hold' | 'swipe' | 'click';
 export function defaults(skin:Skin) {
   return {
     tone:0, colors:skins[skin].colors.map(([base, accent])=>({base:String(base), accent:String(accent)})),
-    style:0, motion:1, density:skin==='glass'?38:100, light:77, guard:true,
-    ribbon:'#ab4329', pen:4, gap:3, label:'#ff7049', sun:30, horizontal:false,
-    red:'#ee4729', offset:5, height:skins[skin].height as number
+    style:0, motion:1, density:skin==='glass'?42:100, light:77, guard:true,
+    ribbon:'#ab4329', pen:4, gap:3, label:'#9a2b23', sun:28, horizontal:true,
+    red:'#ee4729', offset:5, height:skins[skin].height as number,
+    ornament:true,
   };
 }
 export type Look = ReturnType<typeof defaults>;

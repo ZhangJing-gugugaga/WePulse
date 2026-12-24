@@ -31,7 +31,7 @@ import {
   undoTodo,
   updateTodo,
 } from '../state/queries';
-import { appendUrgeLog, usePmStore } from '../lib/pmMeta';
+import { appendUrgeLog } from '../lib/pmMeta';
 import { useWindowDrag } from './useWindowDrag';
 import { useListPosition } from './useListPosition';
 import { ONBOARD_ENTRY } from '../lib/labels';
@@ -42,7 +42,6 @@ import './windowMotion.css';
 
 export function PanelWindow(): React.ReactElement {
   const { state, dispatch, reload, openDetail, closeDetail } = useStore();
-  const pm = usePmStore();
   const [coverages, setCoverages] = useState<CoverageView[]>([]);
   const [search, setSearch] = useState<string | null>(null);
   const [lens, setLens] = useState<TriageLens>('all');
@@ -114,6 +113,10 @@ export function PanelWindow(): React.ReactElement {
     const initialIntent = consumePanelIntent();
     if (initialIntent?.lens) setLens(initialIntent.lens);
     if (initialIntent?.bucket) dispatch({ type: 'setBucket', bucket: initialIntent.bucket });
+    const urlBucket = new URLSearchParams(window.location.search).get('bucket');
+    if (urlBucket && ['mine', 'followUp', 'confirm', 'earlier', 'archived'].includes(urlBucket)) {
+      dispatch({ type: 'setBucket', bucket: urlBucket as typeof state.bucket });
+    }
 
     const offFocus = onFocusTodo((id) => void openDetail(id));
     const offIntent = onPanelIntent((intent) => {
@@ -201,10 +204,9 @@ export function PanelWindow(): React.ReactElement {
     }
   };
 
+  // 待办清单始终是桌面小浮窗（默认 380px 宽）；真机尺寸由宿主窗口决定，纯前端预览用固定舞台模拟小窗比例
   const mockDimensions = USE_MOCK
-    ? pm.panelExpanded
-      ? { width: 'min(820px, 96vw)', height: 'min(660px, 94vh)' }
-      : { width: 'min(380px, 100vw)', height: 'min(480px, 100vh)' }
+    ? { width: 'min(380px, 100vw)', height: 'min(540px, 94vh)', flex: 'none' as const }
     : undefined;
 
   return (

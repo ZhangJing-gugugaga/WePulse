@@ -1,6 +1,7 @@
 import { useLayoutEffect, useSyncExternalStore } from 'react';
 import { getLook, initial, luminance, readable, readPrefs, skins, type Preferences, type Surface } from './model';
 import { scenery, sceneryDark, texture } from './art';
+import { buildBridgeVars } from './palette';
 
 const key='wepulse.appearance.v1';
 function load(){
@@ -35,14 +36,22 @@ export function usePaint(windowName:Surface|'history') {
     const root=document.documentElement;
     const target=windowName==='history'?'settings':windowName;
     const o=getLook(p,target), skin=p.skin;
-    const {base,accent}=o.colors[o.tone]!;
+    const {base,accent}=o.colors[o.tone] ?? o.colors[0]!;
     const paint=[1,3,5].map(i=>parseInt(base.slice(i,i+2),16)).join(' ');
     const light=luminance(base)>(skin==='glass'?.36:.179);
-    const fg=readable(base,light?(skin==='glass'?'#0a2231':'#162932'):(skin==='glass'?'#fafdff':'#faf9f3'));
+    const fg=readable(base,light?(skin==='glass'?'#0a2231':'#1c2b30'):(skin==='glass'?'#fafdff':'#faf8f0'));
     const a=readable(base,accent);
-    Object.assign(root.dataset,{skin,finish:o.style,pale:light,guard:o.guard,method:p.method});
+    Object.assign(root.dataset,{
+      skin,
+      finish:o.style,
+      pale:String(light),
+      guard:String(o.guard),
+      ornament:String(o.ornament !== false),
+      method:p.method,
+      view:p.detailed?'full':'simple',
+    });
     root.style.colorScheme=light?'light':'dark';
-    const vars={
+    const vars:Record<string,string|number>={
       base, paint, fg, accent:a, on:luminance(a)>.179?'#071f29':'#fff',
       secondary:readable(base,light?'#1a3946':'#e4f2f7',5.5),
       muted:readable(base,light?'#355360':'#b8ced7',4.5),
@@ -53,8 +62,13 @@ export function usePaint(windowName:Surface|'history') {
       gap:o.gap+'px', label:o.label, sun:o.sun+'%', red:o.red, offset:o.offset+'px',
       size:(skins[skin].base+p.size)+'px', height:o.height+'px', hold:p.hold+'ms',
       turn:[150,230,360][o.motion]+'deg', spin:[345,310,238][o.motion]+'ms',
+      printAngle:[0,45,90][o.motion]+'deg',
+      rpmDur:[2.2,1.65,1.05][o.motion]+'s',
+      ...buildBridgeVars(skin,o,{base,accent,fg,light}),
     };
-    for(const [k,v] of Object.entries(vars)) root.style.setProperty('--sk-'+k,String(v));
+    for(const [k,v] of Object.entries(vars)) {
+      root.style.setProperty(k.startsWith('--') ? k : '--sk-'+k,String(v));
+    }
     if(!root.style.getPropertyValue('--sk-grain'))
       root.style.setProperty('--sk-grain',texture());
     if(!root.style.getPropertyValue('--sk-mountains')) {

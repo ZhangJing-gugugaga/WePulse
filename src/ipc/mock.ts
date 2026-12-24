@@ -241,8 +241,8 @@ function defaultCfg(currentGroups: GroupView[]): ConfigView {
     privacy: { modelNoticeAccepted: false, wxRiskAccepted: false },
     usage: { todayCalls: 12, monthCalls: 168, todayEstMicro: 36_000, monthEstMicro: 512_000, capDailyCalls: 400, capMonthlyCalls: 8000 },
     advanced: {
-      model: 'qwen-plus',
-      baseUrl: 'https://example.invalid/v1',
+      model: 'Hy4-Flash',
+      baseUrl: 'https://aiping.cn/api/v1',
       updateUrl: 'https://moonzj.com/wepulse/latest.json',
       defaultUpdateUrl: 'https://moonzj.com/wepulse/latest.json',
     },
@@ -935,7 +935,11 @@ function loadPersistedCfg(): void {
     const raw = localStorage.getItem(CFG_KEY);
     if (!raw) return;
     const saved = JSON.parse(raw) as Partial<ConfigView> & { groups?: GroupView[] };
-    cfg = { ...cfg, ...saved };
+    cfg = { ...cfg, ...saved, advanced: { ...cfg.advanced, ...saved.advanced } };
+    // 旧版 mock 用假占位地址，迁移到与真机预置一致的团队默认地址，避免界面展示 .invalid 让人困惑
+    if (cfg.advanced.baseUrl.includes('example.invalid')) {
+      cfg.advanced = { ...cfg.advanced, baseUrl: 'https://aiping.cn/api/v1', model: 'Hy4-Flash' };
+    }
     if (Array.isArray(saved.groups) && saved.groups.length > 0) {
       groups = saved.groups;
       cfg = { ...cfg, groups };
@@ -1524,7 +1528,7 @@ const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K>
   },
 
   app_info: () => ({
-    version: '0.2.1-mock',
+    version: '0.2.1',
     wxVersion: cfg.account?.wxVersion,
     winVersion: 'Windows 11 (mock)',
     mode: cfg.display.mode,
@@ -2258,16 +2262,50 @@ const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K>
     panelVisible = true;
     if (bucket) emit('wp://select-bucket', { bucket });
     emit('wp://select-view', { view: view ?? 'todos' });
-    if (document.documentElement.dataset.win === 'island') {
-      window.open('?win=panel&mock=' + (view ?? 'panel'), 'wepulse-panel', 'width=380,height=480');
-    }
     emitIslandView();
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      const fromWin = url.searchParams.get('win');
+      url.searchParams.set('win', 'panel');
+      url.searchParams.delete('section');
+      if (bucket) url.searchParams.set('bucket', bucket);
+      else url.searchParams.delete('bucket');
+      if (view === 'articles') url.searchParams.set('view', 'articles');
+      else url.searchParams.delete('view');
+      if (['articles'].includes(url.searchParams.get('mock') ?? '')) url.searchParams.set('mock', 'panel');
+
+      if (fromWin === 'panel') {
+        if (bucket || view) window.location.assign(url.toString());
+        return;
+      }
+      if (fromWin === 'settings') {
+        // 从设置页打开清单直接在当前视图呈现，内置浏览器即使拦截 window.open 也绝不会「点了没反应」
+        window.location.assign(url.toString());
+        return;
+      }
+      // 灵动岛点胶囊模拟桌面弹出独立小浮窗；若浏览器拦截弹窗则自动回退到当前标签打开
+      const opened = window.open(url.toString(), 'wepulse-panel', 'width=380,height=540');
+      if (!opened) window.location.assign(url.toString());
+    }
   },
 
   island_hide: () => {
     panelVisible = false;
     emitIslandView();
-    window.close();
+    if (typeof window !== 'undefined') {
+      window.close();
+      // 非脚本弹出的标签页 window.close 会被浏览器忽略，此时收起清单回落到灵动岛视图完成闭环
+      window.setTimeout(() => {
+        const u = new URL(window.location.href);
+        if (u.searchParams.get('win') === 'panel') {
+          u.searchParams.set('win', 'island');
+          u.searchParams.delete('section');
+          u.searchParams.delete('bucket');
+          u.searchParams.delete('view');
+          window.location.assign(u.toString());
+        }
+      }, 80);
+    }
   },
 
   note_open: (args) => {
@@ -2290,9 +2328,15 @@ const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K>
   },
 
   settings_open: (args) => {
-    if (typeof window !== 'undefined' && typeof window.open === 'function') {
-      const section = args.section ? `&section=${encodeURIComponent(args.section)}` : '';
-      window.open(`${window.location.pathname}?win=settings${section}`, '_blank', 'width=920,height=680');
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      url.searchParams.set('win', 'settings');
+      if (args.section) url.searchParams.set('section', args.section);
+      else url.searchParams.delete('section');
+      url.searchParams.delete('bucket');
+      url.searchParams.delete('view');
+      const opened = window.open(url.toString(), '_blank');
+      if (!opened) window.location.assign(url.toString());
     }
     return undefined;
   },

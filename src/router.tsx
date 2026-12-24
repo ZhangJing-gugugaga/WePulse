@@ -41,9 +41,12 @@ async function loadStyles(win: WinKind): Promise<void> {
   document.documentElement.dataset.win = win;
   if (win === 'island' || win === 'panel') {
     await import('./styles/island.css');
-    return;
+  } else {
+    await import('./styles/settings.css');
   }
-  await import('./styles/settings.css');
+  // 精修布局与全维度皮肤主题必须晚于窗口基础样式插入 <head>，防止被后加载的基础样式覆盖
+  await import('./skins/layoutRefine.css');
+  await import('./skins/skinThemes.css');
 }
 
 export function AppRouter(): React.ReactElement | null {

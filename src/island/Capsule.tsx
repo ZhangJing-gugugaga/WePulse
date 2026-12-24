@@ -126,7 +126,10 @@ export function Capsule({
       <button
         type="button"
         className="wp-preview"
-        onFocus={() => setPreviewing(true)}
+        onFocus={(e) => {
+          // 仅键盘 Tab 聚焦时切预览；鼠标点击聚焦不切换文字，保证按下去的内容就是抬手点中的内容
+          if (e.currentTarget.matches(':focus-visible')) setPreviewing(true);
+        }}
         aria-label={`${UI.appName}：${top.text}。${top.kind === 'overdue' ? '点击查看全部已过期事项' : '点击展开待办清单'}`}
         onClick={openList}
       >

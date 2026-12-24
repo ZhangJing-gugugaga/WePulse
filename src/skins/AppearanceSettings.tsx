@@ -113,7 +113,6 @@ export function AppearanceSettings({ reduce }: { reduce: boolean }) {
   const { skin, linked } = p;
   const spec = skins[skin];
   const [target, setTarget] = useState<Surface>('panel');
-  const [previewCompact, setPreviewCompact] = useState(true);
   const [failed, setFailed] = useState(false);
   const sampleRow = useRef<HTMLDivElement>(null);
   const sampleTitle = useRef<HTMLSpanElement>(null);
@@ -210,32 +209,16 @@ export function AppearanceSettings({ reduce }: { reduce: boolean }) {
       </div>
       {failed && <p role="alert">外观未保存，请检查本机存储空间。</p>}
 
-      {/* 实时试排：默认模拟实际 380px 小窗宽度，带长标题与行内确认按钮 */}
+      {/* 实时试排：始终按 380px 桌面小浮窗比例展示，一眼看到真实手感和材质 */}
       <div className="wp-live-stage" aria-label="实时外观与手感试体验">
         <div className="wp-live-stage-toolbar">
           <span>
-            实时样片 · {spec.name}（{p.method === 'hold' ? `长按圆圈 ${p.hold}ms` : p.method === 'swipe' ? '横划标题' : '单击圆圈'}试手感）
+            上手试一试 · {spec.name}（{p.method === 'hold' ? `按住圆圈 ${(p.hold / 1000).toFixed(1)} 秒` : p.method === 'swipe' ? '在标题上横划' : '单击圆圈'}试试完成手感）
           </span>
-          <div className="wp-live-width-toggle" role="group" aria-label="样片预览宽度">
-            <button
-              type="button"
-              aria-pressed={previewCompact}
-              onClick={() => setPreviewCompact(true)}
-            >
-              小窗 380px
-            </button>
-            <button
-              type="button"
-              aria-pressed={!previewCompact}
-              onClick={() => setPreviewCompact(false)}
-            >
-              宽窗
-            </button>
-          </div>
         </div>
         <div
           ref={liveCardRef}
-          className={`wp-live-card ${previewCompact ? 'wp-live-card--compact' : ''}`}
+          className="wp-live-card wp-live-card--compact"
           onPointerMove={(e) => {
             if (skin === 'glass' && e.pointerType !== 'touch') updateGlassRowRay(e.target, e.clientX);
           }}
@@ -270,7 +253,7 @@ export function AppearanceSettings({ reduce }: { reduce: boolean }) {
               setTarget('panel');
             }}
           />
-          各窗口共用清单材质与配色
+          清单、灵动岛、便签和设置页统一用这套风格
         </label>
         {!linked && (
           <select
@@ -295,7 +278,7 @@ export function AppearanceSettings({ reduce }: { reduce: boolean }) {
             range('density', spec.density, skin === 'glass' ? 5 : 0, 100, '%')}
           {skin === 'glass' && (
             <>
-              {(linked || target !== 'settings') && range('light', '边缘光强度', 0, 100, '%')}
+              {(linked || target !== 'settings') && range('light', '边缘折光亮度', 0, 100, '%')}
               {(linked || target !== 'settings') && (
                 <label className="wp-switch">
                   <input
@@ -303,37 +286,53 @@ export function AppearanceSettings({ reduce }: { reduce: boolean }) {
                     checked={o.guard}
                     onChange={(e) => update({ guard: e.target.checked })}
                   />
-                  增强文字对比
+                  让玻璃上的文字更清晰
                 </label>
               )}
-              <p>桌面模糊由 Windows 控制，设置窗口保留实底。</p>
+              <p>清单、灵动岛、弹窗和这扇设置窗口都会用上同样的玻璃质感，背景越花毛玻璃效果越明显。</p>
             </>
           )}
           {skin === 'paper' && (
             <>
-              {pigment('ribbon', '书签颜色')}
-              {list && range('pen', '划线笔锋', 1, 8)}
+              {pigment('ribbon', '书签丝带颜色')}
+              {list && range('pen', '划线笔锋粗细', 1, 8)}
+              <label className="wp-switch">
+                <input
+                  type="checkbox"
+                  checked={o.guard}
+                  onChange={(e) => update({ guard: e.target.checked })}
+                />
+                说明文字用手写体
+              </label>
             </>
           )}
-          {skin === 'board' && list && range('gap', '牌片间隙', 1, 9)}
-          {skin === 'vinyl' && pigment('label', '唱标油墨')}
+          {skin === 'board' && (
+            <>
+              {list && range('gap', '牌片轴点间距', 1, 9)}
+              {range('light', '机壳反光强度', 0, 100, '%')}
+            </>
+          )}
+          {skin === 'vinyl' && (
+            <>
+              {pigment('label', '唱标圆标颜色')}
+              {range('density', '唱片纹浓度', 0, 100, '%')}
+            </>
+          )}
           {skin === 'ink' && (
             <>
-              {range('sun', '落日位置', 7, 93, '%')}
-              {list && (
-                <Choices
-                  label="竖排"
-                  values={['自动', '始终横排']}
-                  index={+o.horizontal}
-                  choose={(i) => update({ horizontal: !!i })}
-                />
-              )}
+              {range('sun', '落日水平位置', 7, 93, '%')}
+              <Choices
+                label="题字方向"
+                values={['横排（清爽）', '自动竖排']}
+                index={o.horizontal ? 0 : 1}
+                choose={(i) => update({ horizontal: i === 0 })}
+              />
             </>
           )}
           {skin === 'print' && (
             <>
-              {pigment('red', '第二色版')}
-              {range('offset', '套印偏移', 1, 10)}
+              {pigment('red', '套印副色（错版色）')}
+              {range('offset', '错位套印像素', 1, 10)}
             </>
           )}
         </div>
@@ -357,27 +356,42 @@ export function AppearanceSettings({ reduce }: { reduce: boolean }) {
                 disabled={reduce}
                 onClick={(e) => previewMotion(e.currentTarget, skin, o)}
               >
-                {reduce ? '已减少动态效果' : '在样片上预览完成动效'}
+                {reduce ? '已开启减少动效' : '在样片上预览完成动效'}
               </button>
             </>
           )}
+          <label className="wp-switch" style={{ marginTop: 10 }}>
+            <input
+              type="checkbox"
+              checked={o.ornament !== false}
+              onChange={(e) => update({ ornament: e.target.checked })}
+            />
+            {{
+              glass: '保留玻璃斜向折射光纹细节',
+              paper: '保留铅笔屑与小胶带',
+              board: '保留四角螺丝与牌轴金属细节',
+              vinyl: '保留唱片露出与封套书脊细节',
+              ink: '保留木轴杆与朱砂印章点缀',
+              print: '保留网点纹理与套印十字标记细节',
+            }[skin]}
+          </label>
           <button type="button" className="wp-reset-look" onClick={() => update(defaults(skin))}>
-            恢复{spec.name}默认外观
+            恢复{spec.name}默认样子
           </button>
         </div>
       </div>
 
-      <h3>清单与交互</h3>
+      <h3>清单怎么看、怎么完成</h3>
       <div className="wp-material-controls">
         <div>
           <Choices
-            label="视图"
-            values={['极简', '详细']}
+            label="默认视图"
+            values={['极简', '全部']}
             index={+p.detailed}
             choose={(i) => save({ ...p, detailed: !!i })}
           />
           {range('size', '正文字号', -1, 6)}
-          {list && range('height', '清单行高', 36, 96)}
+          {list && range('height', '全部视图行高', 36, 96)}
         </div>
         <div>
           <Choices

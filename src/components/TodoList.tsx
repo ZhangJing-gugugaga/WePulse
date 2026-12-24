@@ -15,6 +15,7 @@ import { dayKey, formatDateOnly, formatDateTime, formatDue, formatOverdueCompact
 import { formatGapHeadline } from '../lib/briefing';
 import { usePmStore, type PmStoreData } from '../lib/pmMeta';
 import { ListArt, useListLayout } from '../skins/ListArt';
+import { useAppearance } from '../skins/appearance';
 import { TodoRow, type TodoRowProps } from './TodoRow';
 
 export interface TodoListProps extends Omit<TodoRowProps, 'item' | 'selected'> {
@@ -203,6 +204,8 @@ export function TodoList({
   ...rowProps
 }: TodoListProps): React.ReactElement {
   const pm = usePmStore();
+  const prefs = useAppearance();
+  const simple = !prefs.detailed;
   const [expandedDays, setExpandedDays] = useState<Record<string, boolean>>({});
 
   const ordered = useMemo(() => sortItems(items, pm), [items, pm]);
@@ -280,6 +283,20 @@ export function TodoList({
     }
     return id;
   }, [ordered]);
+
+  // 极简视图：纯净单段列表，无分组标题、无日期折叠、无同名对照卡，跨分组只给最要紧的几条
+  if (simple) {
+    return (
+      <div className="wp-list wp-list--simple" ref={layout.ref}>
+        <ListArt onOpen={rowProps.onOpen} items={ordered} />
+        <div role="list">
+          {ordered.map((item) => (
+            <TodoRow key={item.id} item={item} {...rowProps} nearest={nearest} showBucketBadge={false} />
+          ))}
+        </div>
+      </div>
+    );
+  }
 
   if (lens === 'projects') {
     return (

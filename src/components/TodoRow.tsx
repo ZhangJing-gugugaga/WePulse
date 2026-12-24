@@ -93,8 +93,9 @@ export function TodoRow({
     const node = menu.current;
     if (!node || !at) return;
     node.showModal();
-    node.style.left = Math.max(8, Math.min(at.x, window.innerWidth - node.offsetWidth - 8)) + 'px';
-    node.style.top = Math.max(8, Math.min(at.y, window.innerHeight - node.offsetHeight - 8)) + 'px';
+    node.style.left = Math.max(8, Math.min(at.x + 2, window.innerWidth - node.offsetWidth - 8)) + 'px';
+    // 顺移几像素展开，避免菜单上沿刚好切在当前行文字腰部露出半行残字
+    node.style.top = Math.max(8, Math.min(at.y + 4, window.innerHeight - node.offsetHeight - 8)) + 'px';
     const close = () => setAt(null);
     window.addEventListener('blur', close);
     return () => {
@@ -509,9 +510,12 @@ export function TodoRow({
             ) : null}
           </div>
 
-          {(overdueText || dueText) && (
+          {(overdueText || dueText || (!isDone && (item.status === 'suspectDone' || item.status === 'confirmPending'))) && (
             <span className="wp-due" data-urgent-due={urgentDue} title={accessibleTime}>
-              {overdueText ? overdueText : dueText.replace('今天 ', '')}
+              <span className="wp-due-text">{overdueText || (dueText ? dueText.replace('今天 ', '') : '')}</span>
+              {!isDone && (item.status === 'suspectDone' || item.status === 'confirmPending') ? (
+                <span className="wp-due-check">待确认</span>
+              ) : null}
             </span>
           )}
           {!isDone ? (
