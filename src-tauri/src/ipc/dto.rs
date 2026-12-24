@@ -108,6 +108,7 @@ pub struct TodoItemView {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub confidence: Option<f64>,
     pub pinned_note: bool,
+    pub pinned_top: bool,
     pub created_at: String,
     pub updated_at: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -154,6 +155,7 @@ impl TodoItemView {
             model_confirmed: todo.model_confirmed,
             confidence: todo.confidence,
             pinned_note: todo.pinned_note,
+            pinned_top: todo.sort_key == -1.0,
             created_at: todo.created_at,
             updated_at: todo.updated_at,
             done_at: todo.done_at,
@@ -445,6 +447,13 @@ pub struct AdvancedSettingsView {
     pub base_url: String,
     /// `env` / `dpapi` / `none` —— **只报来源，绝不回显密钥任何字符**。
     pub key_source: String,
+    /// 当前生效的在线更新地址（默认来自 preset.json，可在高级设置里覆盖）。
+    pub update_url: String,
+    /// 编译期预置的默认更新地址（便于界面提供「恢复默认」）。
+    pub default_update_url: String,
+    /// 用户忽略的版本号（如 `"0.2.2"`）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub update_ignored_version: Option<String>,
 }
 
 /// 设置总视图。
@@ -522,6 +531,10 @@ pub struct PrivacySettingsPatch {
 pub struct AdvancedSettingsPatch {
     pub model: Option<String>,
     pub base_url: Option<String>,
+    /// 空串表示恢复默认预置地址。
+    pub update_url: Option<String>,
+    /// 空串表示清除已忽略版本。
+    pub update_ignored_version: Option<String>,
 }
 
 /// `cfg_patch` 的 usage 段（只调本机估算上限）。
@@ -558,6 +571,33 @@ pub struct AppInfoView {
     pub win_version: String,
     pub mode: String,
     pub first_run: bool,
+}
+
+/// 在线更新检查结果。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateCheckView {
+    pub current_version: String,
+    pub available: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub date: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+    pub ignored: bool,
+    pub endpoint: String,
+}
+
+/// 更新下载/安装进度事件载荷（`wp://update-progress`）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateProgressPayload {
+    /// `"downloading"` | `"installing"`
+    pub phase: String,
+    pub downloaded: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total: Option<u64>,
 }
 
 // ---------------------------------------------------------------------------

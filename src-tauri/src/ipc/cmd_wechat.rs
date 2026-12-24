@@ -268,6 +268,7 @@ mod tests {
             advanced: Some(AdvancedSettingsPatch {
                 base_url: Some("https://another-test.invalid/v2".into()),
                 model: None,
+                ..Default::default()
             }),
             ..Default::default()
         }).unwrap();

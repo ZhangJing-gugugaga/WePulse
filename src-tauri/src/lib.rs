@@ -70,6 +70,7 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .on_window_event(|window, event| {
             if matches!(window.label(), platform::windows::SETTINGS_LABEL | platform::windows::PANEL_LABEL) {
                 if let tauri::WindowEvent::CloseRequested { api, .. } = event {
@@ -147,6 +148,8 @@ pub fn run() {
             ipc::cmd_config::cfg_get,
             ipc::cmd_config::cfg_patch,
             ipc::cmd_config::app_info,
+            ipc::cmd_update::update_check,
+            ipc::cmd_update::update_install,
             platform::autostart::startup_preference,
             // 微信连接与密钥
             ipc::cmd_wechat::wx_detect,
@@ -218,7 +221,7 @@ pub fn run() {
         .run(|app, event| match event {
             // 用户点掉最后一个窗口（如设置窗）时**不退出**：常驻靠托盘。
             RunEvent::ExitRequested { api, code, .. } => {
-                if code.is_none() {
+                if code.is_none() && !ipc::cmd_update::UPDATE_EXITING.load(Ordering::SeqCst) {
                     api.prevent_exit();
                     tracing::debug!("窗口全部关闭，按托盘常驻处理（不退出）");
                 } else {

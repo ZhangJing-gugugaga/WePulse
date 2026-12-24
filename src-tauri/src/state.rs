@@ -216,6 +216,25 @@ impl AppState {
             .unwrap_or_else(|_| self.preset.model.clone())
     }
 
+    /// 在线更新源地址（留空回退预置地址；支持多行或逗号分隔多个备用地址）。
+    pub fn update_url(&self) -> String {
+        settings_repo::get(&self.db, crate::config::keys::UPDATE_URL)
+            .ok()
+            .flatten()
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| self.preset.update_url.clone())
+    }
+
+    /// 用户点击「忽略此版本」记住的版本号。
+    pub fn update_ignored_version(&self) -> Option<String> {
+        settings_repo::get(&self.db, crate::config::keys::UPDATE_IGNORED_VERSION)
+            .ok()
+            .flatten()
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
+    }
+
     /// 群规则（预筛与归属判定用）。
     pub fn group_rules(&self) -> AppResult<Vec<GroupRule>> {
         let aliases = settings_repo::get_string_list(&self.db, crate::config::keys::MY_ALIASES)?;

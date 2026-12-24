@@ -14,6 +14,7 @@ pub mod cmd_message;
 pub mod cmd_notify;
 pub mod cmd_read;
 pub mod cmd_todo;
+pub mod cmd_update;
 pub mod cmd_wechat;
 pub mod dto;
 
@@ -62,6 +63,8 @@ pub mod events {
     pub const SELECT_BUCKET: &str = "wp://select-bucket";
     /// 公众号文章清单/摘要变更。
     pub const ARTICLES_CHANGED: &str = "wp://articles-changed";
+    /// 在线更新下载/安装进度。
+    pub const UPDATE_PROGRESS: &str = "wp://update-progress";
 }
 
 /// 契约测试用的命令名清单（顺序即注册顺序，便于逐条核对）。
@@ -71,6 +74,8 @@ pub const COMMAND_NAMES: &[&str] = &[
     "cfg_get",
     "cfg_patch",
     "app_info",
+    "update_check",
+    "update_install",
     // 微信连接与密钥
     "wx_detect",
     "wx_set_storage_root",

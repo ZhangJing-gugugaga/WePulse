@@ -111,6 +111,9 @@ pub fn build_config_view(state: &AppState) -> AppResult<ConfigView> {
         model: state.model_name(),
         base_url: state.base_url(),
         key_source: state.key_source().as_str().to_string(),
+        update_url: state.update_url(),
+        default_update_url: state.preset.update_url.clone(),
+        update_ignored_version: state.update_ignored_version(),
     };
 
     Ok(ConfigView {
@@ -302,6 +305,18 @@ pub fn apply_patch(state: &AppState, patch: &ConfigPatch) -> AppResult<()> {
             }
             pairs.push((keys::BASE_URL, base_url.to_string()));
         }
+        if let Some(update_url) = advanced.update_url.as_deref() {
+            let trimmed = update_url.trim();
+            if trimmed.is_empty() {
+                pairs.push((keys::UPDATE_URL, String::new()));
+            } else {
+                let normalized = crate::ipc::cmd_update::validate_update_urls(trimmed)?;
+                pairs.push((keys::UPDATE_URL, normalized));
+            }
+        }
+        if let Some(ignored) = advanced.update_ignored_version.as_deref() {
+            pairs.push((keys::UPDATE_IGNORED_VERSION, ignored.trim().to_string()));
+        }
     }
 
     if let Some(usage) = patch.usage.as_ref() {
@@ -348,7 +363,11 @@ pub fn apply_patch(state: &AppState, patch: &ConfigPatch) -> AppResult<()> {
     }
 
     // 高级设置改了 baseUrl/模型名 → 重建客户端（密钥从内存凭据复用，不重新读盘）。
-    if patch.advanced.is_some() {
+    if patch
+        .advanced
+        .as_ref()
+        .is_some_and(|adv| adv.model.is_some() || adv.base_url.is_some())
+    {
         state.rebuild_model();
     }
     Ok(())
@@ -460,7 +479,11 @@ mod tests {
     fn 更换识别服务清除旧验证且只在地址变化后重新授权() {
         let state = state();
         let patch = |endpoint: String, model: String| ConfigPatch {
-            advanced: Some(AdvancedSettingsPatch { model: Some(model), base_url: Some(endpoint) }),
+            advanced: Some(AdvancedSettingsPatch {
+                model: Some(model),
+                base_url: Some(endpoint),
+                ..Default::default()
+            }),
             ..Default::default()
         };
         let cached = serde_json::json!({"ok": true});

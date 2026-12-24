@@ -15,9 +15,11 @@ use wepulse_lib::ipc::COMMAND_NAMES;
 
 #[test]
 fn 命令名清单与前端契约一致() {
-    assert_eq!(COMMAND_NAMES.len(), 61, "命令数量必须与 contract.ts 一致");
+    assert_eq!(COMMAND_NAMES.len(), 63, "命令数量必须与 contract.ts 一致");
 
     for required in [
+        "update_check",
+        "update_install",
         "articles_list",
         "article_get",
         "article_summarize",
@@ -99,6 +101,9 @@ fn sample_view(key_source: &str) -> ConfigView {
             model: "Hy4-Flash".to_string(),
             base_url: "https://aiping.cn/api/v1".to_string(),
             key_source: key_source.to_string(),
+            update_url: "https://moonzj.com/wepulse/latest.json".to_string(),
+            default_update_url: "https://moonzj.com/wepulse/latest.json".to_string(),
+            update_ignored_version: None,
         },
     }
 }
@@ -256,6 +261,7 @@ fn 待办列表项字段与前端对齐() {
         model_confirmed: true,
         confidence: Some(0.9),
         pinned_note: false,
+        pinned_top: true,
         created_at: "2026-12-11T10:00:00Z".to_string(),
         updated_at: "2026-12-11T10:00:00Z".to_string(),
         done_at: None,
@@ -268,6 +274,7 @@ fn 待办列表项字段与前端对齐() {
         }],
     };
     let value = serde_json::to_value(&item).expect("序列化");
+    assert_eq!(value["pinnedTop"], json!(true));
     assert_eq!(value["dueHasClock"], json!(true));
     assert_eq!(value["modelConfirmed"], json!(true));
     assert_eq!(value["sources"][0]["msgDedupeKey"], json!("s:1"));

@@ -124,3 +124,6 @@ src-tauri/resources/weflow/
 .codex-briefs/
 demo-video/node_modules/
 demo-video/out/
+release-upload/
+*.sig
+*.key

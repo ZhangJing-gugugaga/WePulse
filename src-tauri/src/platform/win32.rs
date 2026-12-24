@@ -88,6 +88,13 @@ unsafe extern "system" fn glass_proc(
     use windows::Win32::UI::{Shell::{DefSubclassProc, RemoveWindowSubclass}, WindowsAndMessaging::*};
     let glass = HWND(data as _);
     unsafe {
+        // 无边框窗口由 WebView 绘制。焦点切换时禁止 DefWindowProc 把工具窗标题画到玻璃下。
+        if msg == WM_NCPAINT {
+            return LRESULT(0);
+        }
+        if msg == WM_NCACTIVATE {
+            return DefSubclassProc(hwnd, msg, w, LPARAM(-1));
+        }
         if msg == WM_NCDESTROY {
             let _ = RemoveWindowSubclass(hwnd, Some(glass_proc), id);
             let _ = DestroyWindow(glass);

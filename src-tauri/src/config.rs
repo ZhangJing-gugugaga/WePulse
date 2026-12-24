@@ -17,6 +17,8 @@ pub struct Preset {
     pub name: String,
     pub base_url: String,
     pub model: String,
+    #[serde(default = "default_update_url")]
+    pub update_url: String,
     #[serde(default = "default_timeout")]
     pub timeout_ms: u64,
     #[serde(default = "default_retries")]
@@ -115,6 +117,9 @@ fn default_overlap() -> i64 {
 fn default_boot_delay() -> i64 {
     60
 }
+fn default_update_url() -> String {
+    "https://moonzj.com/wepulse/latest.json".to_string()
+}
 
 impl Preset {
     /// 载入编译期预置。解析失败属于构建期问题，直接给出明确错误。
@@ -174,6 +179,8 @@ pub mod keys {
     pub const NOTICE_WX: &str = "privacy.wxRiskAccepted";
     pub const MODEL: &str = "advanced.model";
     pub const BASE_URL: &str = "advanced.baseUrl";
+    pub const UPDATE_URL: &str = "advanced.updateUrl";
+    pub const UPDATE_IGNORED_VERSION: &str = "update.ignoredVersion";
     pub const CAP_DAILY: &str = "usage.capDailyCalls";
     pub const CAP_MONTHLY: &str = "usage.capMonthlyCalls";
     pub const NOTIFY_PAUSED_UNTIL: &str = "notify.pausedUntil";

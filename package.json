@@ -1,7 +1,7 @@
 {
   "name": "wepulse",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "WePulse - Windows 桌面待办浮层（Tauri + React）",
   "type": "module",
   "engines": {
@@ -14,7 +14,8 @@
     "mock": "vite --port 5173 --mode mock",
     "tauri": "tauri",
     "app:dev": "npm run build && tauri dev",
-    "app:build": "npm run build && tauri build --bundles nsis",
+    "app:build": "npm run build && tauri build --bundles nsis --target x86_64-pc-windows-msvc",
+    "app:release": "node scripts/release-update.mjs",
     "test:fe": "node --test tests/fe/*.test.ts"
   },
   "dependencies": {
