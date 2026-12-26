@@ -164,7 +164,7 @@ function Editor({ close }: {close: () => void}) {
     <header>
       {rows && (!saved || file) ? <button type="button" aria-label="返回消息" disabled={busy} onClick={() => {setRows(null);setNotice('');}}><ArrowLeft aria-hidden="true" size={17}/></button>
         : <MessageSquareText aria-hidden="true" size={18}/>}
-      <h2 id="chat-heading">{rows ? '核对待办' : '从群消息整理'}</h2>
+      <h2 id="chat-heading">{rows ? '核对待办' : '从聊天记录整理'}</h2>
       <button type="button" title="关闭并清空临时内容" aria-label="关闭并清空临时内容" onClick={close} disabled={busy}><X aria-hidden="true" size={17}/></button>
     </header>
     <div className="wp-import-body">
@@ -182,7 +182,7 @@ function Editor({ close }: {close: () => void}) {
         </button>
         {file ? <>
           <section className="wp-file-info">
-            <strong>{file.group || '微信分享记录 · 请核对群来源'}</strong>
+            <strong>{file.privateChat ? '私聊 · ' : ''}{file.group || '微信分享记录 · 请核对来源'}</strong>
             <p>{file.messages.length} 条文字 · 已跳过 {file.skipped} 条非文字或重复记录</p>
             {batch?.length ? <p>{batch[0]?.sent} 至 {batch.at(-1)?.sent}</p> : null}
             {pages>1 && <div>
@@ -200,10 +200,12 @@ function Editor({ close }: {close: () => void}) {
             <label>我的群昵称<input maxLength={48} disabled={busy} value={alias} onChange={e=>setAlias(e.target.value)} placeholder="不含 @"/></label>
             <button type="button" disabled={busy || !alias.trim()} onClick={()=>operate('enable')}>{watch?.group ? '替换原跟踪文件' : '开启后台跟踪'}</button>
           </section>}
-          {!token && !watch?.group && <p>本次只整理所选记录。持续跟踪需要文件带有账号和群标识。</p>}
+          {file.privateChat ? <p>私聊只在本机整理这份文件，不会开启后台跟踪。</p> :
+            !token && !watch?.group && <p>本次只整理所选记录。持续跟踪需要文件带有账号和群标识。</p>}
         </> : <>
-        <p>在电脑版微信多选消息，复制后粘贴到下方。也可以选择微信分享的压缩包、文本文件或导出的聊天记录。</p>
-        <textarea maxLength={16000} aria-label="群消息" placeholder="粘贴群消息，带完整发言时间的记录可以跨天" disabled={busy} value={text}
+        <p>在 Alpha 导出中心选择一个微信会话，导出 ChatLab JSON 或 JSONL，再点「导入聊天记录」。支持 16 MiB 以内、最多 2 万条文字。私聊需含双方成员信息。</p>
+        <p>也可粘贴消息，或选择微信分享包、文本文件。只在本机整理，核对后才保存勾选的待办。</p>
+        <textarea maxLength={16000} aria-label="聊天消息" placeholder="粘贴聊天消息，带完整发言时间的记录可以跨天" disabled={busy} value={text}
           onPaste={event => {
             const box = event.currentTarget;
             if (box.value.length - (box.selectionEnd - box.selectionStart) + event.clipboardData.getData('text/plain').replace(/\r\n/g,'\n').length > 16000) {

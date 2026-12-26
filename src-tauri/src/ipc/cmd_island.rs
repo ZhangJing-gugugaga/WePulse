@@ -196,12 +196,20 @@ pub fn island_set_mode(state: State<'_, AppState>, mode: String) -> Result<(), A
 
 /// 展开面板（托盘 / 通知点击）。
 #[tauri::command]
-pub fn island_show_panel(state: State<'_, AppState>, bucket: Option<String>, view: Option<String>) -> Result<(), AppError> {
+pub fn island_show_panel(
+    state: State<'_, AppState>,
+    bucket: Option<String>,
+    view: Option<String>,
+    todo_id: Option<String>,
+) -> Result<(), AppError> {
     let inner = state.inner();
     let app = inner.app().ok_or_else(|| AppError::new(ErrCode::Unknown).detail("应用尚未就绪"))?;
     let view = view.as_deref().unwrap_or("todos");
     if !matches!(view, "todos" | "articles") {
         return Err(AppError::new(ErrCode::InvalidArg).detail("未知清单视图"));
+    }
+    if let Some(id) = &todo_id {
+        crate::store::todo_repo::require_for(&inner.db, &inner.account(), id)?;
     }
     if let Some(raw) = bucket.as_deref().filter(|value| !value.is_empty()) {
         let target = crate::domain::model::Bucket::from_str(raw)
@@ -209,7 +217,7 @@ pub fn island_show_panel(state: State<'_, AppState>, bucket: Option<String>, vie
         crate::ipc::emit_or_log(&app, crate::ipc::events::SELECT_BUCKET, serde_json::json!({ "bucket": target.as_str() }));
     }
     windows::apply_panel_layout(&app, true)?;
-    crate::ipc::emit_or_log(&app, "wp://select-view", serde_json::json!({ "view": view }));
+    crate::ipc::emit_or_log(&app, "wp://select-view", serde_json::json!({ "view": view, "todoId": todo_id }));
     Ok(())
 }
 

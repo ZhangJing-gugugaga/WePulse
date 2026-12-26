@@ -1,8 +1,14 @@
 # WePulse 组件登记、校验与分发
 
-## 0.1.14 · WeFlow Lite 1.6.0
+## 原话检索、回复核对与 ChatLab
 
-[官方 Windows x64 安装包](https://github.com/hicccc77/WeFlow/releases/tag/v1.6.0) SHA-256 为 22353759f9c09dd675e785f026b96930da382004d046c8ad73c78925389f00de。[资源清单](../scripts/weflow-windows.json)固定 48 个解包文件。WePulse 单独启动原版发行程序，沿用 CC BY-NC-SA 4.0 署名与非商业条件。[上游补丁草案](upstream/weflow-v1.6.0-watch-retry.patch)基于 [hicccc77/WeFlow 的公开源码](https://github.com/hicccc77/WeFlow/tree/a7eebb3848fd22601bd3b0188103554679a48df2)，修改启动重试时限和单元测试，按相同[许可](https://creativecommons.org/licenses/by-nc-sa/4.0/)提供。该补丁仅用于评审，未进入随包程序。[本机兼容性验证](WEFLOW.md)
+- 参考 [Alpha v0.5.0 发行说明](https://github.com/Alpha-zua/alpha-releases/releases/tag/v0.5.0) 和[公开仓库](https://github.com/Alpha-zua/alpha-releases)。本轮核对的发行仓库没有客户端源码和明确的客户端开源许可。仅参考原话定位、双向回复和文件交换流程，未引入其程序、接口服务、代码或资源。
+- 按 [ChatLab 0.0.2 格式说明（b61ea50）](https://github.com/ChatLab/ChatLab/blob/b61ea50aeafb384f4b45f3f93d262c55642504c8/docs/cn/standard/chatlab-format.md) 核对微信单会话的 JSON 与 JSONL 字段。沿用 `chat_file.rs`、`serde_json`、`chrono` 和手记预览。支持文字、发言时间、成员名与消息 ID 去重，私聊要求双方成员信息。以合成文件验证，未导入真实 Alpha 导出件。
+- 复用 `message_repo` 的历史范围、现有点名识别、`todo_source`、待办去重和清单详情。补充候选方向判断、忽略标记和账号内的引用查找。无新增产品依赖。
+
+## 历史记录 · WeFlow Lite 1.6.0（已移除）
+
+[官方 Windows x64 安装包](https://github.com/hicccc77/WeFlow/releases/tag/v1.6.0) SHA-256 为 22353759f9c09dd675e785f026b96930da382004d046c8ad73c78925389f00de。当时的资源清单固定 48 个解包文件。旧版 WePulse 单独启动原版发行程序，沿用 CC BY-NC-SA 4.0 署名与非商业条件。[上游补丁草案](upstream/weflow-v1.6.0-watch-retry.patch)基于 [hicccc77/WeFlow 的公开源码](https://github.com/hicccc77/WeFlow/tree/a7eebb3848fd22601bd3b0188103554679a48df2)，修改启动重试时限和单元测试，按相同[许可](https://creativecommons.org/licenses/by-nc-sa/4.0/)提供。该补丁仅用于评审，未进入随包程序。[本机兼容性验证](WEFLOW.md)
 
 ## 登记项
 
@@ -68,7 +74,7 @@
 
 | 要做的能力 | 参考入口与采用方式 |
 | --- | --- |
-| 微信本机只读读取 | **群迹（`WenNinghan/local-chat-insights`），MIT。** 已核对本机副本（提交 `7e38e74520b16988a987b5938a07f32963df1e78`）。`core/wechat.py` 与 `skills/local-chat-insights/references/wechat-local.md` 实现了经验证的 WeChat 4.x（4096 字节页、80 字节保留区、AES-CBC、HMAC-SHA512）只读快照、WAL 提交帧校验、按页认证解密、联系人和群发现、分片提取与类型解析。已按 MIT 许可移植核心只读逻辑到 WePulse（保留版权与署名）。上游本身只接受已有派生密钥缓存，WePulse 已在 `src-tauri/src/datasource/wechat/memkeys.rs` 独立实现只读 WCDB `Config.Cipher` 扫描、首页 HMAC 校验与 DPAPI 本机缓存，补齐首次连接体验。外部导出文件导入（群迹标准 JSON，见 `data-schema.md`；以及 `imldy/chatlog` 的 Apache-2.0 格式参考，提交 `a7162bc`）仅保留在高级设置中供开发与问题复现，不作为成员使用路径。原 `sjzar/chatlog` 当前只保留移除说明。 [local-chat-insights](https://github.com/WenNinghan/local-chat-insights/tree/7e38e74) · [imldy 文档](https://github.com/imldy/chatlog/blob/a7162bca9454fa43b5950a2414670983fe180e56/README.md) · [Apache-2.0 许可](https://github.com/imldy/chatlog/blob/a7162bca9454fa43b5950a2414670983fe180e56/LICENSE) · [原上游说明](https://github.com/sjzar/chatlog) |
+| 微信本机只读读取 | **群迹（`WenNinghan/local-chat-insights`），MIT。** 已核对本机副本（提交 `7e38e74520b16988a987b5938a07f32963df1e78`）。`core/wechat.py` 与 `skills/local-chat-insights/references/wechat-local.md` 实现了经验证的 WeChat 4.x（4096 字节页、80 字节保留区、AES-CBC、HMAC-SHA512）只读快照、WAL 提交帧校验、按页认证解密、联系人和群发现、分片提取与类型解析。已按 MIT 许可移植核心只读逻辑到 WePulse（保留版权与署名）。上游本身只接受已有派生密钥缓存，WePulse 已在 `src-tauri/src/datasource/wechat/memkeys.rs` 独立实现只读 WCDB `Config.Cipher` 扫描、首页 HMAC 校验与 DPAPI 本机缓存，补齐首次连接体验。外部导出文件导入（群迹标准 JSON，见 `data-schema.md`；以及 `imldy/chatlog` 的 Apache-2.0 格式参考，提交 `a7162bc`）保留在「历史与文章」和连接失败提示中，供本机备用整理。原 `sjzar/chatlog` 当前只保留移除说明。 [local-chat-insights](https://github.com/WenNinghan/local-chat-insights/tree/7e38e74) · [imldy 文档](https://github.com/imldy/chatlog/blob/a7162bca9454fa43b5950a2414670983fe180e56/README.md) · [Apache-2.0 许可](https://github.com/imldy/chatlog/blob/a7162bca9454fa43b5950a2414670983fe180e56/LICENSE) · [原上游说明](https://github.com/sjzar/chatlog) |
 | WePulse 的凭证保管 | PRD 提到 **`Sherlock488/wechat-chatlog-plus`**。实现选用 Windows 系统保护接口或已审查的系统凭证库，保护范围限定为 WePulse 自己的模型 Key、邮件凭证和连接器令牌。分别验证 Windows 账户隔离、重启后的读取和诊断日志脱敏。 [Windows 数据保护 API](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata) |
 | 跨群搜索 | **liaoji 的第一方源码仅授权自建使用，未授予再分发。** `search.py` 可用于理解字符片段、发送者筛选与分页排序。实现用 SQLite FTS5 和 `rusqlite`，先用中文短词、群名／发言人／日期组合和分页样本检验分词效果，再评估是否需引入 `jieba-rs`。 [liaoji 搜索源码](https://github.com/LonglongLab/liaoji/blob/ff34af88a407279441db0c533cd97faec4d2f17a/chat-archive/backend/src/chat_archive/search.py) · [许可](https://github.com/LonglongLab/liaoji/blob/ff34af88a407279441db0c533cd97faec4d2f17a/SOURCE-LICENSE.txt) · [SQLite FTS5](https://sqlite.org/fts5.html) · [jieba-rs](https://github.com/messense/jieba-rs) |
 | 历史面板与热力图 | **WeFlow 的根许可证是 CC BY-NC-SA 4.0**，参考其星期 × 小时的呈现及筛选方式；`wechat-history-dashboard` 在查阅提交根目录未找到许可证，只参考公开展示与页面交互。基于本应用的覆盖模型聚合，分别渲染零消息和未覆盖。 [WeFlow 热力图](https://github.com/hicccc77/WeFlow/blob/477956c6b5bb97131dbac02a65afd3cea01801cf/apps/desktop/src/renderer/src/components/charts/WeekdayHourHeatmap.tsx) · [WeFlow 许可](https://github.com/hicccc77/WeFlow/blob/477956c6b5bb97131dbac02a65afd3cea01801cf/LICENSE) · [历史看板说明](https://github.com/allen7u/wechat-history-dashboard/blob/8aa3bccc7dc7bd92c0f66e342f043d532ea90a34/README.md) |

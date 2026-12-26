@@ -21,6 +21,33 @@ fn 迁移可重复执行且表齐全() {
 }
 
 #[test]
+fn reply_ignore_survives_migration_restart_and_replay() {
+    let path = std::env::temp_dir().join(format!("wepulse-review-{}.db", uuid::Uuid::new_v4()));
+    {
+        let db = Db::open(&path).unwrap();
+        db.with(|c| {
+            c.execute_batch("ALTER TABLE msg DROP COLUMN reply_ignored; PRAGMA user_version=2;
+            INSERT INTO chat_group(id,account_id,name,selected,first_seen_at,updated_at) VALUES('p','a','test',1,'now','now');
+            INSERT INTO msg(account_id,group_id,source,dedupe_key,sent_at,sent_at_utc,type_code,text,inserted_at)
+            VALUES('a','p','builtin','k','now','now',1,'排期呢？','now');")?;
+            schema::migrate(c)?;
+            Ok(())
+        }).unwrap();
+        message_repo::ignore_reply(&db, "a", 1).unwrap();
+    }
+    {
+        let db = Db::open(&path).unwrap();
+        db.with(|c| {
+            c.execute_batch("INSERT OR IGNORE INTO msg(account_id,group_id,source,dedupe_key,sent_at,sent_at_utc,type_code,text,inserted_at)
+            VALUES('a','p','builtin','k','now','now',1,'排期呢？','now');")?;
+            assert_eq!(c.query_row("SELECT reply_ignored FROM msg WHERE id=1",[],|r|r.get::<_,i64>(0))?,1);
+            Ok(())
+        }).unwrap();
+    }
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
 fn 覆盖失败不前移游标() {
     let db = Db::in_memory().expect("建库");
     coverage_repo::advance(

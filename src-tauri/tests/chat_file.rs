@@ -76,6 +76,48 @@ fn 群迹和逐行格式可用且不允许私聊与混群(){
 }
 
 #[test]
+fn chatlab_private_is_manual_only_and_scoped_to_two_members() {
+    let meta = json!({"name":"合成对话","type":"private","platform":"wechat","ownerId":"me"});
+    let members = json!([{"platformId":"me","accountName":"我"},{"platformId":"peer","accountName":"同事"}]);
+    let msg = json!({"sender":"peer","type":0,"platformMessageId":"m1","content":"能回复一下排期吗？","timestamp":1797076800});
+    let mut data = json!({"chatlab":{"version":"0.0.2"},"meta":meta,"members":members,
+        "messages":[msg,msg,{"type":1,"sender":"peer","content":"图片"}]});
+    let f = Fixture::file("json");
+    f.write(&data.to_string());
+    let parsed = f.parse();
+    assert_eq!(parsed.messages.len(), 1);
+    assert_eq!(parsed.messages[0].sender, "同事");
+    assert_eq!(parsed.skipped, 2);
+    assert!(parsed.scope.is_none());
+    let s = state(Db::in_memory().unwrap());
+    assert!(chat_watch::preview(&s, f.0.clone()).unwrap().1.is_none());
+    data["messages"][0]["sender"] = json!("stranger");
+    f.write(&data.to_string());
+    assert!(chat_file::read(&f.0).is_err());
+    let f = Fixture::file("jsonl");
+    let header = json!({"_type":"header","chatlab":{"version":"0.0.2"},"meta":meta});
+    let mut lines = vec![header.to_string()];
+    for mut member in members.as_array().unwrap().iter().cloned() {
+        member["_type"] = json!("member");
+        lines.push(member.to_string());
+    }
+    let mut row = msg;
+    row["_type"] = json!("message");
+    lines.push(row.to_string());
+    f.write(&lines.join("\n"));
+    let parsed = f.parse();
+    assert!(parsed.scope.is_none());
+    assert_eq!(parsed.messages[0].text, "能回复一下排期吗？");
+    assert_eq!(parsed.messages[0].sender, "同事");
+    lines.insert(
+        1,
+        json!({"_type":"member","platformId":"other","accountName":"额外成员"}).to_string(),
+    );
+    f.write(&lines.join("\n"));
+    assert!(chat_file::read(&f.0).is_err());
+}
+
+#[test]
 fn 开启前换文件及伪造令牌失败(){
     let s=state(Db::in_memory().unwrap());
     let f=Fixture::file("json");

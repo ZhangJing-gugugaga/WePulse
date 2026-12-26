@@ -26,9 +26,20 @@ pub struct MsgRow {
     pub source: String,
 }
 
-const COLUMNS: &str = "id, group_id, dedupe_key, sent_at, sent_at_utc, sender_id, sender_name, \
-                       type_code, is_system, is_pat, text, text_decoded, quote_msg_key, \
-                       withdraw_at, source, type_full";
+macro_rules! message_columns {
+    ($body:expr) => {
+        concat!("id, group_id, dedupe_key, sent_at, sent_at_utc, sender_id, sender_name, ",
+                "type_code, is_system, is_pat, ", $body, ", text_decoded, quote_msg_key, ",
+                "withdraw_at, source, type_full")
+    };
+}
+
+const COLUMNS: &str = message_columns!("text");
+// 解码器在引用回复后附有旧原话。历史与核对只显示当前正文，引用另按来源和撤回状态读取。
+const HISTORY_COLUMNS: &str = message_columns!(
+    "CASE WHEN (type_code=49 OR quote_msg_key IS NOT NULL) AND instr(text,char(10)||'[引用] ')>0
+          THEN substr(text,1,instr(text,char(10)||'[引用] ')-1) ELSE text END AS body"
+);
 
 fn map_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<MsgRow> {
     Ok(MsgRow {
@@ -255,15 +266,15 @@ pub fn search(
 ) -> AppResult<(Vec<MsgRow>, i64)> {
     let keyword = keyword.map(str::trim).filter(|v| !v.is_empty());
     let filter = format!(
-        "{HISTORY_SCOPE}
+        "FROM (SELECT {HISTORY_COLUMNS}, account_id FROM msg) msg WHERE {HISTORY_SCOPE}
          AND (?2 IS NULL OR group_id = ?2)
          AND (?3 IS NULL OR sent_at_utc >= ?3)
          AND (?4 IS NULL OR sent_at_utc <= ?4)
-         AND (?5 IS NULL OR (withdraw_at IS NULL AND instr(lower(text), lower(?5)) > 0))"
+         AND (?5 IS NULL OR (withdraw_at IS NULL AND instr(lower(body), lower(?5)) > 0))"
     );
     db.with(|conn| {
         let sql = format!(
-            "SELECT {COLUMNS} FROM msg WHERE {filter}
+            "SELECT * {filter}
              ORDER BY sent_at_utc DESC, id DESC LIMIT ?6 OFFSET ?7"
         );
         let mut stmt = conn.prepare(&sql)?;
@@ -273,7 +284,7 @@ pub fn search(
         )?;
         let out = rows.collect::<rusqlite::Result<Vec<_>>>()?;
         let total = conn.query_row(
-            &format!("SELECT COUNT(*) FROM msg WHERE {filter}"),
+            &format!("SELECT COUNT(*) {filter}"),
             rusqlite::params![account, group_id, from_utc, to_utc, keyword],
             |row| row.get(0),
         )?;
@@ -281,11 +292,95 @@ pub fn search(
     })
 }
 
+pub struct ReplyQuery {
+    pub group_id: Option<String>,
+    pub from: Option<String>,
+    pub to: Option<String>,
+    pub keyword: Option<String>,
+    pub limit: i64,
+    pub offset: i64,
+}
+
+/// 只核对本机已授权的近期文字。先按时间倒序检查后文，再做关键词与分页过滤。
+pub fn reply_candidates(
+    db: &Db,
+    account: &str,
+    groups: &[crate::domain::model::GroupRule],
+    args: &ReplyQuery,
+    direction: crate::domain::reply::ReplyDirection,
+) -> AppResult<(Vec<MsgRow>, i64)> {
+    use std::collections::{HashMap, HashSet};
+    let aliases: HashMap<_, _> = groups
+        .iter()
+        .map(|g| (g.group_id.as_str(), g.my_aliases.as_slice()))
+        .collect();
+    let keyword = args.keyword.as_deref().unwrap_or_default().trim().to_lowercase();
+    db.with(|conn| {
+        let sql = format!(
+            "SELECT {HISTORY_COLUMNS}, reply_ignored, EXISTS(
+                SELECT 1 FROM todo_source s JOIN todo t ON t.id=s.todo_id
+                WHERE s.msg_dedupe_key=msg.dedupe_key AND t.account_id=msg.account_id)
+             FROM msg WHERE {HISTORY_SCOPE} AND (?2 IS NULL OR group_id=?2)
+             AND (?3 IS NULL OR sent_at_utc>=?3) AND (?4 IS NULL OR sent_at_utc<=?4)
+             AND is_system=0 AND is_pat=0 AND withdraw_at IS NULL AND text_decoded=1
+             AND (type_code=1 OR quote_msg_key IS NOT NULL OR (type_code=49 AND type_full >> 32 = 57))
+             AND sender_id IS NOT NULL AND sender_id<>'' AND length(text) BETWEEN 1 AND 4000
+             ORDER BY sent_at_utc DESC,id DESC LIMIT 2000");
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(
+            rusqlite::params![account, args.group_id, args.from, args.to],
+            |r| Ok((map_row(r)?, r.get::<_, bool>(16)? || r.get::<_, bool>(17)?)),
+        )?;
+        let mut answered = HashSet::new();
+        let mut later_private = HashSet::new();
+        let mut items = Vec::new();
+        let mut total = 0;
+        for row in rows {
+            let (m, handled) = row?;
+            let Some(names) = aliases.get(m.group_id.as_str()) else { continue };
+            let sender = m.sender_id.as_deref().unwrap_or_default();
+            let me = crate::domain::attribution::is_account_sender(account, sender);
+            let private = crate::domain::model::conversation_type(&m.group_id) == "private";
+            let text = m.text.trim();
+            if !matches!(text.trim_end_matches(['。', '！', '!', '.']), "" | "收到" | "好的" | "好" | "嗯" | "OK" | "ok") {
+                if let Some(key) = &m.quote_key {
+                    answered.insert((m.group_id.clone(), m.source.clone(), key.clone(), me));
+                }
+                if private {
+                    later_private.insert((m.group_id.clone(), me));
+                }
+            }
+            if handled || (private && later_private.contains(&(m.group_id.clone(), !me)))
+                || answered.contains(&(m.group_id.clone(), m.source.clone(), m.dedupe_key.clone(), !me))
+                || (!keyword.is_empty() && !text.to_lowercase().contains(&keyword))
+                || crate::domain::reply::infer(text, me, private, names) != Some(direction)
+            {
+                continue;
+            }
+            if total >= args.offset && items.len() < args.limit as usize {
+                items.push(m);
+            }
+            total += 1;
+        }
+        Ok((items, total))
+    })
+}
+
+pub fn ignore_reply(db: &Db, account: &str, id: i64) -> AppResult<()> {
+    db.with(|conn| {
+        let sql = format!("UPDATE msg SET reply_ignored=1 WHERE {HISTORY_SCOPE} AND id=?2 AND withdraw_at IS NULL");
+        if conn.execute(&sql, rusqlite::params![account, id])? == 0 {
+            return Err(AppError::new(ErrCode::NotFound));
+        }
+        Ok(())
+    })
+}
+
 /// 不允许通过已知消息 ID 绕过历史范围。
 pub fn get(db: &Db, account: &str, id: i64) -> AppResult<Option<MsgRow>> {
     use rusqlite::OptionalExtension;
     db.with(|conn| {
-        let sql = format!("SELECT {COLUMNS} FROM msg WHERE {HISTORY_SCOPE} AND id = ?2");
+        let sql = format!("SELECT {HISTORY_COLUMNS} FROM msg WHERE {HISTORY_SCOPE} AND id = ?2");
         Ok(conn.query_row(&sql, rusqlite::params![account, id], map_row).optional()?)
     })
 }
@@ -349,7 +444,7 @@ pub fn by_ids(db: &Db, account: &str, ids: &[i64]) -> AppResult<Vec<MsgRow>> {
             .map(|_| "?")
             .collect::<Vec<_>>()
             .join(",");
-        let sql = format!("SELECT {COLUMNS} FROM msg WHERE {HISTORY_SCOPE} AND id IN ({placeholders}) ORDER BY sent_at_utc ASC, id ASC");
+        let sql = format!("SELECT {HISTORY_COLUMNS} FROM msg WHERE {HISTORY_SCOPE} AND id IN ({placeholders}) ORDER BY sent_at_utc ASC, id ASC");
         let mut stmt = conn.prepare(&sql)?;
         let mut params: Vec<&dyn rusqlite::ToSql> = vec![&account];
         params.extend(ids.iter().map(|id| id as &dyn rusqlite::ToSql));

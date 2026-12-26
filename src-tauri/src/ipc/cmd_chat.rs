@@ -17,7 +17,7 @@ pub fn chat_file(window:tauri::WebviewWindow,state:tauri::State<'_,AppState>,
     let mut grant=None;
     if op=="pick" {
         if let Some(f)=window.dialog().file().set_parent(&window)
-            .add_filter("群聊天记录",&["zip","txt","json","jsonl"]).blocking_pick_file() {
+            .add_filter("聊天记录",&["zip","txt","json","jsonl"]).blocking_pick_file() {
             let (batch,id)=chat_watch::preview(&state,f.into_path().map_err(|_|invalid("请选择本机文件。"))?)?;
             picked=Some(batch);
             grant=id;

@@ -313,12 +313,14 @@ export function SettingsShell({ initialSection }: SettingsShellProps): React.Rea
         {section === 'history' ? (
           <section className="wp-section">
             <h2 className="wp-section-title">历史与文章</h2>
-            <p className="wp-section-sub">回头找原话，或看看群里分享过的公众号文章。</p>
+            <p className="wp-section-sub">查找已同步的群聊和私聊，核对可能还在等回复的消息。</p>
             <div className="wp-segmented" role="group" aria-label="历史类型">
               <button type="button" aria-pressed={!articles} onClick={() => setArticles(false)}>聊天原话</button>
               <button type="button" aria-pressed={articles} onClick={() => setArticles(true)}>公众号文章</button>
             </div>
-            {articles ? <ArticlesView /> : <MessageBrowser groups={cfg.groups} />}
+            {!articles && <button type="button" className="wp-btn wp-btn--ghost wp-history-import"
+              onClick={() => window.dispatchEvent(new Event('wepulse:paste-chat'))}>导入聊天记录</button>}
+            {articles ? <ArticlesView /> : <MessageBrowser key={cfg.account?.maskedId} groups={cfg.groups} />}
           </section>
         ) : null}
         {section === 'about' ? <AboutUpdate cfg={cfg} onChanged={loadCfg} /> : null}

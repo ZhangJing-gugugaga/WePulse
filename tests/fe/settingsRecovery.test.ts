@@ -26,7 +26,7 @@ test('运行、目录和旧账号都不是当前登录证据，多账号不会�
 test('仅有电脑版微信时说明读取缺口并引导手动导入，不要求给管理员发诊断', () => {
   for (const accountCount of [1,2]) {
     const status = connectionStatus(detect({clientRunning:true, accountCount}));
-    assert.match(status.detail, /导入或粘贴群消息/);
+    assert.match(status.detail, /导入或粘贴聊天记录/);
     assert.doesNotMatch(status.detail, /管理员/);
     assert.notEqual(status.action, 'continue');
   }

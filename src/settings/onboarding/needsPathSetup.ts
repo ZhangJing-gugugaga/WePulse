@@ -70,7 +70,7 @@ export function connectionStatus(result: WxDetect): ConnectionStatus {
   };
   if ((result.accountCount ?? 0) > 1 && !result.accountVerified) return {
     title: '找到多个账号目录，无法确认当前账号',
-    detail: '目录不能证明当前登录身份。请确认电脑版微信已登录后重新检测，也可导入或粘贴群消息。',
+    detail: '目录不能证明当前登录身份。请确认电脑版微信已登录后重新检测，也可导入或粘贴聊天记录。',
     action: 'diagnose',
   };
   if (result.available && result.accountVerified) return {
@@ -92,8 +92,8 @@ export function connectionStatus(result: WxDetect): ConnectionStatus {
     case 'WX_KEY_UNAVAILABLE': return {
       title: result.storageRoot ? '位置已找到，暂时无法读取' : '当前设备暂时无法读取微信记录',
       detail: result.accountVerified
-        ? '尚无有效的本机读取授权。可以先导入或粘贴群消息，已有待办照常提醒。'
-        : '当前版本无法仅凭电脑版微信确认登录账号并读取群消息。无需改路径或更换识别密钥，可以先导入或粘贴群消息。',
+        ? '尚无有效的本机读取授权。可以先导入或粘贴聊天记录，已有待办照常提醒。'
+        : '当前版本无法仅凭电脑版微信确认登录账号并读取消息。无需改路径或更换识别密钥，可以先导入或粘贴聊天记录。',
       action: 'diagnose',
     };
     case 'WX_SCHEMA_UNSUPPORTED':

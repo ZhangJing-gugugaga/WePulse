@@ -125,7 +125,7 @@ export function PrivacyBackup({ cfg, onChanged }: PrivacyBackupProps): React.Rea
         <div className="wp-card-title">AI 自动整理</div>
         <p className="wp-card-note">
           开启后，会把<strong>你勾选会话</strong>里的文字片段、发言人、时间和你的群昵称，发给你选择的 AI 服务（<bdi>{hostOf(cfg.advanced.baseUrl)}</bdi>）来帮你找出要做的事。
-          没勾选的群不会发，图片和文件不会发。关掉后你仍然可以手动记待办。
+          未勾选的群聊和私聊、图片及文件不会发送。关掉后仍可手动记待办。
         </p>
         <label className="wp-switch">
           <input
@@ -140,7 +140,8 @@ export function PrivacyBackup({ cfg, onChanged }: PrivacyBackupProps): React.Rea
 
       <div className="wp-card">
         <div className="wp-card-title">备份与恢复</div>
-        <p className="wp-card-note">把待办标题、手记和设置导出成一个文件存好（不含密钥）。换电脑时可以导入恢复，导入后需重新连接微信和选群。</p>
+        <p className="wp-card-note">备份文件未加密，含待办标题、手记、会话名称、纠偏规则和部分设置，请妥善保存。仅可在空库恢复，之后需重新连接微信并勾选会话。</p>
+        <p className="wp-card-note">不含聊天原文、密钥、回复候选的忽略记录，以及本机的转派备注、阻塞原因和催办记录。</p>
         <div className="wp-card-actions">
           <button type="button" className="wp-btn" disabled={busy} onClick={() => void transfer(false)}>
             导出备份文件

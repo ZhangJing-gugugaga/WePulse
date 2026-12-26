@@ -105,8 +105,8 @@ export function WeChatConnection({ onDetect, onboarding }: Props): React.ReactEl
             <ChevronDown aria-hidden="true" size={14} className={showGuide ? 'is-flip' : ''}/>
           </button>
           {(offerImport || showPasteFallback) && (
-            <button type="button" className="wp-btn wp-btn--ghost" onClick={importMessages} title="在本机粘贴或导入群消息整理待办，不会开启自动读取">
-              <ClipboardPaste aria-hidden="true" size={14}/>导入或粘贴群消息
+            <button type="button" className="wp-btn wp-btn--ghost" onClick={importMessages} title="在本机粘贴或导入聊天记录整理待办，不会开启自动读取">
+              <ClipboardPaste aria-hidden="true" size={14}/>导入或粘贴聊天记录
             </button>
           )}
           {(diagnose || (onboarding && !available && state?.action !== 'guide')) &&

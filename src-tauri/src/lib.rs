@@ -200,6 +200,7 @@ pub fn run() {
             // 消息
             ipc::cmd_message::msg_search,
             ipc::cmd_message::msg_get,
+            ipc::cmd_message::msg_ignore_reply,
             // 灵动岛与窗口
             ipc::cmd_island::island_state,
             ipc::cmd_island::island_layout,

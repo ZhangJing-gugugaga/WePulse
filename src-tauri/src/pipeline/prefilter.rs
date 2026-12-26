@@ -8,17 +8,7 @@ use crate::domain::model::{GroupRule, RawMessage};
 /// 超长文本按此长度折叠（可调默认上限，避免误裁常见长消息）。
 pub const LONG_TEXT_LIMIT: usize = 4000;
 
-/// 返回第一个完整点名的字节偏移。昵称前缀、邮箱和空昵称均不算点名。
-pub fn mention_start(text: &str, aliases: &[String]) -> Option<usize> {
-    aliases.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).filter_map(|alias| {
-        let tag = format!("@{alias}");
-        let found = text.match_indices(&tag).find(|(start, hit)| {
-            text[..*start].chars().next_back().map_or(true, |c| !c.is_alphanumeric() && c != '_')
-                && text[start + hit.len()..].chars().next().map_or(true, |c| !c.is_alphanumeric() && c != '_')
-        });
-        found.map(|(start, _)| start)
-    }).min()
-}
+pub use crate::domain::attribution::mention_start;
 
 /// 外发预算包含省略标记。首尾之外保留一处本人点名，片段按原文顺序排列。
 pub fn bounded_text(text: &str, aliases: &[String]) -> String {

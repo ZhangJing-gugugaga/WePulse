@@ -1,26 +1,35 @@
 .wp-history-empty { text-align: center; padding: 28px 16px; }
 .wp-history-empty svg { color: var(--wp-tone-ok); margin-block: 10px; }
-.wp-msgbrowser .wp-msgbrowser-filters { min-width: 0; margin: 0; border: 1px solid var(--wp-hairline); border-radius: var(--wp-radius-md); }
+.wp-msgbrowser .wp-msgbrowser-filters { min-width: 0; margin: 8px 0; border: 0; border-radius: var(--wp-radius-md); }
+.wp-history-import { margin-inline-start: 12px; }
+.wp-msgbrowser .wp-segmented { flex-wrap: wrap; border: 0; }
+.wp-msgbrowser .wp-card-note { margin: 0 0 12px; }
+.wp-msg-text mark { background: var(--wp-accent-soft); color: var(--wp-accent-strong); font-weight: 650; }
+.wp-msg-text, .wp-msg-context { overflow-wrap: anywhere; }
+.wp-msg-context { display: grid; gap: 6px; margin-top: 8px; color: var(--wp-text-2); font-size: var(--wp-fs-sm); }
+.wp-msg-context .wp-btn { justify-self: start; white-space: normal; text-align: left; }
+.wp-msgbrowser .wp-msg-meta, .wp-msgbrowser-head { flex-wrap: wrap; }
+.wp-msgbrowser .wp-msg-list { padding: 0; list-style: none; }
 .wp-msgbrowser-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .wp-msg-list { display: grid; gap: 10px; }
 .wp-msgbrowser .wp-msg {
-  border: 1px solid var(--wp-hairline);
+  border: 0;
   border-radius: 12px;
   background: var(--wp-surface-2);
-  box-shadow: var(--wp-shadow-card);
   padding: 12px 14px;
-  transition: border-color var(--wp-dur-fast) var(--wp-ease);
-}
-@media (hover: hover) {
-  .wp-msgbrowser .wp-msg:hover { border-color: var(--wp-hairline-strong); }
 }
 .wp-msg .wp-msg-time { margin-left: auto; }
 .wp-msg .wp-msg-group { color: var(--wp-text-3); }
 .wp-msg .wp-msg-meta { overflow-wrap: anywhere; }
 .wp-msg .wp-msg-sender { font-size: var(--wp-fs-sm); font-weight: var(--wp-fw-bold); }
 .wp-msg .wp-msg-text { white-space: pre-wrap; font-size: var(--wp-fs-md); margin-top: 4px; }
-.wp-msg .wp-msg-actions { text-align: right; margin-top: 6px; }
-.wp-msg .wp-msg-rebuild { padding: 12px; border-radius: 10px; background: var(--wp-surface-1); border: 1px solid var(--wp-hairline); margin-top: 8px; }
+.wp-msg .wp-msg-actions { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; margin-top: 6px; }
+.wp-msg .wp-msg-rebuild { padding: 12px; border-radius: 10px; background: var(--wp-surface-1); margin-top: 8px; }
+@media (max-width: 880px) {
+  .wp-msgbrowser .wp-msgbrowser-filters { grid-template-columns: minmax(0,1fr); }
+  .wp-msgbrowser .wp-date-range { display: flex; flex-wrap: wrap; }
+  .wp-msgbrowser .wp-date-range label { flex: 1 1 175px; min-width: 0; }
+}
 .wp-msg .wp-msg-rebuild label { display: grid; gap: 5px; font-size: var(--wp-fs-xs); }
 .wp-msg-rebuild-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; margin-top: 8px; }
 .wp-field--grow { flex: 1 1 180px; }

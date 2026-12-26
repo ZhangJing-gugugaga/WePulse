@@ -70,6 +70,7 @@ import { getTodoMeta, resetPmStore, seedTodoMetaIfAbsent } from '../lib/pmMeta';
 // ---------------------------------------------------------------------------
 
 interface MockMsg extends MsgDetail {
+  replyDirection?: 'mine' | 'followUp';
   dedupeKey: string;
   sentAtUtc: string;
 }
@@ -253,6 +254,7 @@ let cfg: ConfigView = defaultCfg([]);
 
 let groups: GroupView[] = [];
 let messages: MockMsg[] = [];
+const ignoredReplies = new Set<number>();
 let todos: MockTodo[] = [];
 let rules: MockRule[] = [];
 let keyPresent = scenario !== 'nokey';
@@ -314,13 +316,14 @@ function emit<K extends EventName>(name: K, payload: unknown): void {
 
 /** 跨窗口状态快照：让设置 / 便签 / 灵动岛各自的 mock 实例保持一致（不含任何密钥值） */
 function snapshot(): unknown {
-  return { todos, groups, cfg, rules, keyPresent, keyFromEnv, lastTestResult };
+  return { todos, groups, cfg, rules, keyPresent, keyFromEnv, lastTestResult, ignored: [...ignoredReplies] };
 }
 
 function applySnapshot(raw: unknown): void {
   if (!raw || typeof raw !== 'object') return;
   const s = raw as {
     todos?: MockTodo[];
+    ignored?: number[];
     groups?: GroupView[];
     cfg?: ConfigView;
     rules?: MockRule[];
@@ -329,6 +332,10 @@ function applySnapshot(raw: unknown): void {
     lastTestResult?: TestResult;
   };
   if (Array.isArray(s.todos)) todos = s.todos;
+  if (Array.isArray(s.ignored)) {
+    ignoredReplies.clear();
+    s.ignored.forEach(id => ignoredReplies.add(id));
+  }
   if (Array.isArray(s.groups)) groups = s.groups;
   if (s.cfg) cfg = s.cfg;
   if (Array.isArray(s.rules)) rules = s.rules;
@@ -532,6 +539,15 @@ function makeMsg(
 function buildMessages(): MockMsg[] {
   const now = new Date();
   const list: MockMsg[] = [
+    makeMsg(23, 'g-project', '小陈', shiftDays(now, 0, 11, 45), '@阿远 评审时间能确认吗？', {
+      replyDirection: 'mine', quote: { senderName: '阿远', text: '评审暂定明天下午三点。' },
+    }),
+    makeMsg(24, 'g-dev', '阿远', shiftDays(now, 0, 11, 40), '@小林 联调排期可以定了吗？', {
+      replyDirection: 'followUp',
+    }),
+    makeMsg(25, 'g-dev', '小林', shiftDays(now, 0, 11, 50), '@阿远 明天可以演示吗？', {
+      replyDirection: 'mine',
+    }),
     makeMsg(1, 'g-project', '小陈', shiftDays(now, -1, 21, 40), '@阿远 明天上午十点前发新版报价'),
     makeMsg(2, 'g-project', '小陈', shiftDays(now, -1, 22, 5), '可以延到中午'),
     makeMsg(3, 'g-project', '阿远', shiftDays(now, -1, 22, 30), '收到'),
@@ -919,6 +935,7 @@ function buildTodos(): MockTodo[] {
 
 /** 配置持久化键（浏览器内模拟「关闭后从 cfg.onboardStep 续做」） */
 const CFG_KEY = 'wepulse.mock.cfg';
+const REVIEW_KEY = 'wepulse.mock.review';
 
 function persistCfg(): void {
   if (typeof localStorage === 'undefined') return;
@@ -985,12 +1002,21 @@ function reset(clearPersisted = false): void {
   if (clearPersisted) {
     resetPmStore();
     try {
+      localStorage.removeItem(REVIEW_KEY);
+      ignoredReplies.clear();
       localStorage?.removeItem(CFG_KEY);
     } catch {
       /* 忽略 */
     }
   } else {
     loadPersistedCfg();
+    try {
+      const cache = JSON.parse(localStorage.getItem(REVIEW_KEY) || '{}');
+      if (scenario !== 'empty') {
+        if (Array.isArray(cache.saved)) todos.unshift(...cache.saved);
+        if (Array.isArray(cache.ignored)) cache.ignored.forEach((id: number) => ignoredReplies.add(id));
+      }
+    } catch { /* 仅用于模拟窗口跳转 */ }
   }
   const followTodo = todos.find((t) => t.id === 't-follow');
   seedTodoMetaIfAbsent({
@@ -1172,6 +1198,7 @@ function refreshAll(): void {
 
 function emitTodosChanged(reason: string, changedIds: string[]): void {
   refreshAll();
+  saveReview();
   emit('wp://todos-changed', {
     reason,
     changedIds,
@@ -1457,6 +1484,14 @@ function dedupeHashOf(groupId: string | undefined, ownerKind: string, title: str
 
 function emitFor(t: MockTodo, reason: string): void {
   emitTodosChanged(reason, [t.id]);
+}
+
+function saveReview(): void {
+  try {
+    localStorage.setItem(REVIEW_KEY, JSON.stringify({
+      saved: todos.filter(t => t.id.startsWith('review-')), ignored: [...ignoredReplies],
+    }));
+  } catch { /* 受限浏览器中仅保留当前页状态 */ }
 }
 
 let loginStartup = false;
@@ -2096,13 +2131,16 @@ const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K>
 
   todo_rebuild_from_message: (args) => {
     const msg = messages.find((m) => m.id === args.messageId);
-    if (!msg) throw makeAppError('NOT_FOUND', String(args.messageId));
+    if (!msg || msg.withdrawn || msg.isSystem || !msg.textDecoded) throw makeAppError('NOT_FOUND');
+    const follow = args.replyDirection === 'followUp';
+    const linked = msg.todos[0];
+    if (args.replyDirection && linked) return toDetail(findTodo(linked.id));
     const title = (args.title ?? '').trim();
     if (title.length === 0) throw makeAppError('INVALID_ARG', '标题不能为空');
     if (title.length > 120) throw makeAppError('INVALID_ARG', '标题超过 120 字');
 
     // 参与合并去重：同群 + 同归属 + 归一标题相同 → 合并到已有待办
-    const hash = dedupeHashOf(msg.groupId, 'me', title);
+    const hash = dedupeHashOf(msg.groupId, follow ? 'other' : 'me', title);
     const existing = todos.find(
       (t) => isActive(t) && dedupeHashOf(t.groupId, t.ownerKind, t.title) === hash,
     );
@@ -2124,13 +2162,13 @@ const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K>
     const now = new Date();
     const group = groups.find((g) => g.id === msg.groupId);
     const t = makeTodo({
-      id: nextId('t'),
+      id: 'review-' + crypto.randomUUID(),
       title,
       groupId: msg.groupId,
       groupName: group?.name,
-      origin: 'rebuilt',
-      ownerKind: 'me',
-      ownerName: cfg.identity.myAliases[0] ?? '我',
+      origin: follow ? 'followUp' : 'rebuilt',
+      ownerKind: follow ? 'other' : 'me',
+      ownerName: follow ? '小林' : cfg.identity.myAliases[0] ?? '我',
       dueAtLocal: args.dueAtLocal,
       dueHasClock: args.dueHasClock ?? false,
       createdAt: utcIso(now),
@@ -2158,7 +2196,8 @@ const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K>
   },
 
   msg_search: (args) => {
-    let list = messages;
+    let list = messages.filter(m => groups.some(g => g.id === m.groupId && g.selected && !g.paused && !['paused','intelOnly'].includes(g.policy)));
+    if (args.replyDirection) list = list.filter(m => m.replyDirection === args.replyDirection && !m.hasTodo && !ignoredReplies.has(m.id));
     if (args.groupId) list = list.filter((m) => m.groupId === args.groupId);
     if (args.from) {
       const from = parseLocal(args.from);
@@ -2170,7 +2209,7 @@ const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K>
     }
     if (args.keyword) {
       const kw = args.keyword.toLowerCase();
-      list = list.filter((m) => m.text.toLowerCase().includes(kw));
+      list = list.filter((m) => !m.withdrawn && m.text.toLowerCase().includes(kw));
     }
     const sorted = [...list].sort((a, b) => b.sentAtUtc.localeCompare(a.sentAtUtc));
     const total = sorted.length;
@@ -2181,13 +2220,19 @@ const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K>
       groupId: m.groupId,
       senderName: m.senderName,
       sentAtLocal: m.sentAtLocal,
-      text: m.text,
+      text: m.withdrawn ? '' : m.text,
       textDecoded: m.textDecoded,
       isSystem: m.isSystem,
       withdrawn: m.withdrawn,
       hasTodo: m.hasTodo,
     }));
     return { items, total };
+  },
+
+  msg_ignore_reply: ({ id }) => {
+    ignoredReplies.add(id);
+    saveReview();
+    emitIslandView();
   },
 
   msg_get: (args) => {
@@ -2258,15 +2303,18 @@ const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K>
     return undefined;
   },
 
-  island_show_panel: ({ bucket, view }) => {
+  island_show_panel: ({ bucket, view, todoId }) => {
     panelVisible = true;
     if (bucket) emit('wp://select-bucket', { bucket });
-    emit('wp://select-view', { view: view ?? 'todos' });
+    // 模拟历史页会在当前标签跳转，其他标签有独立的数据集。
+    if (!todoId) emit('wp://select-view', { view: view ?? 'todos' });
     emitIslandView();
     if (typeof window !== 'undefined') {
       const url = new URL(window.location.href);
       const fromWin = url.searchParams.get('win');
       url.searchParams.set('win', 'panel');
+      if (todoId) url.searchParams.set('todoId', todoId);
+      else url.searchParams.delete('todoId');
       url.searchParams.delete('section');
       if (bucket) url.searchParams.set('bucket', bucket);
       else url.searchParams.delete('bucket');
@@ -2278,7 +2326,7 @@ const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K>
         if (bucket || view) window.location.assign(url.toString());
         return;
       }
-      if (fromWin === 'settings') {
+      if (fromWin === 'settings' || fromWin === 'history') {
         // 从设置页打开清单直接在当前视图呈现，内置浏览器即使拦截 window.open 也绝不会「点了没反应」
         window.location.assign(url.toString());
         return;

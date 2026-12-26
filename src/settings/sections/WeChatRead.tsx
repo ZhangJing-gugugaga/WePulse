@@ -190,7 +190,7 @@ export function WeChatRead({ cfg, onChanged, onAuthorize, onUsage }: WeChatReadP
   return (
     <section className="wp-section">
       <h2 className="wp-section-title">微信与群聊</h2>
-      <p className="wp-section-sub">决定看哪几个群、多久看一次。没勾选的群绝不会被读取。</p>
+      <p className="wp-section-sub">选择要整理的群聊和私聊，设置多久检查一次。未勾选的会话不参与整理。</p>
 
       {error ? <div className="wp-error">{error}</div> : null}
       <WeChatConnection onDetect={setDetect}/>
@@ -244,7 +244,7 @@ export function WeChatRead({ cfg, onChanged, onAuthorize, onUsage }: WeChatReadP
               <span className="wp-interval-unit">分钟</span>{saved === 'interval' && <small role="status">✓ 已保存</small>}
             </span>
             <span className="wp-field-hint">
-              {!readable || !eligible.length ? '完成连接、开启 AI 整理并勾选群之后，定时整理才会真正开始。' :
+              {!readable || !eligible.length ? '完成连接、开启 AI 整理并勾选会话后，定时整理才会开始。' :
                 '目前每 ' + cfg.read.intervalMinutes + ' 分钟看一次新消息。紧急消息请以微信本身为准。'}
             </span>
           </label>
@@ -256,7 +256,7 @@ export function WeChatRead({ cfg, onChanged, onAuthorize, onUsage }: WeChatReadP
           <button type="button" className="wp-btn wp-btn--ghost" disabled={!connected || discovering || changing || read?.running}
             onClick={() => void discover()}>{discovering ? '正在刷新…' : '刷新列表'}</button>
         </div>
-        <p className="wp-card-note">勾选后才会整理。每行右侧的输入框可以填「我在这个群里叫什么」，方便 AI 认出分配给你的事。</p>
+        <p className="wp-card-note">勾选的群聊和私聊共用 AI 整理授权，必要文字会发给所选服务。填写群昵称有助于识别点名找你的消息。</p>
         <input
           className="wp-input"
           value={keyword}
@@ -299,7 +299,7 @@ export function WeChatRead({ cfg, onChanged, onAuthorize, onUsage }: WeChatReadP
                 className="wp-input wp-input--tiny wp-group-alias"
                 key={g.myAliases.join('、')}
                 defaultValue={g.myAliases.join('、')}
-                placeholder="群里叫我…"
+                placeholder={chatKind(g) === 'private' ? '对方叫我…' : '群里叫我…'}
                 aria-label={names.get(g.id) + ' 中我的昵称'}
                 onBlur={e => {
                   const myAliases = splitAliases(e.target.value);
@@ -320,7 +320,7 @@ export function WeChatRead({ cfg, onChanged, onAuthorize, onUsage }: WeChatReadP
             setBackfillFrom(toLocalInput(gap.from));
             const end = Math.min(Date.now(), Math.ceil(Date.parse(gap.to) / 60_000) * 60_000);
             setBackfillTo(toLocalInput(toIsoLocal(new Date(end))));
-            setTip('已选好这个群漏读的时间段，核对后点开始补读即可。');
+            setTip('已选好这个会话漏读的时间段，核对后点开始补读即可。');
             const details = fromInput.current?.closest('details');
             if (details) details.open = true;
             fromInput.current?.focus();
@@ -329,7 +329,7 @@ export function WeChatRead({ cfg, onChanged, onAuthorize, onUsage }: WeChatReadP
 
         <div className="wp-subblock">
           <div className="wp-card-title">补读漏掉的记录</div>
-          <p className="wp-card-note">担心某段时间漏了重要安排？选群和时间段再读一次补上，同一件事不会重复建待办。</p>
+          <p className="wp-card-note">担心某段时间漏了重要安排？选好会话和时间段即可补读。</p>
           {eligible.length ? <fieldset className="wp-backfill-groups">
             <legend>补读范围 · {selectedIds.length} 个会话</legend>
             <label><input type="checkbox" checked={selectedIds.length === eligible.length}

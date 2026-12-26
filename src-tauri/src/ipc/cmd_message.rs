@@ -1,8 +1,9 @@
-//! 消息命令：`msg_search` / `msg_get`（首轮只做查询，不做编辑）。
+//! 本机历史查询、引用与回复候选核对。
 
 use tauri::State;
 
 use crate::datasource::wechat::text;
+use crate::domain::reply::ReplyDirection;
 use crate::error::{AppError, AppResult, ErrCode};
 use crate::ipc::dto::*;
 use crate::state::AppState;
@@ -24,13 +25,14 @@ fn to_item(row: &message_repo::MsgRow, has_todo: bool) -> MsgItemView {
 }
 
 /// 搜消息（空关键词即「按时间列出」）。
-#[tauri::command]
+#[tauri::command(async)]
 pub fn msg_search(
     state: State<'_, AppState>,
     group_id: Option<String>,
     from: Option<String>,
     to: Option<String>,
     keyword: Option<String>,
+    reply_direction: Option<ReplyDirection>,
     limit: Option<i64>,
     offset: Option<i64>,
 ) -> Result<MsgSearchResultView, AppError> {
@@ -41,6 +43,22 @@ pub fn msg_search(
     let from_utc = from.as_deref().map(crate::util::to_utc_string);
     let to_utc = to.as_deref().map(crate::util::to_utc_string);
 
+    if let Some(direction) = reply_direction {
+        let args = message_repo::ReplyQuery {
+            group_id,
+            from: from_utc,
+            to: to_utc,
+            keyword,
+            limit,
+            offset,
+        };
+        let (rows, total) =
+            message_repo::reply_candidates(&inner.db, &account, &inner.group_rules()?, &args, direction)?;
+        return Ok(MsgSearchResultView {
+            items: rows.iter().map(|m| to_item(m, false)).collect(),
+            total,
+        });
+    }
     let (rows, total) = message_repo::search(
         &inner.db,
         &account,
@@ -60,10 +78,18 @@ pub fn msg_search(
     Ok(MsgSearchResultView { items, total })
 }
 
+#[tauri::command]
+pub fn msg_ignore_reply(state: State<'_, AppState>, id: i64) -> AppResult<()> {
+    message_repo::ignore_reply(&state.db, &state.account(), id)
+}
+
 /// 单条消息详情（含引用文本与关联待办）。
 #[tauri::command]
 pub fn msg_get(state: State<'_, AppState>, id: i64) -> Result<MsgDetailView, AppError> {
-    let inner = state.inner();
+    get_detail(state.inner(), id)
+}
+
+fn get_detail(inner: &AppState, id: i64) -> AppResult<MsgDetailView> {
     let account = inner.account();
     let row = message_repo::get(&inner.db, &account, id)?
         .ok_or_else(|| AppError::new(ErrCode::NotFound).detail("消息不存在"))?;
@@ -75,19 +101,27 @@ pub fn msg_get(state: State<'_, AppState>, id: i64) -> Result<MsgDetailView, App
         .map(|(id, title)| MsgTodoRef { id, title })
         .collect();
 
-    // 引用文本从原文里剥（微信富文本里带 <refermsg>）
+    // 优先使用同一会话中仍可见的原话，不回退到已撤回的文本副本。
     let quote = if row.withdraw_at.is_some() {
         None
+    } else if let Some(key) = &row.quote_key {
+        let quoted = message_repo::id_in_scope(&inner.db, &account, &row.group_id, &row.source, key)?;
+        let original = quoted
+            .map(|id| message_repo::get(&inner.db, &account, id))
+            .transpose()?
+            .flatten()
+            .filter(|m| m.withdraw_at.is_none() && m.text_decoded && !m.is_system);
+        Some(MsgQuote {
+            sender_name: original.as_ref().and_then(|m| m.sender_name.clone()),
+            text: original.map(|m| m.text).unwrap_or_default(),
+        })
     } else if row.text.contains("refermsg") {
         text::extract_quote_text(&row.text).map(|value| MsgQuote {
             sender_name: None,
             text: value,
         })
     } else {
-        row.quote_key.as_ref().map(|_| MsgQuote {
-            sender_name: None,
-            text: String::new(),
-        })
+        None
     };
 
     Ok(MsgDetailView {
@@ -144,6 +178,74 @@ mod tests {
             source: SourceKind::Builtin,
             local_key: None,
         }
+    }
+
+    #[test]
+    fn quote_is_scoped_and_does_not_restore_withdrawn_content() {
+        let app = state();
+        select_group(&app);
+        let mut reply = message("第二版确认了吗？\n[引用] 原始内容");
+        reply.type_code = 49;
+        reply.dedupe_key = "s:9002".into();
+        reply.server_id = Some("9002".into());
+        reply.quote_key = Some("s:9001".into());
+        message_repo::insert_batch(&app.db, "acc", &[message("原始内容"), reply]).unwrap();
+        assert_eq!(get_detail(&app, 2).unwrap().quote.unwrap().text, "原始内容");
+        app.db
+            .with(|conn| {
+                conn.execute("UPDATE msg SET withdraw_at='now' WHERE id=1", [])?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(get_detail(&app, 2).unwrap().quote.unwrap().text.is_empty());
+        assert_eq!(get_detail(&app, 2).unwrap().item.text, "第二版确认了吗？");
+        assert_eq!(
+            message_repo::search(&app.db, "acc", None, None, None, Some("原始内容"), 20, 0)
+                .unwrap()
+                .1,
+            0
+        );
+        app.set_account("other");
+        assert!(get_detail(&app, 2).is_err());
+    }
+
+    #[test]
+    fn replies_use_following_text_before_filtering_and_do_not_count_media() {
+        use message_repo::ReplyQuery;
+        use ReplyDirection::{FollowUp, Mine};
+        let app = state();
+        select_group(&app);
+        let make = |id: &str, sender: &str, text: &str| RawMessage {
+            dedupe_key: format!("s:{id}"),
+            server_id: Some(id.into()),
+            sender_id: Some(sender.into()),
+            ..message(text)
+        };
+        let question = make("1", "peer", "能否回复排期？");
+        let mut media = make("2", "acc", "[图片]");
+        media.type_code = 3;
+        let mut ack = make("3", "acc", "收到\n[引用] 能否回复排期？");
+        ack.quote_key = Some("s:1".into());
+        ack.type_code = 49;
+        let query = ReplyQuery {
+            group_id: Some("g1".into()),
+            from: None,
+            to: None,
+            keyword: Some("排期".into()),
+            limit: 50,
+            offset: 0,
+        };
+        let count = |direction| {
+            message_repo::reply_candidates(&app.db, "acc", &app.group_rules().unwrap(), &query, direction)
+                .unwrap()
+                .1
+        };
+        message_repo::insert_batch(&app.db, "acc", &[question, media, ack]).unwrap();
+        assert_eq!((count(Mine), count(FollowUp)), (1, 0));
+        message_repo::insert_batch(&app.db, "acc", &[make("4", "acc", "明天上午十点")]).unwrap();
+        assert_eq!(count(Mine), 0);
+        message_repo::insert_batch(&app.db, "acc", &[make("5", "acc", "排期能确认吗？")]).unwrap();
+        assert_eq!(count(FollowUp), 1);
     }
 
     #[test]

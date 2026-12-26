@@ -1,14 +1,12 @@
 /**
- * 本地历史（首轮最小）：按群 + 时间浏览原话，并支持「补建为待办」。
- *
- * 历史由当前帐号启用的群限定。补建时保留所选原话的来源。
+ * 本机原话、引用与回复核对共用同一会话范围，用户确认后才写入待办。
  */
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { SkinSelect } from './SkinSelect';
 import { Search, MessageSquarePlus, Check, LoaderCircle } from 'lucide-react';
 import '../styles/deskExtras.css';
-import type { GroupView, MsgItem } from '../ipc/contract';
+import type { GroupView, MsgDetail, MsgItem, ReplyDirection, CommandMap } from '../ipc/contract';
 import { invokeCmd } from '../ipc/client';
 import { toAppError, UI, FEEDBACK } from '../lib/labels';
 import { formatDateTime, fromLocalInput } from '../lib/format';
@@ -23,6 +21,9 @@ export function MessageBrowser({ groups, onRebuilt }: MessageBrowserProps): Reac
   const [from, setFrom] = useState<string>('');
   const [to, setTo] = useState<string>('');
   const [keyword, setKeyword] = useState<string>('');
+  const [direction, setDirection] = useState<ReplyDirection | undefined>();
+  const [detail, setDetail] = useState<MsgDetail | null>(null);
+  const [saved, setSaved] = useState<{id:string; title:string} | null>(null);
   const [items, setItems] = useState<MsgItem[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -43,7 +44,7 @@ export function MessageBrowser({ groups, onRebuilt }: MessageBrowserProps): Reac
     const current = ++ticket.current;
     setLoading(true);
     setError('');
-    if (!offset) { setItems([]); setTotal(0); }
+    if (!offset) { setItems([]); setTotal(0); setDetail(null); }
     try {
       if (noScope) return;
       const start = fromLocalInput(from);
@@ -57,6 +58,7 @@ export function MessageBrowser({ groups, onRebuilt }: MessageBrowserProps): Reac
         from: start,
         to: end,
         keyword: keyword.trim() || undefined,
+        replyDirection: direction,
         limit: 50,
         offset,
       });
@@ -75,10 +77,13 @@ export function MessageBrowser({ groups, onRebuilt }: MessageBrowserProps): Reac
     } finally {
       if (ticket.current === current) setLoading(false);
     }
-  }, [groupId, from, to, keyword, scope, noScope]);
+  }, [groupId, from, to, keyword, scope, noScope, direction]);
 
   useEffect(() => {
     setRebuilding(null);
+    setSaved(null);
+    setDetail(null);
+    setTip('');
     setLoading(true);
     setItems([]);
     setTotal(0);
@@ -91,10 +96,45 @@ export function MessageBrowser({ groups, onRebuilt }: MessageBrowserProps): Reac
     return () => clearTimeout(timer);
   }, [tip]);
 
+  const openTodo = async (id: string) => {
+    setError('');
+    try {
+      await invokeCmd('island_show_panel', { todoId: id });
+    } catch (e) { setError(toAppError(e).userMessage); }
+  };
+
+  const inspect = async (m: MsgItem) => {
+    if (detail?.id === m.id) { setDetail(null); return; }
+    const current = ticket.current;
+    setSaving(true);
+    setError('');
+    try {
+      const result = await invokeCmd('msg_get', { id: m.id });
+      if (current !== ticket.current) return;
+      setItems(rows => rows.map(row => row.id === result.id ? result : row));
+      setDetail(result);
+    } catch (e) {
+      if (current === ticket.current) { setDetail(null); setError(toAppError(e).userMessage); }
+    } finally { setSaving(false); }
+  };
+
+  const ignore = async (id: number) => {
+    setSaving(true);
+    setError('');
+    try {
+      await invokeCmd('msg_ignore_reply', { id });
+      setSaved(null);
+      setTip('已忽略这条候选，原话仍可查找');
+      await load();
+    } catch (e) { setError(toAppError(e).userMessage); }
+    finally { setSaving(false); }
+  };
+
   const startRebuild = (m: MsgItem): void => {
     setError('');
     setRebuilding(m.id);
-    setTitleDraft(m.text.slice(0, 120));
+    setTitleDraft(((direction === 'mine' ? '回复' + (m.senderName || '对方') + ' · ' :
+      direction === 'followUp' ? '跟进 · ' : '') + m.text).slice(0, 120));
     setDueDraft('');
   };
 
@@ -104,9 +144,10 @@ export function MessageBrowser({ groups, onRebuilt }: MessageBrowserProps): Reac
     setSaving(true);
     setError('');
     try {
-      const args: { messageId: number; title: string; dueAtLocal?: string; dueHasClock?: boolean } = {
+      const args: CommandMap['todo_rebuild_from_message']['args'] = {
         messageId: m.id,
         title,
+        replyDirection: direction,
       };
       const due = fromLocalInput(dueDraft);
       if (due) {
@@ -114,10 +155,13 @@ export function MessageBrowser({ groups, onRebuilt }: MessageBrowserProps): Reac
         args.dueHasClock = true;
       }
       const detail = await invokeCmd('todo_rebuild_from_message', args);
-      setTip(FEEDBACK.rebuilt);
+      setSaved({id:detail.id,title:detail.title});
+      setTip(direction ? '已关联待办' : FEEDBACK.rebuilt);
       setRebuilding(null);
       onRebuilt?.(detail.id);
-      setItems(prev => prev.map(row => row.id === m.id ? {...row, hasTodo: true} : row));
+      setDetail(null);
+      if (direction) await load();
+      else setItems(prev => prev.map(row => row.id === m.id ? {...row, hasTodo: true} : row));
     } catch (e) {
       const failure = toAppError(e);
       setError([failure.userMessage, failure.nextAction].filter(Boolean).join('。'));
@@ -130,24 +174,30 @@ export function MessageBrowser({ groups, onRebuilt }: MessageBrowserProps): Reac
     return (
       <div className="wp-card wp-history-empty">
         <Search aria-hidden="true" size={24} />
-        <h3>还没有可查看的群</h3>
-        <p className="wp-card-note">在「微信与群聊」勾选群并完成一次读取后，就能在这里按时间查找原话。暂停的群不会显示。</p>
+        <h3>还没有可查看的会话</h3>
+        <p className="wp-card-note">在「微信与群聊」勾选群聊或私聊并完成一次读取，就能按时间查找原话。暂停的会话不会显示。</p>
       </div>
     );
   }
 
   return (
     <div className="wp-msgbrowser">
+      <div className="wp-segmented" role="group" aria-label="回复方向">
+        {([['全部原话', undefined], ['等我回复', 'mine'], ['等对方回复', 'followUp']] as const).map(([label,value]) =>
+          <button type="button" key={label} disabled={saving || rebuilding !== null}
+            aria-pressed={direction === value} onClick={() => setDirection(value)}>{label}</button>)}
+      </div>
+      {direction && <p className="wp-card-note">从所选会话和时段最近 2,000 条有效文字中推测，可能遗漏或已回复。核对后才加入「{direction === 'mine' ? '待我处理' : '需跟进'}」，不会自动发消息。</p>}
       <form onSubmit={e => {e.preventDefault(); void load();}}>
-        <fieldset className="wp-msgbrowser-filters" disabled={rebuilding !== null}>
+        <fieldset className="wp-msgbrowser-filters" disabled={saving || rebuilding !== null}>
         <label className="wp-field">
-          <span className="wp-field-label">群</span>
+          <span className="wp-field-label">会话</span>
           <SkinSelect
             className="wp-input"
             aria-label="按会话筛选"
             value={groupId}
             onChange={setGroupId}
-            options={[{ value: '', label: '全部启用群', text: '全部启用群' }, ...enabled.map((g) => ({ value: g.id, label: g.name, text: g.name }))]}
+            options={[{ value: '', label: '全部启用会话', text: '全部启用会话' }, ...enabled.map((g) => ({ value: g.id, label: g.name, text: g.name }))]}
           />
         </label>
         <div className="wp-date-range">
@@ -185,9 +235,11 @@ export function MessageBrowser({ groups, onRebuilt }: MessageBrowserProps): Reac
         </fieldset>
       </form>
 
-      <div className="wp-msgbrowser-head">
-        <span>共 {total} 条</span>
+      <div className="wp-msgbrowser-head" role="status">
+        <span>共 {total} 条{direction ? '待核对' : ''}</span>
         {tip ? <span className="wp-copy-tip">{tip}</span> : null}
+        {saved && <button type="button" className="wp-btn wp-btn--ghost wp-btn--tiny" title={saved.title}
+          onClick={() => void openTodo(saved.id)}>打开待办</button>}
       </div>
 
       {error && rebuilding === null ? <div role="alert" className="wp-error">{error}</div> : null}
@@ -198,14 +250,20 @@ export function MessageBrowser({ groups, onRebuilt }: MessageBrowserProps): Reac
           <li key={m.id} className="wp-msg">
             <div className="wp-msg-meta">
               <span className="wp-msg-sender">{m.senderName ?? '未知发言人'}</span>
-              <span className="wp-msg-group">{enabled.find(g => g.id === m.groupId)?.name ?? '未知群'}</span>
+              <span className="wp-msg-group">{enabled.find(g => g.id === m.groupId)?.name ?? '未知会话'}</span>
               <span className="wp-msg-time">{formatDateTime(m.sentAtLocal)}</span>
               {m.hasTodo ? <span className="wp-history-linked"><Check aria-hidden="true" size={12}/>已有待办</span> : null}
               {m.withdrawn ? <span className="wp-tag wp-tag--status">已撤回</span> : null}
               {m.isSystem ? <span className="wp-tag wp-tag--muted">系统消息</span> : null}
               {!m.textDecoded ? <span className="wp-tag wp-tag--muted">内容未能解析</span> : null}
             </div>
-            <div className="wp-msg-text selectable">{m.withdrawn ? '（这条消息已被撤回）' : m.text}</div>
+            <div className="wp-msg-text selectable">{m.withdrawn ? '（这条消息已被撤回）' : <Match text={m.text} keyword={keyword.trim()} />}</div>
+            {detail?.id === m.id && !m.withdrawn && <div className="wp-msg-context">
+              {detail.quote && <p className="selectable">引用{detail.quote.senderName ? ' · ' + detail.quote.senderName : ''}　{detail.quote.text || '原话不可用或已撤回'}</p>}
+              {!detail.quote && !detail.todos.length && <p>没有引用或关联待办，可从这条原话补建。</p>}
+              {detail.todos.map(t => <button key={t.id} type="button" className="wp-btn wp-btn--ghost"
+                onClick={() => void openTodo(t.id)}>打开待办 · {t.title}</button>)}
+            </div>}
 
             {m.withdrawn || m.isSystem || !m.textDecoded ? null : rebuilding === m.id ? (
               <div className="wp-msg-rebuild">
@@ -237,26 +295,41 @@ export function MessageBrowser({ groups, onRebuilt }: MessageBrowserProps): Reac
                     onClick={() => void confirmRebuild(m)}
                     disabled={saving || !titleDraft.trim()}
                   >
-                    {saving ? <LoaderCircle aria-hidden="true" size={15} /> : null} 保存为待办
+                    {saving ? <LoaderCircle aria-hidden="true" size={15} /> : null}
+                    {direction === 'mine' ? '加入待我处理' : direction === 'followUp' ? '加入需跟进' : '保存为待办'}
                   </button>
                 </div>
               </div>
             ) : (
               <div className="wp-msg-actions">
-                <button type="button" className="wp-btn wp-btn--ghost wp-btn--tiny" disabled={saving || rebuilding !== null} onClick={() => startRebuild(m)}>
-                  <MessageSquarePlus aria-hidden="true" size={14}/>{m.hasTodo ? '补建另一件事' : UI.rebuilt}
+                {!m.hasTodo && <button type="button" className="wp-btn wp-btn--ghost wp-btn--tiny" disabled={saving || rebuilding !== null} onClick={() => startRebuild(m)}>
+                  <MessageSquarePlus aria-hidden="true" size={14}/>{direction ? '核对并添加' : UI.rebuilt}
+                </button>}
+                <button type="button" className="wp-btn wp-btn--ghost wp-btn--tiny" disabled={saving || rebuilding !== null}
+                  aria-expanded={detail?.id === m.id} onClick={() => void inspect(m)}>
+                  {detail?.id === m.id ? '收起关联' : m.hasTodo ? '查看关联待办' : '查看引用'}
                 </button>
+                {m.hasTodo && !direction && <button type="button" className="wp-btn wp-btn--ghost wp-btn--tiny"
+                  disabled={saving || rebuilding !== null} onClick={() => startRebuild(m)}>补建另一件事</button>}
+                {direction && !m.hasTodo && <button type="button" className="wp-btn wp-btn--ghost wp-btn--tiny"
+                  disabled={saving || rebuilding !== null} onClick={() => void ignore(m.id)}>忽略</button>}
               </div>
             )}
           </li>
         ))}
       </ul>
 
-      {items.length < total && !loading && !error &&
+      {items.length < total && !loading && !error && rebuilding === null && !saving &&
         <button type="button" className="wp-btn wp-btn--ghost" onClick={() => void load(items.length)}>
           显示更多（剩余 {total - items.length} 条）
         </button>}
-      {!error && !loading && items.length === 0 ? <div className="wp-muted">没有找到符合条件的原话</div> : null}
+      {!error && !loading && items.length === 0 ? <div className="wp-muted">{direction ? '当前范围内没有待核对的回复' : '没有找到符合条件的原话'}</div> : null}
     </div>
   );
+}
+
+function Match({ text, keyword }: { text: string; keyword: string }) {
+  const at = keyword ? text.toLowerCase().indexOf(keyword.toLowerCase()) : -1;
+  if (at < 0) return text;
+  return <>{text.slice(0,at)}<mark>{text.slice(at,at+keyword.length)}</mark>{text.slice(at+keyword.length)}</>;
 }

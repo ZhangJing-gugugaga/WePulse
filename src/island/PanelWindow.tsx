@@ -108,7 +108,7 @@ export function PanelWindow(): React.ReactElement {
   const wasHidden = useRef(document.hidden);
 
   useEffect(() => {
-    const initialId = consumeFocusTodo();
+    const initialId = (USE_MOCK && new URLSearchParams(window.location.search).get('todoId')) || consumeFocusTodo();
     if (initialId) void openDetail(initialId);
     const initialIntent = consumePanelIntent();
     if (initialIntent?.lens) setLens(initialIntent.lens);

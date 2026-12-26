@@ -89,7 +89,7 @@ export function AppRouter(): React.ReactElement | null {
       <>
         <LiquidGlassRuntime />
         <StoreProvider subscribe={false}>
-          {win === 'settings' && <ChatDraftDialog />}
+          <ChatDraftDialog />
           <SettingsShell initialSection={win === 'history' ? 'history' : readQuery('section')} />
         </StoreProvider>
       </>

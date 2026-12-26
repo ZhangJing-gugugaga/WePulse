@@ -5,7 +5,7 @@
 use rusqlite::Connection;
 
 /// 当前迁移版本。
-pub const SCHEMA_VERSION: i64 = 2;
+pub const SCHEMA_VERSION: i64 = 3;
 
 /// 执行迁移（幂等）。
 pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
@@ -164,6 +164,9 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     END;",
     )?;
     let current: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    if !conn.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('msg') WHERE name='reply_ignored')", [], |r| r.get::<_,bool>(0))? {
+        conn.execute_batch("ALTER TABLE msg ADD COLUMN reply_ignored INTEGER NOT NULL DEFAULT 0")?;
+    }
     if current < SCHEMA_VERSION {
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }

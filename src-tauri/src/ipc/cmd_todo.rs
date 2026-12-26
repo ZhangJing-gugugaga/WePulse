@@ -595,8 +595,28 @@ pub fn todo_rebuild_from_message(
     title: String,
     due_at_local: Option<String>,
     due_has_clock: Option<bool>,
+    reply_direction: Option<crate::domain::reply::ReplyDirection>,
 ) -> Result<TodoDetailView, AppError> {
-    let state = state.inner();
+    rebuild(
+        state.inner(),
+        RebuildArgs {
+            message_id,
+            title,
+            due_at_local,
+            due_has_clock,
+            reply_direction,
+        },
+    )
+}
+
+fn rebuild(state: &AppState, args: RebuildArgs) -> AppResult<TodoDetailView> {
+    let RebuildArgs {
+        message_id,
+        title,
+        due_at_local,
+        due_has_clock,
+        reply_direction,
+    } = args;
     let account = state.account();
     if account.is_empty() {
         return Err(AppError::new(ErrCode::WxNotLoggedIn));
@@ -610,13 +630,30 @@ pub fn todo_rebuild_from_message(
         return Err(AppError::new(ErrCode::InvalidArg).detail("标题不能为空"));
     }
 
-    // 同一原话允许拆成多件事。仅重复提交相同标题时复用已有事项。
+    // 回复核对只认领一次。普通补建仍允许将同一条原话拆成多件事。
     if let Some((id, _)) = todo_repo::todos_of_message(&state.db, &account, &message.dedupe_key)?
-        .into_iter().find(|(_, current)| crate::util::normalize_title(current) == crate::util::normalize_title(&title))
+        .into_iter()
+        .find(|(_, current)| reply_direction.is_some() || normalize_title(current) == normalize_title(&title))
     {
         return detail_of(&state.db, &id);
     }
 
+    let follow = matches!(
+        reply_direction,
+        Some(crate::domain::reply::ReplyDirection::FollowUp)
+    );
+    let owner_kind = if follow { OwnerKind::Other } else { OwnerKind::Me };
+    let owner_name = if follow {
+        if message.group_id.ends_with("@chatroom") {
+            crate::domain::reply::recipient(&message.text).map(|name| truncate_chars(name, 40))
+        } else {
+            Some(crate::store::group_repo::name_of(&state.db, &message.group_id)?)
+        }
+    } else if reply_direction.is_some() {
+        Some("我".to_owned())
+    } else {
+        message.sender_name.clone()
+    };
     let now = now_utc();
     let (due_utc, due_local, has_clock) = due_fields(due_at_local.as_deref(), due_has_clock)?;
     let settings = state.analyze_settings();
@@ -628,11 +665,11 @@ pub fn todo_rebuild_from_message(
         group_id: Some(message.group_id.clone()),
         title: title.clone(),
         action_text: Some(message.text.clone()),
-        origin: Origin::Rebuilt,
-        owner_kind: OwnerKind::Me,
-        owner_name: message.sender_name.clone(),
+        origin: if follow { Origin::FollowUp } else { Origin::Rebuilt },
+        owner_kind,
+        owner_name,
         status: TodoStatus::Open,
-        bucket: Bucket::Mine,
+        bucket: if follow { Bucket::FollowUp } else { Bucket::Mine },
         due_at_utc: due_utc,
         due_at_local: due_local,
         due_has_clock: has_clock,
@@ -645,7 +682,7 @@ pub fn todo_rebuild_from_message(
         model_confirmed: false,
         confidence: None,
         merge_key: None,
-        dedupe_hash: merge::dedupe_hash(Some(&message.group_id), OwnerKind::Me, &title),
+        dedupe_hash: merge::dedupe_hash(Some(&message.group_id), owner_kind, &title),
         pinned_note: false,
         sort_key,
         created_at: now.clone(),
@@ -662,22 +699,28 @@ pub fn todo_rebuild_from_message(
         let allowed: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM msg m JOIN chat_group g ON g.id=m.group_id AND g.account_id=m.account_id
               WHERE m.id=?1 AND m.account_id=?2 AND m.withdraw_at IS NULL AND g.selected=1 AND g.paused=0
-                AND g.policy NOT IN ('paused','intelOnly'))",
-            rusqlite::params![message_id,todo.account_id], |r| r.get(0))?;
+                AND g.policy NOT IN ('paused','intelOnly') AND (?3=0 OR m.reply_ignored=0))",
+            rusqlite::params![message_id,todo.account_id,reply_direction.is_some()], |r| r.get(0))?;
         if !allowed { return Err(AppError::new(ErrCode::NotFound)); }
         // 手工改名后，仍能按首次提交的去重标识找回同一原话。
         let existing = tx.query_row(
             "SELECT t.id FROM todo t JOIN todo_source s ON t.id=s.todo_id
-             WHERE t.account_id=?1 AND s.msg_dedupe_key=?2 AND t.dedupe_hash=?3 LIMIT 1",
-            rusqlite::params![todo.account_id,message.dedupe_key,todo.dedupe_hash],
+             WHERE t.account_id=?1 AND s.msg_dedupe_key=?2 AND (t.dedupe_hash=?3 OR ?4=1) LIMIT 1",
+            rusqlite::params![todo.account_id,message.dedupe_key,todo.dedupe_hash,reply_direction.is_some()],
             |r| r.get::<_,String>(0));
         match existing {
             Ok(id) => return Ok(id),
             Err(rusqlite::Error::QueryReturnedNoRows) => (),
             Err(e) => return Err(e.into()),
         }
-        let id = todo.id.clone();
-        todo_repo::insert(tx, &todo)?;
+        // 另一条原话指向同一活动事项时，仅追加依据，不改动已核对过的字段。
+        let id = match todo_repo::find_active_by_hash(tx, &todo.account_id, &todo.dedupe_hash)? {
+            Some(id) => id,
+            None => {
+                todo_repo::insert(tx, &todo)?;
+                todo.id.clone()
+            }
+        };
         todo_repo::add_source(
             tx,
             &id,
@@ -825,6 +868,89 @@ mod tests {
         let state = AppState::new(db, preset, std::env::temp_dir().join("wepulse-todo-test"));
         state.set_account("wxid_test");
         state
+    }
+
+    #[test]
+    fn reply_review_routes_once_and_respects_ignored_and_paused_messages() {
+        use crate::domain::reply::ReplyDirection::{FollowUp, Mine};
+        use crate::store::group_repo;
+        let state = state();
+        let db = &state.db;
+        let account = state.account();
+        group_repo::upsert_discovered(
+            db,
+            &account,
+            &[
+                ("p".into(), "合成联系人".into(), None),
+                ("t@chatroom".into(), "合成组".into(), None),
+            ],
+        )
+        .unwrap();
+        for id in ["p", "t@chatroom"] {
+            group_repo::apply_selection(db, id, Some(true), None, None, Some(&["本人".into()])).unwrap();
+        }
+        db.with(|c| {
+            c.execute_batch("INSERT INTO msg(account_id,group_id,source,dedupe_key,sender_id,sent_at,sent_at_utc,type_code,text,inserted_at)
+            VALUES ('wxid_test','p','builtin','a','peer','2026-12-01T12:00:00Z','2026-12-01T12:00:00Z',1,'确定了吗？','now'),
+                   ('wxid_test','p','builtin','b','wxid_test','2026-12-01T12:01:00Z','2026-12-01T12:01:00Z',1,'收到','now'),
+                   ('wxid_test','t@chatroom','builtin','c','wxid_test','2026-12-01T12:02:00Z','2026-12-01T12:02:00Z',1,'@同事 请确认排期','now'),
+                   ('wxid_test','t@chatroom','builtin','d','peer','2026-12-01T12:03:00Z','2026-12-01T12:03:00Z',1,'@本人 需求有变化吗？','now');")?;
+            Ok(())
+        }).unwrap();
+        let list = |direction| {
+            message_repo::reply_candidates(
+                db,
+                &account,
+                &state.group_rules().unwrap(),
+                &message_repo::ReplyQuery {
+                    group_id: None,
+                    from: None,
+                    to: None,
+                    keyword: None,
+                    limit: 1,
+                    offset: 0,
+                },
+                direction,
+            )
+            .unwrap()
+        };
+        let save = |message_id, title: &str, direction| {
+            rebuild(
+                &state,
+                RebuildArgs {
+                    message_id,
+                    title: title.into(),
+                    due_at_local: None,
+                    due_has_clock: None,
+                    reply_direction: Some(direction),
+                },
+            )
+        };
+        assert_eq!(list(Mine).1, 2);
+        assert_eq!(list(Mine).0[0].id, 4);
+        assert_eq!(list(FollowUp).1, 1);
+        assert!(message_repo::ignore_reply(db, "another", 4).is_err());
+        message_repo::ignore_reply(db, &account, 4).unwrap();
+        assert!(save(4, "忽略后不再补建", Mine).is_err());
+        assert_eq!(list(Mine).1, 1);
+        let mine = save(1, "回复确认", Mine).unwrap();
+        assert_eq!(mine.item.bucket, "mine");
+        assert_eq!(save(1, "改名重试", Mine).unwrap().item.id, mine.item.id);
+        db.with(|c| {
+            c.execute("INSERT INTO msg(account_id,group_id,source,dedupe_key,sender_id,sent_at,sent_at_utc,type_code,text,inserted_at)
+            VALUES ('wxid_test','p','builtin','e','peer','2026-12-01T12:04:00Z','2026-12-01T12:04:00Z',1,'请再确认一下','now')",[])?;
+            Ok(())
+        }).unwrap();
+        let same = save(5, "回复确认", Mine).unwrap();
+        assert_eq!(same.item.id, mine.item.id);
+        assert_eq!(same.message_chain.len(), 2);
+        let follow = save(3, "跟进排期", FollowUp).unwrap();
+        assert_eq!(follow.item.bucket, "followUp");
+        assert_eq!(follow.item.owner_kind, "other");
+        assert_eq!(follow.message_chain[0].id, 3);
+        assert_eq!((list(Mine).1, list(FollowUp).1), (0, 0));
+        group_repo::apply_selection(db, "p", None, Some(true), None, None).unwrap();
+        assert!(save(1, "暂停后不能访问", Mine).is_err());
     }
 
     fn manual(state: &AppState, title: &str) -> String {

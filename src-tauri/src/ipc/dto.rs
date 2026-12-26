@@ -869,6 +869,7 @@ pub struct CreateManualArgs {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RebuildArgs {
+    pub reply_direction: Option<crate::domain::reply::ReplyDirection>,
     pub message_id: i64,
     pub title: String,
     pub due_at_local: Option<String>,

@@ -317,8 +317,13 @@ export function Panel(props: PanelProps): React.ReactElement {
 
   const selectRef = React.useRef(select);
   selectRef.current = select;
+  const openRef = React.useRef(props.onOpenDetail);
+  openRef.current = props.onOpenDetail;
   React.useEffect(
-    () => listenEvent(EVT.selectView, ({ view }) => selectRef.current(view === 'articles' ? 'articles' : null, true)),
+    () => listenEvent(EVT.selectView, ({ view, todoId }) => {
+      selectRef.current(view === 'articles' ? 'articles' : null, true);
+      if (todoId) openRef.current(todoId);
+    }),
     [],
   );
 
@@ -584,6 +589,10 @@ export function Panel(props: PanelProps): React.ReactElement {
           <button type="button" className="wp-menu-item" onClick={() => select(tool === 'briefing' ? null : 'briefing')}>
             <FileSpreadsheet aria-hidden="true" size={15} />
             {tool === 'briefing' ? '返回待办清单' : '今日小结'}
+          </button>
+          <button type="button" className="wp-menu-item" onClick={() => props.onOpenSettings('history')}>
+            <Search aria-hidden="true" size={15} />
+            查原话与待回复
           </button>
           <button type="button" className="wp-menu-item" onClick={() => select(tool === 'articles' ? null : 'articles')}>
             <Newspaper aria-hidden="true" size={15} />

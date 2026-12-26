@@ -1,7 +1,7 @@
 .wp-import {
   width: min(440px, calc(100vw - 22px)); max-width: none;
   max-height: calc(100dvh - 24px); padding: 0; border-radius: 17px;
-  border: 1px solid var(--wp-hairline); box-shadow: var(--wp-shadow-panel);
+  border: 0; box-shadow: var(--wp-shadow-panel);
   background: var(--wp-surface-1); color: var(--wp-text-1);
   font: inherit; color-scheme: light dark; overflow: hidden;
 }
@@ -24,7 +24,7 @@
 .wp-import :is(input:not([type=checkbox]),textarea) { border:1px solid var(--wp-hairline-strong); border-radius:9px; font:inherit; color:inherit; background:var(--wp-surface-2); user-select:text; min-width:0; padding:7px; }
 .wp-import textarea { width:100%; height:clamp(82px,29vh,180px); resize:none; line-height:1.65; }
 .wp-import :is(input,textarea):focus-visible { outline:2px solid var(--wp-accent); outline-offset:1px; }
-.wp-import fieldset { padding:10px; border:1px solid var(--wp-hairline); border-radius:12px; min-width:0; margin:0; }
+.wp-import fieldset { padding:10px; border:0; background:var(--wp-surface-2); border-radius:12px; min-width:0; margin:0; }
 .wp-import fieldset:has(:checked) { background:var(--wp-accent-soft); }
 .wp-import fieldset > input { width:100%; }
 .wp-import fieldset > div { margin-top:7px; }
@@ -34,7 +34,7 @@
 .wp-import label > input[type=date] { margin-left:auto; }
 .wp-import-extra { justify-content:center; }
 .wp-import .wp-file-pick { justify-content:center; background:var(--wp-accent-soft); padding:10px; font-weight:600; }
-.wp-file-info { display:grid; gap:6px; border:1px solid var(--wp-hairline); border-radius:12px; padding:10px; min-width:0; overflow-wrap:anywhere; }
+.wp-file-info { display:grid; gap:6px; background:var(--wp-surface-2); border-radius:12px; padding:10px; min-width:0; overflow-wrap:anywhere; }
 .wp-file-info > div { display:flex; align-items:center; justify-content:space-between; }
 .wp-file-info label input { flex:1; }
 .wp-file-info button { justify-content:center; color:var(--wp-accent-strong); background:var(--wp-accent-soft); }

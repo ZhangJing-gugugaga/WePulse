@@ -62,6 +62,26 @@ fn hits(text: &str, markers: &[&str]) -> bool {
     markers.iter().any(|marker| text.contains(marker))
 }
 
+/// 消息表记录稳定账号 ID，登录目录有时多出四位后缀。
+pub fn is_account_sender(account: &str, id: &str) -> bool {
+    !id.trim().is_empty()
+        && (id == account || account.rsplit_once('_').is_some_and(|(base, suffix)| {
+            base == id && suffix.len() == 4 && suffix.bytes().all(|b| b.is_ascii_alphanumeric())
+        }))
+}
+
+/// 返回第一个完整点名的字节偏移。昵称前缀、邮箱和空昵称均不算点名。
+pub fn mention_start(text: &str, aliases: &[String]) -> Option<usize> {
+    aliases.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).filter_map(|alias| {
+        let tag = format!("@{alias}");
+        let found = text.match_indices(&tag).find(|(start, hit)| {
+            text[..*start].chars().next_back().map_or(true, |c| !c.is_alphanumeric() && c != '_')
+                && text[start + hit.len()..].chars().next().map_or(true, |c| !c.is_alphanumeric() && c != '_')
+        });
+        found.map(|(start, _)| start)
+    }).min()
+}
+
 /// 原文是否点名了本人昵称之一。
 pub fn mentions_alias(text: &str, aliases: &[String]) -> bool {
     aliases

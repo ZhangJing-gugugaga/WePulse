@@ -479,6 +479,8 @@ export interface ReadProgressPayload {
 // 消息（首轮最小）
 // ---------------------------------------------------------------------------
 
+export type ReplyDirection = 'mine' | 'followUp';
+
 export interface MsgItem {
   conversationType?: ConversationType;
   id: number;
@@ -654,7 +656,7 @@ export interface OnboardStepPayload {
  * 清单内点标题进详情走 `IslandShell` 直接调用本地 `openDetail`，不经过事件。
  */
 export interface EventMap {
-  'wp://select-view': { view: PanelView };
+  'wp://select-view': { view: PanelView; todoId?: string | null };
   'wp://articles-changed': { reason: string; count?: number };
   'wp://todos-changed': TodosChangedPayload;
   'wp://island-view': IslandView;
@@ -718,6 +720,7 @@ export interface ChatFileStatus {
 }
 export interface ChatFileBatch {
   group: string;
+  privateChat: boolean;
   messages: Array<{ id:string; sender: string; sent: string; text: string }>;
   plain: string | null;
   skipped: number;
@@ -823,7 +826,7 @@ export interface CommandMap {
   todo_set_pinned_note: { args: { id: string; pinned: boolean }; result: TodoDetail };
   todo_reorder: { args: { ids: string[] }; result: void };
   todo_rebuild_from_message: {
-    args: { messageId: number; title: string; dueAtLocal?: IsoLocal; dueHasClock?: boolean };
+    args: { messageId: number; title: string; dueAtLocal?: IsoLocal; dueHasClock?: boolean; replyDirection?: ReplyDirection };
     result: TodoDetail;
   };
   initial_review: { args: { runId?: string; selected?: InitialCandidate[] }; result: InitialCandidate[] };
@@ -832,6 +835,7 @@ export interface CommandMap {
   // 消息
   msg_search: {
     args: {
+      replyDirection?: ReplyDirection;
       groupId?: string;
       from?: IsoLocal;
       to?: IsoLocal;
@@ -842,6 +846,7 @@ export interface CommandMap {
     result: MsgSearchResult;
   };
   msg_get: { args: { id: number }; result: MsgDetail };
+  msg_ignore_reply: { args: { id: number }; result: void };
 
   // 灵动岛与窗口
   articles_list: { args: { groupId?: string; status?: ArticleFetchStatus; keyword?: string; limit?: number; offset?: number }; result: ArticleListResult };
@@ -853,7 +858,7 @@ export interface CommandMap {
   island_layout: { args: IslandLayoutArgs; result: void };
   island_set_pinned: { args: { pinned: boolean }; result: void };
   island_set_mode: { args: { mode: DisplayMode }; result: void };
-  island_show_panel: { args: { bucket?: Bucket; view?: PanelView }; result: void };
+  island_show_panel: { args: { bucket?: Bucket; view?: PanelView; todoId?: string }; result: void };
   island_hide: { args: Record<string, never>; result: void };
   note_open: { args: { todoId: string }; result: void };
   note_close: { args: { todoId: string }; result: void };
@@ -917,6 +922,7 @@ export const CMD = {
   todoCannedText: 'todo_canned_text',
   msgSearch: 'msg_search',
   msgGet: 'msg_get',
+  msgIgnoreReply: 'msg_ignore_reply',
   islandState: 'island_state',
   articlesList: 'articles_list',
   articleGet: 'article_get',

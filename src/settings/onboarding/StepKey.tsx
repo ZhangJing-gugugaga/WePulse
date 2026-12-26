@@ -84,12 +84,12 @@ export function StepKey({
 
       <dl className="wp-scope-summary">
         <div>
-          <dt>读哪些群</dt>
-          <dd>只读下一步你主动勾选的会话，没勾的群绝不读取。</dd>
+          <dt>读哪些会话</dt>
+          <dd>只有你在下一步勾选的群聊和私聊才会参与自动整理。未勾选的会话不进入待办分析。</dd>
         </div>
         <div>
           <dt>发给哪个 AI</dt>
-          <dd>只把你勾选会话的文字片段发给下面选定的服务（<code>{cfg.advanced.baseUrl}</code>）。</dd>
+          <dd>所选会话的必要文字片段、发言人、时间和你的群昵称会发给下方选定的服务（<code>{cfg.advanced.baseUrl}</code>）。</dd>
         </div>
         <div>
           <dt>密钥放哪</dt>

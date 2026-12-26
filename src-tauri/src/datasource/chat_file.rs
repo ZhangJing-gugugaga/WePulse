@@ -4,7 +4,7 @@ use chrono::{DateTime, Datelike, Local, NaiveDateTime};
 use serde::Serialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::{collections::HashSet, fs, io::{Cursor, Read}, path::Path};
+use std::{collections::{HashMap, HashSet}, fs, io::{Cursor, Read}, path::Path};
 
 const LIMIT: u64 = 16 * 1024 * 1024;
 pub fn invalid(message: &str) -> AppError {
@@ -32,6 +32,7 @@ pub struct Message {
 #[serde(rename_all="camelCase")]
 pub struct Batch {
     pub group: String,
+    pub private_chat: bool,
     pub messages: Vec<Message>,
     pub skipped: usize,
     pub plain: Option<String>,
@@ -41,7 +42,7 @@ pub struct Batch {
     pub hash: String,
 }
 
-fn malformed() -> AppError { invalid("无法识别记录。请选择单个群的 ChatLab、群迹 JSON 或微信分享的聊天记录。") }
+fn malformed() -> AppError { invalid("无法识别记录。请从 Alpha 等工具导出单个微信会话的 ChatLab JSON 或 JSONL，也可选择群迹 JSON 或微信分享记录。") }
 
 fn value(v: &Value, k: &str) -> AppResult<String> {
     v[k].as_str().map(str::trim).filter(|s| !s.is_empty() && s.len() <= 512)
@@ -96,15 +97,18 @@ fn json_batch(raw: &str, lines: bool) -> AppResult<Batch> {
         (value(meta,"accountId").ok(),value(meta,"groupId").ok())
     } else {
         let meta=&root["meta"];
-        if meta["type"]!="group" || !matches!(meta["platform"].as_str(),Some("wechat"|"weixin"|"wx"|"微信")) ||
+        batch.private_chat = meta["type"] == "private";
+        if !(batch.private_chat || meta["type"]=="group") || !matches!(meta["platform"].as_str(),Some("wechat"|"weixin"|"wx"|"微信")) ||
             !root["chatlab"].is_object() { return Err(malformed()); }
         batch.group=value(meta,"name")?;
-        (value(meta,"ownerId").ok(),value(meta,"groupId").ok())
+        // 私聊只能手动预览，不能生成后台文件跟踪凭据。
+        if batch.private_chat { (None,None) } else { (value(meta,"ownerId").ok(),value(meta,"groupId").ok()) }
     };
     if let (Some(a),Some(g)) = (account,group) {
         batch.scope=Some(digest(&serde_json::to_vec(&(legacy,a,g)).map_err(|_| malformed())?));
     }
-    let mut add = |m:Value| -> AppResult<()> {
+    let mut members = HashMap::new();
+    let mut add = |m:Value, members:&HashMap<String,String>| -> AppResult<()> {
         let (id, who, at, body, sender) = if legacy {
             if m["isSystem"]==true || m["isPat"]==true || m.get("typeCode").is_some_and(|t| t!=1 && !t.is_null()) {
                 batch.skipped+=1; return Ok(());
@@ -123,7 +127,7 @@ fn json_batch(raw: &str, lines: bool) -> AppResult<Batch> {
         let text=body.as_str().ok_or_else(malformed)?.trim();
         if text.is_empty() {batch.skipped+=1;return Ok(());}
         let sender_key=who.clone();
-        let sender=sender.unwrap_or_else(||who.clone());
+        let sender=sender.or_else(||members.get(&who).cloned().filter(|s| !s.is_empty())).unwrap_or_else(||who.clone());
         let fingerprint=if id.is_empty() { serde_json::json!([who,at.timestamp_millis(),text]) }
             else { serde_json::json!([id]) };
         let key=digest(fingerprint.to_string().as_bytes());
@@ -136,13 +140,23 @@ fn json_batch(raw: &str, lines: bool) -> AppResult<Batch> {
         for line in input {
             let item=parse(line)?;
             match item["_type"].as_str() {
-                Some("member")=>continue,
-                Some("message")=>add(item)?,
+                Some("member") => {
+                    members.insert(value(&item,"platformId")?,value(&item,"accountName").unwrap_or_default());
+                }
+                Some("message") => add(item,&members)?,
                 _=>return Err(malformed()),
             }
         }
     } else {
-        for item in root["messages"].as_array_mut().ok_or_else(malformed)?.drain(..) {add(item)?;}
+        if !legacy {
+            for item in root["members"].as_array().into_iter().flatten() {
+                members.insert(value(item,"platformId")?,value(item,"accountName").unwrap_or_default());
+            }
+        }
+        for item in root["messages"].as_array_mut().ok_or_else(malformed)?.drain(..) {add(item,&members)?;}
+    }
+    if batch.private_chat && (members.len()!=2 || batch.messages.iter().any(|m| !members.contains_key(&m.sender_key))) {
+        return Err(invalid("私聊记录需包含双方成员信息，请按单个会话重新导出 ChatLab 文件。"));
     }
     Ok(batch)
 }

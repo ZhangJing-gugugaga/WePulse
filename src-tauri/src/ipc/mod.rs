@@ -125,6 +125,7 @@ pub const COMMAND_NAMES: &[&str] = &[
     // 消息
     "msg_search",
     "msg_get",
+    "msg_ignore_reply",
     // 灵动岛与窗口
     "island_state",
     "island_layout",

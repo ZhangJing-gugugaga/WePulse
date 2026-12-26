@@ -119,12 +119,9 @@ fn empty<'a>() -> Work<'a> {
 
 fn is_self(account: &str, id: &str, aliases: &[String]) -> bool {
     !id.trim().is_empty()
-        && (id == account
+        && (crate::domain::attribution::is_account_sender(account, id)
             || id == crate::datasource::wechat::extract::SELF_MARKER
-            || aliases.iter().any(|a| a.trim() == id)
-            || account.rsplit_once('_').is_some_and(|(base, suffix)| {
-                base == id && suffix.len() == 4 && suffix.bytes().all(|b| b.is_ascii_alphanumeric())
-            }))
+            || aliases.iter().any(|a| a.trim() == id))
 }
 
 pub(crate) fn prepare<'a>(
