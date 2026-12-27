@@ -1,5 +1,11 @@
 # WePulse 架构与数据组织
 
+## 本机资料窗口
+
+- Tauri 按需打开 `library`。前端位于 `src/library/`，通过 `src/ipc/contract.ts` 使用现有待办命令。统计、导出和助手页面延迟加载。运行时不需要 Alpha。
+- 迁移到 SQLite 结构 4 后，群、覆盖区间和文章均以账号隔离。消息以账号、发送时间和行号定位，按会话分页。收藏和助手记忆不进入已有待办备份。
+- `cmd_lock` 在命令分发前校验锁定状态。`cmd_preferences` 管理本机账号选择与通知范围。`cmd_library` 提供检索和收藏。`cmd_analytics` 汇总指标。`cmd_assistant` 按引用核验回答。`cmd_export` 管理队列和导出，发布文件前复查授权。
+
 ## 1. 选型与主路径
 
 - **工程栈**：Tauri v2 + Rust + React/TypeScript + SQLite（`rusqlite` bundled）。

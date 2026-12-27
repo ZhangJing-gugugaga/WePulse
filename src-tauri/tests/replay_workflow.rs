@@ -69,7 +69,7 @@ fn 报价改期及部分失败后重读重启不重复() {
     let state=open();
     for id in [QUOTE,"demo-missing","demo-s03"] {
         group_repo::upsert_discovered(&state.db,"playback",&[(id.into(),format!("{id}（回放）"),None)]).unwrap();
-        group_repo::apply_selection(&state.db,id,Some(true),None,None,Some(&["小寇".into()])).unwrap();
+        group_repo::apply_selection(&state.db,"playback",id,Some(true),None,None,Some(&["小寇".into()])).unwrap();
     }
     let first=read(&state,&[QUOTE,"demo-missing"],"2026-12-11T14:00:00Z").unwrap();
     assert!(!first.ok);
@@ -105,8 +105,8 @@ fn 报价改期及部分失败后重读重启不重复() {
         assert_eq!(todos[0].status,TodoStatus::Open);
     }
     assert_eq!(message_repo::count_by_group(&state.db,"demo-s03").unwrap(),0);
-    assert!(coverage_repo::list(&state.db).unwrap().is_empty());
-    group_repo::apply_selection(&state.db,QUOTE,None,Some(true),None,None).unwrap();
+    assert!(coverage_repo::list(&state.db, "playback").unwrap().is_empty());
+    group_repo::apply_selection(&state.db,"playback",QUOTE,None,Some(true),None,None).unwrap();
     assert!(read(&state,&[QUOTE],"2026-12-12T01:00:00Z").is_err());
     drop(state);
     std::fs::remove_file(dir.join("playback.db")).unwrap();
@@ -160,7 +160,7 @@ fn 跨群转发按相同发送人原文与发送时间判定() {
         msg.dedupe_key=key.into();
         msg.sender_id=Some(sender.into());
         group_repo::upsert_discovered(&db,"mine",&[(group.into(),"回放".into(),None)]).unwrap();
-        group_repo::apply_selection(&db,group,Some(true),None,None,None).unwrap();
+        group_repo::apply_selection(&db,"mine",group,Some(true),None,None,None).unwrap();
         run(&db,"mine",&msg,&model(vec![item(key,"发周报")]));
     }
     let (rows,count)=todo_repo::list(&db,None,true,10,0).unwrap();
@@ -249,7 +249,7 @@ fn desktop_replay_seed() {
     settings_repo::set(&state.db,keys::READ_MODE,"manual").unwrap();
     for (id,name) in [("demo-quote","报价项目（回放）"), ("demo-archive","旧事项（回放）")] {
         group_repo::upsert_discovered(&state.db,"playback",&[(id.into(),name.into(),None)]).unwrap();
-        group_repo::apply_selection(&state.db,id,Some(true),None,None,Some(&["小寇".into()])).unwrap();
+        group_repo::apply_selection(&state.db,"playback",id,Some(true),None,None,Some(&["小寇".into()])).unwrap();
     }
     for (trigger, end) in [("initial","2026-12-11T14:00:00Z"),("manual","2026-12-12T01:00:00Z")] {
         let report=run_once(&state,ReadRunRequest {
@@ -270,7 +270,7 @@ fn desktop_replay_seed() {
         assert!(todo_repo::events_of(&state.db,&todo.id).unwrap().iter().any(|e|e.0=="silentImport"));
     }
     assert_eq!(first_read::review(&state.db,"playback",None,None).unwrap().len(),1);
-    assert!(coverage_repo::list(&state.db).unwrap().is_empty());
+    assert!(coverage_repo::list(&state.db, "playback").unwrap().is_empty());
     drop(state);
     if let Some(output)=dest {
         let mut input=std::fs::File::open(&path).unwrap();
@@ -357,9 +357,10 @@ fn 已有同名群不许换号改名或串规则() {
     use wepulse_lib::store::rule_repo;
     let db=Db::in_memory().unwrap();
     group_repo::upsert_discovered(&db,"a",&[("g".into(),"原群".into(),None)]).unwrap();
-    assert!(group_repo::upsert_discovered(&db,"b",&[("g".into(),"新群".into(),None)]).is_err());
+    group_repo::upsert_discovered(&db,"b",&[("g".into(),"新群".into(),None)]).unwrap();
     assert_eq!(group_repo::list_for(&db,"a").unwrap()[0].name,"原群");
-    assert!(group_repo::list_for(&db,"b").unwrap().is_empty());
+    assert_eq!(group_repo::list_for(&db,"b").unwrap()[0].name,"新群");
+    assert!(group_repo::selected_for(&db,"b").unwrap().is_empty());
     rule_repo::insert(&db,"r","a",None,"ignore_kind",Some("接龙"),"account").unwrap();
     assert!(!rule_repo::revoke_for(&db,"b","r").unwrap());
     assert!(rule_repo::active_for(&db,"b").unwrap().is_empty());
@@ -513,7 +514,7 @@ fn 跨批前文只用于指代且显式回溯不能越界() {
     let original=source();
     let group=&original.group_id;
     group_repo::upsert_discovered(&db,"mine",&[(group.clone(),"回放".into(),None)]).unwrap();
-    group_repo::apply_selection(&db,group,Some(true),None,None,None).unwrap();
+    group_repo::apply_selection(&db,"mine",group,Some(true),None,None,None).unwrap();
     run(&db,"mine",&original,&model(vec![]));
     let mut msg=original.clone();
     msg.sent_at_utc="2026-12-11T10:05:00Z".into();
@@ -541,7 +542,7 @@ fn 识别回复抵达时已撤销不落库且待分析错误按授权群隔离()
     let db=Db::in_memory().unwrap();
     let msg=source();
     group_repo::upsert_discovered(&db,"mine",&[(msg.group_id.clone(),"回放".into(),None)]).unwrap();
-    group_repo::apply_selection(&db,&msg.group_id,Some(true),None,None,None).unwrap();
+    group_repo::apply_selection(&db,"mine",&msg.group_id,Some(true),None,None,None).unwrap();
     message_repo::insert_batch(&db,"mine",std::slice::from_ref(&msg)).unwrap();
     let client=Inspect { cancelled:true,allow_references:false,check:|_|{} };
     let err=analyze_group(&db,"mine",&client,std::slice::from_ref(&msg),&rule(&msg),&[],&AnalyzeSettings::default()).unwrap_err();
@@ -552,9 +553,9 @@ fn 识别回复抵达时已撤销不落库且待分析错误按授权群隔离()
     let pending=|account:&str|queue_repo::pending_error_for(&db,account,&msg.group_id).unwrap();
     assert_eq!(pending("other"),None);
     assert_eq!(pending("mine"),Some(ErrCode::ModelTimeout));
-    group_repo::apply_selection(&db,&msg.group_id,None,Some(true),None,None).unwrap();
+    group_repo::apply_selection(&db,"mine",&msg.group_id,None,Some(true),None,None).unwrap();
     assert_eq!(pending("mine"),None);
-    group_repo::apply_selection(&db,&msg.group_id,None,Some(false),None,None).unwrap();
+    group_repo::apply_selection(&db,"mine",&msg.group_id,None,Some(false),None,None).unwrap();
     run(&db,"mine",&msg,&model(vec![item("s:1001","发周报")]));
     assert_eq!(pending("mine"),None);
 }
@@ -609,7 +610,7 @@ fn 八类识别失败留队且重试不复制任务() {
         let mut msg=source();
         msg.text="@小寇 明天上午十点前交周报".into();
         group_repo::upsert_discovered(&db,"mine",&[(msg.group_id.clone(),"回放".into(),None)]).unwrap();
-        group_repo::apply_selection(&db,&msg.group_id,Some(true),None,None,None).unwrap();
+        group_repo::apply_selection(&db,"mine",&msg.group_id,Some(true),None,None,None).unwrap();
         for _ in 0..2 {
             run(&db,"mine",&msg,&MockModel::with_failure(code));
             assert_eq!(queue_repo::pending_count_for(&db,"mine").unwrap(),1);

@@ -158,7 +158,7 @@ fn run(permanent: bool) {
     group_repo::upsert_discovered(&state.db, "acc", &groups).unwrap();
     assert!(group_repo::selected_for(&state.db, "acc").unwrap().is_empty());
     for (id, _, _) in groups {
-        group_repo::apply_selection(&state.db, &id, Some(true), None, None, Some(&["我".into()])).unwrap();
+        group_repo::apply_selection(&state.db, "acc", &id, Some(true), None, None, Some(&["我".into()])).unwrap();
     }
     let request = ReadRunRequest {
         run_id: "stress".into(),

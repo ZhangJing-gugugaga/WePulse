@@ -164,6 +164,10 @@ pub fn run_once(state: &AppState, request: ReadRunRequest) -> AppResult<ReadRunR
     } else {
         request.run_id.clone()
     };
+    let notices = if !playback && request.from_utc.is_none() && request.to_utc.is_none()
+        && matches!(request.trigger.as_str(),"manual"|"scheduled") {
+        crate::ipc::cmd_preferences::notice_cursor(state,&account_id).ok().flatten()
+    } else { None };
     let total = targets.len() as i64;
     mark_running(state, &run_id, &request.trigger, total);
     coverage_repo::start_run(&state.db, &run_id, Some(&account_id), &request.trigger, &request.group_ids)?;
@@ -201,6 +205,11 @@ pub fn run_once(state: &AppState, request: ReadRunRequest) -> AppResult<ReadRunR
                 &serde_json::json!({"inserted": inserted, "gaps": gaps}),
             )?;
             if ok && !playback { account_repo::mark_read_ok(&state.db, &account_id)?; }
+            if let Some(cursor)=notices.filter(|_|inserted>0) {
+                if crate::ipc::cmd_preferences::notify_new(state,&account_id,cursor).is_err(){
+                    tracing::warn!("新消息通知未送达");
+                }
+            }
             if let Some(app) = state.app() {
                 let _ = app.emit(
                     EVENT_READ_FINISHED,
@@ -275,8 +284,8 @@ fn read_with(
         let overlap = chrono::Duration::minutes(state.preset.read.overlap_minutes.clamp(0, 1440));
         read_request.overlap_minutes = overlap.num_minutes();
         for (id, _) in targets {
-            let cursor = coverage_repo::get(&state.db, id)?
-                .filter(|row| row.account_id == account_id && row.source == source.kind().as_str())
+            let cursor = coverage_repo::get(&state.db, account_id, id)?
+                .filter(|row| row.source == source.kind().as_str())
                 .and_then(|row| row.cursor_utc)
                 .and_then(|stamp| crate::util::parse_iso_utc(&stamp)).map(|t| t - overlap).unwrap_or(start);
             read_request.group_from_utc.insert(id.clone(),
@@ -341,7 +350,7 @@ fn read_with(
                 if !is_finished(&entry.phase) {
                     if local && ensure_active(state, account_id, &entry.group_id).is_ok() {
                         coverage_repo::mark_read_error(&state.db, account_id, &entry.group_id, error.code)?;
-                        record_gap_if_range(&state.db, &entry.group_id, &read_request, error.code);
+                        record_gap_if_range(&state.db, account_id, &entry.group_id, &read_request, error.code);
                     }
                     entry.phase = "failed".to_string();
                     entry.error = Some(error.clone());
@@ -357,16 +366,21 @@ fn read_with(
     let mut inserted_total = 0i64;
     let analyze_settings = state.analyze_settings();
 
+    // 按单次读取的会话归并，原样保留每组内的消息顺序，避免逐会话扫描和复制整批正文。
+    let mut by_group = std::collections::HashMap::<String, Vec<_>>::new();
+    for message in batch.messages {
+        by_group.entry(message.group_id.clone()).or_default().push(message);
+    }
+    let mut source_status = std::collections::HashMap::new();
+    for record in batch.per_group {
+        let first_error = source_status.entry(record.group_id).or_insert(None);
+        if first_error.is_none() {
+            *first_error = record.error;
+        }
+    }
     for (index, (group_id, group_name)) in targets.iter().enumerate() {
         ensure_active(state, account_id, group_id)?;
-        let group_messages: Vec<_> = batch
-            .messages
-            .iter()
-            .filter(|message| &message.group_id == group_id)
-            .cloned()
-            .collect();
-
-        let mut records = batch.per_group.iter().filter(|g| g.group_id == *group_id).peekable();
+        let group_messages = by_group.remove(group_id).unwrap_or_default();
         let from = read_request.from_for(group_id).and_then(crate::util::parse_iso_utc);
         let to = read_request.to_utc.as_deref().and_then(crate::util::parse_iso_utc);
         let group_error = if group_messages.iter().any(|m| {
@@ -374,15 +388,13 @@ fn read_with(
                 .is_some_and(|t| from.map_or(true, |v| t >= v) && to.map_or(true, |v| t <= v))
         }) {
             Some(AppError::new(ErrCode::InvalidArg).detail("消息不在本次请求的数据来源或时间范围内"))
-        } else if records.peek().is_none() {
-            Some(AppError::new(ErrCode::WxNoLocalRecord))
         } else {
-            records.find_map(|record| record.error.clone())
+            source_status.remove(group_id).unwrap_or_else(|| Some(AppError::new(ErrCode::WxNoLocalRecord)))
         };
         if let Some(error) = group_error {
             if local {
                 coverage_repo::mark_read_error(&state.db, account_id, group_id, error.code)?;
-                record_gap_if_range(&state.db, group_id, &read_request, error.code);
+                record_gap_if_range(&state.db, account_id, group_id, &read_request, error.code);
             }
             per_group[index] = GroupProgress {
                 group_id: group_id.clone(),
@@ -562,7 +574,7 @@ fn read_with(
                 if error.code == ErrCode::Cancelled { return Err(error); }
                 if local && ensure_active(state, account_id, group_id).is_ok() {
                     coverage_repo::mark_read_error(&state.db, account_id, group_id, error.code)?;
-                    record_gap_if_range(&state.db, group_id, &read_request, error.code);
+                    record_gap_if_range(&state.db, account_id, group_id, &read_request, error.code);
                 }
                 per_group[index] = GroupProgress {
                     group_id: group_id.clone(),
@@ -619,20 +631,20 @@ fn read_with(
     let mut gaps = 0;
     if local {
         for (group_id, _) in targets {
-            gaps += coverage_repo::gap_total_of_group(&state.db, group_id)?;
+            gaps += coverage_repo::gap_total_of_group(&state.db, account_id, group_id)?;
         }
     }
     Ok((inserted_total, gaps, per_group))
 }
 
 /// 失败时记录未完成区间，供后续补读成功时由 `subtract_checked` 自动闭合。
-fn record_gap_if_range(db: &crate::store::Db, group_id: &str, request: &ReadRequest, code: ErrCode) {
+fn record_gap_if_range(db: &crate::store::Db, account_id: &str, group_id: &str, request: &ReadRequest, code: ErrCode) {
     let (Some(from), Some(to)) = (request.from_for(group_id), request.to_utc.as_deref()) else {
         return;
     };
     if let (Some(f), Some(t)) = (crate::util::parse_iso_utc(from), crate::util::parse_iso_utc(to)) {
         if f < t {
-            let _ = coverage_repo::add_gap(db, group_id, from, to, &code.as_text());
+            let _ = coverage_repo::add_gap(db, account_id, group_id, from, to, &code.as_text());
         }
     }
 }

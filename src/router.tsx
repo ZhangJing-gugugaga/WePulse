@@ -16,20 +16,25 @@ import { useLiquidGlassController } from './skins/useLiquidGlass';
 import './skins/skins.css';
 import { ChatDraftDialog } from './ChatDraftDialog';
 import { StoreProvider } from './state/store';
-import { USE_MOCK } from './ipc/client';
+import { listenEvent } from './ipc/events';
+import type { LockState } from './ipc/contract';
+import { USE_MOCK, invokeCmd } from './ipc/client';
 import { PanelWindow } from './island/PanelWindow';
 import { IslandShell } from './island/IslandShell';
 import { SettingsShell } from './settings/SettingsShell';
 import { NoteApp } from './note/NoteApp';
 
-export type WinKind = 'island' | 'panel' | 'settings' | 'note' | 'history';
+const Unlock = React.lazy(()=>import('./library/Security').then(m=>({default:m.Unlock})));
+const Library = React.lazy(() => import('./library/Library'));
+
+export type WinKind = 'library' | 'island' | 'panel' | 'settings' | 'note' | 'history';
 
 export function readWinKind(): WinKind {
   if (typeof window === 'undefined') return 'island';
   const params = new URLSearchParams(window.location.search);
   const win = params.get('win');
   if (USE_MOCK && ['panel', 'articles'].includes(params.get('mock') ?? '') && !win) return 'panel';
-  if (win === 'panel' || win === 'settings' || win === 'note' || win === 'history') return win;
+  if (win === 'library' || win === 'panel' || win === 'settings' || win === 'note' || win === 'history') return win;
   return 'island';
 }
 
@@ -40,6 +45,7 @@ export function readQuery(key: string): string | null {
 
 async function loadStyles(win: WinKind): Promise<void> {
   document.documentElement.dataset.win = win;
+  if (win === 'library') return;
   if (win === 'island' || win === 'panel') {
     await import('./styles/island.css');
   } else {
@@ -60,8 +66,24 @@ function LiquidGlassRuntime(): null {
 
 export function AppRouter(): React.ReactElement | null {
   const [win] = useState<WinKind>(() => readWinKind());
-  usePaint(win);
+  usePaint(win === 'library' ? 'settings' : win);
   const [ready, setReady] = useState(false);
+  const [profile,setProfile]=useState(0);
+  useEffect(()=>listenEvent('wp://account-changed',()=>setProfile(n=>n+1)),[]);
+  const [lock,setLock]=useState<LockState>();
+  useEffect(()=>{
+    let cancelled=false, revision=0, timer:number|undefined;
+    const dispose=listenEvent('wp://lock-changed',value=>{revision++;setLock(value);});
+    const check=()=>{
+      const current=++revision;
+      void invokeCmd('app_lock',{action:'status'}).then(status=>{
+        if(!cancelled&&current===revision)setLock(status);
+      }).catch(()=>{if(!cancelled&&current===revision)timer=window.setTimeout(check,1500);});
+    };
+    check();
+    window.addEventListener('focus',check);
+    return ()=>{cancelled=true;dispose();window.removeEventListener('focus',check);window.clearTimeout(timer);};
+  },[]);
 
   useEffect(() => {
     let cancelled = false;
@@ -82,13 +104,15 @@ export function AppRouter(): React.ReactElement | null {
     };
   }, [win]);
 
-  if (!ready) return null;
+  if (!ready||!lock) return null;
+  if(lock.locked) return win==='library'?<React.Suspense fallback={null}><Unlock hello={lock.hello} onChange={setLock}/></React.Suspense>:null;
+  if (win === 'library') return <React.Suspense fallback={null}><Library key={profile} /></React.Suspense>;
 
   if (win === 'settings' || win === 'history') {
     return (
       <>
         <LiquidGlassRuntime />
-        <StoreProvider subscribe={false}>
+        <StoreProvider key={profile} subscribe={false}>
           <ChatDraftDialog />
           <SettingsShell initialSection={win === 'history' ? 'history' : readQuery('section')} />
         </StoreProvider>
@@ -99,7 +123,7 @@ export function AppRouter(): React.ReactElement | null {
     return (
       <>
         <LiquidGlassRuntime />
-        <StoreProvider subscribe={false}>
+        <StoreProvider key={profile} subscribe={false}>
           <NoteApp todoId={readQuery('todoId') ?? ''} />
         </StoreProvider>
       </>
@@ -108,7 +132,7 @@ export function AppRouter(): React.ReactElement | null {
   return (
     <>
       <LiquidGlassRuntime />
-      <StoreProvider>
+      <StoreProvider key={profile}>
         {win === 'panel' ? <><PanelWindow /><ChatDraftDialog /></> : <IslandShell />}
       </StoreProvider>
     </>

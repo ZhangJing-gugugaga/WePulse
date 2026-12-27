@@ -10,6 +10,12 @@ pub mod cmd_config;
 pub mod cmd_diag;
 pub mod cmd_group;
 pub mod cmd_island;
+pub mod cmd_analytics;
+pub mod cmd_assistant;
+pub mod cmd_lock;
+pub mod cmd_export;
+pub mod cmd_preferences;
+pub mod cmd_library;
 pub mod cmd_message;
 pub mod cmd_notify;
 pub mod cmd_read;
@@ -120,9 +126,22 @@ pub const COMMAND_NAMES: &[&str] = &[
     "todo_set_pinned_note",
     "todo_reorder",
     "todo_rebuild_from_message",
-    "todo_archive_before",
+    "initial_review",
     "todo_canned_text",
     // 消息
+    "analytics_report",
+    "analytics_save",
+    "library_export",
+    "assistant_open",
+    "assistant_ask",
+    "assistant_forget",
+    "app_lock",
+    "library_table",
+    "library_preferences",
+    "library_open",
+    "library_catalog",
+    "library_page",
+    "library_star",
     "msg_search",
     "msg_get",
     "msg_ignore_reply",
@@ -229,6 +248,7 @@ pub fn apply_saved_layout_instant(state: &AppState) {
 pub fn show_panel_from_settings(app: &AppHandle) {
     let state = state_of(app);
     let inner = state.inner();
+    if cmd_lock::is_locked(inner) { cmd_lock::show_unlock(app); return; }
     // 首次弹出由前端触发布局。重复唤起只重新聚焦，保留位置和当前内容。
     if inner.island.lock().is_ok_and(|cache| cache.state == windows::IslandState::Panel) {
         if let Some(window) = app.get_webview_window(windows::ISLAND_LABEL) {

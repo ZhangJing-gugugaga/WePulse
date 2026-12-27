@@ -92,6 +92,9 @@ impl std::fmt::Debug for Credential {
 
 /// DPAPI 密文路径。
 pub fn credential_path() -> Option<PathBuf> {
+    if let Some(root) = crate::isolated_data_dir() {
+        return Some(root.join(CREDENTIAL_FILE));
+    }
     std::env::var("APPDATA")
         .ok()
         .map(|base| PathBuf::from(base).join("com.wepulse.desktop").join(CREDENTIAL_FILE))
@@ -284,6 +287,14 @@ impl OpenAiCompatClient {
                 {"role": "user", "content": user_text}
             ]
         })
+    }
+
+    /// 助手仅复用既有传输、鉴权和 SSE 解析。返回内容须在本机核对引用。
+    pub(crate) fn assistant_json(&self, system: &str, payload: &str) -> AppResult<String> {
+        let mut body = self.request_body(payload, true, ANALYZE_MAX_TOKENS);
+        body["messages"][0]["content"] = serde_json::json!(system);
+        let raw = self.complete(&body)?;
+        Ok(Self::strip_code_fence(&raw).to_owned())
     }
 
     fn complete(&self, body: &serde_json::Value) -> AppResult<String> {

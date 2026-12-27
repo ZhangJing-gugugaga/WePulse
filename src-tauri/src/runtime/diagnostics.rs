@@ -23,9 +23,9 @@ pub struct DiagInput<'a> {
 }
 
 /// 生成诊断文本。
-pub fn build(db: &Db, input: &DiagInput<'_>) -> AppResult<String> {
-    let (counts, overdue) = crate::store::todo_repo::counts(db)?;
-    let coverage = crate::store::coverage_repo::list(db)?;
+pub fn build(db: &Db, account: &str, input: &DiagInput<'_>) -> AppResult<String> {
+    let (counts, overdue) = crate::store::todo_repo::counts_for(db, Some(account))?;
+    let coverage = crate::store::coverage_repo::list(db, account)?;
     let settings = crate::store::settings_repo::all(db)?;
 
     let groups: Vec<_> = coverage.iter().enumerate().map(|(index, row)| json!({
@@ -110,7 +110,7 @@ mod tests {
             last_error_code: Some("MODEL_TIMEOUT"),
             gap_total: 0,
         };
-        let text = build(&db, &input).expect("生成");
+        let text = build(&db, "a", &input).expect("生成");
         assert!(text.contains("REDACTED_KEY"));
         assert!(!text.contains("老板的私密群"), "不得含群名");
         assert!(!text.contains("wxid_secret_account"), "不得含完整帐号");
@@ -119,7 +119,7 @@ mod tests {
         #[cfg(windows)]
         assert!(windows_version().split('.').all(|part| part.parse::<u32>().is_ok()));
         crate::store::coverage_repo::advance(&db,"a","wechat","private-group",None,"2026-12-13T00:00:00Z").unwrap();
-        let checked = build(&db, &input).unwrap();
+        let checked = build(&db, "a", &input).unwrap();
         assert!(checked.contains("lastChecked"));
         assert!(!checked.contains("private-group"));
     }

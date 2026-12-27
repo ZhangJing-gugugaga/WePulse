@@ -36,7 +36,8 @@ async function run() {
     console.log('桌面更多 → 关键词高亮 → 已关联待办详情通过');
     await p.goto(history);
     await click(p,'导入聊天记录');
-    await p.getByText(/Alpha 导出中心/).waitFor();
+    await p.getByText(/选择单个微信会话的 ChatLab JSON 或 JSONL/).waitFor();
+    assert.equal(await p.getByText(/Alpha 导出中心/).count(), 0);
     await click(p,'关闭并清空临时内容');
     await click(p, '等我回复');
     const review = p.locator('.wp-msg').filter({ hasText: '评审时间能确认吗' });

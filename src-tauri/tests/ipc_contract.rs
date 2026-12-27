@@ -15,9 +15,22 @@ use wepulse_lib::ipc::COMMAND_NAMES;
 
 #[test]
 fn 命令名清单与前端契约一致() {
-    assert_eq!(COMMAND_NAMES.len(), 64, "命令数量必须与 contract.ts 一致");
+    assert_eq!(COMMAND_NAMES.len(), 77, "命令数量必须与 contract.ts 一致");
 
     for required in [
+        "analytics_report",
+        "analytics_save",
+        "library_export",
+        "assistant_open",
+        "assistant_ask",
+        "assistant_forget",
+        "app_lock",
+        "library_table",
+        "library_preferences",
+        "library_open",
+        "library_page",
+        "library_catalog",
+        "library_star",
         "update_check",
         "update_install",
         "articles_list",
@@ -46,6 +59,16 @@ fn 命令名清单与前端契约一致() {
             "命令名必须是 snake_case：{name}"
         );
     }
+    // 逐个命令核对真实注册、前端命令契约和清单，防止仅数量相同的错位。
+    let lib = include_str!("../src/lib.rs");
+    let handlers = lib.split_once("tauri::generate_handler![").unwrap().1.split_once("])").unwrap().0;
+    let contract = include_str!("../../src/ipc/contract.ts");
+    let map = contract.split_once("export interface CommandMap {").unwrap().1.split_once("export type CommandName").unwrap().0;
+    for name in COMMAND_NAMES {
+        assert!(handlers.contains(&format!("::{name},")), "Rust 未注册：{name}");
+        assert!(map.lines().any(|line|line.starts_with(&format!("  {name}:"))), "前端未声明：{name}");
+    }
+    assert_eq!(handlers.lines().filter(|line|line.trim().ends_with(',')&&line.contains("::")).count(),COMMAND_NAMES.len());
     // 不允许重复注册
     let mut sorted = COMMAND_NAMES.to_vec();
     sorted.sort_unstable();

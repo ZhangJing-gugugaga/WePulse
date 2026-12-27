@@ -42,7 +42,7 @@ pub struct Batch {
     pub hash: String,
 }
 
-fn malformed() -> AppError { invalid("无法识别记录。请从 Alpha 等工具导出单个微信会话的 ChatLab JSON 或 JSONL，也可选择群迹 JSON 或微信分享记录。") }
+fn malformed() -> AppError { invalid("无法识别记录。请使用单个微信会话的 ChatLab JSON 或 JSONL，也可选择群迹 JSON 或微信分享记录。") }
 
 fn value(v: &Value, k: &str) -> AppResult<String> {
     v[k].as_str().map(str::trim).filter(|s| !s.is_empty() && s.len() <= 512)

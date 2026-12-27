@@ -1,8 +1,13 @@
 # WePulse 组件登记、校验与分发
 
+## 微信资料与导出
+
+- WeClone CSV 仅参考[项目导出说明](https://docs.weclone.love/zh/docs/deploy/export-chat-history)和[读取器字段](https://github.com/xming521/WeClone/blob/master/weclone/data/chat_csv.py)。聊天与资料表复用已有 serde_json、zip、sha2 和 SQLite。Excel 使用 OOXML inlineStr，CSV 防止把消息当作公式。
+- 应用锁沿用 PBKDF2、SHA-256 和 HMAC。Windows Hello 使用已锁定的 windows 0.62.2 与 windows-future 0.3.2（MIT 或 Apache-2.0），后者从间接依赖提升为直接使用，未引入另一份运行环境。
+
 ## 原话检索、回复核对与 ChatLab
 
-- 参考 [Alpha v0.5.0 发行说明](https://github.com/Alpha-zua/alpha-releases/releases/tag/v0.5.0) 和[公开仓库](https://github.com/Alpha-zua/alpha-releases)。本轮核对的发行仓库没有客户端源码和明确的客户端开源许可。仅参考原话定位、双向回复和文件交换流程，未引入其程序、接口服务、代码或资源。
+- 参考 [Alpha v0.5.0 发行说明](https://github.com/Alpha-zua/alpha-releases/releases/tag/v0.5.0) 和[公开仓库](https://github.com/Alpha-zua/alpha-releases)。本轮核对的发行仓库没有客户端源码和明确的客户端开源许可。依据公开产品说明与接口格式独立实现微信资料能力，未引入其程序、接口服务、代码或资源。
 - 按 [ChatLab 0.0.2 格式说明（b61ea50）](https://github.com/ChatLab/ChatLab/blob/b61ea50aeafb384f4b45f3f93d262c55642504c8/docs/cn/standard/chatlab-format.md) 核对微信单会话的 JSON 与 JSONL 字段。沿用 `chat_file.rs`、`serde_json`、`chrono` 和手记预览。支持文字、发言时间、成员名与消息 ID 去重，私聊要求双方成员信息。以合成文件验证，未导入真实 Alpha 导出件。
 - 复用 `message_repo` 的历史范围、现有点名识别、`todo_source`、待办去重和清单详情。补充候选方向判断、忽略标记和账号内的引用查找。无新增产品依赖。
 

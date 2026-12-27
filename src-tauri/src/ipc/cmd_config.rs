@@ -26,10 +26,11 @@ pub fn build_config_view(state: &AppState) -> AppResult<ConfigView> {
     };
 
     let mut groups = Vec::new();
-    for group in group_repo::list_for(db, &state.account())? {
-        let coverage = match coverage_repo::get(db, &group.id)? {
+    let account_id = state.account();
+    for group in group_repo::list_for(db, &account_id)? {
+        let coverage = match coverage_repo::get(db, &account_id, &group.id)? {
             Some(row) => {
-                let gaps = coverage_repo::gaps_of(db, &group.id)?
+                let gaps = coverage_repo::gaps_of(db, &account_id, &group.id)?
                     .into_iter()
                     .map(|(from, to, reason)| CoverageGapView {
                         from: crate::util::to_local_string(&from),

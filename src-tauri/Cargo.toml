@@ -56,8 +56,11 @@ md-5 = "=0.10.6"
 notify-rust = "=4.19.0"
 winreg = { version = "=0.56.0", features = ["transactions"] }
 windows-version = "=0.1.7"
+windows-future = "=0.3.2"
 windows = { version = "=0.62.2", features = [
   "UI_Notifications",
+  "Security_Credentials_UI",
+  "Win32_System_WinRT",
   "Win32_Graphics_Gdi",
   "Win32_Graphics_Dwm",
   "Win32_System_Diagnostics_ToolHelp",

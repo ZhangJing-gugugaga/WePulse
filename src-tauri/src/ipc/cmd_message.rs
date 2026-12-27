@@ -9,7 +9,7 @@ use crate::ipc::dto::*;
 use crate::state::AppState;
 use crate::store::{message_repo, todo_repo};
 
-fn to_item(row: &message_repo::MsgRow, has_todo: bool) -> MsgItemView {
+pub(crate) fn to_item(row: &message_repo::MsgRow, has_todo: bool) -> MsgItemView {
     MsgItemView {
         id: row.id,
         conversation_type: Some(crate::domain::model::conversation_type(&row.group_id).into()),
@@ -249,6 +249,32 @@ mod tests {
     }
 
     #[test]
+    fn 活跃群不会挤掉低频私聊的待回复请求() {
+        let app = state();
+        select_group(&app);
+        crate::store::group_repo::upsert_discovered(
+            &app.db, "acc", &[("busy@chatroom".into(), "活跃群".into(), None)],
+        ).unwrap();
+        app.db.with(|conn| {
+            conn.execute("UPDATE chat_group SET selected=1 WHERE account_id='acc'", [])?;
+            Ok(())
+        }).unwrap();
+        let question = RawMessage { sender_id: Some("peer".into()), ..message("请确认周五报价？") };
+        let rows = std::iter::once(question).chain((0..2001).map(|i| RawMessage {
+            group_id: "busy@chatroom".into(), sender_id: Some("someone".into()),
+            dedupe_key: format!("busy-{i}"), ..message("讨论")
+        })).collect::<Vec<_>>();
+        message_repo::insert_batch(&app.db, "acc", &rows).unwrap();
+        let args = message_repo::ReplyQuery {
+            group_id: None, from: None, to: None, keyword: None, limit: 50, offset: 0,
+        };
+        let (items, total) = message_repo::reply_candidates(&app.db, "acc",
+            &app.group_rules().unwrap(), &args, ReplyDirection::Mine).unwrap();
+        assert_eq!(total, 1);
+        assert_eq!(items[0].group_id, "g1");
+    }
+
+    #[test]
     fn 搜索结果带hasTodo标记() {
         let state = state();
         let raw = message("小寇，明天十点前发周报");
@@ -271,7 +297,7 @@ mod tests {
             &state.db, "acc", &[("g1".into(), "项目群".into(), None)],
         ).unwrap();
         crate::store::group_repo::apply_selection(
-            &state.db, "g1", Some(true), None, None, None,
+            &state.db, &state.account(), "g1", Some(true), None, None, None,
         ).unwrap();
     }
 
@@ -301,7 +327,7 @@ mod tests {
         assert_eq!(total(None), 0);
         assert!(items_of(&state, &[1, 2, 3]).unwrap().is_empty());
         state.set_account("acc");
-        crate::store::group_repo::apply_selection(db, "g1", None, Some(true), None, None).unwrap();
+        crate::store::group_repo::apply_selection(db, &state.account(), "g1", None, Some(true), None, None).unwrap();
         assert_eq!(total(None), 0);
         assert!(message_repo::get(db, "acc", 1).unwrap().is_none());
         assert!(message_repo::require(db, "acc", 1).is_err());

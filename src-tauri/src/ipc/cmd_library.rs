@@ -1,0 +1,315 @@
+//! 完整主窗口和按消息位置分页的本机查询。查询结果与待办共用账户和会话边界。
+use crate::error::{AppError, AppResult, ErrCode};
+use crate::state::AppState;
+use crate::store::{db::Db, message_repo::{self, HISTORY_COLUMNS, HISTORY_SCOPE}, settings_repo};
+use rusqlite::{params_from_iter, types::Value};
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
+
+pub fn ensure_unlocked(state: &AppState) -> AppResult<()> {
+    if state.locked.load(std::sync::atomic::Ordering::Acquire) {
+        return Err(AppError::new(ErrCode::Cancelled).detail("请先解锁 WePulse"));
+    }
+    Ok(())
+}
+
+#[tauri::command(async)]
+pub fn library_open(app: AppHandle) -> AppResult<()> {
+    open(&app)
+}
+
+pub fn open(app: &AppHandle) -> AppResult<()> {
+    let state = app.state::<AppState>();
+    if let Some(window) = app.get_webview_window("library") {
+        window.unminimize()?;
+        window.show()?;
+        window.set_focus()?;
+        return Ok(());
+    }
+    let protected = settings_repo::get_bool_or(&state.db, "display.protect", false)?;
+    let window = WebviewWindowBuilder::new(app, "library", WebviewUrl::App("index.html?win=library".into()))
+        .title("WePulse · 微信与待办")
+        .inner_size(1180., 768.).min_inner_size(760., 520.)
+        .center().visible(false).build()?;
+    if protected && window.set_content_protected(true).is_err() {
+        tracing::warn!("主窗口录屏保护未生效");
+    }
+    window.show()?;
+    window.set_focus()?;
+    Ok(())
+}
+
+#[derive(Serialize, Debug)]
+#[serde(rename_all="camelCase")]
+pub struct Entry {
+    #[serde(flatten)]
+    pub item: super::dto::MsgItemView,
+    pub sender_id: Option<String>,
+    pub mine: bool,
+    pub type_code: i64,
+    pub subtype: Option<i64>,
+    pub quoted_id: Option<i64>,
+    pub starred: bool,
+}
+
+#[derive(Default, Deserialize, Debug)]
+#[serde(rename_all="camelCase", deny_unknown_fields)]
+pub struct PageQuery {
+    pub group_id: Option<String>,
+    pub keyword: Option<String>,
+    pub sender_id: Option<String>,
+    pub category: Option<String>,
+    pub from: Option<String>,
+    pub to: Option<String>,
+    pub before: Option<i64>,
+    pub after: Option<i64>,
+    pub around: Option<i64>,
+    pub limit: Option<usize>,
+    pub starred: Option<bool>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all="camelCase")]
+pub struct Page {
+    pub items: Vec<Entry>,
+    pub older: bool,
+    pub newer: bool,
+}
+
+fn invalid() -> AppError {
+    AppError::new(ErrCode::InvalidArg).detail("请检查消息范围和筛选条件")
+}
+
+#[tauri::command(async)]
+pub fn library_page(state: State<'_, AppState>, query: PageQuery) -> AppResult<Page> {
+    ensure_unlocked(&state)?;
+    let account = state.account();
+    let result = page(&state.db, &account, &query)?;
+    ensure_unlocked(&state)?;
+    if account != state.account() { return Err(AppError::new(ErrCode::Cancelled)); }
+    Ok(result)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all="camelCase")]
+pub struct Conversation {
+    pub id: String,
+    pub name: String,
+    pub member_count: Option<i64>,
+    pub last_at: Option<String>,
+    pub preview: String,
+    pub latest_id: Option<i64>,
+    pub mine: bool,
+}
+
+#[tauri::command(async)]
+pub fn library_catalog(state: State<'_, AppState>) -> AppResult<Vec<Conversation>> {
+    ensure_unlocked(&state)?;
+    let account = state.account();
+    let result = catalog(&state.db, &account)?;
+    if state.account() != account { return Err(AppError::new(ErrCode::Cancelled)); }
+    ensure_unlocked(&state)?;
+    Ok(result)
+}
+
+fn catalog(db: &Db, account: &str) -> AppResult<Vec<Conversation>> {
+    db.with(|conn| {
+        let mut st = conn.prepare(
+            "SELECT g.id,g.name,g.member_count,m.sent_at,
+            CASE WHEN m.withdraw_at IS NOT NULL THEN '消息已撤回'
+                 WHEN instr(m.text,char(10)||'[引用] ')>0 THEN substr(m.text,1,min(120,instr(m.text,char(10)||'[引用] ')-1))
+                 ELSE substr(m.text,1,120) END,m.id,m.sender_id
+            FROM chat_group g LEFT JOIN msg m ON m.id=(
+                SELECT id FROM msg WHERE account_id=g.account_id AND group_id=g.id
+                ORDER BY sent_at_utc DESC,id DESC LIMIT 1)
+            WHERE g.account_id=?1 AND ?1<>'' AND g.selected=1 AND g.paused=0
+                AND g.policy NOT IN ('paused','intelOnly')
+            ORDER BY m.sent_at_utc DESC,m.id DESC,g.name,g.id")?;
+        let rows = st.query_map([account], |r| Ok(Conversation {
+            id:r.get(0)?,name:r.get(1)?,member_count:r.get(2)?,
+            last_at:r.get::<_,Option<String>>(3)?.as_deref().map(crate::util::to_local_string),
+            preview:r.get::<_,Option<String>>(4)?.unwrap_or_default(),latest_id:r.get(5)?,
+            mine: crate::domain::attribution::is_account_sender(account,&r.get::<_,Option<String>>(6)?.unwrap_or_default())
+        }))?;
+        Ok(rows.collect::<Result<Vec<_>,_>>()?)
+    })
+}
+
+#[tauri::command(async)]
+pub fn library_star(state: State<'_, AppState>, id: i64, enabled: bool) -> AppResult<()> {
+    ensure_unlocked(&state)?;
+    star(&state.db,&state.account(),id,enabled)
+}
+
+fn star(db: &Db, account:&str, id:i64, enabled:bool) -> AppResult<()> {
+    db.transaction(|tx| {
+        let sql = format!("SELECT EXISTS(SELECT 1 FROM msg WHERE {HISTORY_SCOPE} AND id=?2 AND withdraw_at IS NULL)");
+        if !tx.query_row(&sql, (account,id), |r|r.get::<_,bool>(0))? {
+            return Err(AppError::new(ErrCode::NotFound));
+        }
+        if enabled {
+            tx.execute("INSERT OR IGNORE INTO library_star(account_id,msg_id,created_at) VALUES(?1,?2,?3)",
+                (account,id,crate::util::now_utc()))?;
+        } else {
+            tx.execute("DELETE FROM library_star WHERE account_id=?1 AND msg_id=?2",(account,id))?;
+        }
+        Ok(())
+    })
+}
+
+// 游标是可重新核验的本地消息 ID。相同发送时间的消息以行号稳定排序。
+fn page(db: &Db, account: &str, q: &PageQuery) -> AppResult<Page> {
+    let limit = q.limit.unwrap_or(60).clamp(3, 200);
+    let cursors = [q.before, q.after, q.around];
+    if cursors.iter().flatten().count() > 1 { return Err(invalid()); }
+    db.with(|conn| {
+        let mut conditions = String::new();
+        let mut args: Vec<Value> = vec![account.to_owned().into()];
+        let mut group = q.group_id.clone();
+        let mut position = None;
+        if let Some(id) = cursors.into_iter().flatten().next() {
+            let sql = format!("SELECT sent_at_utc,group_id FROM msg WHERE {HISTORY_SCOPE} AND id=?2");
+            let (time, chat): (String, String) = conn.query_row(&sql, (account,id), |r| Ok((r.get(0)?,r.get(1)?)))
+                .map_err(|_| AppError::new(ErrCode::NotFound))?;
+            if group.as_ref().is_some_and(|g| g != &chat) { return Err(invalid()); }
+            position = Some((time,id));
+            if q.around.is_some() { group=Some(chat); }
+        }
+        if let Some(chat) = group {
+            conditions.push_str(" AND group_id=?");
+            args.push(chat.into());
+        }
+        for (time, operator) in [(&q.from,">="),(&q.to,"<=")] {
+            if let Some(t) = time {
+                if crate::util::parse_iso_utc(t).is_none() { return Err(invalid()); }
+                conditions.push_str(&format!(" AND sent_at_utc{operator}?"));
+                args.push(crate::util::to_utc_string(t).into());
+            }
+        }
+        if let Some(sender) = &q.sender_id {
+            conditions.push_str(" AND sender_id=?");
+            args.push(sender.clone().into());
+        }
+        if let Some(needle)=q.keyword.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            conditions.push_str(" AND withdraw_at IS NULL AND instr(lower(body),lower(?))>0");
+            args.push(needle.to_string().into());
+        }
+        if q.starred==Some(true) { conditions.push_str(" AND withdraw_at IS NULL AND starred"); }
+        let category=match q.category.as_deref().unwrap_or("all") {
+            "all" => "",
+            "text" => "type_code=1 OR quote_msg_key IS NOT NULL",
+            "photo" => "type_code=3",
+            "video" => "type_code IN (43,62)",
+            "media" => "type_code IN (3,43,62)",
+            "voice" => "type_code=34",
+            "emoji" => "type_code=47",
+            "link" => "(type_code=49 AND type_full >> 32 IN (4,5)) OR instr(body,'https://')>0 OR instr(body,'http://')>0",
+            "file" => "type_code=49 AND (type_full >> 32=6 OR body LIKE '[文件]%')",
+            "place" => "type_code IN (42,48)",
+            "payment" => "type_code=49 AND type_full >> 32 IN (2000,2001,2003)",
+            "call" => "type_code IN (50,53)",
+            "applet" => "type_code=49 AND type_full >> 32 IN (33,36,44)",
+            "forward" => "type_code=49 AND type_full >> 32=19",
+            "withdrawn" => {conditions.push_str(" AND withdraw_at IS NOT NULL"); ""},
+            _ => return Err(invalid()),
+        };
+        if !category.is_empty() { conditions.push_str(&format!(" AND withdraw_at IS NULL AND ({category})")); }
+        let fetch = |cmp: &str, n: usize, asc: bool| -> AppResult<(Vec<Entry>,bool)> {
+            let mut values=args.clone();
+            let mut extra=conditions.clone();
+            if let Some((time,id))=&position {
+                extra.push_str(&format!(" AND (sent_at_utc,id) {cmp} (?,?)"));
+                values.push(time.clone().into());
+                values.push((*id).into());
+            }
+            let order=if asc { "ASC" } else { "DESC" };
+            let sql = format!("SELECT {HISTORY_COLUMNS},
+                EXISTS(SELECT 1 FROM todo_source s JOIN todo t ON t.id=s.todo_id
+                     WHERE s.msg_dedupe_key=msg.dedupe_key AND t.account_id=msg.account_id),
+                EXISTS(SELECT 1 FROM library_star f WHERE f.account_id=msg.account_id AND f.msg_id=msg.id) AS starred,
+                (SELECT m.id FROM msg m WHERE m.account_id=msg.account_id AND m.group_id=msg.group_id
+                    AND m.source=msg.source AND m.dedupe_key=msg.quote_msg_key AND m.withdraw_at IS NULL)
+                FROM msg WHERE {HISTORY_SCOPE} {extra}
+                ORDER BY sent_at_utc {order}, id {order} LIMIT {}",n+1);
+            let mut stmt=conn.prepare(&sql)?;
+            let rows=stmt.query_map(params_from_iter(values), |r| {
+                let m=message_repo::map_row(r)?;
+                let mine=crate::domain::attribution::is_account_sender(account,m.sender_id.as_deref().unwrap_or_default());
+                let visible=m.withdraw_at.is_none();
+                Ok(Entry {
+                    item:super::cmd_message::to_item(&m,r.get(16)?),
+                    sender_id:m.sender_id, mine, type_code:m.type_code, subtype:m.type_full.map(|t|t>>32),
+                    quoted_id:if visible {r.get(18)?} else {None}, starred:visible && r.get::<_,bool>(17)?,
+                })
+            })?;
+            let mut items=rows.collect::<Result<Vec<_>,_>>()?;
+            let more=items.len()>n;
+            items.truncate(n);
+            if asc { items.reverse(); }
+            Ok((items,more))
+        };
+        if let Some(id)=q.around {
+            let (mut next,newer)=fetch(">",limit/2,true)?;
+            let (prev,older)=fetch("<=",limit-next.len(),false)?;
+            if prev.first().map(|v|v.item.id)!=Some(id) { return Err(AppError::new(ErrCode::NotFound)); }
+            next.extend(prev);
+            return Ok(Page {items:next,older,newer});
+        }
+        let forward=q.after.is_some();
+        let (items,more)=fetch(if forward {">"} else {"<"},limit,forward)?;
+        Ok(Page{items,older:forward||more,newer:q.before.is_some() || (forward&&more)})
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn fixture() -> Db {
+        let db = Db::in_memory().unwrap();
+        db.with(|c| {
+            c.execute_batch("INSERT INTO chat_group(id,account_id,name,selected,first_seen_at,updated_at)
+            VALUES('work','a','团队',1,'',''),('quiet','a','暂停',0,'','');
+            INSERT INTO msg(account_id,group_id,source,dedupe_key,sent_at,sent_at_utc,sender_id,type_code,text,inserted_at)
+            SELECT 'a','work','builtin','k'||value,'2026-03-02T12:00:00Z','2026-03-02T12:00:00Z','peer',1,'内容'||value,''
+            FROM json_each('[1,2,3,4,5,6,7]');
+            UPDATE msg SET group_id='quiet' WHERE id=4;
+            UPDATE msg SET text='确认'||char(10)||'[引用] 隐藏正文',quote_msg_key='k2',type_code=49 WHERE id=7;
+            UPDATE msg SET withdraw_at='now' WHERE id=2;")?;
+            Ok(())
+        }).unwrap();
+        db
+    }
+    #[test]
+    fn page_boundaries_and_hidden_anchors() {
+        let db=fixture();
+        let q=PageQuery{limit:Some(3),..Default::default()};
+        let first=page(&db,"a",&q).unwrap();
+        assert!(first.older);
+        assert_eq!(first.items.iter().map(|m|m.item.id).collect::<Vec<_>>(),[7,6,5]);
+        assert_eq!(first.items[0].item.text,"确认");
+        assert!(first.items[0].quoted_id.is_none());
+        let p=page(&db,"a",&PageQuery{before:Some(5),..q}).unwrap();
+        assert_eq!(p.items.iter().map(|m|m.item.id).collect::<Vec<_>>(),[3,2,1]);
+        assert!(!p.older && p.items[1].item.text.is_empty());
+        for (account,id) in [("a",4),("b",1)] {
+            assert!(page(&db,account,&PageQuery{around:Some(id),..Default::default()}).is_err());
+            assert!(star(&db,account,id,true).is_err());
+        }
+        assert_eq!(catalog(&db,"a").unwrap()[0].preview,"确认");
+        assert!(catalog(&db,"b").unwrap().is_empty());
+        let p=page(&db,"a",&PageQuery{around:Some(3),limit:Some(3),..Default::default()}).unwrap();
+        assert_eq!(p.items.iter().map(|m|m.item.id).collect::<Vec<_>>(),[5,3,2]);
+        assert!(p.older && p.newer);
+    }
+    #[test]
+    fn saved_messages_respect_access_and_withdrawal() {
+        let db=fixture();
+        let q=PageQuery{starred:Some(true),..Default::default()};
+        star(&db,"a",1,true).unwrap();
+        assert_eq!(page(&db,"a",&q).unwrap().items.len(),1);
+        assert!(page(&db,"b",&q).unwrap().items.is_empty());
+        db.with(|c| {c.execute("UPDATE msg SET withdraw_at='now' WHERE id=1",[])?; Ok(())}).unwrap();
+        assert!(page(&db,"a",&q).unwrap().items.is_empty());
+        assert!(star(&db,"a",1,true).is_err());
+    }
+}

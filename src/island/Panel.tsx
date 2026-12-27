@@ -13,6 +13,7 @@ import {
   Check,
   Copy,
   FileSpreadsheet,
+  LibraryBig,
   Layers,
   MoreHorizontal,
   Newspaper,
@@ -24,7 +25,7 @@ import {
 } from 'lucide-react';
 import { ArticlesView } from '../components/ArticlesView';
 import { EVT } from '../ipc/contract';
-import { USE_MOCK } from '../ipc/client';
+import { USE_MOCK, invokeCmd } from '../ipc/client';
 import { listenEvent } from '../ipc/events';
 import { nextTool, type PanelTool } from './panelTools';
 import { type TriageLens } from './focusBridge';
@@ -589,6 +590,10 @@ export function Panel(props: PanelProps): React.ReactElement {
           <button type="button" className="wp-menu-item" onClick={() => select(tool === 'briefing' ? null : 'briefing')}>
             <FileSpreadsheet aria-hidden="true" size={15} />
             {tool === 'briefing' ? '返回待办清单' : '今日小结'}
+          </button>
+          <button type="button" className="wp-menu-item" onClick={() => void invokeCmd('library_open', {}).catch(() => props.onOpenSettings('history'))}>
+            <LibraryBig aria-hidden="true" size={15} />
+            微信与待办
           </button>
           <button type="button" className="wp-menu-item" onClick={() => props.onOpenSettings('history')}>
             <Search aria-hidden="true" size={15} />

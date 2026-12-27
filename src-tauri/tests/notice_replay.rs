@@ -10,7 +10,7 @@ fn desktop_notice_seed() {
     let db = Db::in_memory().unwrap();
     account_repo::upsert(&db, "qa", "合成验证", None, None).unwrap();
     group_repo::upsert_discovered(&db, "qa", &[("paused".into(), "测试已暂停".into(), None)]).unwrap();
-    group_repo::apply_selection(&db, "paused", Some(true), Some(true), Some("all"), None).unwrap();
+    group_repo::apply_selection(&db, "qa", "paused", Some(true), Some(true), Some("all"), None).unwrap();
     for key in [keys::ONBOARD_DONE, keys::REMIND_ENABLED, keys::REMIND_CARD] {
         settings_repo::set_bool(&db, key, true).unwrap();
     }

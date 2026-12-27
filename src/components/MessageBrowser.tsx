@@ -187,7 +187,7 @@ export function MessageBrowser({ groups, onRebuilt }: MessageBrowserProps): Reac
           <button type="button" key={label} disabled={saving || rebuilding !== null}
             aria-pressed={direction === value} onClick={() => setDirection(value)}>{label}</button>)}
       </div>
-      {direction && <p className="wp-card-note">从所选会话和时段最近 2,000 条有效文字中推测，可能遗漏或已回复。核对后才加入「{direction === 'mine' ? '待我处理' : '需跟进'}」，不会自动发消息。</p>}
+      {direction && <p className="wp-card-note">从所选时段内每个会话最近 2,000 条有效文字中推测，可能遗漏或已回复。核对后才加入「{direction === 'mine' ? '待我处理' : '需跟进'}」，不会自动发消息。</p>}
       <form onSubmit={e => {e.preventDefault(); void load();}}>
         <fieldset className="wp-msgbrowser-filters" disabled={saving || rebuilding !== null}>
         <label className="wp-field">

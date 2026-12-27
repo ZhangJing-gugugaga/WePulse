@@ -60,7 +60,7 @@ pub fn detect_view(state: &AppState) -> AppResult<WxDetectView> {
     let status = source.detect();
 
     let has_local_record = account_repo::any(&state.db)?
-        || coverage_repo::latest_ok_at(&state.db)?.is_some();
+        || coverage_repo::latest_ok_at(&state.db, &state.account())?.is_some();
     let last_ok_read_at = account_repo::current(&state.db)?.and_then(|row| row.last_ok_read_at);
 
     Ok(WxDetectView {

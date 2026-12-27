@@ -122,7 +122,7 @@ impl TodoItemView {
     /// 由领域对象构造（群名从库里查，查不到就不带该字段）。
     pub fn from_todo(db: &Db, todo: Todo) -> AppResult<Self> {
         let group_name = match todo.group_id.as_deref() {
-            Some(group_id) => group_repo::get(db, group_id)?.map(|group| group.name),
+            Some(group_id) => group_repo::get(db, &todo.account_id, group_id)?.map(|group| group.name),
             None => None,
         };
         let overdue = crate::domain::todo_rules::display_overdue_minutes(
@@ -785,9 +785,9 @@ pub struct RejectRuleView {
 
 impl RejectRuleView {
     /// 由领域对象构造（群名尽力补齐，缺群则不带该字段）。
-    pub fn from_rule(db: &Db, rule: RejectRule) -> AppResult<Self> {
+    pub fn from_rule(db: &Db, account: &str, rule: RejectRule) -> AppResult<Self> {
         let group_name = match rule.group_id.as_deref() {
-            Some(group_id) => group_repo::get(db, group_id)?.map(|group| group.name),
+            Some(group_id) => group_repo::get(db, account, group_id)?.map(|group| group.name),
             None => None,
         };
         Ok(Self {

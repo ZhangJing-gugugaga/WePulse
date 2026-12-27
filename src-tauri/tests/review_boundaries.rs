@@ -3,7 +3,7 @@ use wepulse_lib::{config::Preset,datasource::{MessageSource,playback::PlaybackSo
 
 fn setup(db:&Db) {
     group_repo::upsert_discovered(db,"a",&[("g".into(),"合成群".into(),None)]).unwrap();
-    group_repo::apply_selection(db,"g",Some(true),None,None,None).unwrap();
+    group_repo::apply_selection(db,"a","g",Some(true),None,None,None).unwrap();
 }
 
 fn add(db:&Db,id:&str,account:&str,origin:&str,day:&str) {

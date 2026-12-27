@@ -47,7 +47,7 @@ fn prepare_two_groups(state: &AppState) -> Vec<String> {
     ];
     group_repo::upsert_discovered(&state.db, "acc-snapshot-test", &picked).expect("写群");
     for (id, _, _) in &picked {
-        group_repo::apply_selection(&state.db, id, Some(true), None, None, None).unwrap();
+        group_repo::apply_selection(&state.db, "acc-snapshot-test", id, Some(true), None, None, None).unwrap();
     }
     vec![picked[0].0.clone(), picked[1].0.clone()]
 }
@@ -194,7 +194,7 @@ fn 夹具只校验不写入不授权() {
     let (_, count) = read_service::import_fixture(&state, path.to_str().unwrap()).unwrap();
     std::fs::remove_file(path).unwrap();
     assert_eq!(count, 1);
-    assert!(group_repo::list(&state.db).unwrap().is_empty());
+    assert!(state.db.with(|c| Ok(!c.query_row("SELECT EXISTS(SELECT 1 FROM chat_group)", [], |r| r.get::<_,bool>(0))?)).unwrap());
     assert_eq!(wepulse_lib::store::message_repo::count_by_group(&state.db, "g-import").unwrap(), 0);
     assert!(state.account().is_empty());
 }
@@ -206,11 +206,11 @@ fn 回溯不能越过选群暂停或帐号范围() {
     wepulse_lib::store::settings_repo::set_bool(&state.db, wepulse_lib::config::keys::NOTICE_WX, true).unwrap();
     let request = ReadRunRequest { run_id:"scope".into(), trigger:"backfill".into(), group_ids:ids.clone(), from_utc:None, to_utc:None };
     for (selected, paused) in [(false,false),(true,true)] {
-        group_repo::apply_selection(&state.db, &ids[0], Some(selected), Some(paused), None, None).unwrap();
+        group_repo::apply_selection(&state.db, "acc-snapshot-test", &ids[0], Some(selected), Some(paused), None, None).unwrap();
         assert!(read_service::run_once(&state, request.clone()).is_err());
         assert!(!state.read_snapshot().running);
     }
-    group_repo::apply_selection(&state.db, &ids[0], Some(true), Some(false), None, None).unwrap();
+    group_repo::apply_selection(&state.db, "acc-snapshot-test", &ids[0], Some(true), Some(false), None, None).unwrap();
     state.set_account("other");
     assert!(read_service::run_once(&state, request).is_err());
     assert!(!state.read_snapshot().running);

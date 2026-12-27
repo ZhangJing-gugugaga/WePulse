@@ -167,7 +167,7 @@ mod tests {
         assert!(restore(&dest, broken).is_err());
         assert_eq!(restore(&dest, serde_json::from_str(&text).unwrap()).unwrap(),1);
         assert!(restore(&dest, snapshot(&src).unwrap()).is_err());
-        assert!(crate::store::group_repo::selected(&dest).unwrap().is_empty());
+        assert!(crate::store::group_repo::selected_for(&dest, "a").unwrap().is_empty());
         assert_eq!(crate::store::rule_repo::active(&dest).unwrap().len(),1);
         assert_eq!(crate::store::settings_repo::get(&dest,keys::OFF_WORK).unwrap().unwrap(),"18:30");
     }

@@ -10,7 +10,7 @@ use crate::error::{AppError, AppResult, ErrCode};
 use crate::ipc::dto::*;
 use crate::ipc::emit_todos_changed;
 use crate::state::AppState;
-use crate::store::{account_repo, coverage_repo, group_repo, message_repo, todo_repo};
+use crate::store::{account_repo, coverage_repo, group_repo};
 
 fn stop_read(state: &AppState) {
     if let Some(cancel) = state.read_snapshot().cancel {
@@ -19,8 +19,8 @@ fn stop_read(state: &AppState) {
 }
 
 /// 组装群视图（带覆盖信息）。
-fn group_view(state: &AppState, group: group_repo::GroupRow) -> AppResult<GroupView> {
-    let coverage = match coverage_repo::get(&state.db, &group.id)?.filter(|r| r.account_id == state.account()) {
+fn group_view(state: &AppState, account: &str, group: group_repo::GroupRow) -> AppResult<GroupView> {
+    let coverage = match coverage_repo::get(&state.db, account, &group.id)? {
         Some(row) => Some(CoverageView {
             group_id: row.group_id,
             group_name: group.name.clone(),
@@ -31,7 +31,7 @@ fn group_view(state: &AppState, group: group_repo::GroupRow) -> AppResult<GroupV
             last_error: row
                 .last_error_code
                 .map(|code| AppError::new(parse_code(&code))),
-            gaps: coverage_repo::gaps_of(&state.db, &group.id)?
+            gaps: coverage_repo::gaps_of(&state.db, account, &group.id)?
                 .into_iter()
                 .map(|(from, to, reason)| CoverageGapView {
                     from: crate::util::to_local_string(&from),
@@ -57,8 +57,9 @@ fn group_view(state: &AppState, group: group_repo::GroupRow) -> AppResult<GroupV
 /// 内部实现：把库里所有群拼成视图（两条命令共用，避免口径漂移）。
 fn list_views(state: &AppState) -> AppResult<Vec<GroupView>> {
     let mut out = Vec::new();
-    for group in group_repo::list_for(&state.db, &state.account())? {
-        out.push(group_view(state, group)?);
+    let account = state.account();
+    for group in group_repo::list_for(&state.db, &account)? {
+        out.push(group_view(state, &account, group)?);
     }
     Ok(out)
 }
@@ -131,7 +132,6 @@ pub fn discover_into_store(state: &AppState) -> AppResult<usize> {
     }
     // 重新探测不覆盖用户已选的 selected/paused/policy/aliases
     let count = group_repo::upsert_discovered(&state.db, &account_id, &discovered)?;
-    state.set_account(&account_id);
     account_repo::upsert(
         &state.db,
         &account_id,
@@ -143,6 +143,7 @@ pub fn discover_into_store(state: &AppState) -> AppResult<usize> {
             .map(|path| path.display().to_string())
             .as_deref(),
     )?;
+    super::cmd_preferences::select_known(state, &account_id)?;
     tracing::info!(count, "群发现完成");
     Ok(count)
 }
@@ -186,14 +187,25 @@ pub fn groups_purge_preview(
     group_id: String,
 ) -> Result<PurgePreviewView, AppError> {
     let state = state.inner();
-    if !group_repo::list_for(&state.db, &state.account())?.iter().any(|g| g.id == group_id) {
+    purge_preview(state, &state.account(), &group_id)
+}
+
+fn purge_preview(state: &AppState, account: &str, group_id: &str) -> AppResult<PurgePreviewView> {
+    if group_repo::get(&state.db, account, group_id)?.is_none() {
         return Err(AppError::new(ErrCode::NotFound).detail("群不存在"));
     }
+    let (todos, messages) = state.db.with(|conn| {
+        Ok(conn.query_row(
+            "SELECT (SELECT COUNT(*) FROM todo WHERE account_id=?1 AND group_id=?2),
+                    (SELECT COUNT(*) FROM msg WHERE account_id=?1 AND group_id=?2)",
+            [account, group_id], |row| Ok((row.get(0)?, row.get(1)?)),
+        )?)
+    })?;
     Ok(PurgePreviewView {
-        todos: todo_repo::count_by_group(&state.db, &group_id)?,
-        messages: message_repo::count_by_group(&state.db, &group_id)?,
-        gaps: coverage_repo::gap_total_of_group(&state.db, &group_id)?,
-        runs: coverage_repo::run_count_for_groups(&state.db, &[group_id.clone()])?,
+        todos,
+        messages,
+        gaps: coverage_repo::gap_total_of_group(&state.db, account, group_id)?,
+        runs: coverage_repo::run_count_for_groups(&state.db, account, &[group_id.to_owned()])?,
     })
 }
 
@@ -224,6 +236,7 @@ pub fn purge_group(state: &AppState, group_id: &str, purge: &str) -> AppResult<P
         if purge == "none" {
             tx.execute(&format!("UPDATE candidate SET stage='dropped' WHERE msg_id IN ({msg}) AND stage IN ('queued','failed')"),args)?;
         } else {
+            crate::ipc::cmd_assistant::purge(tx, &account, Some(group_id))?;
             // 只移除本群的来源。跨群待办仍有其他可核对来源时保留，并清掉旧正文。
             let mut stmt = tx.prepare("SELECT id FROM todo WHERE group_id=?1 AND account_id=?2 AND (?3 OR origin!='manual')")?;
             let ids = stmt.query_map(rusqlite::params![group_id,account,purge=="all"], |r| r.get::<_,String>(0))?
@@ -245,8 +258,13 @@ pub fn purge_group(state: &AppState, group_id: &str, purge: &str) -> AppResult<P
             tx.execute(&format!("DELETE FROM todo_source WHERE msg_id IN ({msg})"),args)?;
             tx.execute(&format!("DELETE FROM candidate WHERE msg_id IN ({msg})"),args)?;
             tx.execute("DELETE FROM reject_rule WHERE group_id=?1 AND account_id=?2",args)?;
-            tx.execute("DELETE FROM analysis_batch WHERE group_id=?1",[group_id])?;
-            tx.execute("DELETE FROM coverage_gap WHERE group_id=?1",[group_id])?;
+            tx.execute(
+                "DELETE FROM analysis_batch WHERE group_id=?1 AND EXISTS (
+                     SELECT 1 FROM json_each(analysis_batch.msg_ids) AS ref
+                     JOIN msg m ON m.id=ref.value WHERE m.group_id=?1 AND m.account_id=?2
+                 )", args,
+            )?;
+            tx.execute("DELETE FROM coverage_gap WHERE group_id=?1 AND account_id=?2",args)?;
             tx.execute("DELETE FROM scan_coverage WHERE group_id=?1 AND account_id=?2",args)?;
             purged.messages = tx.execute("DELETE FROM msg WHERE group_id=?1 AND account_id=?2",args)? as i64;
         }
@@ -286,7 +304,7 @@ mod tests {
             &[("g1".to_string(), "项目群".to_string(), Some(12))],
         )
         .expect("首次发现");
-        group_repo::apply_selection(&state.db, "g1", Some(true), Some(true), Some("taskOnly"), None)
+        group_repo::apply_selection(&state.db, account, "g1", Some(true), Some(true), Some("taskOnly"), None)
             .expect("用户设置");
 
         group_repo::upsert_discovered(
@@ -296,7 +314,7 @@ mod tests {
         )
         .expect("再次发现");
 
-        let group = group_repo::get(&state.db, "g1").expect("查询").expect("存在");
+        let group = group_repo::get(&state.db, account, "g1").expect("查询").expect("存在");
         assert!(group.selected, "用户选群状态不能被覆盖");
         assert!(group.paused, "用户暂停状态不能被覆盖");
         assert_eq!(group.policy, "taskOnly");

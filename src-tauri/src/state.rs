@@ -71,6 +71,8 @@ pub struct NotifyState {
 
 /// 应用状态。
 pub struct AppState {
+    pub lock_attempts: Mutex<crate::ipc::cmd_lock::Attempts>,
+    pub locked: std::sync::atomic::AtomicBool,
     pub(crate) chat_watch: Mutex<crate::runtime::chat_watch::Runtime>,
     pub db: Db,
     pub preset: Preset,
@@ -100,9 +102,16 @@ pub struct AppState {
 impl AppState {
     /// 构造：打开数据库、解析凭据、按需装配客户端。
     pub fn new(db: Db, preset: Preset, work_dir: PathBuf) -> Self {
-        let credential = model_client::resolve_credential();
+        // 回放和内存数据库不继承桌面用户凭据，也不向其配置的服务发送测试数据。
+        let credential = if db.path() == std::path::Path::new(":memory:") {
+            None
+        } else {
+            model_client::resolve_credential()
+        };
         let model = build_model(&preset, &db, &credential);
         Self {
+            lock_attempts: Mutex::default(),
+            locked: std::sync::atomic::AtomicBool::new(false),
             chat_watch: Mutex::default(),
             db,
             preset,

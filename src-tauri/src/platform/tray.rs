@@ -18,6 +18,7 @@ pub mod ids {
     pub const SETTINGS: &str = "tray.settings";
     pub const TOGGLE_PAUSE: &str = "tray.toggle_pause";
     pub const COPY_DIAG: &str = "tray.copy_diag";
+    pub const LIBRARY: &str = "tray.library";
     pub const OPEN_HISTORY: &str = "tray.open_history";
     pub const QUIT: &str = "tray.quit";
 }
@@ -29,6 +30,7 @@ pub fn setup(app: &AppHandle) -> AppResult<()> {
     let settings = MenuItem::with_id(app, ids::SETTINGS, "连接与设置", true, None::<&str>)?;
     let toggle_pause = MenuItem::with_id(app, ids::TOGGLE_PAUSE, "暂停或恢复提醒", true, None::<&str>)?;
     let copy_diag = MenuItem::with_id(app, ids::COPY_DIAG, "复制诊断信息", true, None::<&str>)?;
+    let library = MenuItem::with_id(app, ids::LIBRARY, "微信与待办", true, None::<&str>)?;
     let open_history = MenuItem::with_id(app, ids::OPEN_HISTORY, "查看原话与补建", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, ids::QUIT, "退出", true, None::<&str>)?;
 
@@ -39,6 +41,7 @@ pub fn setup(app: &AppHandle) -> AppResult<()> {
         app,
         &[
             &open_todos,
+            &library,
             &read_now,
             &settings,
             &toggle_pause,
@@ -77,6 +80,10 @@ pub fn setup(app: &AppHandle) -> AppResult<()> {
 
 /// 菜单点击分发。
 fn handle_menu(app: &AppHandle, id: &str) {
+    if id != ids::QUIT && app.try_state::<AppState>().is_some_and(|s| crate::ipc::cmd_lock::is_locked(&s)) {
+        crate::ipc::cmd_lock::show_unlock(app);
+        return;
+    }
     match id {
         ids::OPEN_TODOS => {
             crate::ipc::show_panel_from_settings(app);
@@ -87,6 +94,14 @@ fn handle_menu(app: &AppHandle, id: &str) {
         }
         ids::TOGGLE_PAUSE => toggle_pause(app),
         ids::COPY_DIAG => copy_diagnostics(app),
+        ids::LIBRARY => {
+            let handle=app.clone();
+            std::thread::spawn(move || {
+                if let Err(err)=crate::ipc::cmd_library::open(&handle) {
+                    tracing::warn!(code=?err.code,"主窗口打开失败");
+                }
+            });
+        }
         ids::OPEN_HISTORY => {
             let _ = windows::open_settings(app, Some("history"));
         }

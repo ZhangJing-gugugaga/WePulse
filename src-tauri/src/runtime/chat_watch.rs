@@ -152,7 +152,7 @@ pub fn start(app:&tauri::AppHandle) {
     std::thread::spawn(move||{
         let state=app.state::<AppState>();
         while !state.sched.is_stopped() {
-            if run(&state,"check",None,None).is_err() {tracing::warn!("本机文件检查失败");}
+            if !crate::ipc::cmd_lock::is_locked(&state) && run(&state,"check",None,None).is_err() {tracing::warn!("本机文件检查失败");}
             std::thread::sleep(Duration::from_secs(30));
         }
     });

@@ -1,6 +1,6 @@
 //! 存储迁移与关键约束的集成测试。
 //!
-//! 覆盖：迁移幂等、18 张业务表齐全、覆盖游标纪律（失败不前移）、去重双体系。
+//! 覆盖：迁移幂等、19 张业务表齐全、覆盖游标纪律（失败不前移）、去重双体系。
 
 use wepulse_lib::domain::model::{OwnerKind, RawMessage, SourceKind};
 use wepulse_lib::store::{coverage_repo, db::Db, message_repo, schema, todo_repo};
@@ -14,7 +14,7 @@ fn 迁移可重复执行且表齐全() {
         schema::migrate(conn)?;
         schema::migrate(conn)?;
         let tables = schema::business_table_count(conn)?;
-        assert_eq!(tables, 18, "业务表应为 18 张");
+        assert_eq!(tables, 19, "业务表应为 19 张");
         Ok(())
     })
     .expect("迁移");
@@ -59,8 +59,8 @@ fn 覆盖失败不前移游标() {
         "2026-12-05T00:00:00Z",
     )
     .expect("首次推进");
-    coverage_repo::mark_error(&db, "g1", wepulse_lib::error::ErrCode::WxDbLocked).expect("记录失败");
-    let row = coverage_repo::get(&db, "g1").expect("查询").expect("存在");
+    coverage_repo::mark_read_error(&db, "acc", "g1", wepulse_lib::error::ErrCode::WxDbLocked).expect("记录失败");
+    let row = coverage_repo::get(&db, "acc", "g1").expect("查询").expect("存在");
     assert_eq!(row.covered_to.as_deref(), Some("2026-12-05T00:00:00Z"), "失败不得前移游标");
     assert_eq!(row.last_error_code.as_deref(), Some("WX_DB_LOCKED"));
 }

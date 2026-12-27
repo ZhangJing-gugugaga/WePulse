@@ -1,0 +1,16 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {filterRange,mergeMessages,messageTitle} from '../../src/library/libraryModel.ts';
+import type { LibraryMessage } from '../../src/ipc/contract.ts';
+const m=(id:number,text='正文'):LibraryMessage=>({id,text,groupId:'chat',typeCode:1,textDecoded:true,sentAtLocal:'2026-01-01T00:00:00+08:00',isSystem:false,withdrawn:false,mine:false,starred:false,hasTodo:false});
+test('跨页去重并保留未翻动一侧的加载状态和更正内容',()=>{
+ const prev={items:[m(3),m(2)],older:true,newer:true};
+ const next={items:[m(2,'更新'),m(1)],older:false,newer:true};
+ assert.deepEqual(mergeMessages(prev,next,'before'),{items:[m(3),m(2,'更新'),m(1)],older:false,newer:true});
+ const fresh={items:[m(4),m(3)],older:true,newer:false};
+ assert.deepEqual(mergeMessages(prev,fresh,'after'),{items:[m(4),m(3),m(2)],older:true,newer:false});
+});
+test('撤回标记优先于正文，日期包含所选当日最后一秒',()=>{
+ assert.equal(messageTitle({...m(1),withdrawn:true}),'消息已撤回');
+ assert.deepEqual(filterRange('2026-01-03','2026-01-03'),{from:'2026-01-03T00:00:00',to:'2026-01-03T23:59:59'});
+});

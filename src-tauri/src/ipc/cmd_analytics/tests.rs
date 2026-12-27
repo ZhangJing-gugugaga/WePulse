@@ -1,0 +1,213 @@
+use super::*;
+use crate::store::Db;
+
+fn query(scope: Scope) -> AnalyticsQuery {
+    AnalyticsQuery {
+        scope,
+        from: None,
+        to: None,
+        group_id: None,
+        excluded: vec![],
+    }
+}
+
+fn sample() -> Db {
+    let db = Db::in_memory().unwrap();
+    db.with(|conn| {
+        conn.execute_batch("INSERT INTO chat_group (id,account_id,name,selected,paused,policy,my_aliases,first_seen_at,updated_at)
+            VALUES ('ava','me','小南',1,0,'all','[]','',''), ('bo','me','小北',1,0,'all','[]','',''),
+            ('owl@chatroom','me','设计组',1,0,'taskOnly','[\"阿远\"]','',''),
+            ('silent','me','暂停',1,1,'all','[]','',''),('other','me','未勾选',0,0,'all','[]','',''),
+            ('intel','me','资讯',1,0,'intelOnly','[]','',''), ('foreign','them','别的账号',1,0,'all','[]','','');")?;
+        for (i,(group,who,second,body)) in [
+            ("ava","ava",0,"你好"),
+            ("bo","me",30,"请确认"),
+            ("ava","ava",90,"你好"),
+            ("ava","me",390,"好"),
+            ("ava","ava",691,"还有吗"),
+            ("owl@chatroom","zhou",350,"@阿远 上午有空吗？"),
+            ("owl@chatroom","zhou",359,"@阿远同学 你在吗"),
+            ("owl@chatroom","wei",370,"@所有人 早"),
+            ("owl@chatroom","wei",371,"回复\n[引用] @阿远"),
+            ("silent","unknown",700,"secret"),
+            ("other","unknown",701,"secret"),
+            ("intel","unknown",702,"secret"),
+            ("foreign","unknown",703,"secret"),
+            ("ava","me",704,"secret"),
+            ("bo","unknown",705,"secret"),
+            ("ava","unknown",706,"secret"),
+        ].iter().enumerate() {
+            let at = chrono::DateTime::from_timestamp(1_700_000_000 + second,0).unwrap()
+                .to_rfc3339_opts(chrono::SecondsFormat::Secs,true);
+            let account = if *group == "foreign" || i == 15 {"them"} else {"me"};
+            conn.execute("INSERT INTO msg(id,account_id,group_id,source,dedupe_key,sent_at,sent_at_utc,sender_id,sender_name,type_code,text,inserted_at,withdraw_at,is_system)
+                    VALUES (?1,?2,?3,'builtin',?4,?5,?5,?6,?6,?7,?8,'',?9,?10)",
+                rusqlite::params![i+1,account,group,format!("key{i}"),at,who,if i==8 {49} else {1},body,(i==13).then_some("2026"),i==14])?;
+        }
+        Ok(())
+    }).unwrap();
+    db
+}
+
+fn report(db: &Db, q: AnalyticsQuery) -> AnalyticsReport {
+    db.with(|conn| aggregate(conn, "me", &q, &[])).unwrap()
+}
+
+#[test]
+fn five_minute_sessions_are_per_person_and_boundaries_are_inclusive() {
+    let db = sample();
+    let r = report(&db, query(Scope::Private));
+    assert_eq!(
+        (r.sent, r.received, r.opened_mine, r.opened_peer),
+        (2, 3, 1, 2)
+    );
+    assert_eq!(r.timeline.len(), 3);
+    assert_eq!(
+        r.timeline.iter().map(|v| v.id).collect::<Vec<_>>(),
+        [5, 2, 1]
+    );
+    assert_eq!(r.timeline[2].my_wait, Some(390));
+    assert_eq!(r.timeline[2].received, 2);
+    assert_eq!(r.my_wait.count, 1);
+    assert_eq!(r.my_wait.seconds, 390);
+    assert_eq!(r.people.len(), 2);
+    assert_eq!((r.people[0].sent, r.people[0].received), (1, 3));
+    assert_eq!((r.people[1].sent, r.people[1].received), (1, 0));
+    assert_eq!(r.hours.iter().sum::<u64>(), 5);
+    assert_eq!(r.days.values().sum::<u64>(), 5);
+    assert_eq!(r.weekdays.iter().sum::<u64>(), 5);
+    assert!(!serde_json::to_string(&r).unwrap().contains("secret"));
+}
+
+#[test]
+fn mentions_ignore_quotes_and_names_with_shared_prefix() {
+    let db = sample();
+    let r = report(&db, query(Scope::Footprint));
+    assert_eq!((r.mentions, r.mention_all), (1, 1));
+    assert_eq!(r.timeline.len(), 5);
+    assert_eq!(r.timeline[1].id, 8);
+    assert_eq!(r.timeline[2].id, 6);
+    let g = report(&db, query(Scope::Group));
+    assert_eq!((g.sent, g.received), (0, 4));
+    assert_eq!(g.members.len(), 2);
+    assert!(g.timeline.iter().all(|v| v.kind != "session"));
+    assert_eq!(g.people.len(), 1);
+    db.with(|c| {
+        c.execute("UPDATE msg SET text='@所有人事同事 早' WHERE id=8", [])?;
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(report(&db, query(Scope::Group)).mention_all, 0);
+}
+
+#[test]
+fn date_filters_exclusions_and_account_changes_do_not_reuse_results() {
+    let db = sample();
+    let mut q = query(Scope::Private);
+    q.excluded.push("ava".into());
+    let r = report(&db, q.clone());
+    assert_eq!(r.timeline.len(), 1);
+    assert_eq!(r.timeline[0].id, 2);
+    q.group_id = Some("bo".into());
+    assert_eq!(report(&db, q.clone()).timeline[0].id, 2);
+    q.group_id = Some("foreign".into());
+    assert!(report(&db, q.clone()).timeline.is_empty());
+    q.group_id = None;
+    q.from = Some("2025-01-01".into());
+    assert!(report(&db, q.clone()).timeline.is_empty());
+    q.to = Some("2024-02-30".into());
+    assert!(db.with(|conn| aggregate(conn, "me", &q, &[])).is_err());
+    q.to = Some("2024-01-01".into());
+    assert!(db.with(|conn| aggregate(conn, "me", &q, &[])).is_err());
+    let before = report(&db, query(Scope::Private));
+    db.with(|c| {
+        c.execute("UPDATE chat_group SET paused=1 WHERE id='ava'", [])?;
+        Ok(())
+    })
+    .unwrap();
+    assert_ne!(
+        before.signature,
+        report(&db, query(Scope::Private)).signature
+    );
+    assert_eq!(
+        r.timeline.len(),
+        report(&db, query(Scope::Private)).timeline.len()
+    );
+}
+
+#[test]
+fn timeline_limits_detail_only() {
+    let db = sample();
+    db.with(|conn| {
+        conn.execute_batch("WITH RECURSIVE counter(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM counter WHERE n<2111)
+            INSERT INTO msg(account_id,group_id,source,dedupe_key,sent_at,sent_at_utc,sender_id,type_code,text,inserted_at)
+            SELECT 'me','ava','builtin','added'||n,'',strftime('%Y-%m-%dT%H:%M:%SZ',1800000000+301*n,'unixepoch'),'ava',1,'重复的短语','' FROM counter;")?;
+        Ok(())
+    }).unwrap();
+    let r = report(&db, query(Scope::Private));
+    assert_eq!(r.received, 2114);
+    assert_eq!(r.opened_peer, 2113);
+    assert_eq!(r.timeline.len(), 2000);
+    assert_eq!(r.phrases[0].count, 2111);
+    assert!(r.timeline[0].at > r.timeline[1999].at);
+}
+
+#[test]
+fn validated_exports_do_not_accept_executable_content_or_mismatched_extensions() {
+    for kind in ["csv", "json", "png", "webm", "exe"] {
+        assert!(validate_export(kind, b"MZfake").is_err());
+    }
+    assert!(validate_export("csv", "\u{feff}\"时间\"".as_bytes()).is_ok());
+    assert!(validate_export("json", br#"{"days": []}"#).is_ok());
+}
+
+#[test]
+fn work_uses_authorized_contacts_and_the_creation_window() {
+    let db = sample();
+    db.with(|c| {
+        for (i,(account,group,status,bucket)) in [
+            ("me","ava","done","done"),("me","ava","active","followUp"),
+            ("me","ava","rejected","confirm"),("me","bo","active","assigned"),
+            ("me","intel","active","assigned"),("me","silent","active","assigned"),
+            ("someone","ava","done","done")
+        ].iter().enumerate() {
+            c.execute("INSERT INTO todo(id,account_id,group_id,status,bucket,title,origin,owner_kind,dedupe_hash,created_at,updated_at,last_action_at)
+                VALUES (?1,?2,?3,?4,?5,'fixture','manual','me',?1,'2026-04-12T00:00:00Z','','')",
+                rusqlite::params![i.to_string(),account,group,status,bucket])?;
+        }
+        Ok(())
+    }).unwrap();
+    let mut work = query(Scope::Work);
+    let all = report(&db, work.clone()).tasks;
+    assert_eq!((all.done, all.active, all.follow_up), (1, 2, 1));
+    work.excluded.push("bo".into());
+    let filtered = report(&db, work.clone()).tasks;
+    assert_eq!(
+        (filtered.done, filtered.active, filtered.follow_up),
+        (1, 1, 1)
+    );
+    work.to = Some("2026-01-01".into());
+    assert_eq!(report(&db, work).tasks.done, 0);
+}
+
+#[test]
+fn withdrawal_and_disabled_policy_invalidate_the_export_even_when_ids_stay_the_same() {
+    let db = sample();
+    let q = query(Scope::Footprint);
+    let before = report(&db, q.clone());
+    assert_eq!(before.signature, report(&db, q.clone()).signature);
+    db.with(|c| {
+        c.execute("UPDATE msg SET withdraw_at='2025' WHERE id=6", [])?;
+        c.execute("UPDATE chat_group SET policy='paused' WHERE id='bo'", [])?;
+        Ok(())
+    })
+    .unwrap();
+    let after = report(&db, q);
+    assert_ne!(after.signature, before.signature);
+    assert!(!after.timeline.iter().any(|r| r.id == 6 || r.id == 2));
+    assert!(!serde_json::to_string(&after)
+        .unwrap()
+        .contains("上午有空吗"));
+    assert_eq!(message_kind(49, Some((6_i64 << 32) + 49)), "文件");
+    assert_eq!(message_kind(49, Some((57_i64 << 32) + 49)), "引用");
+}

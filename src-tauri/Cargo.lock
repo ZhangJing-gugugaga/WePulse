@@ -5540,6 +5540,7 @@ dependencies = [
  "tracing-subscriber",
  "uuid",
  "windows",
+ "windows-future",
  "windows-version",
  "winreg",
  "zip 8.6.0",

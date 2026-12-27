@@ -44,12 +44,23 @@ pub fn upsert(db: &Db, id: &str, display_name: &str, wx_version: Option<&str>, s
     })
 }
 
-/// 当前帐号（单机单帐号：取最近探测的一个）。
+/// 列出在本机登记过的帐号。路径仅留在后端。
+pub fn list(db:&Db)->AppResult<Vec<AccountRow>>{
+    db.with(|c|{
+        let mut stmt=c.prepare("SELECT id,display_name,wx_version,storage_root,detected_at,last_ok_read_at FROM account ORDER BY detected_at DESC,id")?;
+        let rows=stmt.query_map([],map_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    })
+}
+
+/// 优先恢复用户上次选择，兼容只记录最近探测时间的旧版。
+
 pub fn current(db: &Db) -> AppResult<Option<AccountRow>> {
     db.with(|conn| {
         let mut stmt = conn.prepare(
             "SELECT id, display_name, wx_version, storage_root, detected_at, last_ok_read_at
-             FROM account ORDER BY detected_at DESC LIMIT 1",
+             FROM account ORDER BY CASE WHEN id=(SELECT value FROM setting WHERE key='account.current') THEN 0 ELSE 1 END,
+             detected_at DESC,id LIMIT 1",
         )?;
         let mut rows = stmt.query([])?;
         match rows.next()? {

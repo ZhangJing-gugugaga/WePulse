@@ -79,7 +79,7 @@ fn seed(name: &str) -> AppState {
     insert_todo(&state, "todo-machine", "assigned");
     insert_todo(&state, "todo-manual", "manual");
     coverage_repo::add_gap(
-        &state.db,
+        &state.db, ACCOUNT,
         GROUP,
         "2026-12-10T00:00:00Z",
         "2026-12-11T00:00:00Z",
@@ -150,7 +150,7 @@ fn purge_all连手工待办一起删() {
 fn 移除后群不再出现在列表里() {
     let state = seed("wepulse-purge-gone");
     purge_group(&state, GROUP, "none").expect("移除");
-    assert!(group_repo::get(&state.db, GROUP).expect("查群").is_none(), "群行应删除");
+    assert!(group_repo::get(&state.db, ACCOUNT, GROUP).expect("查群").is_none(), "群行应删除");
     // 再删一次应报 NOT_FOUND，而不是静默成功
     let error = purge_group(&state, GROUP, "none").expect_err("应报找不到");
     assert_eq!(error.code, wepulse_lib::error::ErrCode::NotFound);
@@ -175,7 +175,7 @@ fn 缺口预览只统计本群() {
     )
     .expect("写第二个群");
     coverage_repo::add_gap(
-        &state.db,
+        &state.db, ACCOUNT,
         "g-other",
         "2026-12-09T00:00:00Z",
         "2026-12-10T00:00:00Z",
@@ -184,16 +184,16 @@ fn 缺口预览只统计本群() {
     .expect("写别的群缺口");
 
     assert_eq!(
-        coverage_repo::gap_total_of_group(&state.db, GROUP).expect("本群缺口"),
+        coverage_repo::gap_total_of_group(&state.db, ACCOUNT, GROUP).expect("本群缺口"),
         1,
         "只算本群未解决缺口"
     );
     assert_eq!(
-        coverage_repo::gap_total_of_group(&state.db, "g-other").expect("别的群缺口"),
+        coverage_repo::gap_total_of_group(&state.db, ACCOUNT, "g-other").expect("别的群缺口"),
         1
     );
     assert_eq!(
-        coverage_repo::gap_total(&state.db).expect("全域缺口"),
+        coverage_repo::gap_total(&state.db, ACCOUNT).expect("全域缺口"),
         2,
         "全域统计仍是两条（设置页总览用）"
     );

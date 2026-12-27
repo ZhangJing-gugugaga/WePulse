@@ -1,0 +1,126 @@
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { Activity, ArrowLeftToLine, ArrowRightFromLine, BookOpenText, ChartNoAxesCombined, CheckCheck, ContactRound, Download, EyeOff, FileClock, Images, ListChecks, LockKeyhole, MessageCircle, RefreshCw, Search, Settings2, Sparkles, Star } from 'lucide-react';
+import { invokeCmd, USE_MOCK } from '../ipc/client';
+import { listenAll } from '../ipc/events';
+import type { ConfigView, GroupView, LibraryConversation } from '../ipc/contract';
+import { readableError, type LibraryArea } from './libraryModel';
+import { Profiles } from './Profiles';
+import { Security } from './Security';
+import { Directory } from './Directory';
+import { Chat } from './Chat';
+import { TaskList } from './TaskList';
+import './library.css';
+
+const Analytics=lazy(()=>import('./Analytics').then(m=>({default:m.Analytics})));
+const Assistant=lazy(()=>import('./Assistant').then(m=>({default:m.Assistant})));
+const ExportCenter=lazy(()=>import('./ExportCenter').then(m=>({default:m.ExportCenter})));
+
+const areas = [
+  ['tasks','待办清单', ListChecks], ['chats','聊天记录',MessageCircle], ['search','全局搜索',Search],
+  ['contacts','通讯录',ContactRound], ['saved','收藏',Star], ['media','图片与视频',Images],
+  ['records','其他资料',FileClock], ['analytics','聊天分析',ChartNoAxesCombined],
+  ['report','年度报告',BookOpenText], ['assistant','AI 助手',Sparkles], ['export','导出中心',Download], ['security','应用锁',LockKeyhole],
+] as const;
+
+type Snapshot = {config:ConfigView; catalog:LibraryConversation[]; groups:GroupView[]};
+type Jump = {area:LibraryArea; group?:string; anchor?:number; serial:number};
+
+export default function Library(){
+  const [snapshot,setSnapshot]=useState<Snapshot>();
+  const [error,setError]=useState('');
+  const [revision,setRevision]=useState(0);
+  const [veil,setVeil]=useState(false);
+  const [slim,setSlim]=useState(false);
+  const [destination,setDestination]=useState<Jump>({area:'chats',serial:0});
+  const [notice,setNotice]=useState('');
+  const [busy,setBusy]=useState(false);
+  const request=useRef(0);
+  const timer=useRef<number|undefined>(undefined);
+  const notify=useCallback((s:string)=>{
+    setNotice(s); window.clearTimeout(timer.current);
+    timer.current=window.setTimeout(()=>setNotice(''),3500);
+  },[]);
+  const go=useCallback((area:LibraryArea,group?:string,anchor?:number)=>{
+    setDestination(old=>({area,group,anchor,serial:old.serial+1}));
+  },[]);
+  const locate=useCallback((id:number)=>go('chats',undefined,id),[go]);
+  const reload=useCallback(async (clear=false)=>{
+    const current=++request.current;
+    if(clear){setSnapshot(undefined);go('chats');}
+    setBusy(true);
+    try {
+      const config = await invokeCmd('cfg_get',{});
+      const catalog = await invokeCmd('library_catalog',{});
+      if(request.current!==current) return;
+      const available = new Set(catalog.map(g=>g.id));
+      const groups=config.groups.filter(g=>available.has(g.id)&&g.selected&&!g.paused&&!['paused','intelOnly'].includes(g.policy));
+      setSnapshot({config,catalog,groups});setRevision(v=>v+1);setError('');
+    } catch(e){
+      if(request.current===current){setError(readableError(e)); setSnapshot(undefined);}
+    } finally {if(request.current===current) setBusy(false);}
+  },[go]);
+  useEffect(()=>{
+    void reload();
+    const dispose=listenAll({
+      'wp://read-finished':()=>void reload(),
+      'wp://todos-changed':({reason})=>['scope','groupRemoved','account'].includes(reason)?void reload(true):setRevision(v=>v+1),
+      'wp://settings-changed':()=>void reload(true),
+      'wp://conn-changed':()=>void reload(true),
+    });
+    return ()=>{dispose();request.current++;window.clearTimeout(timer.current);};
+  },[reload]);
+  useEffect(()=>{
+    const key=(event:KeyboardEvent)=>{
+      if(event.ctrlKey&&event.shiftKey&&event.code==='KeyH'){event.preventDefault();setVeil(v=>!v);}
+      if(event.ctrlKey&&event.shiftKey&&event.code==='KeyL'){
+        event.preventDefault();
+        void invokeCmd('app_lock',{action:'status'}).then(s=>{
+          if(s.enabled)return invokeCmd('app_lock',{action:'lock'}).then(()=>{});
+          setVeil(false);go('security');
+        }).catch(e=>notify(readableError(e)));
+      }
+      if(!veil && event.ctrlKey&&event.code==='KeyK'){event.preventDefault();go('search');}
+    };
+    window.addEventListener('keydown',key);
+    return ()=>window.removeEventListener('keydown',key);
+  },[go,veil,notify]);
+  const {area,group,anchor,serial}=destination;
+  const openSettings=(section:string)=>void invokeCmd('settings_open',{section}).catch(e=>notify(readableError(e)));
+  const openPanel=()=>void invokeCmd('island_show_panel',{}).catch(e=>notify(readableError(e)));
+  const groups=snapshot?.groups??[];
+  const name=snapshot?.config.account?.maskedId;
+  return <div className="library-root" data-compact={slim}>
+    {veil?<section className="lb-empty"><EyeOff size={34}/><h2>已隐藏窗口内容</h2><button className="lib-btn primary" onClick={()=>setVeil(false)}>恢复显示</button><small>Ctrl + Shift + H</small></section>:<>
+    <aside className="lb-rail">
+      <button className="lb-brand" onClick={()=>setSlim(v=>!v)} aria-label={slim?'展开导航':'收起导航'} title={slim?'展开导航':'收起导航'}>
+        <span className="lb-mark"><Activity strokeWidth={2.6} size={21}/></span><strong>WePulse</strong>
+        {slim?<ArrowRightFromLine className="lb-collapse"/>:<ArrowLeftToLine className="lb-collapse"/>}
+      </button>
+      <nav aria-label="主导航">{areas.map(([id,label,Icon])=><button key={id} title={label+(id==='search'?'  Ctrl + K':'')} aria-label={label}
+        aria-current={area===id?'page':undefined} onClick={()=>go(id)}><Icon/><span>{label}</span>{id==='search'&&<kbd>⌃ K</kbd>}</button>)}</nav>
+      <footer>
+        <button aria-label="打开桌面清单" title="打开桌面清单" onClick={openPanel}><CheckCheck/><span>桌面清单</span></button>
+        <button aria-label="隐私模式" title="隐私模式  Ctrl + Shift + H" onClick={()=>setVeil(true)}><EyeOff/><span>隐私模式</span></button>
+        <button aria-label="设置" title="设置" onClick={()=>openSettings('display')}><Settings2/><span>设置</span></button>
+        <button title="账号与消息通知" className="lb-identity" onClick={()=>go('profiles')} aria-label="账号与消息通知"><i>{USE_MOCK?'演':name?'微':'本'}</i><span>{USE_MOCK?'演示数据':name||'本机清单'}</span></button>
+      </footer>
+    </aside>
+    <main className="lb-main" key={area + ':' +serial}>
+      {error?<section className="lb-empty" role="alert"><h2>资料暂时不可用</h2><p>{error}</p><button className="lib-btn" onClick={()=>void reload()}>重试</button></section>:
+      !snapshot?<Loading/>:<Suspense fallback={<Loading/>}>
+        {area==='tasks'?<TaskList onMessage={locate} notify={notify} revision={revision}/>:
+          area==='analytics'||area==='report'?<Analytics revision={revision} groups={groups} initialGroup={group} report={area==='report'} onMessage={locate}/>:
+          area==='assistant'?<Assistant groups={groups} initialGroup={group} onMessage={locate}/>:
+          area==='contacts'||area==='records'?<Directory revision={revision} initial={group} records={area==='records'} groups={groups} notify={notify} locate={(g,id)=>go('chats',g,id)}/>:
+          area==='profiles'?<Profiles groups={groups} notify={notify} settings={()=>openSettings('wechat')}/>:
+          area==='security'?<Security notify={notify}/>:
+          area==='export'?<ExportCenter groups={groups} initialGroup={group} revision={revision} notify={notify} locate={(g,id)=>go('chats',g,id)}/>:
+          <Chat {...{area,group,anchor,go,notify,revision,busy}} catalog={snapshot.catalog} groups={groups} refresh={()=>void reload()} settings={()=>openSettings('wechat')}/>}
+      </Suspense>}
+    </main>
+    {notice&&<div role="status" className="lb-notice" onClick={()=>setNotice('')}>{notice}</div>}
+    </>}
+  </div>;
+}
+
+function Loading(){return <div className="lb-empty" role="status"><RefreshCw className="lb-spinning" size={19}/>正在打开…</div>;}

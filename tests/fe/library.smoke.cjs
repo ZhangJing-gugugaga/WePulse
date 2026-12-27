@@ -1,0 +1,103 @@
+// 从空浏览器配置开始核对主窗口。合成聊天和待办，不连接微信或模型。
+const { chromium }=require('playwright');
+const assert=require('node:assert/strict');
+async function run(){
+  const {createServer}=await import('vite');
+  const server=await createServer({mode:'mock',server:{host:'127.0.0.1',port:0,hmr:false}});
+  let browser;
+  try{
+    await server.listen();
+    browser=await chromium.launch({channel:'msedge',headless:true});
+    const context=await browser.newContext({baseURL:server.resolvedUrls.local[0],viewport:{width:1180,height:768}});
+    const errors=[];
+    context.on('page',page=>page.on('pageerror',e=>errors.push(String(e))));
+    const panel=await context.newPage();
+    context.setDefaultTimeout(10000);
+    await panel.goto('/?mock=panel&win=panel');
+    await panel.getByRole('button',{name:'更多工具与视图'}).click();
+    const opened=context.waitForEvent('page');
+    await panel.getByText('微信与待办',{exact:true}).click();
+    const p=await opened;
+    const click=name=>p.getByRole('button',{name,exact:true}).first().click();
+    const nav=name=>p.locator('.lb-rail').getByRole('button',{name,exact:true}).click();
+    const msg=p.locator('.lb-message').filter({hasText:'明天可以演示吗'});
+    await msg.waitFor();
+    await p.keyboard.press('Control+k');
+    await p.getByLabel('检索正文').fill('演示吗');
+    await msg.locator('mark').waitFor();
+    assert.equal(await p.locator('.lb-message').count(),1);
+    await click('收藏原话');
+    await nav('收藏');
+    await msg.waitFor();
+    await click('定位原话');
+    await msg.locator('xpath=self::*[@data-focused="true"]').waitFor();
+    await msg.hover();
+    await msg.getByRole('button',{name:'转为待办'}).click();
+    const dlg=p.getByRole('dialog');
+    await dlg.getByLabel('待办标题').fill('核实演示文稿与时间');
+    await click('加入待办');
+    await dlg.getByText('核实演示文稿与时间').waitFor();
+    await p.keyboard.press('Escape');
+    await nav('待办清单');
+    const task=p.locator('.lb-task').filter({hasText:'核实演示文稿与时间'});
+    await task.waitFor();
+    await task.getByLabel('标为完成').click();
+    await click('撤销');
+    await task.getByText('原话').click();
+    await msg.waitFor();
+    await nav('待办清单');
+    await click('等对方回复');
+    await click('核对');
+    await dlg.getByLabel('待办标题').fill('核实接口联调');
+    await click('确认并加入需跟进');
+    await dlg.getByText('核实接口联调').waitFor();
+    await click('关闭');
+    await p.locator('.lb-tabs button').filter({hasText:'需跟进'}).click();
+    await p.locator('.lb-task').filter({hasText:'核实接口联调'}).waitFor();
+    await p.keyboard.press('Control+Shift+h');
+    await p.getByText('已隐藏窗口内容').waitFor();
+    assert.equal(await p.locator('.lb-task').count(),0);
+    await click('恢复显示');
+    await nav('账号与消息通知');
+    await p.getByLabel('接收新消息通知',{exact:true}).check();
+    await click('仅接收以下会话');
+    await p.getByLabel('开发群',{exact:true}).check();
+    await click('保存通知设置');
+    await p.getByText('新消息通知设置已保存').waitFor();
+    await nav('通讯录');
+    await p.getByLabel('搜索资料').fill('开发群');
+    await p.locator('.lb-data tbody').getByText('开发群',{exact:true}).click();
+    await click('发言成员');
+    await p.locator('.lb-data tbody').getByText('小林',{exact:true}).first().waitFor();
+    await nav('应用锁');
+    const demo='example-'+Date.now();
+    await p.getByLabel('设置应用密码').fill(demo);
+    await p.getByLabel('再次输入密码').fill(demo);
+    await click('启用应用锁');
+    await click('立即锁定');
+    await p.getByText('WePulse 已锁定').waitFor();
+    assert.equal(await p.locator('.lb-task,.lb-rail').count(),0);
+    await p.getByLabel('应用密码').fill('incorrect');
+    await click('解锁');
+    await p.locator('[role=alert]').waitFor();
+    await p.getByLabel('应用密码').fill(demo);
+    await click('解锁');
+    await nav('应用锁');
+    await p.getByLabel('当前应用密码').fill(demo);
+    await click('关闭应用锁');
+    await p.getByText('启用应用锁').waitFor();
+    for(const [width,height] of [[760,520],[1180,768]]){
+      await p.setViewportSize({width,height});
+      for(const name of ['聊天记录','全局搜索','通讯录','收藏','图片与视频','其他资料','聊天分析','年度报告','AI 助手','导出中心','应用锁','待办清单']){
+        await nav(name);
+        await p.waitForFunction(()=>document.querySelector('.lb-main')?.innerText.length>2&&!document.querySelector('.lb-spinning'));
+        await p.waitForTimeout(100);
+        const overflow=await p.locator('.lb-main,.lb-rail,.lib-page,.lb-conversation').evaluateAll(els=>els.filter(e=>e.scrollWidth>e.clientWidth+2||(e.matches('.lb-rail')&&e.scrollHeight>e.clientHeight+2)).map(e=>[e.className,e.scrollWidth,e.clientWidth,e.scrollHeight,e.clientHeight]));
+        assert.deepEqual(overflow,[],name+' '+width+' '+JSON.stringify(overflow));
+      }
+    }
+    assert.deepEqual(errors,[]);
+    console.log('PASS · 桌面入口、检索、收藏、定位、建待办、完成撤销、待回复分流、隐藏、双尺寸导航');
+  } finally{await browser?.close();await server.close();}
+}
+run().catch(e=>{console.error(e);process.exitCode=1;});

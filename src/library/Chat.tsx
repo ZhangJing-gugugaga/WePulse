@@ -1,0 +1,173 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ArrowDown, ArrowLeft, CalendarDays, ChartNoAxesCombined, ChevronRight, CircleUserRound, Copy, Download, FileText, Image, ListChecks, ListPlus, LocateFixed, MessageCircle, RefreshCw, Search, SlidersHorizontal, Sparkles, Star, UsersRound, X } from 'lucide-react';
+import { invokeCmd } from '../ipc/client';
+import type { GroupView, LibraryConversation, LibraryMessage, LibraryPage, LibraryQuery } from '../ipc/contract';
+import { categories, filterRange, localStamp, mergeMessages, messageTitle, readableError, type LibraryArea } from './libraryModel';
+import { MessageActions } from './MessageActions';
+
+type Props={
+  area: LibraryArea; group?:string; anchor?:number;
+  groups:GroupView[]; catalog:LibraryConversation[];
+  go:(area:LibraryArea,group?:string,anchor?:number)=>void; notify:(s:string)=>void;
+  revision:number; busy:boolean; refresh:()=>void; settings:()=>void;
+};
+const titles:Partial<Record<LibraryArea,string>>={search:'全局搜索',saved:'本机收藏',media:'图片与视频',records:'其他资料',contacts:'通讯录',chats:'聊天记录'};
+const emptyPage:LibraryPage={items:[],older:false,newer:false};
+
+function Avatar({name,group}:{name:string;group?:boolean}){
+  const seed=Array.from(name).reduce((a,c)=>a+c.charCodeAt(0),0);
+  return <i aria-hidden className={'lb-avatar tone-'+seed%6}>{group?<UsersRound size={19}/>:Array.from(name)[0]||<CircleUserRound/>}</i>;
+}
+function Match({text,query}:{text:string;query:string}){
+  const i=query?text.toLowerCase().indexOf(query.toLowerCase()):-1;
+  return i<0?<>{text}</>:<>{text.slice(0,i)}<mark>{text.slice(i,i+query.length)}</mark>{text.slice(i+query.length)}</>;
+}
+export function Chat({area,group,anchor,go,notify,catalog,groups,revision,busy,refresh,settings}:Props) {
+  const chat=area==='chats', gallery=area==='media';
+  const [selected,pick]=useState(group??(chat&&!anchor?catalog[0]?.id:''));
+  const [focus,setFocus]=useState(anchor);
+  const [session,setSession]=useState('');
+  const [keyword,search]=useState('');
+  const [filter,setFilter]=useState(false);
+  const [dates,setDates]=useState(false);
+  const [start,setStart]=useState('');
+  const [end,setEnd]=useState('');
+  const [sender,setSender]=useState<{id:string;name:string}>();
+  const defaultType=gallery?'media':area==='records'?'payment':'all';
+  const [category,setCategory]=useState(defaultType);
+  const [page,setPage]=useState(emptyPage);
+  const [pending,setPending]=useState(false);
+  const [error,setError]=useState('');
+  const [action,setAction]=useState<number>();
+  const [update,setUpdate]=useState(0);
+  const req=useRef(0);
+  const scroller=useRef<HTMLDivElement>(null);
+  const scroll=useRef<{mode:'init'|'older'|'stay';height?:number;top?:number}>({mode:'init'});
+  const names=useMemo(()=>new Map(groups.map(g=>[g.id,g])),[groups]);
+  const sessions=catalog.filter(g=>g.name.toLocaleLowerCase().includes(session.trim().toLocaleLowerCase()));
+  const reset=()=>{setFilter(false);setDates(false);search('');setCategory(defaultType);setSender(undefined);setStart('');setEnd('');};
+  const jump=(id:string)=>{pick(id);reset();setFocus(undefined);setAction(undefined);};
+  const filtered=!!(keyword.trim()||start||end||category!==defaultType||sender);
+  const flow=chat&&!filtered;
+  const query=useMemo<LibraryQuery>(()=>({groupId:selected||undefined,keyword:keyword.trim()||undefined,starred:area==='saved',
+    category,...filterRange(start,end),senderId:sender?.id,limit:60}),[selected,keyword,area,category,start,end,sender]);
+  const load=useCallback(async(side?:'before'|'after',cursor?:number)=>{
+    if(!catalog.length)return;
+    const turn=++req.current;
+    setPending(true);setError('');
+    if(start&&end&&start>end){setError('请选择早于结束日期的开始日期');setPending(false);return;}
+    try{
+      const next=await invokeCmd('library_page',{query:{...query,...(side?{[side]:cursor}:{around:focus})}});
+      if(turn!==req.current)return;
+      const box=scroller.current;
+      scroll.current=side&&box?{mode:side==='before'&&flow?'older':'stay',height:box.scrollHeight,top:box.scrollTop}:{mode:'init'};
+      setPage(previous=>side?mergeMessages(previous,next,side):next);
+    }catch(e){if(turn===req.current)setError(readableError(e));}
+    finally{if(turn===req.current)setPending(false);}
+  },[query,focus,flow,start,end,catalog.length]);
+  useEffect(()=>{
+    setPage(emptyPage);setError('');setPending(true);
+    const timer=window.setTimeout(()=>void load(),query.keyword?190:0);
+    return ()=>{req.current++;window.clearTimeout(timer);};
+  },[load,revision,update,query.keyword]);
+  useLayoutEffect(()=>{
+    const box=scroller.current;
+    if(!box||!page.items.length)return;
+    const pos=scroll.current;
+    if(pos.mode==='older')box.scrollTop=(pos.top??0)+box.scrollHeight-(pos.height??0);
+    else if(pos.mode==='init'){
+      if(focus)box.querySelector('[data-focused=true]')?.scrollIntoView({block:'center'});
+      else box.scrollTop=flow?box.scrollHeight:0;
+    }
+    scroll.current={mode:'stay'};
+  },[page,focus,flow]);
+  const resolved=selected||(focus?page.items[0]?.groupId:undefined);
+  const current=resolved?names.get(resolved):undefined;
+  const showFilters=filter||!chat;
+  const canPick=(key:string)=>gallery?['photo','video'].includes(key):area==='records'?['payment','call','withdrawn','place','forward','applet','link','file'].includes(key):true;
+  const more=(side:'after'|'before')=>void load(side,side==='before'?page.items.at(-1)?.id:page.items[0]?.id);
+  const older=page.older&&<button className="lb-more" disabled={pending} onClick={()=>more('before')}>查看更早的消息</button>;
+  const newer=page.newer&&<button className="lb-more" disabled={pending} onClick={()=>more('after')}><ArrowDown size={14}/>查看后续消息</button>;
+  const star=async(m:LibraryMessage)=>{
+    const turn=req.current;
+    try{
+      await invokeCmd('library_star',{id:m.id,enabled:!m.starred});
+      if(turn!==req.current)return;
+      setPage(p=>({...p,items:area==='saved'&&m.starred?p.items.filter(t=>t.id!==m.id):p.items.map(t=>t.id===m.id?{...t,starred:!m.starred}:t)}));
+      notify(m.starred?'已取消收藏':'已加入本机收藏');
+    }catch(e){notify(readableError(e));}
+  };
+  const copy=(text:string)=>void navigator.clipboard.writeText(text).then(()=>notify('已复制正文')).catch(()=>notify('剪贴板暂不可用，请选中文字复制'));
+  const title=titles[area];
+  if(!catalog.length)return <section className="lb-empty"><MessageCircle size={32}/><h2>选择微信会话</h2><p>勾选群聊或私聊后，可在这里查看本机已读取的消息。</p><button className="lib-btn primary" onClick={settings}>连接微信与选择会话</button></section>;
+  return <div className="lb-chat">
+    {chat&&<aside className="lb-sessions">
+      <header><h1>{title}</h1><button title="刷新本机记录" aria-label="刷新本机记录" className="lb-icon" onClick={refresh}><RefreshCw className={busy?'lb-spinning':''}/></button></header>
+      <label className="lb-find"><Search/><input aria-label="搜索会话" placeholder="搜索会话" value={session} onChange={e=>setSession(e.target.value)}/></label>
+      <div className="lb-session-list">{sessions.map(g=><button key={g.id} data-selected={resolved===g.id} onClick={()=>jump(g.id)}>
+        <Avatar group={names.get(g.id)?.kind==='group'} name={g.name}/>
+        <span><b>{g.name}</b><time>{localStamp(g.lastAt,true)}</time><small>{g.mine?'我：':''}{g.preview||'暂无消息'}</small></span>
+      </button>)}{!sessions.length&&<p>没有找到此会话</p>}</div>
+      <button className="lb-link" onClick={settings}>管理已选会话 <ChevronRight size={14}/></button>
+    </aside>}
+    <section className="lb-conversation">
+      <header className="lb-toolbar">
+        {focus&&<button className="lb-icon" aria-label="返回最新" title="返回最新" onClick={()=>jump(resolved||catalog[0]!.id)}><ArrowLeft/></button>}
+        <div><h1>{chat?current?.name||'定位原话':title}</h1>
+        <small>{chat?(current?.kind==='private'?'私聊':current?.memberCount?current.memberCount+' 人':'群聊')+' · 本机记录':area==='saved'?'在 WePulse 中标星的消息':gallery?'本机已收录的图片和视频消息':'在已选会话中查找'}</small></div>
+        {chat&&current?.kind==='group'&&<button className="lb-icon" aria-label="发言成员" title="发言成员" onClick={()=>go('contacts',resolved)}><UsersRound/></button>}
+        {chat&&<button className="lb-icon" data-on={showFilters} aria-label="会话内搜索" title="会话内搜索" onClick={()=>{if(focus)jump(resolved||catalog[0]!.id);if(filter)reset();else setFilter(true);}}><Search/></button>}
+        <button className="lb-icon" aria-label="聊天分析" title="聊天分析" onClick={()=>go('analytics',resolved)}><ChartNoAxesCombined/></button>
+        <button className="lb-icon" aria-label="总结会话" title="总结会话" onClick={()=>go('assistant',resolved)}><Sparkles/></button>
+        <button className="lb-icon" aria-label="导出记录" title="导出记录" onClick={()=>go('export',resolved)}><Download/></button>
+      </header>
+      {showFilters&&<div className="lb-filters">
+        <label className="lb-find"><Search/><input autoFocus aria-label="检索正文" placeholder={chat?'搜索当前会话':'输入消息关键词'} value={keyword} onChange={e=>search(e.target.value)}/></label>
+        {!chat&&<select aria-label="选择会话" value={selected||''} onChange={e=>{pick(e.target.value);setSender(undefined);}}><option value="">全部会话</option>{catalog.map(g=><option key={g.id} value={g.id}>{g.name}</option>)}</select>}
+        <select aria-label="消息类型" value={category} onChange={e=>setCategory(e.target.value)}>
+          {gallery&&<option value="media">照片与视频</option>}{Object.entries(categories).filter(([k])=>canPick(k)).map(([k,v])=><option key={k} value={k}>{v}</option>)}
+        </select>
+        <button className="lb-icon" aria-label="选择日期" title="选择日期" data-on={!!(start||end||dates)} onClick={()=>setDates(v=>!v)}><CalendarDays/></button>
+        {dates&&<div className="lb-dates"><input aria-label="开始日期" type="date" value={start} onChange={e=>setStart(e.target.value)}/> 至 <input aria-label="结束日期" type="date" value={end} onChange={e=>setEnd(e.target.value)}/></div>}
+        {sender&&<button className="lib-btn" onClick={()=>setSender(undefined)}>{sender.name} <X size={13}/></button>}
+        {filtered&&<button className="lb-link" onClick={reset}><SlidersHorizontal size={14}/> 重置</button>}
+      </div>}
+      {error&&<div className="lb-error" role="alert">{error}<button className="lb-link" onClick={()=>{if(focus)jump(catalog[0]!.id);else void load();}}>{focus?'返回会话':'重试'}</button></div>}
+      <div className={'lb-scroll'+(flow?' lb-flow':'')+(gallery?' lb-gallery':'')} ref={scroller} aria-busy={pending}>
+        {flow&&older}
+        {!page.items.length&&!error&&<div className="lb-empty">{pending?<RefreshCw className="lb-spinning"/>:area==='saved'?<Star/>:gallery?<Image/>:<MessageCircle/>}
+          <h3>{pending?'正在查找…':area==='saved'&&!filtered?'还没有收藏':filtered?'没有找到匹配的消息':'这里还没有记录'}</h3>
+          {!pending&&(filtered?<button className="lb-link" onClick={reset}>清空筛选</button>:area==='saved'?<p>在聊天记录里点星标，就能把原话留在这里。</p>:chat?<button className="lb-link" onClick={settings}>检查微信连接与读取范围</button>:null)}</div>}
+        {(flow?[...page.items].reverse():page.items).map(m=>{
+          const label=m.mine?'我':m.senderName||(m.isSystem?'系统消息':'未署名');
+          const title=messageTitle(m);
+          return <article key={m.id} data-mine={flow&&m.mine} data-focused={focus===m.id} className="lb-message">
+            {flow&&<Avatar name={label}/>}
+            <div className="lb-body"><header>
+              {!chat&&<b>{names.get(m.groupId)?.name}</b>}
+              <button disabled={!m.senderId||m.withdrawn} title="只看此人" onClick={()=>{if(focus)jump(m.groupId);setFilter(true);setSender({id:m.senderId!,name:label});}}>{label}</button>
+              <time title={new Date(m.sentAtLocal).toLocaleString()}>{localStamp(m.sentAtLocal)}</time>
+              {m.hasTodo&&<button className="lb-linked-flag" onClick={()=>setAction(m.id)}><ListChecks size={14}/>已关联</button>}
+              {m.starred&&<Star className="lb-star" size={13} fill="currentColor"/>}
+            </header>
+            <div className="lb-text" data-withdrawn={m.withdrawn}>
+              {gallery&&(m.typeCode===3?<Image/>:<FileText/>)}
+              <Match text={title} query={keyword.trim()}/>
+              {m.quotedId&&<button className="lb-quote" onClick={()=>go('chats',m.groupId,m.quotedId!)}>查看引用的原话 <ChevronRight size={13}/></button>}
+            </div></div>
+            <div className="lb-actions">
+              {!flow&&<button className="lb-icon" aria-label="定位原话" title="定位原话" onClick={()=>go('chats',m.groupId,m.id)}><LocateFixed/></button>}
+              {!m.withdrawn&&<>
+                {m.textDecoded&&<button className="lb-icon" aria-label="复制正文" title="复制正文" onClick={()=>copy(m.text)}><Copy/></button>}
+                <button className="lb-icon" aria-label={m.starred?'取消收藏':'收藏原话'} title={m.starred?'取消收藏':'收藏原话'} onClick={()=>void star(m)}><Star fill={m.starred?'currentColor':'none'}/></button>
+                {(m.hasTodo||!m.isSystem&&m.textDecoded)&&<button className="lb-icon" aria-label={m.hasTodo?'查看待办':'转为待办'} title={m.hasTodo?'查看待办':'转为待办'} onClick={()=>setAction(m.id)}><ListPlus/></button>}
+              </>}
+            </div>
+          </article>;
+        })}
+        {!flow&&older}{newer}
+      </div>
+    </section>
+    {action!==undefined&&<MessageActions id={action} close={()=>setAction(undefined)} changed={()=>setUpdate(n=>n+1)} notify={notify}/>}
+  </div>;
+}

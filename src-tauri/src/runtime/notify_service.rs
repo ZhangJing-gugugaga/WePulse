@@ -235,7 +235,7 @@ mod tests {
         let check = || plan_current(&db, "acc", Some("group"), true).unwrap();
         let consent = |accepted| settings_repo::set_bool(&db, keys::NOTICE_WX, accepted).unwrap();
         let change = |selected, paused, policy| group_repo::apply_selection(
-            &db, "g1", Some(selected), Some(paused), Some(policy), None).unwrap();
+            &db, "acc", "g1", Some(selected), Some(paused), Some(policy), None).unwrap();
         settings_repo::set_bool(&db, keys::REMIND_CARD, true).unwrap();
         consent(true);
         assert!(check().is_empty());

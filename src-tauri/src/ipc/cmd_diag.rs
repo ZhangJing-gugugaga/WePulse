@@ -22,10 +22,11 @@ pub fn build_diag_text(state: &AppState) -> AppResult<String> {
         .or_else(|| status.account_masked.clone());
 
     let summary = usage_repo::summary(&state.db)?;
-    let pending = queue_repo::pending_count_for(&state.db, &state.account())?;
-    let gaps = coverage_repo::gap_total(&state.db)?;
+    let account_id = state.account();
+    let pending = queue_repo::pending_count_for(&state.db, &account_id)?;
+    let gaps = coverage_repo::gap_total(&state.db, &account_id)?;
     let last_error_code = status.reason.as_ref().map(|err| err.code.as_text())
-        .or(coverage_repo::list(&state.db)?.into_iter()
+        .or(coverage_repo::list(&state.db, &account_id)?.into_iter()
             .filter(|row| row.last_error_code.is_some())
             .max_by_key(|row| row.last_error_at.clone())
             .and_then(|row| row.last_error_code));
@@ -42,7 +43,7 @@ pub fn build_diag_text(state: &AppState) -> AppResult<String> {
         last_error_code: last_error_code.as_deref(),
         gap_total: gaps,
     };
-    diagnostics::build(&state.db, &input)
+    diagnostics::build(&state.db, &account_id, &input)
 }
 
 /// 诊断文本命令。

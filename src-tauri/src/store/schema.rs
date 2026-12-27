@@ -5,13 +5,38 @@
 use rusqlite::Connection;
 
 /// 当前迁移版本。
-pub const SCHEMA_VERSION: i64 = 3;
+pub const SCHEMA_VERSION: i64 = 4;
 
 /// 执行迁移（幂等）。
 pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
-    conn.execute_batch(
-        "PRAGMA foreign_keys = ON;
-         CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    conn.pragma_update(None, "foreign_keys", true)?;
+    let tx = conn.unchecked_transaction()?;
+    let current: i64 = tx.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    // v3 的群、读取进度和文章各自只有全局主键。旧表、触发器与新表在同一事务内切换。
+    let mut legacy = Vec::new();
+    if current < 4 {
+        for table in ["chat_group", "scan_coverage", "article_summary"] {
+            let old: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name='account_id' AND pk=0)",
+                [table], |r| r.get(0),
+            )?;
+            if old {
+                if table == "article_summary" {
+                    tx.execute_batch(
+                        "DROP TRIGGER IF EXISTS article_message_deleted;
+                         DROP TRIGGER IF EXISTS article_message_withdrawn;
+                         DROP INDEX IF EXISTS idx_article_account_time;
+                         DROP INDEX IF EXISTS idx_article_status;",
+                    )?;
+                }
+                tx.execute_batch(&format!("ALTER TABLE {table} RENAME TO {table}_v3"))?;
+                legacy.push(table);
+            }
+        }
+    }
+
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 
          CREATE TABLE IF NOT EXISTS setting (
            key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL);
@@ -21,11 +46,11 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
            storage_root TEXT, detected_at TEXT NOT NULL, last_ok_read_at TEXT);
 
          CREATE TABLE IF NOT EXISTS chat_group (
-           id TEXT PRIMARY KEY, account_id TEXT NOT NULL, name TEXT NOT NULL, remark TEXT,
+           id TEXT NOT NULL, account_id TEXT NOT NULL, name TEXT NOT NULL, remark TEXT,
            member_count INTEGER, selected INTEGER NOT NULL DEFAULT 0,
            paused INTEGER NOT NULL DEFAULT 0, policy TEXT NOT NULL DEFAULT 'all',
            my_aliases TEXT NOT NULL DEFAULT '[]',
-           first_seen_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+           first_seen_at TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY(account_id, id));
 
          CREATE TABLE IF NOT EXISTS msg (
            id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -43,6 +68,13 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
            UNIQUE(account_id, dedupe_key));
          CREATE INDEX IF NOT EXISTS idx_msg_group_time ON msg(group_id, sent_at_utc);
          CREATE INDEX IF NOT EXISTS idx_msg_time ON msg(sent_at_utc);
+         CREATE INDEX IF NOT EXISTS idx_msg_account_time ON msg(account_id, sent_at_utc DESC, id DESC);
+         CREATE INDEX IF NOT EXISTS idx_msg_account_group_time ON msg(account_id, group_id, sent_at_utc DESC, id DESC);
+
+         CREATE TABLE IF NOT EXISTS library_star (
+           account_id TEXT NOT NULL, msg_id INTEGER NOT NULL REFERENCES msg(id) ON DELETE CASCADE,
+           created_at TEXT NOT NULL, PRIMARY KEY(account_id, msg_id));
+         CREATE INDEX IF NOT EXISTS idx_library_star_msg ON library_star(msg_id);
 
          CREATE TABLE IF NOT EXISTS scan_run (
            id TEXT PRIMARY KEY, account_id TEXT, trigger TEXT NOT NULL,
@@ -51,15 +83,16 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
            stats TEXT NOT NULL DEFAULT '{}');
 
          CREATE TABLE IF NOT EXISTS scan_coverage (
-           group_id TEXT PRIMARY KEY, account_id TEXT NOT NULL, source TEXT NOT NULL,
+           group_id TEXT NOT NULL, account_id TEXT NOT NULL, source TEXT NOT NULL,
            covered_from TEXT, covered_to TEXT, last_ok_at TEXT,
            last_error_code TEXT, last_error_at TEXT,
-           cursor_utc TEXT, cursor_server_id TEXT, gap_count INTEGER NOT NULL DEFAULT 0);
+           cursor_utc TEXT, cursor_server_id TEXT, gap_count INTEGER NOT NULL DEFAULT 0,
+           PRIMARY KEY(account_id, group_id));
 
          CREATE TABLE IF NOT EXISTS coverage_gap (
            id INTEGER PRIMARY KEY AUTOINCREMENT, group_id TEXT NOT NULL,
            from_utc TEXT NOT NULL, to_utc TEXT NOT NULL, reason TEXT NOT NULL,
-           detected_at TEXT NOT NULL, resolved_at TEXT);
+           detected_at TEXT NOT NULL, resolved_at TEXT, account_id TEXT NOT NULL);
 
          CREATE TABLE IF NOT EXISTS candidate (
            id INTEGER PRIMARY KEY AUTOINCREMENT, msg_id INTEGER NOT NULL,
@@ -133,13 +166,13 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
            id TEXT PRIMARY KEY, created_at TEXT NOT NULL, payload TEXT NOT NULL);",
     )?;
 
-    conn.execute_batch(
+    tx.execute_batch(
         "CREATE TABLE IF NOT EXISTS article_summary (
-        url TEXT PRIMARY KEY, account_id TEXT NOT NULL, group_id TEXT, msg_id INTEGER,
+        url TEXT NOT NULL, account_id TEXT NOT NULL, group_id TEXT, msg_id INTEGER,
         title TEXT NOT NULL, official_name TEXT, author TEXT, published_at TEXT,
         digest TEXT, content_excerpt TEXT, summary_json TEXT,
         fetch_status TEXT NOT NULL DEFAULT 'pending', error_note TEXT, fetched_at TEXT,
-        summarized_at TEXT, created_at TEXT NOT NULL
+        summarized_at TEXT, created_at TEXT NOT NULL, PRIMARY KEY(account_id, url)
     );
     CREATE INDEX IF NOT EXISTS idx_article_account_time ON article_summary(account_id, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_revoke_target ON msg(account_id, group_id, source, quote_msg_key)
@@ -163,19 +196,41 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
         DELETE FROM article_summary WHERE account_id=NEW.account_id AND msg_id=NEW.id;
     END;",
     )?;
-    let current: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-    if !conn.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('msg') WHERE name='reply_ignored')", [], |r| r.get::<_,bool>(0))? {
-        conn.execute_batch("ALTER TABLE msg ADD COLUMN reply_ignored INTEGER NOT NULL DEFAULT 0")?;
+    for table in legacy {
+        tx.execute_batch(&format!(
+            "INSERT INTO {table} SELECT * FROM {table}_v3;
+             DROP TABLE {table}_v3;"
+        ))?;
+    }
+    if !tx.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('coverage_gap') WHERE name='account_id')", [], |r| r.get::<_,bool>(0))? {
+        // 缺口本身无旧账号字段。仅在旧覆盖和群记录可唯一确定归属时关联，其余保留为未归属。
+        tx.execute_batch(
+            "ALTER TABLE coverage_gap ADD COLUMN account_id TEXT NOT NULL DEFAULT '';
+             UPDATE coverage_gap SET account_id = COALESCE((
+                 SELECT MIN(account_id) FROM (
+                     SELECT account_id FROM scan_coverage WHERE group_id=coverage_gap.group_id
+                     UNION SELECT account_id FROM chat_group WHERE id=coverage_gap.group_id
+                 ) WHERE account_id<>'' HAVING COUNT(*)=1
+             ), '');
+             UPDATE scan_coverage SET gap_count=(
+                 SELECT COUNT(*) FROM coverage_gap AS gap WHERE gap.account_id=scan_coverage.account_id
+                 AND gap.group_id=scan_coverage.group_id AND gap.resolved_at IS NULL
+             );",
+        )?;
+    }
+    tx.execute_batch("CREATE INDEX IF NOT EXISTS idx_gap_account_group ON coverage_gap(account_id,group_id,resolved_at)")?;
+    if !tx.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('msg') WHERE name='reply_ignored')", [], |r| r.get::<_,bool>(0))? {
+        tx.execute_batch("ALTER TABLE msg ADD COLUMN reply_ignored INTEGER NOT NULL DEFAULT 0")?;
     }
     if current < SCHEMA_VERSION {
-        conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+        tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
-    Ok(())
+    tx.commit()
 }
 
-/// 表数量（测试断言用：16 张业务表 + sqlite 内部表不计）。
+/// 表数量（测试断言用：19 张业务表 + sqlite 内部表不计）。
 pub fn business_table_count(conn: &Connection) -> rusqlite::Result<i64> {
-    const TABLES: [&str; 17] = [
+    const TABLES: [&str; 19] = [
         "meta",
         "setting",
         "account",
@@ -193,6 +248,8 @@ pub fn business_table_count(conn: &Connection) -> rusqlite::Result<i64> {
         "analysis_batch",
         "usage_counter",
         "notify_log",
+        "diag_snapshot",
+        "library_star",
     ];
     let mut count = 0;
     for table in TABLES {
@@ -203,13 +260,7 @@ pub fn business_table_count(conn: &Connection) -> rusqlite::Result<i64> {
         )?;
         count += found;
     }
-    // diag_snapshot 是第 18 张，单独算进总数
-    let diag: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='diag_snapshot'",
-        [],
-        |row| row.get(0),
-    )?;
-    Ok(count + diag)
+    Ok(count)
 }
 
 #[cfg(test)]
@@ -221,7 +272,7 @@ mod tests {
         let conn = Connection::open_in_memory().expect("内存库");
         migrate(&conn).expect("第一次迁移");
         migrate(&conn).expect("第二次迁移（幂等）");
-        assert_eq!(business_table_count(&conn).expect("统计表数"), 18);
+        assert_eq!(business_table_count(&conn).expect("统计表数"), 19);
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .expect("读版本");

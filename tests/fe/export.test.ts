@@ -1,0 +1,33 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { initialOptions, effectiveOptions, eligibleGroups, exportMock, formats } from '../../src/library/exportApi.ts';
+import type { ExportStatus } from '../../src/library/exportApi.ts';
+import type { GroupView } from '../../src/ipc/contract.ts';
+
+const enabled: GroupView={id:'group',name:'合成群聊',selected:true,paused:false,policy:'all',myAliases:[]};
+
+test('只向原生导出传递已选中且当前授权的会话，保护类型和保存方式',()=>{
+  const groups:GroupView[]=[enabled,{...enabled,id:'x',selected:false},{...enabled,id:'y',paused:true},
+    {...enabled,id:'z',policy:'paused'},{...enabled,id:'private',policy:'intelOnly'}];
+  assert.deepEqual(eligibleGroups(groups),[enabled]);
+  const raw={...initialOptions(),groups:groups.map(g=>g.id),linkedTodos:true};
+  assert.deepEqual(effectiveOptions(raw,groups).groups,['group']);
+  assert.deepEqual(effectiveOptions(initialOptions('private'),groups).groups,[]);
+  assert.equal(effectiveOptions({...raw,layout:'job',mode:'overwrite'},groups).mode,'copy');
+  assert.equal(effectiveOptions({...raw,names:'anonymous'},groups).linkedTodos,false);
+  for(const format of ['chatlab-json','chatlab-jsonl','weclone'] as const){
+    assert.equal(effectiveOptions({...raw,format},groups).linkedTodos,false);
+  }
+  assert.equal(Object.keys(formats).length,9);
+});
+
+test('演示导出支持创建计划、执行、取消和删除，未操作系统目录',()=>{
+  const options=initialOptions('group');
+  const run=(request:Parameters<typeof exportMock>[0])=>exportMock(request) as ExportStatus;
+  assert.ok(run({action:'pickFolder'}).folder?.includes('演示'));
+  const plan=run({action:'schedule',options,hours:24,first:1800000000}).schedules[0]!;
+  const task=run({action:'run',id:plan.id}).running!;
+  assert.equal(task.scheduled,true);
+  assert.equal(run({action:'cancel',id:task.id}).history[0]?.canceled,true);
+  assert.equal(run({action:'delete',id:plan.id}).schedules.length,0);
+});

@@ -1,0 +1,291 @@
+use super::*;
+use crate::{config::Preset, datasource::chat_file, store::Db};
+use std::{fs, io::Read, path::PathBuf};
+
+struct Home(PathBuf);
+impl Home {
+    fn new() -> Self {
+        let path =
+            std::env::temp_dir().join(format!("wepulse-test-export-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+}
+impl Drop for Home {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn fixture() -> (AppState, Home, Spec) {
+    let folder = Home::new();
+    let state = AppState::new(
+        Db::in_memory().unwrap(),
+        Preset::load().unwrap(),
+        folder.0.clone(),
+    );
+    state.set_account("me");
+    settings_repo::set_bool(&state.db, crate::config::keys::NOTICE_WX, true).unwrap();
+    state.db.with(|conn| {
+        conn.execute_batch(r#"
+          INSERT INTO chat_group(id,account_id,name,first_seen_at,updated_at,selected,paused,policy)
+          VALUES ('peer','me','../A:B *?<>','','',1,0,'all'),
+                 ('g@chatroom','me','会议','','',1,0,'all'),
+                 ('hidden','me','私密','','',0,0,'all'),
+                 ('paused','me','暂停','','',1,1,'all'),
+                 ('intel','me','资讯','','',1,0,'intelOnly'),
+                 ('other','another','他人','','',1,0,'all');
+          INSERT INTO msg(account_id,group_id,source,dedupe_key,sent_at,sent_at_utc,sender_id,sender_name,type_code,text,inserted_at,withdraw_at)
+          VALUES ('me','peer','builtin','s:1','2026-12-01T10:00:00Z','2026-12-01T10:00:00Z','peer','小张',1,'=1+2, <script> "Hi" 你好','',NULL),
+                 ('me','peer','builtin','s:2','2026-12-01T10:00:00Z','2026-12-01T10:00:00Z','me','我',1,'ok ''hello''','',NULL),
+                 ('me','peer','builtin','s:3','2026-12-01T10:00:01Z','2026-12-01T10:00:01Z','me','我',1,'withdrawn-body','','2026-12-01T10:00:02Z'),
+                 ('me','peer','builtin','s:4','2026-12-01T10:00:02Z','2026-12-01T10:00:02Z','me','我',49,'这条引用'||char(10)||'[引用] withdrawn-body','',NULL),
+                 ('another','peer','builtin','s:1','2026-12-01T10:00:00Z','2026-12-01T10:00:00Z','peer','小张',1,'other-account','',NULL),
+                 ('me','g@chatroom','builtin','s:5','2026-12-01T10:00:03Z','2026-12-01T10:00:03Z','peer','小张',1,'小组会议','',NULL);
+          UPDATE msg SET type_full=(57 << 32) | 49,quote_msg_key='s:3' WHERE dedupe_key='s:4';
+        "#)?;
+        Ok(())
+    }).unwrap();
+    let spec = Spec {
+        folder: folder.0.clone(),
+        options: serde_json::from_value(json!({
+            "groups":["peer"], "format":"json", "mode":"copy", "layout":"fixed"
+        }))
+        .unwrap(),
+    };
+    (state, folder, spec)
+}
+fn run(state: &AppState, spec: &Spec) -> Report {
+    run_job(state, spec, &Task::new("me", spec, false))
+}
+
+#[test]
+fn nine_formats_roundtrip_private_and_never_export_withdrawn_or_other_accounts() {
+    let (state, _root, mut spec) = fixture();
+    for kind in [
+        "chatlab-json",
+        "chatlab-jsonl",
+        "html",
+        "markdown",
+        "txt",
+        "json",
+        "sql",
+        "weclone",
+        "xlsx",
+    ] {
+        spec.options.format = serde_json::from_value(json!(kind)).unwrap();
+        let report = run(&state, &spec);
+        assert_eq!(report.written, 1, "{kind} {:?}", report.errors);
+        assert_eq!(report.rows, 3);
+        let file = PathBuf::from(&report.folder).join(&report.files[0]);
+        assert!(file.starts_with(&spec.folder));
+        let body = if kind == "xlsx" {
+            let mut zip = zip::ZipArchive::new(fs::File::open(&file).unwrap()).unwrap();
+            let mut sheet = String::new();
+            zip.by_name("xl/worksheets/sheet1.xml")
+                .unwrap()
+                .read_to_string(&mut sheet)
+                .unwrap();
+            assert!(!sheet.contains("<f>"));
+            sheet
+        } else {
+            fs::read_to_string(&file).unwrap()
+        };
+        assert!(body.contains("你好"), "{kind}");
+        for secret in ["withdrawn-body", "other-account"] {
+            assert!(!body.contains(secret), "{kind}");
+        }
+        match kind {
+            "chatlab-json" | "chatlab-jsonl" => {
+                let chat = chat_file::read(&file).unwrap();
+                assert!(chat.private_chat);
+                assert_eq!(chat.messages.len(), 2);
+                assert!(chat.messages.iter().any(|m| m.text == "ok 'hello'"));
+            }
+            "weclone" => {
+                assert!(body.contains("MsgSvrID"));
+                assert!(body.contains("'=1+2"));
+            }
+            "json" => assert_eq!(
+                serde_json::from_str::<Value>(&body).unwrap()["messages"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                3
+            ),
+            "html" => assert!(body.contains("&lt;script&gt;")),
+            "sql" => {
+                let conn = rusqlite::Connection::open_in_memory().unwrap();
+                conn.execute_batch(&body).unwrap();
+                assert_eq!(
+                    conn.query_row("SELECT COUNT(*) FROM messages", [], |r| r.get::<_, i64>(0))
+                        .unwrap(),
+                    3
+                );
+            }
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn blocked_scopes_withdrawal_revocation_cancel_and_invalid_dates_leave_no_output() {
+    let (state, folder, mut spec) = fixture();
+    for id in ["paused", "hidden", "intel", "other", "unknown"] {
+        spec.options.groups = vec![id.to_string()];
+        assert_eq!(run(&state, &spec).written, 0);
+    }
+    spec.options.groups = vec!["peer".to_string()];
+    let job = Task::new("me", &spec, false);
+    job.canceled.store(true, Ordering::Relaxed);
+    assert!(run_job(&state, &spec, &job).canceled);
+    spec.options.from = Some("2026-02-30".into());
+    assert!(spec.options.validate().is_err());
+    spec.options.from = None;
+    state.set_account("another");
+    assert_eq!(run(&state, &spec).written, 0);
+    state.set_account("me");
+    settings_repo::set_bool(&state.db, crate::config::keys::NOTICE_WX, false).unwrap();
+    assert_eq!(run(&state, &spec).written, 0);
+    assert_eq!(fs::read_dir(&folder.0).unwrap().count(), 0);
+}
+
+#[test]
+fn multichat_copy_incremental_and_filtered_output_are_independent() {
+    let (state, root, mut spec) = fixture();
+    spec.options.groups.push("g@chatroom".to_string());
+    spec.options.types = vec![0];
+    spec.options.mode = Mode::Incremental;
+    let one = run(&state, &spec);
+    assert_eq!((one.written, one.rows), (2, 3), "{:?}", one.errors);
+    assert_eq!(run(&state, &spec).unchanged, 2);
+    state
+        .db
+        .with(|c| {
+            c.execute(
+                "UPDATE msg SET text='',withdraw_at='now' WHERE dedupe_key='s:2'",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let changed = run(&state, &spec);
+    assert_eq!((changed.written, changed.unchanged), (1, 1));
+    let f = root.0.join(&changed.files[0]);
+    let docs: Value = serde_json::from_str(&fs::read_to_string(&f).unwrap()).unwrap();
+    assert_eq!(docs["messages"].as_array().unwrap().len(), 1);
+    spec.options.mode = Mode::Copy;
+    let copied = run(&state, &spec);
+    assert_eq!(copied.written, 2);
+    assert!(copied.files.iter().all(|name| !one.files.contains(name)));
+    assert_eq!(fs::read_dir(&root.0).unwrap().count(), 4);
+}
+
+#[test]
+fn repeated_timestamps_over_multiple_pages_and_filtered_reply_ids() {
+    let (state,root,mut spec)=fixture();
+    state.db.with(|c| {
+        c.execute_batch("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<1000)
+         INSERT INTO msg(account_id,group_id,source,dedupe_key,sent_at,sent_at_utc,sender_id,type_code,text,inserted_at)
+         SELECT 'me','peer','builtin','page-'||i,'2026-12-01T10:00:00Z','2026-12-01T10:00:00Z','me',1,'row '||i,'' FROM n;
+         UPDATE msg SET quote_msg_key='page-2' WHERE dedupe_key='s:4';")?;
+        Ok(())
+    }).unwrap();
+    let stats=json!(data::stats(&state.db,"me",&spec.options).unwrap());
+    assert_eq!(stats["peer"]["total"],1003);
+    assert_eq!(stats["peer"]["categories"]["0"],1002);
+    let report=run(&state,&spec);
+    assert_eq!(report.rows,1003,"{:?}",report.errors);
+    let body:Value=serde_json::from_slice(&fs::read(root.0.join(&report.files[0])).unwrap()).unwrap();
+    let messages=body["messages"].as_array().unwrap();
+    let ids:std::collections::HashSet<_>=messages.iter().map(|v|v["id"].as_str().unwrap()).collect();
+    assert_eq!(ids.len(),1003);
+    assert_eq!(messages.last().unwrap()["replyTo"],"page-2");
+    spec.options.types=vec![25];
+    let replies=run(&state,&spec);
+    let body=fs::read_to_string(root.0.join(&replies.files[0])).unwrap();
+    assert!(!body.contains("page-2"));
+    assert_eq!(replies.rows,1);
+}
+
+#[test]
+fn plan_recovery_history_redaction_and_locked_sessions() {
+    let (state,root,spec)=fixture();
+    let mut plan=Schedule{id:"demo".into(),spec:spec.clone(),hours:6,next:1000};
+    plan.advance(1000+6*3600*5+22);
+    assert_eq!(plan.next,1000+6*3600*6);
+    let report=run(&state,&spec);
+    let book=Book{folder:Some(root.0.clone()),schedules:vec![plan],history:vec![report]};
+    save(&state,"me",&book).unwrap();
+    assert!(load(&state,"another").unwrap().schedules.is_empty());
+    state.db.with(|c|{c.execute("UPDATE chat_group SET selected=0 WHERE id='peer'",[])?;Ok(())}).unwrap();
+    let result=view(&state,"me",load(&state,"me").unwrap(),None).unwrap();
+    assert_eq!(result["history"][0]["files"],json!([]));
+    assert_eq!(result["schedules"][0]["spec"]["options"]["groups"],json!([""]));
+    assert_eq!(load(&state,"me").unwrap().schedules[0].spec.options.groups,vec!["peer"]);
+    state.locked.store(true,Ordering::Release);
+    assert!(view(&state,"me",book,None).is_err());
+    assert_eq!(run(&state,&spec).written,0);
+}
+
+#[test]
+fn prevents_incremental_replacement_of_edited_file_and_filters_linked_sources(){
+    let (state,root,mut spec)=fixture();
+    spec.options.linked_todos=true;
+    spec.options.types=vec![0];
+    state.db.with(|c|{
+        c.execute_batch("INSERT INTO todo(id,account_id,group_id,title,origin,owner_kind,status,bucket,dedupe_hash,created_at,updated_at,last_action_at)
+            VALUES('t1','me','peer','visible-title','manual','self','active','today','h1','','',''),
+                  ('t2','me','peer','hidden-title','manual','self','active','today','h2','','','');
+            INSERT INTO todo_source(todo_id,msg_dedupe_key,role,added_at) VALUES
+             ('t1','s:1','main',''),('t2','s:1','main',''),('t2','s:3','original','');")?;
+        Ok(())
+    }).unwrap();
+    let report=run(&state,&spec);
+    assert_eq!(report.written,1,"{:?}",report.errors);
+    let file=root.0.join(&report.files[0]);
+    let output=fs::read_to_string(&file).unwrap();
+    assert!(output.contains("visible-title"));
+    assert!(!output.contains("hidden-title"));
+    spec.options.mode=Mode::Incremental;
+    assert_eq!(run(&state,&spec).unchanged,1);
+    fs::write(&file,b"user-edited").unwrap();
+    assert_eq!(run(&state,&spec).errors.len(),1);
+    assert_eq!(fs::read_to_string(&file).unwrap(),"user-edited");
+}
+
+#[test]
+fn contact_member_and_event_tables_respect_scope_and_share_spreadsheet_writer() {
+    let (state, home, _)=fixture();
+    let collect=|dataset:&str|{
+        let q=serde_json::from_value(json!({"dataset":dataset})).unwrap();
+        tables::collect(&state,"me",&q).unwrap()
+    };
+    let contacts=collect("contacts");
+    let view=json!(&contacts);
+    assert_eq!(view["rows"].as_array().unwrap().len(),2);
+    assert!(!view.to_string().contains("私密"));
+    for format in ["csv","xlsx","html","json","vcf"]{
+        let path=home.0.join(format!("test.{format}"));
+        tables::write(&mut std::fs::File::create_new(&path).unwrap(),&contacts,format).unwrap();
+        let bytes=std::fs::read(&path).unwrap();
+        assert!(bytes.len()>30);
+        if format=="xlsx"{
+            let mut zip=zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+            assert!(zip.by_name("xl/worksheets/sheet1.xml").is_ok());
+        }else{
+            let text=String::from_utf8(bytes).unwrap();
+            assert!(text.contains("会议")&&!text.contains("他人"));
+            if format=="html"{assert!(!text.contains("*?<>"));}
+        }
+    }
+    assert_eq!(json!(collect("members"))["rows"].as_array().unwrap().len(),1);
+    assert_eq!(json!(collect("withdrawals"))["rows"].as_array().unwrap().len(),1);
+    assert!(!json!(collect("withdrawals")).to_string().contains("withdrawn-body"));
+    for (dataset,code) in [("calls",50),("verifications",37),("payments",49)]{
+        state.db.with(|conn|{conn.execute("UPDATE msg SET type_code=?1,text='[转账] 记录' WHERE dedupe_key='s:1'",[code])?;Ok(())}).unwrap();
+        assert_eq!(json!(collect(dataset))["rows"].as_array().unwrap().len(),1);
+    }
+    let q=serde_json::from_value(json!({"dataset":"members","format":"vcf"})).unwrap();
+    assert!(tables::collect(&state,"me",&q).is_err());
+}

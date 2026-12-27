@@ -539,6 +539,9 @@ function makeMsg(
 function buildMessages(): MockMsg[] {
   const now = new Date();
   const list: MockMsg[] = [
+    makeMsg(101, 'demo_lin', '林晓', shiftDays(now,-3,11,10), '改版的评审原型周四可以看吗？',{conversationType:'private'}),
+    makeMsg(102, 'demo_lin', '阿远', shiftDays(now,-3,11,18), '可以，整理后发你',{conversationType:'private'}),
+    makeMsg(103, 'demo_lin', '林晓', shiftDays(now,-1,16,21), '收到，明天一起过一遍。',{conversationType:'private'}),
     makeMsg(23, 'g-project', '小陈', shiftDays(now, 0, 11, 45), '@阿远 评审时间能确认吗？', {
       replyDirection: 'mine', quote: { senderName: '阿远', text: '评审暂定明天下午三点。' },
     }),
@@ -1501,6 +1504,16 @@ function findArticle(url: string) {
   return item;
 }
 
+let demoAlerts:import('./contract').MessageAlerts={enabled:false,only:false,groups:[]};
+let demoLocked=false;
+let demoPassword='';
+const savedLibraryMessages = new Set<number>();
+function visibleMessages() {
+  const allowed = new Set(groups.filter(g => g.selected && !g.paused && !['paused','intelOnly'].includes(g.policy)).map(g => g.id));
+  return messages.filter(m => allowed.has(m.groupId))
+    .sort((a,b) => b.sentAtUtc.localeCompare(a.sentAtUtc) || b.id-a.id);
+}
+
 const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K> | Promise<CommandResult<K>> } = {
   startup_preference: ({ enabled }) => {
     if (enabled !== undefined) loginStartup = enabled;
@@ -2195,6 +2208,92 @@ const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K>
     return { text };
   },
 
+  analytics_report: async ({query}) => (await import('../library/analyticsDemo')).analyticsDemo(query),
+  analytics_save: async ({file}) => (await import('../library/analyticsDemo')).saveDemo(file),
+  library_table: ({request:q})=>{
+    const names:Record<typeof q.dataset,string>={contacts:'通讯录',members:'发言成员',calls:'通话记录',withdrawals:'撤回记录',payments:'转账与红包',verifications:'好友验证'};
+    const scope=groups.filter(g=>g.selected&&!g.paused&&!['paused','intelOnly'].includes(g.policy)&&(!q.groupId||g.id===q.groupId));
+    const allowed=visibleMessages().filter(m=>(!q.from||Date.parse(m.sentAtLocal)>=Date.parse(q.from))&&(!q.to||Date.parse(m.sentAtLocal)<=Date.parse(q.to)));
+    const rows:import('../library/Directory').TableData['rows']=[];
+    const cols=q.dataset==='contacts'?['名称','会话 ID','类别','人数','最近消息']:q.dataset==='members'?['名称','成员 ID','会话','消息数','最近发言']:['时间','会话','内容'];
+    for(const group of scope){
+      const list=allowed.filter(m=>m.groupId===group.id);
+      if(q.dataset==='contacts'){
+        const type=group.kind==='private'?'好友':'群聊';
+        if(!q.kind||q.kind===type)rows.push({group:group.id,values:[group.name,group.id,type,String(group.memberCount||''),list[0]?.sentAtLocal.slice(0,10)||'']});
+      }else if(q.dataset==='members'){
+        if(group.kind!=='group')continue;
+        const senders=new Set(list.filter(m=>!m.isSystem&&!m.withdrawn).map(m=>m.senderName||''));
+        for(const name of senders){
+          const items=list.filter(m=>m.senderName===name&&!m.isSystem&&!m.withdrawn);
+          rows.push({group:group.id,values:[name,items[0]?.senderId||'—',group.name,String(items.length),items[0]?.sentAtLocal.slice(0,10)||'']});
+        }
+      }else for(const m of list){
+        if(q.dataset==='withdrawals'?m.withdrawn:!m.withdrawn&&(q.dataset==='calls'?[50,53].includes(m.typeCode):q.dataset==='payments'?/^\[(转账|红包)\]/.test(m.text):m.typeCode===37)){
+          rows.push({group:group.id,message:m.id,values:[m.sentAtLocal.slice(0,16),group.name,m.withdrawn?'已撤回':m.text]});
+        }
+      }
+    }
+    const out=rows.filter(r=>r.values.join(' ').toLowerCase().includes(q.keyword?.trim().toLowerCase()||''));
+    const offset=q.offset||0;
+    return q.format?{name:names[q.dataset],rows:out.length}:{name:names[q.dataset],columns:cols,rows:out.slice(offset,offset+80),more:out.length>offset+80};
+  },
+  library_export: async ({request}) => (await import('../library/exportApi')).exportMock(request),
+  assistant_open: async args => (await import('../library/assistantMock')).mockAssistant('assistant_open',args,groups,messages),
+  assistant_ask: async args => (await import('../library/assistantMock')).mockAssistant('assistant_ask',args,groups,messages),
+  assistant_forget: async args => (await import('../library/assistantMock')).mockAssistant('assistant_forget',args,groups,messages),
+  library_preferences: ({alerts})=>{
+    if(alerts)demoAlerts=alerts;
+    return {accounts:[{key:'demo',label:'演示账号',lastAt:nowIso(),current:true}],alerts:demoAlerts};
+  },
+  app_lock: ({action,password,newPassword})=>{
+    if(action==='set'||action==='disable'||action==='password'){
+      if(demoPassword&&password!==demoPassword)throw makeAppError('INVALID_ARG','密码不正确');
+      if(action==='set')demoPassword=newPassword||'';
+      if(action==='disable')demoPassword='';
+      if(action==='password')demoLocked=false;
+    }else if(action==='lock')demoLocked=!!demoPassword;
+    const status={locked:demoLocked,enabled:!!demoPassword,hello:false};
+    if(action!=='status')emit('wp://lock-changed',status);
+    return status;
+  },
+  library_open: () => {window.open('/?win=library&mock=panel', 'wepulse-library');},
+  library_catalog: () => {
+    const list=visibleMessages();
+    return groups.filter(g=>g.selected&&!g.paused&&!['paused','intelOnly'].includes(g.policy)).map(g=>{
+      const m=list.find(v=>v.groupId===g.id);
+      return {id:g.id,name:g.name,memberCount:g.memberCount,preview:m?.withdrawn?'消息已撤回':m?.text??'',
+        lastAt:m?.sentAtLocal,latestId:m?.id,mine:m?.senderName==='阿远'};
+    }).sort((a,b)=>(b.lastAt??'').localeCompare(a.lastAt??''));
+  },
+  library_star: ({id,enabled}) => {
+    if(!visibleMessages().some(m=>m.id===id&&!m.withdrawn)) throw makeAppError('NOT_FOUND');
+    if(enabled) savedLibraryMessages.add(id); else savedLibraryMessages.delete(id);
+  },
+  library_page: ({query:q}) => {
+    const allowed=visibleMessages();
+    const target=q.around??q.before??q.after;
+    const anchor=allowed.find(m=>m.id===target);
+    if(target!==undefined && !anchor) throw makeAppError('NOT_FOUND');
+    const group=q.around ? anchor?.groupId : q.groupId;
+    const types:Record<string,number[]>={photo:[3],video:[43,62],media:[3,43,62],voice:[34],emoji:[47],text:[1,49],place:[42,48],call:[50,53]};
+    const list=allowed.filter(m=>(!group||m.groupId===group)
+      &&(!q.senderId||q.senderId===(m.senderId||m.senderName))
+      &&(!q.starred||(!m.withdrawn&&savedLibraryMessages.has(m.id)))
+      &&(!q.from||Date.parse(m.sentAtLocal)>=Date.parse(q.from))
+      &&(!q.to||Date.parse(m.sentAtLocal)<=Date.parse(q.to))
+      &&(!q.keyword||(!m.withdrawn&&m.text.toLowerCase().includes(q.keyword.toLowerCase())))
+      &&(!q.category||q.category==='all'||(q.category==='withdrawn'?m.withdrawn:
+        !m.withdrawn&&(q.category==='link'?/https?:/.test(m.text):types[q.category]?.includes(m.typeCode)))));
+    const pos=list.findIndex(m=>m.id===target);
+    const n=q.limit??60;
+    const start=q.around?Math.max(0,pos-Math.floor(n/2)):q.after?Math.max(0,pos-n):q.before?pos+1:0;
+    const end=q.after?pos:start+n;
+    return {older:end<list.length,newer:start>0,items:list.slice(start,end).map(m=>({
+      ...m,text:m.withdrawn?'':m.text,mine:m.senderName==='阿远',senderId:m.senderId||m.senderName,
+      starred:!m.withdrawn&&savedLibraryMessages.has(m.id),
+    }))};
+  },
   msg_search: (args) => {
     let list = messages.filter(m => groups.some(g => g.id === m.groupId && g.selected && !g.paused && !['paused','intelOnly'].includes(g.policy)));
     if (args.replyDirection) list = list.filter(m => m.replyDirection === args.replyDirection && !m.hasTodo && !ignoredReplies.has(m.id));

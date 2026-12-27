@@ -36,12 +36,12 @@ macro_rules! message_columns {
 
 const COLUMNS: &str = message_columns!("text");
 // 解码器在引用回复后附有旧原话。历史与核对只显示当前正文，引用另按来源和撤回状态读取。
-const HISTORY_COLUMNS: &str = message_columns!(
+pub(crate) const HISTORY_COLUMNS: &str = message_columns!(
     "CASE WHEN (type_code=49 OR quote_msg_key IS NOT NULL) AND instr(text,char(10)||'[引用] ')>0
           THEN substr(text,1,instr(text,char(10)||'[引用] ')-1) ELSE text END AS body"
 );
 
-fn map_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<MsgRow> {
+pub(crate) fn map_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<MsgRow> {
     Ok(MsgRow {
         id: row.get(0)?,
         group_id: row.get(1)?,
@@ -228,7 +228,7 @@ pub fn list_by_group(
 }
 
 // 帐号来自宿主，不能由前端指定。搜索、计数、详情和补建共用同一范围。
-const HISTORY_SCOPE: &str = "msg.account_id = ?1 AND ?1 <> ''
+pub(crate) const HISTORY_SCOPE: &str = "msg.account_id = ?1 AND ?1 <> ''
     AND EXISTS (SELECT 1 FROM chat_group g
                 WHERE g.id = msg.group_id AND g.account_id = msg.account_id
                   AND g.selected = 1 AND g.paused = 0
@@ -309,59 +309,65 @@ pub fn reply_candidates(
     args: &ReplyQuery,
     direction: crate::domain::reply::ReplyDirection,
 ) -> AppResult<(Vec<MsgRow>, i64)> {
-    use std::collections::{HashMap, HashSet};
-    let aliases: HashMap<_, _> = groups
-        .iter()
-        .map(|g| (g.group_id.as_str(), g.my_aliases.as_slice()))
-        .collect();
+    use std::collections::HashSet;
     let keyword = args.keyword.as_deref().unwrap_or_default().trim().to_lowercase();
     db.with(|conn| {
         let sql = format!(
             "SELECT {HISTORY_COLUMNS}, reply_ignored, EXISTS(
                 SELECT 1 FROM todo_source s JOIN todo t ON t.id=s.todo_id
                 WHERE s.msg_dedupe_key=msg.dedupe_key AND t.account_id=msg.account_id)
-             FROM msg WHERE {HISTORY_SCOPE} AND (?2 IS NULL OR group_id=?2)
+             FROM msg WHERE {HISTORY_SCOPE} AND group_id=?2
              AND (?3 IS NULL OR sent_at_utc>=?3) AND (?4 IS NULL OR sent_at_utc<=?4)
              AND is_system=0 AND is_pat=0 AND withdraw_at IS NULL AND text_decoded=1
              AND (type_code=1 OR quote_msg_key IS NOT NULL OR (type_code=49 AND type_full >> 32 = 57))
              AND sender_id IS NOT NULL AND sender_id<>'' AND length(text) BETWEEN 1 AND 4000
              ORDER BY sent_at_utc DESC,id DESC LIMIT 2000");
         let mut stmt = conn.prepare(&sql)?;
-        let rows = stmt.query_map(
-            rusqlite::params![account, args.group_id, args.from, args.to],
-            |r| Ok((map_row(r)?, r.get::<_, bool>(16)? || r.get::<_, bool>(17)?)),
-        )?;
-        let mut answered = HashSet::new();
-        let mut later_private = HashSet::new();
+        // 每个会话独立取最近的有效文字。仅合并当前页之前的候选，避免活跃群挤掉私聊。
+        let keep = args.offset.saturating_add(args.limit).max(0) as usize;
         let mut items = Vec::new();
-        let mut total = 0;
-        for row in rows {
-            let (m, handled) = row?;
-            let Some(names) = aliases.get(m.group_id.as_str()) else { continue };
-            let sender = m.sender_id.as_deref().unwrap_or_default();
-            let me = crate::domain::attribution::is_account_sender(account, sender);
-            let private = crate::domain::model::conversation_type(&m.group_id) == "private";
-            let text = m.text.trim();
-            if !matches!(text.trim_end_matches(['。', '！', '!', '.']), "" | "收到" | "好的" | "好" | "嗯" | "OK" | "ok") {
-                if let Some(key) = &m.quote_key {
-                    answered.insert((m.group_id.clone(), m.source.clone(), key.clone(), me));
+        let mut total = 0i64;
+        for group in groups.iter().filter(|g| g.selected && !g.paused
+            && args.group_id.as_ref().is_none_or(|id| id == &g.group_id)) {
+            let rows = stmt.query_map(
+                rusqlite::params![account, group.group_id, args.from, args.to],
+                |r| Ok((map_row(r)?, r.get::<_, bool>(16)? || r.get::<_, bool>(17)?)),
+            )?;
+            let mut answered = HashSet::new();
+            let mut later_private = HashSet::new();
+            let mut added = 0;
+            for row in rows {
+                let (m, handled) = row?;
+                let names = &group.my_aliases;
+                let sender = m.sender_id.as_deref().unwrap_or_default();
+                let me = crate::domain::attribution::is_account_sender(account, sender);
+                let private = crate::domain::model::conversation_type(&m.group_id) == "private";
+                let text = m.text.trim();
+                if !matches!(text.trim_end_matches(['。', '！', '!', '.']), "" | "收到" | "好的" | "好" | "嗯" | "OK" | "ok") {
+                    if let Some(key) = &m.quote_key {
+                        answered.insert((m.group_id.clone(), m.source.clone(), key.clone(), me));
+                    }
+                    if private {
+                        later_private.insert((m.group_id.clone(), me));
+                    }
                 }
-                if private {
-                    later_private.insert((m.group_id.clone(), me));
+                if handled || (private && later_private.contains(&(m.group_id.clone(), !me)))
+                    || answered.contains(&(m.group_id.clone(), m.source.clone(), m.dedupe_key.clone(), !me))
+                    || (!keyword.is_empty() && !text.to_lowercase().contains(&keyword))
+                    || crate::domain::reply::infer(text, me, private, names) != Some(direction)
+                {
+                    continue;
                 }
+                if added < keep {
+                    added += 1;
+                    items.push(m);
+                }
+                total += 1;
             }
-            if handled || (private && later_private.contains(&(m.group_id.clone(), !me)))
-                || answered.contains(&(m.group_id.clone(), m.source.clone(), m.dedupe_key.clone(), !me))
-                || (!keyword.is_empty() && !text.to_lowercase().contains(&keyword))
-                || crate::domain::reply::infer(text, me, private, names) != Some(direction)
-            {
-                continue;
-            }
-            if total >= args.offset && items.len() < args.limit as usize {
-                items.push(m);
-            }
-            total += 1;
+            items.sort_unstable_by(|a, b| (&b.sent_at_utc, b.id).cmp(&(&a.sent_at_utc, a.id)));
+            items.truncate(keep);
         }
+        let items = items.into_iter().skip(args.offset.max(0) as usize).collect();
         Ok((items, total))
     })
 }
@@ -573,7 +579,7 @@ mod tests {
         crate::store::group_repo::upsert_discovered(
             &db, "acc", &[("g1".into(), "项目群".into(), None)],
         ).unwrap();
-        crate::store::group_repo::apply_selection(&db, "g1", Some(true), None, None, None).unwrap();
+        crate::store::group_repo::apply_selection(&db, "acc", "g1", Some(true), None, None, None).unwrap();
         let (items, total) = search(&db, "acc", Some("g1"), None, None, Some("周报"), 10, 0).expect("搜索");
         assert_eq!(total, 1);
         assert_eq!(items.len(), 1);

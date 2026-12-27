@@ -319,8 +319,9 @@ pub fn todo_revoke_rule(state: State<'_, AppState>, rule_id: String) -> Result<(
 pub fn rules_list(state: State<'_, AppState>) -> Result<RulesListResult, AppError> {
     let state = state.inner();
     let mut items = Vec::new();
-    for rule in rule_repo::list_for(&state.db, &state.account())? {
-        items.push(RejectRuleView::from_rule(&state.db, rule)?);
+    let account = state.account();
+    for rule in rule_repo::list_for(&state.db, &account)? {
+        items.push(RejectRuleView::from_rule(&state.db, &account, rule)?);
     }
     Ok(RulesListResult { items })
 }
@@ -647,7 +648,7 @@ fn rebuild(state: &AppState, args: RebuildArgs) -> AppResult<TodoDetailView> {
         if message.group_id.ends_with("@chatroom") {
             crate::domain::reply::recipient(&message.text).map(|name| truncate_chars(name, 40))
         } else {
-            Some(crate::store::group_repo::name_of(&state.db, &message.group_id)?)
+            Some(crate::store::group_repo::name_of(&state.db, &account, &message.group_id)?)
         }
     } else if reply_direction.is_some() {
         Some("我".to_owned())
@@ -764,7 +765,7 @@ pub fn todo_canned_text(
     let text = match kind.as_str() {
         "group" => {
             let group = todo.group_id.as_deref().ok_or_else(|| AppError::new(ErrCode::InvalidArg))?;
-            crate::store::group_repo::name_of(&state.db, group)?
+            crate::store::group_repo::name_of(&state.db, &todo.account_id, group)?
         }
         "urge" => {
             let quote = todo_repo::sources_of(&state.db, &id)
@@ -887,7 +888,7 @@ mod tests {
         )
         .unwrap();
         for id in ["p", "t@chatroom"] {
-            group_repo::apply_selection(db, id, Some(true), None, None, Some(&["本人".into()])).unwrap();
+            group_repo::apply_selection(db, &account, id, Some(true), None, None, Some(&["本人".into()])).unwrap();
         }
         db.with(|c| {
             c.execute_batch("INSERT INTO msg(account_id,group_id,source,dedupe_key,sender_id,sent_at,sent_at_utc,type_code,text,inserted_at)
@@ -949,7 +950,7 @@ mod tests {
         assert_eq!(follow.item.owner_kind, "other");
         assert_eq!(follow.message_chain[0].id, 3);
         assert_eq!((list(Mine).1, list(FollowUp).1), (0, 0));
-        group_repo::apply_selection(db, "p", None, Some(true), None, None).unwrap();
+        group_repo::apply_selection(db, &account, "p", None, Some(true), None, None).unwrap();
         assert!(save(1, "暂停后不能访问", Mine).is_err());
     }
 

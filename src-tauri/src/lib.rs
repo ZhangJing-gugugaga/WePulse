@@ -101,6 +101,7 @@ pub fn run() {
             }
             let state: tauri::State<'_, AppState> = app.state::<AppState>();
             state.attach(handle.clone());
+            ipc::cmd_export::start_scheduler(handle.clone());
             let inner = state.inner();
             // 录屏保护是尽力而为的辅助能力：失败时温和提示，不阻塞启动或隐藏清单。
             if settings_repo::get_bool_or(&inner.db, "display.protect", false).unwrap_or(false) {
@@ -130,20 +131,20 @@ pub fn run() {
                 cache.tray_only = settings_repo::get_or(&inner.db, keys::DISPLAY_MODE, "island").unwrap_or_default() == "trayOnly";
                 cache.pinned = settings_repo::get_bool_or(&inner.db, keys::ISLAND_PINNED, false).unwrap_or(false);
             }
-            ipc::apply_saved_layout_instant(inner);
+            if !ipc::cmd_lock::is_locked(inner) { ipc::apply_saved_layout_instant(inner); }
             if let Err(error) = platform::windows::prepare_panel(&handle) {
                 tracing::warn!(%error, "清单位置将在打开时重试");
             }
-            for id in todo_repo::pinned_ids(&inner.db, &inner.account()).unwrap_or_default() {
-                let _ = platform::windows::open_note(&handle, &id);
-            }
+            if ipc::cmd_lock::is_locked(inner) {
+                ipc::cmd_lock::show_unlock(&handle);
+            } else { ipc::cmd_lock::show_notes(inner); }
             start_desktop_watch(&handle);
             start_scheduler(&handle);
             runtime::chat_watch::start(&handle);
             tracing::info!(version = env!("CARGO_PKG_VERSION"), "WePulse 启动完成");
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(ipc::cmd_lock::guard(tauri::generate_handler![
             // 配置与信息
             ipc::cmd_config::cfg_get,
             ipc::cmd_config::cfg_patch,
@@ -198,6 +199,19 @@ pub fn run() {
             ipc::cmd_todo::initial_review,
             ipc::cmd_todo::todo_canned_text,
             // 消息
+            ipc::cmd_analytics::analytics_report,
+            ipc::cmd_analytics::analytics_save,
+            ipc::cmd_export::library_export,
+            ipc::cmd_assistant::assistant_open,
+            ipc::cmd_assistant::assistant_ask,
+            ipc::cmd_assistant::assistant_forget,
+            ipc::cmd_lock::app_lock,
+            ipc::cmd_export::library_table,
+            ipc::cmd_preferences::library_preferences,
+            ipc::cmd_library::library_open,
+            ipc::cmd_library::library_catalog,
+            ipc::cmd_library::library_page,
+            ipc::cmd_library::library_star,
             ipc::cmd_message::msg_search,
             ipc::cmd_message::msg_get,
             ipc::cmd_message::msg_ignore_reply,
@@ -216,7 +230,7 @@ pub fn run() {
             ipc::cmd_notify::notify_resume,
             ipc::cmd_notify::notify_status,
             ipc::cmd_diag::diag_text,
-        ])
+        ]))
         .build(tauri::generate_context!())
         .expect("Tauri 应用构建失败：请检查 tauri.conf.json 与 src-tauri/icons/")
         .run(|app, event| match event {
@@ -279,6 +293,7 @@ fn bootstrap_state(app: &AppHandle) -> error::AppResult<AppState> {
 
     let state = AppState::new(db, preset, data_dir.join("snapshot"));
 
+    ipc::cmd_lock::restore(&state)?;
     // 已探测过的帐号直接沿用，避免启动后第一批命令拿不到 accountId
     if let Some(account) = crate::store::account_repo::current(&state.db)? {
         state.set_account(&account.id);
@@ -301,6 +316,10 @@ fn start_desktop_watch(app: &AppHandle) {
         let mut desktop_watch = platform::windows::DesktopWatch::default();
         let mut paused = false;
         while !state.sched.is_stopped() {
+            if ipc::cmd_lock::is_locked(&state) {
+                std::thread::sleep(std::time::Duration::from_millis(250));
+                continue;
+            }
             platform::windows::watch_windows(&app, &mut desktop_watch);
             if count % 40 == 0 {
                 let now_paused = state.notify.lock().map(|v| v.until_iso().is_some()).unwrap_or(false);
@@ -334,7 +353,7 @@ fn start_scheduler(app: &AppHandle) {
     inner.sched.start(move || {
         let state = tick_handle.state::<AppState>();
         let inner = state.inner();
-        if inner.account().is_empty()
+        if ipc::cmd_lock::is_locked(inner) || inner.account().is_empty()
             || !settings_repo::get_bool_or(&inner.db, keys::ONBOARD_DONE, false).unwrap_or(false)
             || !settings_repo::get_bool_or(&inner.db, keys::NOTICE_WX, false).unwrap_or(false)
             || crate::store::group_repo::selected_for(&inner.db, &inner.account()).unwrap_or_default().is_empty() { return; }

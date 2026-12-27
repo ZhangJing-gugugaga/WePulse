@@ -136,8 +136,8 @@ fn seed_two_groups(name: &str) -> AppState {
         ],
     )
     .expect("写群");
-    group_repo::apply_selection(&state.db, G1, Some(true), None, None, None).expect("选 g1");
-    group_repo::apply_selection(&state.db, G2, Some(true), None, None, None).expect("选 g2");
+    group_repo::apply_selection(&state.db, ACCOUNT, G1, Some(true), None, None, None).expect("选 g1");
+    group_repo::apply_selection(&state.db, ACCOUNT, G2, Some(true), None, None, None).expect("选 g2");
 
     message_repo::insert_batch(
         &state.db,
@@ -174,9 +174,9 @@ fn seed_two_groups(name: &str) -> AppState {
         "2026-12-11T00:00:00Z",
     )
     .expect("写 g2 覆盖");
-    coverage_repo::add_gap(&state.db, G1, "2026-12-05T00:00:00Z", "2026-12-06T00:00:00Z", "WX_DB_LOCKED")
+    coverage_repo::add_gap(&state.db, ACCOUNT, G1, "2026-12-05T00:00:00Z", "2026-12-06T00:00:00Z", "WX_DB_LOCKED")
         .expect("写 g1 缺口");
-    coverage_repo::add_gap(&state.db, G2, "2026-12-05T00:00:00Z", "2026-12-06T00:00:00Z", "WX_DB_LOCKED")
+    coverage_repo::add_gap(&state.db, ACCOUNT, G2, "2026-12-05T00:00:00Z", "2026-12-06T00:00:00Z", "WX_DB_LOCKED")
         .expect("写 g2 缺口");
 
     let msg1 = message_repo::id_of_key(&state.db, "s:1001").expect("查消息").expect("存在");
@@ -193,22 +193,22 @@ fn 移除一个群不影响另一个群的数据() {
     assert_eq!(result.purged.messages, 1, "只删 g1 的 1 条原文");
 
     // g1：群行没了，机器待办没了，手工待办还在
-    assert!(group_repo::get(&state.db, G1).expect("查 g1").is_none());
+    assert!(group_repo::get(&state.db, ACCOUNT, G1).expect("查 g1").is_none());
     assert_eq!(todo_repo::count_by_group(&state.db, G1).expect("数 g1 待办"), 1);
     // g2：待办 / 原文 / 缺口 / 覆盖 / 排队全部原样
     assert_eq!(todo_repo::count_by_group(&state.db, G2).expect("数 g2 待办"), 1);
     assert_eq!(message_repo::count_by_group(&state.db, G2).expect("数 g2 原文"), 1);
     assert_eq!(
-        coverage_repo::gap_total_of_group(&state.db, G2).expect("g2 缺口"),
+        coverage_repo::gap_total_of_group(&state.db, ACCOUNT, G2).expect("g2 缺口"),
         1,
         "别的群的缺口不能被顺手清掉"
     );
     assert!(
-        coverage_repo::get(&state.db, G2).expect("查 g2 覆盖").is_some(),
+        coverage_repo::get(&state.db, ACCOUNT, G2).expect("查 g2 覆盖").is_some(),
         "别的群的覆盖要留着"
     );
     assert!(
-        group_repo::get(&state.db, G2).expect("查 g2").is_some(),
+        group_repo::get(&state.db, ACCOUNT, G2).expect("查 g2").is_some(),
         "别的群不能被一起移除"
     );
 }
@@ -218,16 +218,16 @@ fn 移除一个群不影响另一个群的数据() {
 fn derived把覆盖缺口与排队外发一起清掉() {
     let state = seed_two_groups("wepulse-s16-derived-dataclean");
     assert_eq!(queue_repo::pending_count(&state.db).expect("排队前"), 1);
-    assert!(coverage_repo::get(&state.db, G1).expect("查覆盖").is_some());
+    assert!(coverage_repo::get(&state.db, ACCOUNT, G1).expect("查覆盖").is_some());
 
     purge_group(&state, G1, "derived").expect("移除 g1");
 
     assert!(
-        coverage_repo::get(&state.db, G1).expect("查 g1 覆盖").is_none(),
+        coverage_repo::get(&state.db, ACCOUNT, G1).expect("查 g1 覆盖").is_none(),
         "derived 应清掉该群覆盖行"
     );
     assert_eq!(
-        coverage_repo::gap_total_of_group(&state.db, G1).expect("g1 缺口"),
+        coverage_repo::gap_total_of_group(&state.db, ACCOUNT, G1).expect("g1 缺口"),
         0,
         "derived 应清掉该群未解决缺口"
     );
@@ -265,9 +265,9 @@ fn 预览四项取数与执行范围同源() {
 
     let preview_todos = todo_repo::count_by_group(&state.db, G1).expect("预览待办");
     let preview_messages = message_repo::count_by_group(&state.db, G1).expect("预览原文");
-    let preview_gaps = coverage_repo::gap_total_of_group(&state.db, G1).expect("预览缺口");
+    let preview_gaps = coverage_repo::gap_total_of_group(&state.db, ACCOUNT, G1).expect("预览缺口");
     let preview_runs =
-        coverage_repo::run_count_for_groups(&state.db, &[G1.to_string()]).expect("预览 runs");
+        coverage_repo::run_count_for_groups(&state.db, ACCOUNT, &[G1.to_string()]).expect("预览 runs");
 
     assert_eq!(preview_todos, 2, "预览里的待办含手工与机器各 1 条");
     assert_eq!(preview_messages, 1);
@@ -290,13 +290,13 @@ fn none之后不再进读取目标但数据保留() {
     let state = seed_two_groups("wepulse-s16-none");
     purge_group(&state, G1, "none").expect("移除 g1");
 
-    let listed: Vec<String> = group_repo::list(&state.db)
+    let listed: Vec<String> = group_repo::list_for(&state.db, ACCOUNT)
         .expect("列群")
         .into_iter()
         .map(|row| row.id)
         .collect();
     assert!(!listed.contains(&G1.to_string()), "移除的群不能再出现在列表里");
-    let selected: Vec<String> = group_repo::selected(&state.db)
+    let selected: Vec<String> = group_repo::selected_for(&state.db, ACCOUNT)
         .expect("列已选")
         .into_iter()
         .map(|row| row.id)

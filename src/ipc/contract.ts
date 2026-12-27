@@ -501,6 +501,48 @@ export interface MsgDetail extends MsgItem {
   todos: { id: string; title: string }[];
 }
 
+export type MessageAlerts={enabled:boolean;only:boolean;groups:string[]};
+export type ProfileState={accounts:{key:string;label:string;lastAt?:string;current:boolean}[];alerts:MessageAlerts};
+export type LockState={locked:boolean;enabled:boolean;hello:boolean};
+export type LockRequest={action:'status'|'set'|'disable'|'lock'|'password'|'hello';password?:string;newPassword?:string;hello?:boolean};
+
+export interface LibraryMessage extends MsgItem {
+  senderId?: string | null;
+  mine: boolean;
+  typeCode: number;
+  subtype?: number | null;
+  quotedId?: number | null;
+  starred: boolean;
+}
+
+export interface LibraryQuery {
+  groupId?: string;
+  senderId?: string;
+  before?: number;
+  after?: number;
+  around?: number;
+  category?: string;
+  keyword?: string;
+  limit?: number;
+  from?: string;
+  to?: string;
+  starred?: boolean;
+}
+export interface LibraryConversation {
+  id: string;
+  name: string;
+  memberCount?: number | null;
+  lastAt?: string | null;
+  preview: string;
+  latestId?: number | null;
+  mine: boolean;
+}
+export interface LibraryPage {
+  items: LibraryMessage[];
+  older: boolean;
+  newer: boolean;
+}
+
 export interface MsgSearchResult {
   items: MsgItem[];
   total: number;
@@ -658,6 +700,8 @@ export interface OnboardStepPayload {
 export interface EventMap {
   'wp://select-view': { view: PanelView; todoId?: string | null };
   'wp://articles-changed': { reason: string; count?: number };
+  'wp://account-changed': null;
+  'wp://lock-changed': LockState;
   'wp://todos-changed': TodosChangedPayload;
   'wp://island-view': IslandView;
   'wp://read-progress': ReadProgressPayload;
@@ -678,6 +722,8 @@ export type EventName = keyof EventMap;
 
 /** 事件名常量（避免手写字符串） */
 export const EVT = {
+  accountChanged: 'wp://account-changed',
+  lockChanged: 'wp://lock-changed',
   todosChanged: 'wp://todos-changed',
   islandView: 'wp://island-view',
   readProgress: 'wp://read-progress',
@@ -833,6 +879,19 @@ export interface CommandMap {
   todo_canned_text: { args: { id: string; kind: 'group' | 'urge' }; result: { text: string } };
 
   // 消息
+  library_preferences: {args:{selected?:string;alerts?:MessageAlerts;current?:string};result:ProfileState};
+  app_lock: { args: LockRequest; result: LockState };
+  library_open: { args: Record<string, never>; result: void };
+  library_catalog: { args: Record<string, never>; result: LibraryConversation[] };
+  library_page: { args: {query: LibraryQuery}; result: LibraryPage };
+  library_star: { args: {id: number; enabled: boolean}; result: void };
+  analytics_report: { args: {query: import('../library/analyticsTypes').AnalyticsQuery}; result: import('../library/analyticsTypes').AnalyticsReport };
+  analytics_save: { args: {file: import('../library/analyticsTypes').AnalyticsSave}; result: boolean };
+  library_table: { args: {request: import('../library/Directory').TableRequest}; result: import('../library/Directory').TableData|{name:string;rows:number}|null };
+  library_export: { args: {request: import('../library/exportApi').ExportRequest}; result: unknown };
+  assistant_open: { args: {scope: import('../library/assistantTypes').AssistantScope}; result: import('../library/assistantTypes').AssistantState };
+  assistant_ask: { args: {request: import('../library/assistantTypes').AssistantRequest}; result: import('../library/assistantTypes').AssistantState };
+  assistant_forget: { args: {request: import('../library/assistantTypes').AssistantForget}; result: import('../library/assistantTypes').AssistantState };
   msg_search: {
     args: {
       replyDirection?: ReplyDirection;
@@ -920,6 +979,19 @@ export const CMD = {
   todoRebuildFromMessage: 'todo_rebuild_from_message',
   initialReview: 'initial_review',
   todoCannedText: 'todo_canned_text',
+  libraryPreferences: 'library_preferences',
+  appLock: 'app_lock',
+  libraryOpen: 'library_open',
+  libraryCatalog: 'library_catalog',
+  libraryPage: 'library_page',
+  libraryStar: 'library_star',
+  analyticsReport: 'analytics_report',
+  analyticsSave: 'analytics_save',
+  libraryTable: 'library_table',
+  libraryExport: 'library_export',
+  assistantOpen: 'assistant_open',
+  assistantAsk: 'assistant_ask',
+  assistantForget: 'assistant_forget',
   msgSearch: 'msg_search',
   msgGet: 'msg_get',
   msgIgnoreReply: 'msg_ignore_reply',
