@@ -129,11 +129,7 @@ CREATE TABLE IF NOT EXISTS messages (conversation_id TEXT, conversation_name TEX
                 serde_json::to_writer(&mut out, msg)?;
             }
             Format::ChatlabJson | Format::ChatlabJsonl => {
-                let mut row = json!({"platformMessageId":msg.id,"sender":msg.sender,"accountName":msg.name,
-                    "timestamp":msg.timestamp,"type":msg.kind,"content":msg.content});
-                if let Some(reply) = &msg.reply_to {
-                    row["replyToMessageId"] = json!(reply);
-                }
+                let mut row = chatlab_message(msg);
                 if format == Format::ChatlabJsonl {
                     row["_type"] = json!("message");
                     writeln!(out, "{row}")?;
@@ -199,4 +195,13 @@ fn markdown(s: &str) -> String {
         }
     }
     out
+}
+
+pub(super) fn chatlab_message(msg: &Message) -> Value {
+    let mut row = json!({"platformMessageId":msg.id,"sender":msg.sender,"accountName":msg.name,
+        "timestamp":msg.timestamp,"type":msg.kind,"content":msg.content});
+    if let Some(reply) = &msg.reply_to {
+        row["replyToMessageId"] = json!(reply);
+    }
+    row
 }

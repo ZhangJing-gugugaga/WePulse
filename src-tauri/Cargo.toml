@@ -31,6 +31,10 @@ aes = "=0.8.4"
 cbc = { version = "=0.1.2", features = ["alloc"] }
 hmac = "=0.12.1"
 sha2 = "=0.10.9"
+# 复用 reqwest 依赖树中的 HTTP 解析、URL 参数和恒定时间比较。
+httparse = "=1.10.1"
+url = "=2.5.9"
+subtle = "=2.6.1"
 pbkdf2 = "=0.12.2"
 zstd = "=0.13.3"
 zip = { version = "=8.6.0", default-features = false, features = ["deflate-flate2"] }

@@ -70,11 +70,7 @@ pub fn msg_search(
         offset,
     )?;
 
-    let mut items = Vec::new();
-    for row in &rows {
-        let has_todo = !todo_repo::todos_of_message(&inner.db, &account, &row.dedupe_key)?.is_empty();
-        items.push(to_item(row, has_todo));
-    }
+    let items = with_links(inner, &account, &rows)?;
     Ok(MsgSearchResultView { items, total })
 }
 
@@ -135,13 +131,24 @@ fn get_detail(inner: &AppState, id: i64) -> AppResult<MsgDetailView> {
 
 /// 便利函数：把消息 id 列表拼成列表视图（其它命令复用）。
 pub fn items_of(state: &AppState, ids: &[i64]) -> AppResult<Vec<MsgItemView>> {
-    let mut out = Vec::new();
     let account = state.account();
-    for row in message_repo::by_ids(&state.db, &account, ids)? {
-        let has_todo = !todo_repo::todos_of_message(&state.db, &account, &row.dedupe_key)?.is_empty();
-        out.push(to_item(&row, has_todo));
-    }
-    Ok(out)
+    let rows = message_repo::by_ids(&state.db, &account, ids)?;
+    with_links(state, &account, &rows)
+}
+
+fn with_links(state:&AppState, account:&str, rows:&[message_repo::MsgRow]) -> AppResult<Vec<MsgItemView>> {
+    if rows.is_empty(){return Ok(Vec::new());}
+    let keys:Vec<_>=rows.iter().map(|row| &row.dedupe_key).collect();
+    let linked=state.db.with(|conn|{
+        let mut q=conn.prepare_cached(
+            "SELECT DISTINCT s.msg_dedupe_key FROM todo_source s JOIN todo t ON t.id=s.todo_id
+             WHERE t.account_id=?1 AND s.msg_dedupe_key IN (SELECT value FROM json_each(?2))"
+        )?;
+        let hits=q.query_map((account,serde_json::to_string(&keys)?),|r|r.get::<_,String>(0))?;
+        Ok(hits.collect::<rusqlite::Result<std::collections::HashSet<_>>>()?)
+    })?;
+    if state.account()!=account{return Err(AppError::new(ErrCode::Cancelled));}
+    Ok(rows.iter().map(|row|to_item(row,linked.contains(&row.dedupe_key))).collect())
 }
 
 #[cfg(test)]

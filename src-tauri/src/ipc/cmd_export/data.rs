@@ -272,16 +272,18 @@ impl<'a> Chat<'a> {
         cursor: &(String, i64),
     ) -> AppResult<Vec<Message>> {
         // 关联标题可能来自多条消息。任一来源不可见时不带出该标题。
-        let filter=type_filter(self.options);
+        let filter = type_filter(self.options);
         let todos = if self.options.linked_todos {
-            format!("COALESCE((SELECT group_concat(t.title,'、') FROM todo t
+            format!(
+                "COALESCE((SELECT group_concat(t.title,'、') FROM todo t
              WHERE t.account_id=msg.account_id AND t.group_id=msg.group_id
               AND t.id IN (SELECT todo_id FROM todo_source WHERE msg_dedupe_key=msg.dedupe_key)
               AND NOT EXISTS(SELECT 1 FROM todo_source s WHERE s.todo_id=t.id AND NOT EXISTS(
                 SELECT 1 FROM msg linked WHERE linked.account_id=msg.account_id
                   AND linked.group_id=msg.group_id AND linked.dedupe_key=s.msg_dedupe_key
                   AND linked.withdraw_at IS NULL AND linked.id<=?5
-                  AND linked.sent_at_utc>=?3 AND linked.sent_at_utc<?4 {filter}))), '')")
+                  AND linked.sent_at_utc>=?3 AND linked.sent_at_utc<?4 {filter}))), '')"
+            )
         } else {
             "''".to_owned()
         };

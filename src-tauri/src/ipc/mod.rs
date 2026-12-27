@@ -15,6 +15,7 @@ pub mod cmd_assistant;
 pub mod cmd_lock;
 pub mod cmd_export;
 pub mod cmd_preferences;
+pub mod cmd_integration;
 pub mod cmd_library;
 pub mod cmd_message;
 pub mod cmd_notify;
@@ -138,6 +139,7 @@ pub const COMMAND_NAMES: &[&str] = &[
     "app_lock",
     "library_table",
     "library_preferences",
+    "library_integration",
     "library_open",
     "library_catalog",
     "library_page",

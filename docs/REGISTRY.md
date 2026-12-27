@@ -1,5 +1,9 @@
 # WePulse 组件登记、校验与分发
 
+## 本机接口
+
+- 见[接口文档](LOCAL-API.md)。HTTP 请求头用 httparse 1.10.1（MIT 或 Apache-2.0），查询参数用 url 2.5.9（MIT 或 Apache-2.0），令牌比较用 subtle 2.6.1（BSD-3-Clause）。三者均已在锁文件中。服务不依赖外部运行时。
+
 ## 微信资料与导出
 
 - WeClone CSV 仅参考[项目导出说明](https://docs.weclone.love/zh/docs/deploy/export-chat-history)和[读取器字段](https://github.com/xming521/WeClone/blob/master/weclone/data/chat_csv.py)。聊天与资料表复用已有 serde_json、zip、sha2 和 SQLite。Excel 使用 OOXML inlineStr，CSV 防止把消息当作公式。

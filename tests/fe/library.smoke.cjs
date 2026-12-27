@@ -64,6 +64,8 @@ async function run(){
     await p.getByLabel('开发群',{exact:true}).check();
     await click('保存通知设置');
     await p.getByText('新消息通知设置已保存').waitFor();
+    await click('接口与集成');
+    await p.getByText('本机服务已关闭',{exact:true}).waitFor();
     await nav('通讯录');
     await p.getByLabel('搜索资料').fill('开发群');
     await p.locator('.lb-data tbody').getByText('开发群',{exact:true}).click();

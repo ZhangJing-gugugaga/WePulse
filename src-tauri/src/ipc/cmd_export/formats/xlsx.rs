@@ -55,7 +55,6 @@ pub(super) fn write(
     options: &Options,
     rows: impl FnOnce(&mut Visit<'_>) -> AppResult<()>,
 ) -> AppResult<()> {
-
     let indices: Vec<_> = COLUMNS
         .iter()
         .enumerate()
@@ -76,7 +75,9 @@ pub(super) fn write(
     if indices.is_empty() {
         return Err(invalid("请选择至少一个 Excel 列。"));
     }
-    table(file, "聊天记录", &LABELS, indices, |visit| rows(&mut |m| visit(&[
+    table(file, "聊天记录", &LABELS, indices, |visit| {
+        rows(&mut |m| {
+            visit(&[
                 &m.time.get(..19).unwrap_or(&m.time).replace('T', " "),
                 &m.name,
                 &m.sender,
@@ -86,15 +87,20 @@ pub(super) fn write(
                 &m.id,
                 m.reply_to.as_deref().unwrap_or(""),
                 &m.todos,
-            ])))
+            ])
+        })
+    })
 }
 
 type RecordVisitor<'a> = dyn FnMut(&[&str]) -> AppResult<()> + 'a;
 
 pub(in crate::ipc::cmd_export) fn table(
-    file:&mut File, title:&str, labels:&[&str],indices:Vec<usize>,
-    rows:impl FnOnce(&mut RecordVisitor<'_>)->AppResult<()>
-)->AppResult<()> {
+    file: &mut File,
+    title: &str,
+    labels: &[&str],
+    indices: Vec<usize>,
+    rows: impl FnOnce(&mut RecordVisitor<'_>) -> AppResult<()>,
+) -> AppResult<()> {
     let mut zip = ZipWriter::new(BufWriter::new(file));
     start(&mut zip, "_rels/.rels")?;
     write!(
@@ -139,7 +145,7 @@ pub(in crate::ipc::cmd_export) fn table(
             n = 1;
         }
         n += 1;
-        row(&mut zip,n,&indices,values)
+        row(&mut zip, n, &indices, values)
     })?;
     if sheets == 0 {
         sheets = 1;

@@ -880,6 +880,7 @@ export interface CommandMap {
 
   // 消息
   library_preferences: {args:{selected?:string;alerts?:MessageAlerts;current?:string};result:ProfileState};
+  library_integration: {args:{action:'status'|'start'|'stop'|'copy'|'rotate';port?:number;push?:boolean};result:{running:boolean;port:number;push:boolean;connections:number}};
   app_lock: { args: LockRequest; result: LockState };
   library_open: { args: Record<string, never>; result: void };
   library_catalog: { args: Record<string, never>; result: LibraryConversation[] };
@@ -980,6 +981,7 @@ export const CMD = {
   initialReview: 'initial_review',
   todoCannedText: 'todo_canned_text',
   libraryPreferences: 'library_preferences',
+  libraryIntegration: 'library_integration',
   appLock: 'app_lock',
   libraryOpen: 'library_open',
   libraryCatalog: 'library_catalog',

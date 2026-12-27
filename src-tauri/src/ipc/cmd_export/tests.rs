@@ -183,7 +183,7 @@ fn multichat_copy_incremental_and_filtered_output_are_independent() {
 
 #[test]
 fn repeated_timestamps_over_multiple_pages_and_filtered_reply_ids() {
-    let (state,root,mut spec)=fixture();
+    let (state, root, mut spec) = fixture();
     state.db.with(|c| {
         c.execute_batch("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<1000)
          INSERT INTO msg(account_id,group_id,source,dedupe_key,sent_at,sent_at_utc,sender_id,type_code,text,inserted_at)
@@ -191,48 +191,71 @@ fn repeated_timestamps_over_multiple_pages_and_filtered_reply_ids() {
          UPDATE msg SET quote_msg_key='page-2' WHERE dedupe_key='s:4';")?;
         Ok(())
     }).unwrap();
-    let stats=json!(data::stats(&state.db,"me",&spec.options).unwrap());
-    assert_eq!(stats["peer"]["total"],1003);
-    assert_eq!(stats["peer"]["categories"]["0"],1002);
-    let report=run(&state,&spec);
-    assert_eq!(report.rows,1003,"{:?}",report.errors);
-    let body:Value=serde_json::from_slice(&fs::read(root.0.join(&report.files[0])).unwrap()).unwrap();
-    let messages=body["messages"].as_array().unwrap();
-    let ids:std::collections::HashSet<_>=messages.iter().map(|v|v["id"].as_str().unwrap()).collect();
-    assert_eq!(ids.len(),1003);
-    assert_eq!(messages.last().unwrap()["replyTo"],"page-2");
-    spec.options.types=vec![25];
-    let replies=run(&state,&spec);
-    let body=fs::read_to_string(root.0.join(&replies.files[0])).unwrap();
+    let stats = json!(data::stats(&state.db, "me", &spec.options).unwrap());
+    assert_eq!(stats["peer"]["total"], 1003);
+    assert_eq!(stats["peer"]["categories"]["0"], 1002);
+    let report = run(&state, &spec);
+    assert_eq!(report.rows, 1003, "{:?}", report.errors);
+    let body: Value =
+        serde_json::from_slice(&fs::read(root.0.join(&report.files[0])).unwrap()).unwrap();
+    let messages = body["messages"].as_array().unwrap();
+    let ids: std::collections::HashSet<_> =
+        messages.iter().map(|v| v["id"].as_str().unwrap()).collect();
+    assert_eq!(ids.len(), 1003);
+    assert_eq!(messages.last().unwrap()["replyTo"], "page-2");
+    spec.options.types = vec![25];
+    let replies = run(&state, &spec);
+    let body = fs::read_to_string(root.0.join(&replies.files[0])).unwrap();
     assert!(!body.contains("page-2"));
-    assert_eq!(replies.rows,1);
+    assert_eq!(replies.rows, 1);
 }
 
 #[test]
 fn plan_recovery_history_redaction_and_locked_sessions() {
-    let (state,root,spec)=fixture();
-    let mut plan=Schedule{id:"demo".into(),spec:spec.clone(),hours:6,next:1000};
-    plan.advance(1000+6*3600*5+22);
-    assert_eq!(plan.next,1000+6*3600*6);
-    let report=run(&state,&spec);
-    let book=Book{folder:Some(root.0.clone()),schedules:vec![plan],history:vec![report]};
-    save(&state,"me",&book).unwrap();
-    assert!(load(&state,"another").unwrap().schedules.is_empty());
-    state.db.with(|c|{c.execute("UPDATE chat_group SET selected=0 WHERE id='peer'",[])?;Ok(())}).unwrap();
-    let result=view(&state,"me",load(&state,"me").unwrap(),None).unwrap();
-    assert_eq!(result["history"][0]["files"],json!([]));
-    assert_eq!(result["schedules"][0]["spec"]["options"]["groups"],json!([""]));
-    assert_eq!(load(&state,"me").unwrap().schedules[0].spec.options.groups,vec!["peer"]);
-    state.locked.store(true,Ordering::Release);
-    assert!(view(&state,"me",book,None).is_err());
-    assert_eq!(run(&state,&spec).written,0);
+    let (state, root, spec) = fixture();
+    let mut plan = Schedule {
+        id: "demo".into(),
+        spec: spec.clone(),
+        hours: 6,
+        next: 1000,
+    };
+    plan.advance(1000 + 6 * 3600 * 5 + 22);
+    assert_eq!(plan.next, 1000 + 6 * 3600 * 6);
+    let report = run(&state, &spec);
+    let book = Book {
+        folder: Some(root.0.clone()),
+        schedules: vec![plan],
+        history: vec![report],
+    };
+    save(&state, "me", &book).unwrap();
+    assert!(load(&state, "another").unwrap().schedules.is_empty());
+    state
+        .db
+        .with(|c| {
+            c.execute("UPDATE chat_group SET selected=0 WHERE id='peer'", [])?;
+            Ok(())
+        })
+        .unwrap();
+    let result = view(&state, "me", load(&state, "me").unwrap(), None).unwrap();
+    assert_eq!(result["history"][0]["files"], json!([]));
+    assert_eq!(
+        result["schedules"][0]["spec"]["options"]["groups"],
+        json!([""])
+    );
+    assert_eq!(
+        load(&state, "me").unwrap().schedules[0].spec.options.groups,
+        vec!["peer"]
+    );
+    state.locked.store(true, Ordering::Release);
+    assert!(view(&state, "me", book, None).is_err());
+    assert_eq!(run(&state, &spec).written, 0);
 }
 
 #[test]
-fn prevents_incremental_replacement_of_edited_file_and_filters_linked_sources(){
-    let (state,root,mut spec)=fixture();
-    spec.options.linked_todos=true;
-    spec.options.types=vec![0];
+fn prevents_incremental_replacement_of_edited_file_and_filters_linked_sources() {
+    let (state, root, mut spec) = fixture();
+    spec.options.linked_todos = true;
+    spec.options.types = vec![0];
     state.db.with(|c|{
         c.execute_batch("INSERT INTO todo(id,account_id,group_id,title,origin,owner_kind,status,bucket,dedupe_hash,created_at,updated_at,last_action_at)
             VALUES('t1','me','peer','visible-title','manual','self','active','today','h1','','',''),
@@ -241,51 +264,78 @@ fn prevents_incremental_replacement_of_edited_file_and_filters_linked_sources(){
              ('t1','s:1','main',''),('t2','s:1','main',''),('t2','s:3','original','');")?;
         Ok(())
     }).unwrap();
-    let report=run(&state,&spec);
-    assert_eq!(report.written,1,"{:?}",report.errors);
-    let file=root.0.join(&report.files[0]);
-    let output=fs::read_to_string(&file).unwrap();
+    let report = run(&state, &spec);
+    assert_eq!(report.written, 1, "{:?}", report.errors);
+    let file = root.0.join(&report.files[0]);
+    let output = fs::read_to_string(&file).unwrap();
     assert!(output.contains("visible-title"));
     assert!(!output.contains("hidden-title"));
-    spec.options.mode=Mode::Incremental;
-    assert_eq!(run(&state,&spec).unchanged,1);
-    fs::write(&file,b"user-edited").unwrap();
-    assert_eq!(run(&state,&spec).errors.len(),1);
-    assert_eq!(fs::read_to_string(&file).unwrap(),"user-edited");
+    spec.options.mode = Mode::Incremental;
+    assert_eq!(run(&state, &spec).unchanged, 1);
+    fs::write(&file, b"user-edited").unwrap();
+    assert_eq!(run(&state, &spec).errors.len(), 1);
+    assert_eq!(fs::read_to_string(&file).unwrap(), "user-edited");
 }
 
 #[test]
 fn contact_member_and_event_tables_respect_scope_and_share_spreadsheet_writer() {
-    let (state, home, _)=fixture();
-    let collect=|dataset:&str|{
-        let q=serde_json::from_value(json!({"dataset":dataset})).unwrap();
-        tables::collect(&state,"me",&q).unwrap()
+    let (state, home, _) = fixture();
+    let collect = |dataset: &str| {
+        let q = serde_json::from_value(json!({"dataset":dataset})).unwrap();
+        tables::collect(&state, "me", &q).unwrap()
     };
-    let contacts=collect("contacts");
-    let view=json!(&contacts);
-    assert_eq!(view["rows"].as_array().unwrap().len(),2);
+    let contacts = collect("contacts");
+    let view = json!(&contacts);
+    assert_eq!(view["rows"].as_array().unwrap().len(), 2);
     assert!(!view.to_string().contains("私密"));
-    for format in ["csv","xlsx","html","json","vcf"]{
-        let path=home.0.join(format!("test.{format}"));
-        tables::write(&mut std::fs::File::create_new(&path).unwrap(),&contacts,format).unwrap();
-        let bytes=std::fs::read(&path).unwrap();
-        assert!(bytes.len()>30);
-        if format=="xlsx"{
-            let mut zip=zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    for format in ["csv", "xlsx", "html", "json", "vcf"] {
+        let path = home.0.join(format!("test.{format}"));
+        tables::write(
+            &mut std::fs::File::create_new(&path).unwrap(),
+            &contacts,
+            format,
+        )
+        .unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        assert!(bytes.len() > 30);
+        if format == "xlsx" {
+            let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
             assert!(zip.by_name("xl/worksheets/sheet1.xml").is_ok());
-        }else{
-            let text=String::from_utf8(bytes).unwrap();
-            assert!(text.contains("会议")&&!text.contains("他人"));
-            if format=="html"{assert!(!text.contains("*?<>"));}
+        } else {
+            let text = String::from_utf8(bytes).unwrap();
+            assert!(text.contains("会议") && !text.contains("他人"));
+            if format == "html" {
+                assert!(!text.contains("*?<>"));
+            }
         }
     }
-    assert_eq!(json!(collect("members"))["rows"].as_array().unwrap().len(),1);
-    assert_eq!(json!(collect("withdrawals"))["rows"].as_array().unwrap().len(),1);
-    assert!(!json!(collect("withdrawals")).to_string().contains("withdrawn-body"));
-    for (dataset,code) in [("calls",50),("verifications",37),("payments",49)]{
-        state.db.with(|conn|{conn.execute("UPDATE msg SET type_code=?1,text='[转账] 记录' WHERE dedupe_key='s:1'",[code])?;Ok(())}).unwrap();
-        assert_eq!(json!(collect(dataset))["rows"].as_array().unwrap().len(),1);
+    assert_eq!(
+        json!(collect("members"))["rows"].as_array().unwrap().len(),
+        1
+    );
+    assert_eq!(
+        json!(collect("withdrawals"))["rows"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(!json!(collect("withdrawals"))
+        .to_string()
+        .contains("withdrawn-body"));
+    for (dataset, code) in [("calls", 50), ("verifications", 37), ("payments", 49)] {
+        state
+            .db
+            .with(|conn| {
+                conn.execute(
+                    "UPDATE msg SET type_code=?1,text='[转账] 记录' WHERE dedupe_key='s:1'",
+                    [code],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(json!(collect(dataset))["rows"].as_array().unwrap().len(), 1);
     }
-    let q=serde_json::from_value(json!({"dataset":"members","format":"vcf"})).unwrap();
-    assert!(tables::collect(&state,"me",&q).is_err());
+    let q = serde_json::from_value(json!({"dataset":"members","format":"vcf"})).unwrap();
+    assert!(tables::collect(&state, "me", &q).is_err());
 }

@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
-import { Bell, Check, ChevronRight, UserRound } from 'lucide-react';
+import { PlugZap, Bell, Check, ChevronRight, UserRound } from 'lucide-react';
 import { invokeCmd } from '../ipc/client';
 import type { GroupView, ProfileState, MessageAlerts } from '../ipc/contract';
 import { localStamp, readableError } from './libraryModel';
 
-interface Props {groups:GroupView[];settings:()=>void;notify:(s:string)=>void}
-export function Profiles({groups,settings,notify}:Props){
+interface Props {integration:()=>void;groups:GroupView[];settings:()=>void;notify:(s:string)=>void}
+export function Profiles({groups,settings,notify,integration}:Props){
   const [profile,setProfile]=useState<ProfileState>();
   const [busy,setBusy]=useState(false);
   const [error,fail]=useState('');
@@ -36,6 +36,7 @@ export function Profiles({groups,settings,notify}:Props){
       {account.current?<><Check size={16}/>正在使用</>:<>切换<ChevronRight size={16}/></>}
     </button>)}
     <button className="lb-link" onClick={settings}>连接微信与管理已选会话 <ChevronRight size={15}/></button>
+    <button className="lb-link" onClick={integration}><PlugZap size={15}/>接口与集成 <ChevronRight size={15}/></button>
     <h2><Bell size={18}/>新消息桌面通知</h2>
     <p>手动或定时读取后，按批次汇总收到的新消息。通知不显示正文，遵守提醒暂停和免打扰时间。</p>
     {alerts&&!!profile?.accounts.length&&<>

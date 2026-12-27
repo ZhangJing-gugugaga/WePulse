@@ -1,10 +1,24 @@
 //! 完整主窗口和按消息位置分页的本机查询。查询结果与待办共用账户和会话边界。
 use crate::error::{AppError, AppResult, ErrCode};
 use crate::state::AppState;
-use crate::store::{db::Db, message_repo::{self, HISTORY_COLUMNS, HISTORY_SCOPE}, settings_repo};
+use crate::store::{
+    db::Db,
+    message_repo::{self, HISTORY_COLUMNS, HISTORY_SCOPE},
+    settings_repo,
+};
 use rusqlite::{params_from_iter, types::Value};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
+
+pub(super) fn ensure_access(state: &AppState) -> AppResult<()> {
+    ensure_unlocked(state)?;
+    if !settings_repo::get_bool_or(&state.db, crate::config::keys::NOTICE_WX, false)? {
+        return Err(crate::datasource::chat_file::invalid(
+            "请先确认微信读取范围",
+        ));
+    }
+    Ok(())
+}
 
 pub fn ensure_unlocked(state: &AppState) -> AppResult<()> {
     if state.locked.load(std::sync::atomic::Ordering::Acquire) {
@@ -27,10 +41,17 @@ pub fn open(app: &AppHandle) -> AppResult<()> {
         return Ok(());
     }
     let protected = settings_repo::get_bool_or(&state.db, "display.protect", false)?;
-    let window = WebviewWindowBuilder::new(app, "library", WebviewUrl::App("index.html?win=library".into()))
-        .title("WePulse · 微信与待办")
-        .inner_size(1180., 768.).min_inner_size(760., 520.)
-        .center().visible(false).build()?;
+    let window = WebviewWindowBuilder::new(
+        app,
+        "library",
+        WebviewUrl::App("index.html?win=library".into()),
+    )
+    .title("WePulse · 微信与待办")
+    .inner_size(1180., 768.)
+    .min_inner_size(760., 520.)
+    .center()
+    .visible(false)
+    .build()?;
     if protected && window.set_content_protected(true).is_err() {
         tracing::warn!("主窗口录屏保护未生效");
     }
@@ -40,7 +61,7 @@ pub fn open(app: &AppHandle) -> AppResult<()> {
 }
 
 #[derive(Serialize, Debug)]
-#[serde(rename_all="camelCase")]
+#[serde(rename_all = "camelCase")]
 pub struct Entry {
     #[serde(flatten)]
     pub item: super::dto::MsgItemView,
@@ -53,7 +74,7 @@ pub struct Entry {
 }
 
 #[derive(Default, Deserialize, Debug)]
-#[serde(rename_all="camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PageQuery {
     pub group_id: Option<String>,
     pub keyword: Option<String>,
@@ -69,7 +90,7 @@ pub struct PageQuery {
 }
 
 #[derive(Serialize)]
-#[serde(rename_all="camelCase")]
+#[serde(rename_all = "camelCase")]
 pub struct Page {
     pub items: Vec<Entry>,
     pub older: bool,
@@ -84,14 +105,17 @@ fn invalid() -> AppError {
 pub fn library_page(state: State<'_, AppState>, query: PageQuery) -> AppResult<Page> {
     ensure_unlocked(&state)?;
     let account = state.account();
+    ensure_access(&state)?;
     let result = page(&state.db, &account, &query)?;
-    ensure_unlocked(&state)?;
-    if account != state.account() { return Err(AppError::new(ErrCode::Cancelled)); }
+    ensure_access(&state)?;
+    if account != state.account() {
+        return Err(AppError::new(ErrCode::Cancelled));
+    }
     Ok(result)
 }
 
 #[derive(Serialize)]
-#[serde(rename_all="camelCase")]
+#[serde(rename_all = "camelCase")]
 pub struct Conversation {
     pub id: String,
     pub name: String,
@@ -106,13 +130,19 @@ pub struct Conversation {
 pub fn library_catalog(state: State<'_, AppState>) -> AppResult<Vec<Conversation>> {
     ensure_unlocked(&state)?;
     let account = state.account();
+    if !settings_repo::get_bool_or(&state.db, crate::config::keys::NOTICE_WX, false)? {
+        return Ok(Vec::new());
+    }
     let result = catalog(&state.db, &account)?;
-    if state.account() != account { return Err(AppError::new(ErrCode::Cancelled)); }
+    ensure_access(&state)?;
+    if state.account() != account {
+        return Err(AppError::new(ErrCode::Cancelled));
+    }
     ensure_unlocked(&state)?;
     Ok(result)
 }
 
-fn catalog(db: &Db, account: &str) -> AppResult<Vec<Conversation>> {
+pub(super) fn catalog(db: &Db, account: &str) -> AppResult<Vec<Conversation>> {
     db.with(|conn| {
         let mut st = conn.prepare(
             "SELECT g.id,g.name,g.member_count,m.sent_at,
@@ -137,11 +167,11 @@ fn catalog(db: &Db, account: &str) -> AppResult<Vec<Conversation>> {
 
 #[tauri::command(async)]
 pub fn library_star(state: State<'_, AppState>, id: i64, enabled: bool) -> AppResult<()> {
-    ensure_unlocked(&state)?;
-    star(&state.db,&state.account(),id,enabled)
+    ensure_access(&state)?;
+    star(&state.db, &state.account(), id, enabled)
 }
 
-fn star(db: &Db, account:&str, id:i64, enabled:bool) -> AppResult<()> {
+fn star(db: &Db, account: &str, id: i64, enabled: bool) -> AppResult<()> {
     db.transaction(|tx| {
         let sql = format!("SELECT EXISTS(SELECT 1 FROM msg WHERE {HISTORY_SCOPE} AND id=?2 AND withdraw_at IS NULL)");
         if !tx.query_row(&sql, (account,id), |r|r.get::<_,bool>(0))? {
@@ -158,10 +188,12 @@ fn star(db: &Db, account:&str, id:i64, enabled:bool) -> AppResult<()> {
 }
 
 // 游标是可重新核验的本地消息 ID。相同发送时间的消息以行号稳定排序。
-fn page(db: &Db, account: &str, q: &PageQuery) -> AppResult<Page> {
+pub(super) fn page(db: &Db, account: &str, q: &PageQuery) -> AppResult<Page> {
     let limit = q.limit.unwrap_or(60).clamp(3, 200);
     let cursors = [q.before, q.after, q.around];
-    if cursors.iter().flatten().count() > 1 { return Err(invalid()); }
+    if cursors.iter().flatten().count() > 1 {
+        return Err(invalid());
+    }
     db.with(|conn| {
         let mut conditions = String::new();
         let mut args: Vec<Value> = vec![account.to_owned().into()];
@@ -281,35 +313,79 @@ mod tests {
     }
     #[test]
     fn page_boundaries_and_hidden_anchors() {
-        let db=fixture();
-        let q=PageQuery{limit:Some(3),..Default::default()};
-        let first=page(&db,"a",&q).unwrap();
+        let db = fixture();
+        let q = PageQuery {
+            limit: Some(3),
+            ..Default::default()
+        };
+        let first = page(&db, "a", &q).unwrap();
         assert!(first.older);
-        assert_eq!(first.items.iter().map(|m|m.item.id).collect::<Vec<_>>(),[7,6,5]);
-        assert_eq!(first.items[0].item.text,"确认");
+        assert_eq!(
+            first.items.iter().map(|m| m.item.id).collect::<Vec<_>>(),
+            [7, 6, 5]
+        );
+        assert_eq!(first.items[0].item.text, "确认");
         assert!(first.items[0].quoted_id.is_none());
-        let p=page(&db,"a",&PageQuery{before:Some(5),..q}).unwrap();
-        assert_eq!(p.items.iter().map(|m|m.item.id).collect::<Vec<_>>(),[3,2,1]);
+        let p = page(
+            &db,
+            "a",
+            &PageQuery {
+                before: Some(5),
+                ..q
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            p.items.iter().map(|m| m.item.id).collect::<Vec<_>>(),
+            [3, 2, 1]
+        );
         assert!(!p.older && p.items[1].item.text.is_empty());
-        for (account,id) in [("a",4),("b",1)] {
-            assert!(page(&db,account,&PageQuery{around:Some(id),..Default::default()}).is_err());
-            assert!(star(&db,account,id,true).is_err());
+        for (account, id) in [("a", 4), ("b", 1)] {
+            assert!(page(
+                &db,
+                account,
+                &PageQuery {
+                    around: Some(id),
+                    ..Default::default()
+                }
+            )
+            .is_err());
+            assert!(star(&db, account, id, true).is_err());
         }
-        assert_eq!(catalog(&db,"a").unwrap()[0].preview,"确认");
-        assert!(catalog(&db,"b").unwrap().is_empty());
-        let p=page(&db,"a",&PageQuery{around:Some(3),limit:Some(3),..Default::default()}).unwrap();
-        assert_eq!(p.items.iter().map(|m|m.item.id).collect::<Vec<_>>(),[5,3,2]);
+        assert_eq!(catalog(&db, "a").unwrap()[0].preview, "确认");
+        assert!(catalog(&db, "b").unwrap().is_empty());
+        let p = page(
+            &db,
+            "a",
+            &PageQuery {
+                around: Some(3),
+                limit: Some(3),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            p.items.iter().map(|m| m.item.id).collect::<Vec<_>>(),
+            [5, 3, 2]
+        );
         assert!(p.older && p.newer);
     }
     #[test]
     fn saved_messages_respect_access_and_withdrawal() {
-        let db=fixture();
-        let q=PageQuery{starred:Some(true),..Default::default()};
-        star(&db,"a",1,true).unwrap();
-        assert_eq!(page(&db,"a",&q).unwrap().items.len(),1);
-        assert!(page(&db,"b",&q).unwrap().items.is_empty());
-        db.with(|c| {c.execute("UPDATE msg SET withdraw_at='now' WHERE id=1",[])?; Ok(())}).unwrap();
-        assert!(page(&db,"a",&q).unwrap().items.is_empty());
-        assert!(star(&db,"a",1,true).is_err());
+        let db = fixture();
+        let q = PageQuery {
+            starred: Some(true),
+            ..Default::default()
+        };
+        star(&db, "a", 1, true).unwrap();
+        assert_eq!(page(&db, "a", &q).unwrap().items.len(), 1);
+        assert!(page(&db, "b", &q).unwrap().items.is_empty());
+        db.with(|c| {
+            c.execute("UPDATE msg SET withdraw_at='now' WHERE id=1", [])?;
+            Ok(())
+        })
+        .unwrap();
+        assert!(page(&db, "a", &q).unwrap().items.is_empty());
+        assert!(star(&db, "a", 1, true).is_err());
     }
 }

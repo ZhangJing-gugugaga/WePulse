@@ -79,7 +79,12 @@ fn stem(chat: &Chat<'_>, version: &Version) -> String {
     let id = digest(format!("{}\0{}", chat.account, chat.group).as_bytes());
     format!("WePulse-{}-{}", name.trim_matches([' ', '.']), &id[..12])
 }
-fn location(directory: &Path, base: &str, options: &Options, count: u64) -> AppResult<(PathBuf,bool)> {
+fn location(
+    directory: &Path,
+    base: &str,
+    options: &Options,
+    count: u64,
+) -> AppResult<(PathBuf, bool)> {
     let extension = match options.format {
         Format::Txt => "txt",
         Format::Markdown => "md",
@@ -112,14 +117,14 @@ fn location(directory: &Path, base: &str, options: &Options, count: u64) -> AppR
             directory.join(format!("{prefix}.{extension}"))
         };
         if !path.try_exists()? {
-            return Ok((path,i==1));
+            return Ok((path, i == 1));
         }
         if options.mode != Mode::Copy {
             let info = fs::symlink_metadata(&path)?;
             if !info.is_file() || info.is_symlink() {
                 return Err(invalid("目标文件不是普通文件。"));
             }
-            return Ok((path,true));
+            return Ok((path, true));
         }
     }
     Err(invalid("同名文件过多，请更换目录。"))
@@ -183,7 +188,7 @@ pub(super) fn write_chat(
     let base = stem(&chat, &version);
     task.check(state)?;
     check_folder(directory)?;
-    let (path,primary) = location(directory, &base, options, version.rows)?;
+    let (path, primary) = location(directory, &base, options, version.rows)?;
     let parent = path.parent().ok_or_else(|| invalid("文件夹路径无效。"))?;
     let key = format!(
         "export.snapshot.{}",
@@ -274,7 +279,11 @@ pub(super) fn write_chat(
         if options.mode == Mode::Copy || !path.try_exists()? {
             copy_new(&pending.0, &path)?;
         } else {
-            if options.mode==Mode::Incremental && !previous.as_ref().is_some_and(|p|old.as_ref()==Some(&path)&&p.current(&path)) {
+            if options.mode == Mode::Incremental
+                && !previous
+                    .as_ref()
+                    .is_some_and(|p| old.as_ref() == Some(&path) && p.current(&path))
+            {
                 return Err(invalid("文件在导出时发生了变化，未覆盖。"));
             }
             fs::rename(&pending.0, &path)
@@ -282,7 +291,7 @@ pub(super) fn write_chat(
         }
         Ok(())
     })?;
-    if primary && options.layout==Layout::Fixed {
+    if primary && options.layout == Layout::Fixed {
         if let (Some(p), Some(old)) = (&previous, old) {
             if old != path && p.current(&old) {
                 fs::remove_file(old)?;

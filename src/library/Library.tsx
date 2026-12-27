@@ -4,6 +4,7 @@ import { invokeCmd, USE_MOCK } from '../ipc/client';
 import { listenAll } from '../ipc/events';
 import type { ConfigView, GroupView, LibraryConversation } from '../ipc/contract';
 import { readableError, type LibraryArea } from './libraryModel';
+import { Integration } from './Integration';
 import { Profiles } from './Profiles';
 import { Security } from './Security';
 import { Directory } from './Directory';
@@ -112,7 +113,8 @@ export default function Library(){
           area==='analytics'||area==='report'?<Analytics revision={revision} groups={groups} initialGroup={group} report={area==='report'} onMessage={locate}/>:
           area==='assistant'?<Assistant groups={groups} initialGroup={group} onMessage={locate}/>:
           area==='contacts'||area==='records'?<Directory revision={revision} initial={group} records={area==='records'} groups={groups} notify={notify} locate={(g,id)=>go('chats',g,id)}/>:
-          area==='profiles'?<Profiles groups={groups} notify={notify} settings={()=>openSettings('wechat')}/>:
+          area==='integration'?<Integration notify={notify}/>:
+          area==='profiles'?<Profiles integration={()=>go('integration')} groups={groups} notify={notify} settings={()=>openSettings('wechat')}/>:
           area==='security'?<Security notify={notify}/>:
           area==='export'?<ExportCenter groups={groups} initialGroup={group} revision={revision} notify={notify} locate={(g,id)=>go('chats',g,id)}/>:
           <Chat {...{area,group,anchor,go,notify,revision,busy}} catalog={snapshot.catalog} groups={groups} refresh={()=>void reload()} settings={()=>openSettings('wechat')}/>}

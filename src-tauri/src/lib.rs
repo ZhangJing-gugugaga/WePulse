@@ -208,6 +208,7 @@ pub fn run() {
             ipc::cmd_lock::app_lock,
             ipc::cmd_export::library_table,
             ipc::cmd_preferences::library_preferences,
+            ipc::cmd_integration::library_integration,
             ipc::cmd_library::library_open,
             ipc::cmd_library::library_catalog,
             ipc::cmd_library::library_page,
@@ -241,6 +242,7 @@ pub fn run() {
                     tracing::debug!("窗口全部关闭，按托盘常驻处理（不退出）");
                 } else {
                     let Some(state) = app.try_state::<AppState>() else { return };
+                    ipc::cmd_integration::stop(&state);
                     state.sched.stop();
                     state.cancel.store(true, Ordering::SeqCst);
                     tracing::info!("显式退出：调度已停止");

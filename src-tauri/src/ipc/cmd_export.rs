@@ -23,11 +23,15 @@ use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::DialogExt;
 use uuid::Uuid;
 
+mod bridge;
 mod data;
 mod tables;
+pub(super) use bridge::{api_export, chatlab_sync, records};
 #[tauri::command(async)]
 pub fn library_table(
-    window: tauri::WebviewWindow, state: tauri::State<'_,AppState>, request: tables::Query,
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, AppState>,
+    request: tables::Query,
 ) -> AppResult<Value> {
     tables::run(&window, &state, request)
 }
@@ -133,7 +137,12 @@ impl Options {
         if self.names == Names::Anonymous && self.linked_todos {
             return Err(invalid("使用代称时请关闭关联待办。"));
         }
-        if self.linked_todos && matches!(self.format, Format::ChatlabJson | Format::ChatlabJsonl | Format::Weclone) {
+        if self.linked_todos
+            && matches!(
+                self.format,
+                Format::ChatlabJson | Format::ChatlabJsonl | Format::Weclone
+            )
+        {
             return Err(invalid("此交换格式不包含关联待办。"));
         }
         self.range()?;
@@ -193,10 +202,12 @@ struct Schedule {
 }
 
 impl Schedule {
-    fn advance(&mut self, now:i64) {
-        if self.next > now {return;}
-        let step=i64::from(self.hours.max(1))*3600;
-        self.next+=((now-self.next)/step+1)*step;
+    fn advance(&mut self, now: i64) {
+        if self.next > now {
+            return;
+        }
+        let step = i64::from(self.hours.max(1)) * 3600;
+        self.next += ((now - self.next) / step + 1) * step;
     }
 }
 
@@ -475,24 +486,42 @@ pub enum ExportRequest {
 }
 
 /// 只在返回前按当前授权过滤历史中的文件名和计划中的会话标识。磁盘文件始终由用户保管。
-fn view(state:&AppState, account:&str, mut book:Book, mut running:Option<Report>)->AppResult<Value> {
+fn view(
+    state: &AppState,
+    account: &str,
+    mut book: Book,
+    mut running: Option<Report>,
+) -> AppResult<Value> {
     use std::collections::HashSet;
-    let allowed:HashSet<_>=if settings_repo::get_bool_or(&state.db,keys::NOTICE_WX,false)? {
-        crate::store::group_repo::selected_for(&state.db,account)?.into_iter().map(|g|g.id).collect()
-    }else{HashSet::new()};
+    let allowed: HashSet<_> = if settings_repo::get_bool_or(&state.db, keys::NOTICE_WX, false)? {
+        crate::store::group_repo::selected_for(&state.db, account)?
+            .into_iter()
+            .map(|g| g.id)
+            .collect()
+    } else {
+        HashSet::new()
+    };
     for p in &mut book.schedules {
         for id in &mut p.spec.options.groups {
-            if !allowed.contains(id){id.clear();}
+            if !allowed.contains(id) {
+                id.clear();
+            }
         }
     }
     for r in book.history.iter_mut().chain(running.iter_mut()) {
-        r.files=std::mem::take(&mut r.files).into_iter()
+        r.files = std::mem::take(&mut r.files)
+            .into_iter()
             .zip(std::mem::take(&mut r.file_scopes))
-            .filter_map(|(name,id)|allowed.contains(&id).then_some(name)).collect();
+            .filter_map(|(name, id)| allowed.contains(&id).then_some(name))
+            .collect();
     }
     super::cmd_library::ensure_unlocked(state)?;
-    if account!=state.account(){return Err(invalid("账号已切换，请重新打开导出中心。"));}
-    Ok(json!({"folder":book.folder,"history":book.history,"schedules":book.schedules,"running":running}))
+    if account != state.account() {
+        return Err(invalid("账号已切换，请重新打开导出中心。"));
+    }
+    Ok(
+        json!({"folder":book.folder,"history":book.history,"schedules":book.schedules,"running":running}),
+    )
 }
 
 #[tauri::command(async)]
@@ -628,5 +657,5 @@ pub fn library_export(
         .filter(|t| t.account == account)
         .map(|t| t.report());
     drop(active);
-    view(&state,&account,book,running)
+    view(&state, &account, book, running)
 }

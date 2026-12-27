@@ -518,8 +518,8 @@ fn aggregate(
     Ok(report)
 }
 
-fn current(state: &AppState, query: &AnalyticsQuery) -> AppResult<AnalyticsReport> {
-    super::cmd_library::ensure_unlocked(state)?;
+pub(super) fn current(state: &AppState, query: &AnalyticsQuery) -> AppResult<AnalyticsReport> {
+    super::cmd_library::ensure_access(state)?;
     let account = state.account();
     let aliases = settings_repo::get_string_list(&state.db, crate::config::keys::MY_ALIASES)?;
     let path = state.db.path();
@@ -546,7 +546,7 @@ fn current(state: &AppState, query: &AnalyticsQuery) -> AppResult<AnalyticsRepor
         }
         out
     };
-    super::cmd_library::ensure_unlocked(state)?;
+    super::cmd_library::ensure_access(state)?;
     if account != state.account() {
         return Err(changed());
     }

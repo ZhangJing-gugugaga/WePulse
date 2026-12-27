@@ -2246,6 +2246,7 @@ const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K>
     if(alerts)demoAlerts=alerts;
     return {accounts:[{key:'demo',label:'演示账号',lastAt:nowIso(),current:true}],alerts:demoAlerts};
   },
+  library_integration: ()=>({running:false,port:5031,push:false,connections:0}),
   app_lock: ({action,password,newPassword})=>{
     if(action==='set'||action==='disable'||action==='password'){
       if(demoPassword&&password!==demoPassword)throw makeAppError('INVALID_ARG','密码不正确');

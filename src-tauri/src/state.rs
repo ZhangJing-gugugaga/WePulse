@@ -71,6 +71,7 @@ pub struct NotifyState {
 
 /// 应用状态。
 pub struct AppState {
+    pub(crate) integration: Mutex<Option<Arc<crate::ipc::cmd_integration::Service>>>,
     pub lock_attempts: Mutex<crate::ipc::cmd_lock::Attempts>,
     pub locked: std::sync::atomic::AtomicBool,
     pub(crate) chat_watch: Mutex<crate::runtime::chat_watch::Runtime>,
@@ -110,6 +111,7 @@ impl AppState {
         };
         let model = build_model(&preset, &db, &credential);
         Self {
+            integration: Mutex::default(),
             lock_attempts: Mutex::default(),
             locked: std::sync::atomic::AtomicBool::new(false),
             chat_watch: Mutex::default(),
