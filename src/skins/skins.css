@@ -536,6 +536,8 @@
 [data-skin] .wp-switch input:checked {background:var(--sk-accent)}
 [data-skin] .wp-switch input:checked::after {background:var(--sk-on)}
 .wp-appearance {margin-block:8px 34px;container-type:inline-size}
+.wp-sidebar-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:8px 14px;margin:12px 0 24px}
+.wp-sidebar-options .wp-switch{margin:0;min-height:34px;font-size:13px}
 .wp-skins {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px 15px}
 .wp-skins button {position:relative;display:grid;gap:6px;justify-items:center;font-size:13px;color:var(--wp-text-2);transition:color var(--wp-dur-fast) var(--wp-ease)}
 .wp-skins i {position:relative;width:100%;height:50px;border-radius:8px;overflow:hidden;border:1px solid var(--wp-hairline);transition:transform 150ms var(--wp-ease),box-shadow 150ms var(--wp-ease)}

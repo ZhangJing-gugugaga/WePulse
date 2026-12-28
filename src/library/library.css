@@ -125,6 +125,9 @@ html[data-pale=false] .library-root{--lib-soft:color-mix(in oklab,var(--lib-bg) 
 .lb-flow .lb-actions{opacity:0;transition:opacity .15s;align-self:center}
 .lb-message:hover .lb-actions,.lb-message:focus-within .lb-actions{opacity:1}
 .lb-quote{display:flex;margin-top:6px;color:var(--lib-muted);font-size:12px;text-align:left}
+.lb-body button.lb-quote{max-width:min(100%,370px);margin-block:5px;padding:4px 9px;background:var(--lb-over);border-radius:var(--lb-radius)}
+.lb-body button.lb-quote span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.lb-flow [data-mine=true] .lb-quote{margin-left:auto}
 .lb-quote:hover{color:var(--lib-accent)}
 .lb-dialog{border:0;padding:0;background:var(--lib-surface);color:var(--lib-ink);width:min(450px,90vw);border-radius:20px;box-shadow:0 25px 90px #0003;max-height:90vh}
 .lb-dialog::backdrop{background:rgb(9 21 31 / .35);backdrop-filter:blur(3px)}

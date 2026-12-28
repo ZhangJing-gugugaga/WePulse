@@ -549,6 +549,7 @@ function buildMessages(): MockMsg[] {
       replyDirection: 'followUp',
     }),
     makeMsg(25, 'g-dev', '小林', shiftDays(now, 0, 11, 50), '@阿远 明天可以演示吗？', {
+      quote: {senderName:'阿远',text:'@小林 联调排期可以定了吗？'},
       replyDirection: 'mine',
     }),
     makeMsg(1, 'g-project', '小陈', shiftDays(now, -1, 21, 40), '@阿远 明天上午十点前发新版报价'),
@@ -2295,6 +2296,7 @@ const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K>
     const end=q.after?pos:start+n;
     return {older:end<list.length,newer:start>0,items:list.slice(start,end).map(m=>({
       ...m,text:m.withdrawn?'':m.text,mine:m.senderName==='阿远',senderId:m.senderId||m.senderName,
+      quotedId:m.id===25&&!m.withdrawn&&allowed.some(x=>x.id===24&&!x.withdrawn)?24:undefined,
       starred:!m.withdrawn&&savedLibraryMessages.has(m.id),
     }))};
   },

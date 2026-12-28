@@ -28,7 +28,7 @@ export function useLibraryMaterial(still:boolean,hidden:boolean){
     media.addEventListener('change',update);
     return ()=>{serial++;media.removeEventListener('change',update);delete html.dataset.libraryGlass;};
   },[glass,hidden]);
-  return {root,rim,glass};
+  return {root,rim,glass,hiddenPages:prefs.hiddenPages};
 }
 
 export function SkinPicker({settings}:{settings:()=>void}){

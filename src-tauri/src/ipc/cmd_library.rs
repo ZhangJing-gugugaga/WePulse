@@ -77,6 +77,8 @@ pub struct Entry {
     pub type_code: i64,
     pub subtype: Option<i64>,
     pub quoted_id: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quote: Option<super::dto::MsgQuote>,
     pub starred: bool,
 }
 
@@ -262,23 +264,31 @@ pub(super) fn page(db: &Db, account: &str, q: &PageQuery) -> AppResult<Page> {
                 values.push((*id).into());
             }
             let order=if asc { "ASC" } else { "DESC" };
-            let sql = format!("SELECT {HISTORY_COLUMNS},
+            // 先分页，再关联同账号、同会话、同来源的原话。两边均用去除引用副本的正文。
+            let sql = format!("SELECT p.*, q.id, q.sender_name,
+                CASE WHEN q.text_decoded=1 AND q.is_system=0 THEN substr(q.body,1,120) END
+                FROM (SELECT {HISTORY_COLUMNS},
                 EXISTS(SELECT 1 FROM todo_source s JOIN todo t ON t.id=s.todo_id
                      WHERE s.msg_dedupe_key=msg.dedupe_key AND t.account_id=msg.account_id),
-                EXISTS(SELECT 1 FROM library_star f WHERE f.account_id=msg.account_id AND f.msg_id=msg.id) AS starred,
-                (SELECT m.id FROM msg m WHERE m.account_id=msg.account_id AND m.group_id=msg.group_id
-                    AND m.source=msg.source AND m.dedupe_key=msg.quote_msg_key AND m.withdraw_at IS NULL)
+                EXISTS(SELECT 1 FROM library_star f WHERE f.account_id=msg.account_id AND f.msg_id=msg.id) AS starred
                 FROM msg WHERE {HISTORY_SCOPE} {extra}
-                ORDER BY sent_at_utc {order}, id {order} LIMIT {}",n+1);
+                ORDER BY sent_at_utc {order}, id {order} LIMIT {}) p
+                LEFT JOIN (SELECT {HISTORY_COLUMNS}, account_id FROM msg) q
+                  ON q.account_id=?1 AND q.group_id=p.group_id AND q.source=p.source
+                 AND q.dedupe_key=p.quote_msg_key AND q.withdraw_at IS NULL AND p.withdraw_at IS NULL
+                ORDER BY p.sent_at_utc {order},p.id {order}",n+1);
             let mut stmt=conn.prepare(&sql)?;
             let rows=stmt.query_map(params_from_iter(values), |r| {
                 let m=message_repo::map_row(r)?;
                 let mine=crate::domain::attribution::is_account_sender(account,m.sender_id.as_deref().unwrap_or_default());
                 let visible=m.withdraw_at.is_none();
+                let sender_name = r.get(19)?;
                 Ok(Entry {
                     item:super::cmd_message::to_item(&m,r.get(16)?),
                     sender_id:m.sender_id, mine, type_code:m.type_code, subtype:m.type_full.map(|t|t>>32),
-                    quoted_id:if visible {r.get(18)?} else {None}, starred:visible && r.get::<_,bool>(17)?,
+                    quoted_id:r.get(18)?,
+                    quote:r.get::<_,Option<String>>(20)?.map(|text| super::dto::MsgQuote{sender_name,text}),
+                    starred:visible && r.get::<_,bool>(17)?,
                 })
             })?;
             let mut items=rows.collect::<Result<Vec<_>,_>>()?;
@@ -317,6 +327,23 @@ mod tests {
             Ok(())
         }).unwrap();
         db
+    }
+    #[test]
+    fn quote_previews_are_scoped_and_never_copy_nested_or_withdrawn_text() {
+        let db = fixture();
+        db.with(|c| {
+            c.execute_batch("UPDATE msg SET quote_msg_key='k7' WHERE id=6;
+              UPDATE msg SET quote_msg_key='k4' WHERE id=5;
+              UPDATE msg SET quote_msg_key='k1' WHERE id=2;
+              UPDATE msg SET quote_msg_key='k1',source='import' WHERE id=3;")?;
+            Ok(())
+        }).unwrap();
+        let result = page(&db,"a",&PageQuery::default()).unwrap();
+        let reply = result.items.iter().find(|m| m.item.id==6).unwrap();
+        assert_eq!(reply.quoted_id,Some(7));
+        assert_eq!(reply.quote.as_ref().unwrap().text,"确认");
+        assert!(result.items.iter().filter(|m| m.item.id!=6).all(|m| m.quote.is_none() && m.quoted_id.is_none()));
+        assert!(!serde_json::to_string(&result).unwrap().contains("隐藏正文"));
     }
     #[test]
     fn page_boundaries_and_hidden_anchors() {

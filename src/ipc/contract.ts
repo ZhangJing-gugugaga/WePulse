@@ -512,6 +512,7 @@ export interface LibraryMessage extends MsgItem {
   typeCode: number;
   subtype?: number | null;
   quotedId?: number | null;
+  quote?: MsgDetail['quote'];
   starred: boolean;
 }
 

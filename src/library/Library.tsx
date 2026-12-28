@@ -5,6 +5,7 @@ import { listenAll } from '../ipc/events';
 import type { ConfigView, GroupView, LibraryConversation } from '../ipc/contract';
 import { readableError, type LibraryArea } from './libraryModel';
 import { SkinPicker, useLibraryMaterial } from './LibraryAppearance';
+import { optionalPages, pageKeys } from '../skins/model';
 import { Integration } from './Integration';
 import { Profiles } from './Profiles';
 import { Security } from './Security';
@@ -19,12 +20,10 @@ const Analytics=lazy(()=>import('./Analytics').then(m=>({default:m.Analytics})))
 const Assistant=lazy(()=>import('./Assistant').then(m=>({default:m.Assistant})));
 const ExportCenter=lazy(()=>import('./ExportCenter').then(m=>({default:m.ExportCenter})));
 
-const areas = [
-  ['tasks','待办清单', ListChecks], ['chats','聊天记录',MessageCircle], ['search','全局搜索',Search],
-  ['contacts','通讯录',ContactRound], ['saved','收藏',Star], ['media','图片与视频',Images],
-  ['moments','朋友圈',Aperture], ['records','其他资料',FileClock], ['analytics','聊天分析',ChartNoAxesCombined],
-  ['report','年度报告',BookOpenText], ['assistant','AI 助手',Sparkles], ['export','导出中心',Download], ['security','应用锁',LockKeyhole],
-] as const;
+const pageIcons = {search:Search,contacts:ContactRound,saved:Star,media:Images,moments:Aperture,records:FileClock,
+  analytics:ChartNoAxesCombined,report:BookOpenText,assistant:Sparkles,export:Download,security:LockKeyhole};
+const areas = [['tasks','待办清单',ListChecks],['chats','聊天记录',MessageCircle],
+  ...pageKeys.map(k=>[k,optionalPages[k],pageIcons[k]] as const)] as const;
 
 type Snapshot = {config:ConfigView; catalog:LibraryConversation[]; groups:GroupView[]};
 type Jump = {area:LibraryArea; group?:string; anchor?:number; serial:number};
@@ -94,7 +93,7 @@ export default function Library(){
   const groups=snapshot?.groups??[];
   const name=snapshot?.config.account?.maskedId;
   const still=snapshot?.config.display.reduceMotion===true;
-  const {root,rim,glass}=useLibraryMaterial(still,veil);
+  const {root,rim,glass,hiddenPages}=useLibraryMaterial(still,veil);
   return <div ref={root} className="library-root" data-compact={slim} data-still={still}>
     {!veil&&<div className="lb-material" aria-hidden="true"/>}
     {glass&&!veil&&<canvas aria-hidden="true" className="lb-glint" ref={rim}/>}
@@ -104,7 +103,7 @@ export default function Library(){
         <span className="lb-mark"><Activity strokeWidth={2.6} size={21}/></span><strong>WePulse</strong>
         {slim?<ArrowRightFromLine className="lb-collapse"/>:<ArrowLeftToLine className="lb-collapse"/>}
       </button>
-      <nav aria-label="主导航">{areas.map(([id,label,Icon])=><button key={id} title={label+(id==='search'?'  Ctrl + K':'')} aria-label={label}
+      <nav aria-label="主导航">{areas.filter(([id])=>id==='tasks'||id==='chats'||!hiddenPages.includes(id)).map(([id,label,Icon])=><button key={id} title={label+(id==='search'?'  Ctrl + K':'')} aria-label={label}
         aria-current={area===id?'page':undefined} onClick={()=>go(id)}><Icon/><span>{label}</span>{id==='search'&&<kbd>⌃ K</kbd>}</button>)}</nav>
       <footer>
         <button aria-label="打开桌面清单" title="打开桌面清单" onClick={openPanel}><CheckCheck/><span>桌面清单</span></button>

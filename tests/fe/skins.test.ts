@@ -33,6 +33,14 @@ test('偏好损坏不阻止清单打开，且不会引入外部图片',()=>{
   assert.deepEqual(getLook(readPrefs(JSON.stringify(bad)),'panel'),defaults('glass'));
 });
 
+test('主窗口只隐藏可选入口，兼容没有侧栏偏好的旧皮肤配置',()=>{
+  const p=readPrefs(JSON.stringify({skin:'ink',hiddenPages:['tasks','contacts','contacts','chats','settings','unknown'],quoteAbove:true}));
+  assert.deepEqual(p.hiddenPages,['contacts']);
+  assert.equal(p.quoteAbove,true);
+  assert.deepEqual(readPrefs('{"skin":"paper"}').hiddenPages,[]);
+  assert.equal(readPrefs('{"skin":"glass","quoteAbove":"yes"}').quoteAbove,false);
+});
+
 test('12 套底色上的主要文字、强调色以及自定义低对比色均至少 4.5 比 1',()=>{
   for(const skin of names) for(const [base,accent] of skins[skin].colors){
     for(const original of [accent,base,'#162932','#faf9f3','#334150','#556372','#dce2e4','#aeb9be','#ff3366','#22aa88']){

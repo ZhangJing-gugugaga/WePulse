@@ -4,6 +4,7 @@ import { invokeCmd } from '../ipc/client';
 import type { GroupView, LibraryConversation, LibraryMessage, LibraryPage, LibraryQuery } from '../ipc/contract';
 import { categories, filterRange, localStamp, mergeMessages, messageTitle, readableError, type LibraryArea } from './libraryModel';
 import { MessageActions } from './MessageActions';
+import { useAppearance } from '../skins/appearance';
 
 type Props={
   area: LibraryArea; group?:string; anchor?:number;
@@ -23,6 +24,7 @@ function Match({text,query}:{text:string;query:string}){
   return i<0?<>{text}</>:<>{text.slice(0,i)}<mark>{text.slice(i,i+query.length)}</mark>{text.slice(i+query.length)}</>;
 }
 export function Chat({area,group,anchor,go,notify,catalog,groups,revision,busy,refresh,settings}:Props) {
+  const {quoteAbove}=useAppearance();
   const chat=area==='chats', gallery=area==='media';
   const [selected,pick]=useState(group??(chat&&!anchor?catalog[0]?.id:''));
   const [focus,setFocus]=useState(anchor);
@@ -143,6 +145,11 @@ export function Chat({area,group,anchor,go,notify,catalog,groups,revision,busy,r
         {(flow?[...page.items].reverse():page.items).map(m=>{
           const label=m.mine?'我':m.senderName||(m.isSystem?'系统消息':'未署名');
           const title=messageTitle(m);
+          const quote=!m.withdrawn&&m.quotedId!=null&&<button className="lb-quote" aria-label="查看引用的原话"
+            onClick={()=>go('chats',m.groupId,m.quotedId!)}>
+            <span>{m.quote?.text?(m.quote.senderName?m.quote.senderName+'　':'')+m.quote.text:'查看引用的原话'}</span>
+            <ChevronRight size={13}/>
+          </button>;
           return <article key={m.id} data-mine={flow&&m.mine} data-focused={focus===m.id} className="lb-message">
             {flow&&<Avatar name={label}/>}
             <div className="lb-body"><header>
@@ -152,11 +159,12 @@ export function Chat({area,group,anchor,go,notify,catalog,groups,revision,busy,r
               {m.hasTodo&&<button className="lb-linked-flag" onClick={()=>setAction(m.id)}><ListChecks size={14}/>已关联</button>}
               {m.starred&&<Star className="lb-star" size={13} fill="currentColor"/>}
             </header>
+            {quoteAbove&&quote}
             <div className="lb-text" data-withdrawn={m.withdrawn}>
               {gallery&&(m.typeCode===3?<Image/>:<FileText/>)}
               <Match text={title} query={keyword.trim()}/>
-              {m.quotedId&&<button className="lb-quote" onClick={()=>go('chats',m.groupId,m.quotedId!)}>查看引用的原话 <ChevronRight size={13}/></button>}
-            </div></div>
+            </div>
+            {!quoteAbove&&quote}</div>
             <div className="lb-actions">
               {!flow&&<button className="lb-icon" aria-label="定位原话" title="定位原话" onClick={()=>go('chats',m.groupId,m.id)}><LocateFixed/></button>}
               {!m.withdrawn&&<>

@@ -33,6 +33,12 @@ export type Look = ReturnType<typeof defaults>;
 type Profile = Partial<Record<Surface,Look>>;
 export const colorModes={skin:'沿用皮肤',light:'浅色',dark:'深色',system:'跟随系统'} as const;
 export type ColorMode=keyof typeof colorModes;
+export const optionalPages={
+  search:'全局搜索',contacts:'通讯录',saved:'收藏',media:'图片与视频',moments:'朋友圈',records:'其他资料',
+  analytics:'聊天分析',report:'年度报告',assistant:'AI 助手',export:'导出中心',security:'应用锁',
+} as const;
+export type OptionalPage=keyof typeof optionalPages;
+export const pageKeys=Object.keys(optionalPages) as OptionalPage[];
 // 优先使用用户给同一皮肤保存的色组。纸质的两套预设都偏亮，深色用暖棕纸底。
 export function skinPalette(skin:Skin,look:Look,mode:ColorMode,systemDark:boolean) {
   const chosen=look.colors[look.tone]??look.colors[0]!;
@@ -43,6 +49,8 @@ export function skinPalette(skin:Skin,look:Look,mode:ColorMode,systemDark:boolea
     ?? {base:'#312722',accent:'#ffb496'};
 }
 export interface Preferences {
+  hiddenPages:OptionalPage[];
+  quoteAbove:boolean;
   colorMode:ColorMode;
   skin:Skin;
   profiles:Partial<Record<Skin,Profile>>;
@@ -53,7 +61,7 @@ export interface Preferences {
   detailed:boolean;
   showScrollbar:boolean;
 }
-export const initial: Preferences = {colorMode:'skin',skin:'glass', profiles:{}, linked:true, size:0, method:'click', hold:520, detailed:false, showScrollbar:false};
+export const initial: Preferences = {hiddenPages:[],quoteAbove:false,colorMode:'skin',skin:'glass', profiles:{}, linked:true, size:0, method:'click', hold:520, detailed:false, showScrollbar:false};
 export function getLook(p:Preferences, target:Surface) {
   const profile=p.profiles[p.skin];
   return profile?.[p.linked?'panel':target] ?? profile?.panel ?? defaults(p.skin);
@@ -82,6 +90,8 @@ export function readPrefs(raw:string|null):Preferences {
     if (!names.includes(data.skin)) return initial;
     const p:Preferences={...initial,skin:data.skin, profiles:{}, linked:data.linked!==false, detailed:data.detailed===true, showScrollbar:data.showScrollbar===true};
     if (typeof data.colorMode==='string' && Object.hasOwn(colorModes,data.colorMode)) p.colorMode=data.colorMode;
+    if (Array.isArray(data.hiddenPages)) p.hiddenPages=pageKeys.filter(key=>data.hiddenPages.includes(key));
+    p.quoteAbove=data.quoteAbove===true;
     if (['click','swipe','hold'].includes(data.method)) p.method=data.method;
     if (Number.isInteger(data.size) && data.size>=-1 && data.size<=6) p.size=data.size;
     if (Number.isInteger(data.hold) && data.hold>=300 && data.hold<=1200) p.hold=data.hold;

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check } from 'lucide-react';
-import { colorModes, type ColorMode, defaults, editLook, getLook, linkWindows, names, skins, windows, type Look, type Skin, type Surface } from './model';
+import { colorModes, type ColorMode, defaults, editLook, getLook, linkWindows, names, optionalPages, pageKeys, skins, windows, type Look, type Skin, type Surface } from './model';
 import { saveAppearance, useAppearance } from './appearance';
 import { updateGlassRowRay, useGlassRim } from './glassOptics';
 import { playPreviewRitual } from './ritualMotion';
@@ -421,8 +421,6 @@ export function AppearanceSettings({ reduce }: { reduce: boolean }) {
 
       <h3>清单怎么看、怎么完成</h3>
       <div className="wp-material-controls">
-        <Choices label="明暗模式" values={Object.values(colorModes)} index={Object.keys(colorModes).indexOf(p.colorMode)}
-          choose={(i)=>save({...p,colorMode:Object.keys(colorModes)[i] as ColorMode})}/>
         <div>
           <Choices
             label="默认视图"
@@ -458,6 +456,22 @@ export function AppearanceSettings({ reduce }: { reduce: boolean }) {
             撤销按 Ctrl + Z。
           </p>
         </div>
+      </div>
+      <h3>主窗口与聊天</h3>
+      <Choices label="引用消息样式" values={['引用在上','引用在下']} index={p.quoteAbove?0:1}
+        choose={i=>save({...p,quoteAbove:i===0})}/>
+      <div className="wp-choice">
+        <span>侧栏入口</span>
+        <button type="button" className="wp-reset-look" disabled={!p.hiddenPages.length}
+          onClick={()=>save({...p,hiddenPages:[]})}>恢复全部入口</button>
+      </div>
+      <p>待办清单、聊天记录和设置始终显示。隐藏入口后，仍可以通过快捷键或相关页面打开。</p>
+      <div className="wp-sidebar-options" role="group" aria-label="侧栏入口">
+        {pageKeys.map(key=><label className="wp-switch" key={key}>
+          <input type="checkbox" checked={!p.hiddenPages.includes(key)} onChange={e=>save({...p,hiddenPages:e.target.checked?
+            p.hiddenPages.filter(k=>k!==key):[...p.hiddenPages,key]})}/>
+          {optionalPages[key]}
+        </label>)}
       </div>
     </section>
   );

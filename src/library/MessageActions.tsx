@@ -4,6 +4,7 @@ import { invokeCmd } from '../ipc/client';
 import type { MsgDetail, ReplyDirection } from '../ipc/contract';
 import { fromLocalInput } from '../lib/format';
 import { localStamp, readableError } from './libraryModel';
+import { useAppearance } from '../skins/appearance';
 
 type Props = {
   id: number;
@@ -15,6 +16,7 @@ type Props = {
 };
 
 export function MessageActions({id,direction,close,notify,changed,locate}:Props) {
+  const {quoteAbove}=useAppearance();
   const dialog=useRef<HTMLDialogElement>(null);
   const [detail,setDetail]=useState<MsgDetail>();
   const [error,setError]=useState('');
@@ -45,12 +47,14 @@ export function MessageActions({id,direction,close,notify,changed,locate}:Props)
     }catch(e){setError(readableError(e));}finally{setBusy(false);}
   };
   const open=(todoId:string)=>void invokeCmd('island_show_panel',{todoId}).then(close).catch(e=>setError(readableError(e)));
+  const quote=detail?.quote&&!detail.withdrawn&&<p className="lb-quote">引用 {detail.quote.senderName}　{detail.quote.text||'原话暂不可用'}</p>;
   return <dialog ref={dialog} className="lb-dialog" aria-label="原话与待办" onCancel={e=>{e.preventDefault();close();}} onClick={e=>{if(e.target===dialog.current)close();}}>
     <div>
       <header><h2>原话与待办</h2><button className="lb-icon" aria-label="关闭" onClick={close}><X/></button></header>
       {detail?<><small>{detail.senderName||'未署名'} · {localStamp(detail.sentAtLocal)}</small>
+        {quoteAbove&&quote}
         <p className="lb-origin">{detail.withdrawn?'消息已撤回':detail.text||'暂无正文'}</p>
-        {detail.quote&&!detail.withdrawn&&<p className="lb-quote">引用 {detail.quote.senderName}　{detail.quote.text}</p>}
+        {!quoteAbove&&quote}
         {locate&&<button className="lb-link" onClick={()=>locate(id)}>定位到聊天记录 <ArrowUpRight size={14}/></button>}
         {detail.todos.length>0&&<div className="lb-linked"><h3>已关联的待办</h3>{detail.todos.map(t=><button className="lib-btn" key={t.id} onClick={()=>open(t.id)}>{t.title} <ArrowUpRight size={16}/></button>)}</div>}
         {!detail.withdrawn&&!detail.isSystem&&detail.textDecoded&&
