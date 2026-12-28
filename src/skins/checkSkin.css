@@ -1,0 +1,38 @@
+/* 桌面清单、主窗口、设置样片共用的完成标记。手势和命中区由 skins.css 管理。 */
+:root[data-skin="paper"] .wp-check-box {
+  border-radius: 3px !important;
+  border-width: 1.6px !important;
+  transform: rotate(-4deg);
+}
+:root[data-skin="paper"] .wp-check:hover .wp-check-box { transform: rotate(2deg) scale(1.08); }
+:root[data-skin="board"] .wp-check-box { border-radius: 2px !important; }
+:root[data-skin="vinyl"] .wp-check-box { border-radius: 50% !important; border-width: 2px !important; }
+:root[data-skin="vinyl"] .wp-check--on .wp-check-box { box-shadow: 0 0 0 3px var(--sk-base) !important; }
+:root[data-skin="ink"] .wp-check-box { border-radius: 50% 46% 52% 48% !important; border-width: 1.5px !important; }
+:root[data-skin="print"] .wp-check-box { border-radius: 0 !important; border: 2px solid var(--sk-fg) !important; background: transparent !important; }
+:root:is([data-skin="paper"],[data-skin="ink"],[data-skin="vinyl"],[data-skin="board"]) .wp-check-box {
+  border-color: color-mix(in srgb, var(--sk-fg) 60%, transparent) !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+:root[data-skin] .wp-check:hover .wp-check-box { border-color: var(--sk-accent) !important; }
+:root[data-skin] .wp-check--on .wp-check-box {
+  background: var(--sk-accent) !important;
+  border-color: var(--sk-accent) !important;
+}
+
+:root[data-skin="glass"] .wp-check-box {
+  background: var(--m-card-fill, rgba(255,255,255,.07)) !important;
+  border: 1.5px solid color-mix(in srgb, var(--m-ink-solid, #f5fbff) 45%, transparent) !important;
+  backdrop-filter: none !important;
+  border-radius: 50% !important;
+  box-shadow: inset 0 1px 2px rgba(255,255,255,.28), inset 0 -2px 3px rgba(0,20,35,.16);
+  transition: background-color 180ms var(--g-ease-out,ease-out), border-color 180ms var(--g-ease-out,ease-out), transform 200ms var(--g-ease-overshoot,cubic-bezier(.34,1.56,.64,1));
+}
+:root[data-win="library"][data-skin="glass"][data-pale="true"] .wp-check-box {
+  --m-ink-solid: #0c1c26;
+  --m-card-fill: rgba(255,255,255,.42);
+}
+:root[data-skin="glass"] .wp-check--on .wp-check-box {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--sk-accent) 20%, transparent), inset 0 1px 1px rgba(255,255,255,.5) !important;
+}

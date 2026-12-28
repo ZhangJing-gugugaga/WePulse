@@ -22,7 +22,7 @@ export interface Options {
   format: keyof typeof formats;
   mode: 'copy'|'overwrite'|'incremental';
   layout: 'fixed'|'job';
-  names: 'display'|'id'|'anonymous';
+  names: 'display'|'remark'|'roomName'|'nickname'|'id'|'anonymous';
   types: number[];
   days?: number;
   from?: string;

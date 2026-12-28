@@ -5,7 +5,7 @@
 use rusqlite::Connection;
 
 /// 当前迁移版本。
-pub const SCHEMA_VERSION: i64 = 5;
+pub const SCHEMA_VERSION: i64 = 6;
 
 /// 执行迁移（幂等）。
 pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
@@ -71,6 +71,20 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
          CREATE INDEX IF NOT EXISTS idx_msg_account_time ON msg(account_id, sent_at_utc DESC, id DESC);
          CREATE INDEX IF NOT EXISTS idx_msg_account_group_time ON msg(account_id, group_id, sent_at_utc DESC, id DESC);
 
+         CREATE TABLE IF NOT EXISTS library_directory (
+           account_id TEXT NOT NULL, room TEXT NOT NULL, username TEXT NOT NULL,
+           display_name TEXT NOT NULL, kind TEXT NOT NULL, nickname TEXT NOT NULL,
+           remark TEXT NOT NULL, alias TEXT NOT NULL, room_name TEXT NOT NULL, updated_at TEXT NOT NULL,
+           PRIMARY KEY(account_id,room,username));
+         CREATE TRIGGER IF NOT EXISTS clear_directory_members AFTER DELETE ON chat_group
+         BEGIN
+           DELETE FROM library_directory WHERE account_id=OLD.account_id AND room=OLD.id AND room<>'';
+         END;
+         CREATE TRIGGER IF NOT EXISTS revoke_directory_members AFTER UPDATE OF selected,paused,policy ON chat_group
+         WHEN NEW.selected=0 OR NEW.paused=1 OR NEW.policy IN ('paused','intelOnly')
+         BEGIN
+           DELETE FROM library_directory WHERE account_id=OLD.account_id AND room=OLD.id AND room<>'';
+         END;
          CREATE TABLE IF NOT EXISTS library_archive (
            account_id TEXT NOT NULL, section TEXT NOT NULL, entry_id TEXT NOT NULL,
            stamp INTEGER NOT NULL, author TEXT NOT NULL, username TEXT NOT NULL,
@@ -239,9 +253,9 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     tx.commit()
 }
 
-/// 表数量（测试断言用：21 张业务表 + sqlite 内部表不计）。
+/// 表数量（测试断言用，sqlite 内部表不计）。
 pub fn business_table_count(conn: &Connection) -> rusqlite::Result<i64> {
-    const TABLES: [&str; 21] = [
+    const TABLES: [&str; 22] = [
         "meta",
         "setting",
         "account",
@@ -263,6 +277,7 @@ pub fn business_table_count(conn: &Connection) -> rusqlite::Result<i64> {
         "library_star",
         "library_archive",
         "library_media",
+        "library_directory",
     ];
     let mut count = 0;
     for table in TABLES {
@@ -285,7 +300,7 @@ mod tests {
         let conn = Connection::open_in_memory().expect("内存库");
         migrate(&conn).expect("第一次迁移");
         migrate(&conn).expect("第二次迁移（幂等）");
-        assert_eq!(business_table_count(&conn).expect("统计表数"), 21);
+        assert_eq!(business_table_count(&conn).expect("统计表数"), 22);
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .expect("读版本");

@@ -38,6 +38,20 @@ const main=async()=>{
       const id=await row.getAttribute('data-todo-id');
       const check=row.getByRole('button',{name:'标为完成'});
       const title=row.locator('button.lb-task-title');
+      const dimensions=await check.evaluate(button=>{
+        const box=button.querySelector('.wp-check-box');
+        return [button.offsetWidth,button.offsetHeight,box?.offsetWidth,getComputedStyle(box.querySelector('svg')).visibility];
+      });
+      assert(dimensions[0]>=24&&dimensions[1]>=24&&dimensions[2]<dimensions[0],'点击区应大于勾选标记');
+      assert.equal(dimensions[3],'hidden','未完成时不显示叠加图标');
+      if(method==='click'){
+        const mark=page=>page.locator('.wp-row .wp-check:not(.wp-check--on) .wp-check-box').first().evaluate(el=>{
+          const s=getComputedStyle(el);
+          return [s.width,s.height,s.borderRadius,s.borderColor,s.backgroundColor,s.boxShadow];
+        });
+        await p.waitForTimeout(320);
+        assert.deepEqual(await mark(p),await mark(panel),'主窗口完成标记应与清单一致');
+      }
       await row.scrollIntoViewIfNeeded();
       await p.evaluate(()=>{
         window.observed={enter:false,leave:false};

@@ -12,6 +12,7 @@
 | 组件 | 版本 | 许可证 | 用途 |
 | --- | --- | --- | --- |
 | Tauri（`tauri` / `tauri-build`） | 2.13.0 / 2.8.0 | MIT 或 Apache-2.0 | 桌面宿主，复用系统 WebView2 |
+| [prost](https://github.com/tokio-rs/prost) | 0.14.6 | Apache-2.0 | 从用户确认的快照读取群名单，兼容 Rust 1.88。派生宏和编译依赖版本见 Cargo.lock |
 | `tauri-plugin-notification` | 2.8.1 | MIT 或 Apache-2.0 | 系统 Toast 通知 |
 | `tauri-plugin-window-state` | 2.5.1 | MIT 或 Apache-2.0 | 窗口位置记忆 |
 | `tauri-plugin-single-instance` | 2.5.5 | MIT 或 Apache-2.0 | 单实例，避免重复常驻 |

@@ -228,9 +228,11 @@ export function ExportCenter({groups,initialGroup,revision,notify,locate}:{group
         </div>}
         <small>图片、语音、视频和文件保留消息说明，不包含附件原件或头像。</small>
         <label className="ex-field">发送人<select value={options.names} onChange={e=>patch({names:e.target.value as Options['names']})}>
-          <option value="display">已记录的名称</option><option value="id">微信 ID</option><option value="anonymous">使用代称</option>
+          <option value="display">已记录的名称</option><option value="remark">优先用备注</option><option value="roomName">优先用群昵称</option>
+          <option value="nickname">优先用微信昵称</option><option value="id">微信 ID</option><option value="anonymous">使用代称</option>
         </select></label>
         {options.names==='anonymous'&&<small>替换会话名、发送人和标识。消息正文仍可能包含个人信息。</small>}
+        {['remark','roomName','nickname'].includes(options.names)&&<small>取自「通讯录 → 从微信更新」保存的本机资料。没有对应称呼时，沿用聊天中已记录的名称。</small>}
         {canLink&&<label className="ex-check"><input type="checkbox" checked={options.linkedTodos} onChange={e=>patch({linkedTodos:e.target.checked})}/>附上关联待办标题</label>}
         <label className="ex-field">保存方式<select value={options.layout} onChange={e=>patch({layout:e.target.value as Options['layout']})}>
           <option value="fixed">固定目录</option><option value="job">每次新建目录</option>

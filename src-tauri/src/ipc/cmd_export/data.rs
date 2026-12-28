@@ -142,6 +142,8 @@ pub(super) struct Version {
     pub rows: u64,
     pub high: i64,
     updated: Option<String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    labels: BTreeMap<String, String>,
 }
 pub(super) struct Chat<'a> {
     pub account: &'a str,
@@ -177,7 +179,7 @@ impl<'a> Chat<'a> {
             id.to_owned()
         }
     }
-    fn sender(&self, sender: &str, name: &str) -> (String, String, bool) {
+    fn sender(&self, sender: &str, name: &str, version: &Version) -> (String, String, bool) {
         let mine = is_account_sender(self.account, sender);
         let id = if mine {
             self.account
@@ -192,11 +194,34 @@ impl<'a> Chat<'a> {
             Names::Anonymous if mine => "我".to_owned(),
             Names::Anonymous => format!("成员 {}", &self.alias(id)[..6]),
             Names::Id => id.to_owned(),
-            Names::Display if !name.trim().is_empty() => name.to_owned(),
+            _ if version.labels.contains_key(id) => version.labels[id].clone(),
+            _ if !name.trim().is_empty() => name.to_owned(),
             _ if mine => "我".to_owned(),
             _ => id.to_owned(),
         };
         (self.alias(id), display, mine)
+    }
+    // 整个会话使用同一份称呼。资料更新会改变导出签名，避免增量跳过改过备注的会话。
+    fn labels(&self, conn: &Connection, private: bool) -> AppResult<BTreeMap<String, String>> {
+        let field = match self.options.names {
+            Names::Remark => "remark",
+            Names::RoomName if !private => "room_name",
+            Names::Nickname => "nickname",
+            _ => return Ok(BTreeMap::new()),
+        };
+        let predicate = if private {
+            "room='' AND username=?2"
+        } else {
+            "room=?2"
+        };
+        let mut stmt = conn.prepare(&format!(
+            "SELECT username,{field} FROM library_directory
+            WHERE account_id=?1 AND {predicate} AND trim({field})<>''"
+        ))?;
+        let labels = stmt
+            .query_map([self.account, self.group], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(labels)
     }
     pub fn version(&self, conn: &Connection, high: i64) -> AppResult<Version> {
         let name:String=conn.query_row(
@@ -204,6 +229,7 @@ impl<'a> Chat<'a> {
             WHERE account_id=?1 AND id=?2 AND selected=1 AND paused=0 AND policy NOT IN ('paused','intelOnly')",
             [self.account,self.group],|r|r.get(0)).optional()?.ok_or_else(||invalid("会话未启用或已暂停，未导出。"))?;
         let private = conversation_type(self.group) == "private";
+        let labels = self.labels(conn, private)?;
         let name = if self.options.names == Names::Anonymous {
             format!(
                 "{} {}",
@@ -237,6 +263,7 @@ impl<'a> Chat<'a> {
                     rows: r.get(0)?,
                     high: r.get(1)?,
                     updated: r.get(2)?,
+                    labels,
                 })
             },
         )?)
@@ -244,9 +271,9 @@ impl<'a> Chat<'a> {
     pub fn members(&self, conn: &Connection, v: &Version) -> AppResult<BTreeMap<String, String>> {
         let mut out = BTreeMap::new();
         if v.identity.private {
-            let (_, name, _) = self.sender(self.account, "我");
+            let (_, name, _) = self.sender(self.account, "我", v);
             out.insert(v.identity.owner.clone(), name);
-            let (_, name, _) = self.sender(self.group, &v.identity.name);
+            let (_, name, _) = self.sender(self.group, &v.identity.name, v);
             out.insert(v.identity.group.clone(), name);
             return Ok(out);
         }
@@ -260,7 +287,8 @@ impl<'a> Chat<'a> {
             v.high
         ])?;
         while let Some(row) = rows.next()? {
-            let (id, name, _) = self.sender(&row.get::<_, String>(0)?, &row.get::<_, String>(1)?);
+            let (id, name, _) =
+                self.sender(&row.get::<_, String>(0)?, &row.get::<_, String>(1)?, v);
             out.insert(id, name);
         }
         Ok(out)
@@ -268,7 +296,7 @@ impl<'a> Chat<'a> {
     pub fn page(
         &self,
         conn: &Connection,
-        high: i64,
+        version: &Version,
         cursor: &(String, i64),
     ) -> AppResult<Vec<Message>> {
         // 关联标题可能来自多条消息。任一来源不可见时不带出该标题。
@@ -301,7 +329,7 @@ impl<'a> Chat<'a> {
             self.group,
             self.range.0,
             self.range.1,
-            high,
+            version.high,
             cursor.0,
             cursor.1
         ])?;
@@ -315,7 +343,7 @@ impl<'a> Chat<'a> {
                 .timestamp();
             let sender_id = row.get::<_, Option<String>>(5)?.unwrap_or_default();
             let sender_name = row.get::<_, Option<String>>(6)?.unwrap_or_default();
-            let (sender, name, mine) = self.sender(&sender_id, &sender_name);
+            let (sender, name, mine) = self.sender(&sender_id, &sender_name, version);
             let kind: u8 = row.get(17)?;
             let content: String = if row.get::<_, bool>(11)? {
                 row.get(10)?

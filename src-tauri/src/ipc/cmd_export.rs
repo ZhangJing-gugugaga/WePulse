@@ -26,6 +26,7 @@ use uuid::Uuid;
 pub(crate) mod archive;
 mod bridge;
 mod data;
+pub(crate) mod directory;
 mod tables;
 pub(super) use bridge::{api_export, chatlab_sync, records};
 #[tauri::command(async)]
@@ -72,6 +73,9 @@ enum Layout {
 enum Names {
     #[default]
     Display,
+    Remark,
+    RoomName,
+    Nickname,
     Id,
     Anonymous,
 }

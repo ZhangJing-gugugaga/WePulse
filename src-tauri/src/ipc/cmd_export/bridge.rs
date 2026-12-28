@@ -45,7 +45,7 @@ pub(in crate::ipc) fn chatlab_sync(
         if version.identity.private{members=chat.members(conn,&version)?;}
         // since 为秒级游标，分页边界必须保留同一秒内的所有消息。
         'pages:loop{
-            let page=chat.page(conn,version.high,&cursor)?;
+            let page=chat.page(conn,&version,&cursor)?;
             if page.is_empty(){break;}
             for item in page{
                 if messages.len()>=limit&&item.timestamp!=last{more=true;break 'pages;}

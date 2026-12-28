@@ -245,7 +245,7 @@ pub(super) fn write_chat(
     formats::write(&mut file, options, &version.identity, members, |visit| {
         while count < version.rows {
             task.check(state)?;
-            let page = state.db.with(|c| chat.page(c, version.high, &cursor))?;
+            let page = state.db.with(|c| chat.page(c, &version, &cursor))?;
             if page.is_empty() {
                 break;
             }

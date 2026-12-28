@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowUpRight, Check, Circle, CircleCheck, ListChecks, LocateFixed, Plus, RotateCcw } from 'lucide-react';
+import { ArrowUpRight, Check, ListChecks, LocateFixed, Plus, RotateCcw } from 'lucide-react';
 import type { Bucket, MsgItem, ReplyDirection, TodoListResult, TodoItem } from '../ipc/contract';
 import { invokeCmd } from '../ipc/client';
 import { BUCKET_LABEL } from '../lib/labels';
@@ -129,11 +129,11 @@ function LibraryTask({item:t,disabled,complete,open,locate,hint}:{
   const label=done?'重新打开':'标为完成';
   return <div className="wp-row-slot"><article className="lb-task wp-row" data-todo-id={t.id}
     onPointerMove={e=>{if(document.documentElement.dataset.skin==='glass')updateGlassRowRay(e.target,e.clientX);}}>
-    <button className="lb-icon wp-check-box" aria-label={label} title={!done&&gesture.method==='hold'?'按住圆圈完成':label}
+    <button className={'wp-check'+(done?' wp-check--on':'')} aria-label={label} title={!done&&gesture.method==='hold'?'按住圆圈完成':label}
       disabled={disabled} {...gesture.check} onClick={e=>{
         if(gesture.shouldIgnoreCheckClick(e))return;
         if(done||gesture.method!=='hold'||e.detail===0)gesture.finish();
-      }}>{done?<CircleCheck/>:<Circle/>}</button>
+      }}><span className="wp-check-box" aria-hidden="true"><Check size={13} strokeWidth={3}/></span></button>
     <button className="lb-task-title" ref={gesture.title} disabled={disabled} {...gesture.swipe}
       title={gesture.method==='swipe'&&!done?'横划完成，单击打开详情':'打开详情'} onClick={e=>{
         if(!gesture.suppress.current||!e.detail)open();

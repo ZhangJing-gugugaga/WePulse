@@ -253,6 +253,7 @@ function defaultCfg(currentGroups: GroupView[]): ConfigView {
 let cfg: ConfigView = defaultCfg([]);
 
 let groups: GroupView[] = [];
+let hasDirectory=false;
 let messages: MockMsg[] = [];
 const ignoredReplies = new Set<number>();
 let todos: MockTodo[] = [];
@@ -2211,15 +2212,31 @@ const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K>
 
   analytics_report: async ({query}) => (await import('../library/analyticsDemo')).analyticsDemo(query),
   analytics_save: async ({file}) => (await import('../library/analyticsDemo')).saveDemo(file),
+  library_directory: ({action})=>{
+    hasDirectory=action==='refresh';
+    const available=groups.filter(g=>g.selected&&!g.paused&&!['paused','intelOnly'].includes(g.policy));
+    const rooms=available.filter(g=>g.kind==='group').length;
+    return hasDirectory?{contacts:available.length+1,groups:rooms,members:rooms*2}:{contacts:0,groups:0,members:0};
+  },
   library_table: ({request:q})=>{
-    const names:Record<typeof q.dataset,string>={contacts:'通讯录',members:'发言成员',calls:'通话记录',withdrawals:'撤回记录',payments:'转账与红包',verifications:'好友验证'};
+    const names:Record<typeof q.dataset,string>={contacts:'通讯录',directory:'微信通讯录',roster:'群名单',members:'发言成员',calls:'通话记录',withdrawals:'撤回记录',payments:'转账与红包',verifications:'好友验证'};
     const scope=groups.filter(g=>g.selected&&!g.paused&&!['paused','intelOnly'].includes(g.policy)&&(!q.groupId||g.id===q.groupId));
     const allowed=visibleMessages().filter(m=>(!q.from||Date.parse(m.sentAtLocal)>=Date.parse(q.from))&&(!q.to||Date.parse(m.sentAtLocal)<=Date.parse(q.to)));
     const rows:import('../library/Directory').TableData['rows']=[];
-    const cols=q.dataset==='contacts'?['名称','会话 ID','类别','人数','最近消息']:q.dataset==='members'?['名称','成员 ID','会话','消息数','最近发言']:['时间','会话','内容'];
+    const cols=q.dataset==='directory'?['名称','微信 ID','类别','昵称','备注','微信号','更新时间']:q.dataset==='roster'?['名称','成员 ID','群聊','身份','群昵称','昵称','备注','群 ID','更新时间']:q.dataset==='contacts'?['名称','会话 ID','类别','人数','最近消息']:q.dataset==='members'?['名称','成员 ID','会话','消息数','最近发言']:['时间','会话','内容'];
+    const stamp='2026-12-22 09:30:00';
+    if(q.dataset==='directory'&&hasDirectory&&(!q.kind||q.kind==='公众号'))rows.push({group:'gh_sample',values:['读书简报','gh_sample','公众号','读书简报','','',stamp]});
     for(const group of scope){
       const list=allowed.filter(m=>m.groupId===group.id);
-      if(q.dataset==='contacts'){
+      if(q.dataset==='directory'){
+        const kind=group.kind==='private'?'好友':'群聊';
+        if(hasDirectory&&(!q.kind||q.kind===kind))rows.push({group:group.id,values:[group.name,group.id,kind,group.name,'','',stamp]});
+      }else if(q.dataset==='roster'){
+        if(hasDirectory&&group.kind==='group'){
+          rows.push({group:group.id,values:['小林','sample-lin',group.name,'群主','林同学','小林','',group.id,stamp]},
+            {group:group.id,values:['安然','sample-an',group.name,'成员','安然','平安','',group.id,stamp]});
+        }
+      }else if(q.dataset==='contacts'){
         const type=group.kind==='private'?'好友':'群聊';
         if(!q.kind||q.kind===type)rows.push({group:group.id,values:[group.name,group.id,type,String(group.memberCount||''),list[0]?.sentAtLocal.slice(0,10)||'']});
       }else if(q.dataset==='members'){

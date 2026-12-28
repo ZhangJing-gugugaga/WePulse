@@ -339,3 +339,144 @@ fn contact_member_and_event_tables_respect_scope_and_share_spreadsheet_writer() 
     let q = serde_json::from_value(json!({"dataset":"members","format":"vcf"})).unwrap();
     assert!(tables::collect(&state, "me", &q).is_err());
 }
+
+#[test]
+fn directory_names_follow_selected_chat_and_refresh_incremental_exports() {
+    let (state, home, mut spec) = fixture();
+    state.db.with(|db|{
+        db.execute_batch("INSERT INTO library_directory(account_id,room,username,display_name,kind,nickname,remark,alias,room_name,updated_at)
+            VALUES ('me','g@chatroom','peer','同事','群主','张三','项目对接人','','群内称呼',''),
+                   ('another','g@chatroom','peer','同事','群主','错误昵称','错误备注','','错误群昵称',''),
+                   ('me','','peer','联系人','好友','私聊昵称','私聊备注','','','');")?;
+        Ok(())
+    }).unwrap();
+    spec.options.groups = vec!["g@chatroom".to_owned()];
+    spec.options.format = Format::ChatlabJson;
+    let export = |spec: &Spec| {
+        let report = run(&state, spec);
+        assert_eq!(report.written, 1, "{:?}", report.errors);
+        let bytes = fs::read(home.0.join(&report.files[0])).unwrap();
+        serde_json::from_slice::<Value>(&bytes).unwrap()
+    };
+    for (kind, expected) in [
+        (Names::Display, "小张"),
+        (Names::Nickname, "张三"),
+        (Names::Remark, "项目对接人"),
+        (Names::RoomName, "群内称呼"),
+    ] {
+        spec.options.names = kind;
+        let result = export(&spec);
+        assert_eq!(result["members"][0]["accountName"], expected);
+        assert_eq!(result["messages"][0]["accountName"], expected);
+        assert!(!result.to_string().contains("错误"));
+    }
+    spec.options.names = Names::Anonymous;
+    let anonymous = export(&spec).to_string();
+    for hint in ["小张", "张三", "项目对接人", "群内称呼"] {
+        assert!(!anonymous.contains(hint));
+    }
+    spec.options.groups = vec!["peer".to_owned()];
+    spec.options.names = Names::Remark;
+    spec.options.mode = Mode::Incremental;
+    assert_eq!(export(&spec)["messages"][0]["accountName"], "私聊备注");
+    assert_eq!(run(&state, &spec).unchanged, 1);
+    state
+        .db
+        .with(|db| {
+            db.execute(
+                "UPDATE library_directory SET remark='新称呼' WHERE room='' AND account_id='me'",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(export(&spec)["messages"][0]["accountName"], "新称呼");
+}
+
+#[test]
+fn directory_is_opt_in_and_keeps_silent_members_separate_from_speakers() {
+    let (state, home, _) = fixture();
+    let path = home.0.join("test-contacts.db");
+    let external = rusqlite::Connection::open(&path).unwrap();
+    external.execute_batch("CREATE TABLE contact(username TEXT, local_type INTEGER, delete_flag INTEGER, remark TEXT, nick_name TEXT, alias TEXT, verify_flag INTEGER);
+        INSERT INTO contact VALUES
+        ('peer',1,0,'同事','小张','zhang',0), ('g@chatroom',2,0,'','会议','',0),
+        ('quiet',3,0,'','安静成员','',0), ('old',1,1,'','旧友','',0),
+        ('gh_demo',1,0,'','简报','',8), ('filehelper',1,0,'','助手','',0);
+        CREATE TABLE chat_room(username TEXT, owner TEXT, ext_buffer BLOB);
+        INSERT INTO chat_room VALUES ('g@chatroom','peer',X'0A060A04706565720A0B0A05717569657412024142'),
+                                     ('notselected@chatroom','quiet',X'FF');").unwrap();
+    let query =
+        |v: Value| tables::collect(&state, "me", &serde_json::from_value(v).unwrap()).unwrap();
+    let read = |dataset: &str| query(json!({"dataset":dataset}));
+    assert!(read("roster").rows.is_empty());
+    assert!(read("directory").rows.is_empty());
+    let update = || directory::replace(&state, "me", Some(std::slice::from_ref(&path)));
+    assert_eq!(
+        update().unwrap(),
+        json!({"contacts":4,"groups":1,"members":2})
+    );
+    assert_eq!(read("members").rows.len(), 1);
+    assert_eq!(read("contacts").rows.len(), 2);
+    let roster = read("roster");
+    assert_eq!(roster.rows[0].values[3], "群主");
+    assert_eq!(roster.rows[1].values[4], "AB");
+    assert_eq!(roster.rows[1].values[5], "安静成员");
+    assert!(!json!(read("directory")).to_string().contains("安静成员"));
+    assert_eq!(
+        query(json!({"dataset":"directory","kind":"曾经的好友"})).rows[0].values[1],
+        "old"
+    );
+    assert_eq!(
+        query(json!({"dataset":"directory","keyword":"ZHANG"})).rows[0].values[0],
+        "同事"
+    );
+    for dataset in ["directory", "roster"] {
+        for format in ["csv", "xlsx", "html", "json", "vcf"] {
+            let request =
+                serde_json::from_value(json!({"dataset":dataset,"format":format})).unwrap();
+            let result = tables::collect(&state, "me", &request);
+            if dataset == "roster" && format == "vcf" {
+                assert!(result.is_err());
+                continue;
+            }
+            let file = home.0.join(format!("{dataset}.{format}"));
+            tables::write(
+                &mut fs::File::create_new(&file).unwrap(),
+                &result.unwrap(),
+                format,
+            )
+            .unwrap();
+            assert!(file.metadata().unwrap().len() > 30);
+        }
+    }
+    external
+        .execute("UPDATE chat_room SET ext_buffer=X'FF'", [])
+        .unwrap();
+    assert!(update().is_err());
+    assert_eq!(read("roster"), roster);
+    state.set_account("another");
+    assert!(update().is_err());
+    let q = serde_json::from_value(json!({"dataset":"directory"})).unwrap();
+    assert!(tables::collect(&state, "another", &q)
+        .unwrap()
+        .rows
+        .is_empty());
+    state.set_account("me");
+    state.locked.store(true, Ordering::Release);
+    assert!(directory::replace(&state, "me", None).is_err());
+    state.locked.store(false, Ordering::Release);
+    state
+        .db
+        .with(|conn| {
+            conn.execute("UPDATE chat_group SET paused=1 WHERE id='g@chatroom'", [])?;
+            conn.execute("UPDATE chat_group SET paused=0 WHERE id='g@chatroom'", [])?;
+            Ok(())
+        })
+        .unwrap();
+    assert!(read("roster").rows.is_empty());
+    assert_eq!(read("directory").rows.len(), 4);
+    directory::replace(&state, "me", None).unwrap();
+    assert!(read("directory").rows.is_empty());
+    assert_eq!(read("members").rows.len(), 1);
+}

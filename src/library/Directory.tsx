@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
-import { ArrowLeft, ArrowRight, ChevronRight, Download, Search, UsersRound } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { ArrowLeft, ArrowRight, ChevronRight, Download, RefreshCw, Search, UsersRound, X } from 'lucide-react';
 import { invokeCmd, USE_MOCK } from '../ipc/client';
 import type { GroupView } from '../ipc/contract';
 import { filterRange, readableError } from './libraryModel';
 
-const labels={contacts:'通讯录',members:'发言成员',payments:'转账与红包',calls:'通话记录',withdrawals:'撤回记录',verifications:'好友验证'};
+const labels={contacts:'已选会话',directory:'微信通讯录',roster:'群名单',members:'发言成员',payments:'转账与红包',calls:'通话记录',withdrawals:'撤回记录',verifications:'好友验证'};
+const personTabs=new Set(['contacts','directory','roster','members']);
 export type Dataset=keyof typeof labels;
 const fileLabels={xlsx:'Excel',csv:'CSV',json:'JSON',vcf:'vCard',html:'HTML'};
 type Format=keyof typeof fileLabels;
@@ -26,11 +27,34 @@ export function Directory({groups,initial,records,embedded,revision,locate,notif
   const [start,setStart]=useState('');
   const [end,setEnd]=useState('');
   const [attempt,retry]=useState(0);
-  const contacts=dataset==='contacts', people=contacts||dataset==='members';
-  const matches=groups.filter(g=>dataset!=='members'||g.kind==='group');
-  const choices=(Object.keys(labels) as Dataset[]).filter(d=>embedded||!!records===(d!=='contacts'&&d!=='members'));
+  const dialog=useRef<HTMLDialogElement>(null);
+  const [action,setAction]=useState<'refresh'|'clear'>();
+  const [profile,inspect]=useState<TableData['rows'][number]>();
+  const [problem,report]=useState('');
+  const contacts=dataset==='contacts'||dataset==='directory', people=personTabs.has(dataset);
+  const synced=dataset==='directory'||dataset==='roster';
+  const matches=groups.filter(g=>!people||g.kind==='group');
+  const choices=(Object.keys(labels) as Dataset[]).filter(d=>embedded||!!records===!personTabs.has(d));
   const setDataset=(d:Dataset)=>{
-    select(d);change({dataset:d});setFormat('xlsx');setStart('');setEnd('');
+    const room=(d==='members'||d==='roster')&&(dataset==='members'||dataset==='roster')?query.groupId:undefined;
+    select(d);change({dataset:d,groupId:room});setFormat('xlsx');setStart('');setEnd('');
+  };
+  const open=(next:'refresh'|'clear'|TableData['rows'][number])=>{
+    if(typeof next!=='string'&&!synced){locate(next.group,next.message??undefined);return;}
+    inspect(typeof next==='string'?undefined:next);
+    setAction(typeof next==='string'?next:undefined);report('');
+    dialog.current?.showModal();
+  };
+  const sync=async()=>{
+    if(!action||busy)return;
+    wait(true);report('');
+    try{
+      const result=await invokeCmd('library_directory',{action},600000);
+      dialog.current?.close();
+      notify(action==='clear'?'本机通讯录和群名单已清除':`已更新 ${result.contacts} 个联系人、${result.groups} 个群的 ${result.members} 条成员资料`);
+      change({dataset,groupId:query.groupId});
+    }catch(e){report(readableError(e));}
+    finally{wait(false);}
   };
   const update=(patch:Partial<TableRequest>)=>change(prev=>({...prev,offset:0,...patch}));
   useEffect(()=>{
@@ -51,24 +75,43 @@ export function Directory({groups,initial,records,embedded,revision,locate,notif
     finally{wait(false);}
   };
   const offset=query.offset||0;
+  const heading=action==='clear'?'清除本机通讯录':action==='refresh'?'从微信更新通讯录':profile?.values[0]||'联系人资料';
+  const canLocate=profile&&groups.some(g=>g.id===profile.group);
+  const visible=dataset==='roster'?[0,2,3,4]:dataset==='directory'?[0,2,3,5]:data?.columns.map((_,i)=>i)??[];
   return <section className={embedded?'lb-contacts':'lib-page lb-contacts'}>
     {!embedded&&<h1>{records?'其他资料':'通讯录'}</h1>}
     <nav className="lb-tabs">{choices.map(d=><button key={d} onClick={()=>setDataset(d)} aria-pressed={dataset===d}>{labels[d]}</button>)}</nav>
-    <p>{contacts?'按已选会话整理，点击联系人进入聊天记录。':dataset==='members'?'按群和发言次数排列。仅统计已读取消息中可识别的成员。':dataset==='withdrawals'?'已撤回消息只保留时间和会话信息。':'根据本机已读取的微信消息分类，点击记录查看上下文。'}</p>
+    {synced?<div className="lb-directory-actions">
+      <small>{dataset==='directory'?'包含未选会话的联系人。点击查看资料。':'仅显示已选群中有成员记录的人，含未发言成员。'}{data?.rows[0]&&' 更新于 '+data.rows[0].values.at(-1)}</small>
+      <button className="lib-btn" disabled={busy} onClick={()=>open('refresh')}><RefreshCw/>从微信更新</button>
+      <button className="lb-link" disabled={busy} onClick={()=>open('clear')}>清除本机副本</button>
+    </div>:<p>{contacts?'按已选会话整理，点击联系人进入聊天记录。':dataset==='members'?'按群和发言次数排列。仅统计已读取消息中可识别的成员。':dataset==='withdrawals'?'已撤回消息只保留时间和会话信息。':'根据本机已读取的微信消息分类，点击记录查看上下文。'}</p>}
     <div className="lb-filters">
       <label className="lb-find"><Search/><input aria-label="搜索资料" placeholder={'搜索'+labels[dataset]} value={query.keyword||''} onChange={e=>update({keyword:e.target.value})}/></label>
-      {contacts?<select aria-label="联系人类型" value={query.kind||''} onChange={e=>update({kind:e.target.value})}><option value="">全部类型</option><option>好友</option><option>群聊</option><option>公众号</option></select>:
+      {contacts?<select aria-label="联系人类型" value={query.kind||''} onChange={e=>update({kind:e.target.value})}><option value="">全部类型</option><option>好友</option><option>群聊</option><option>公众号</option>{synced&&<><option>曾经的好友</option><option>企业微信</option></>}</select>:
       <select aria-label="资料所属会话" value={query.groupId||''} onChange={e=>update({groupId:e.target.value||undefined})}><option value="">全部{people?'群聊':'会话'}</option>{matches.map(g=><option value={g.id} key={g.id}>{g.name}</option>)}</select>}
-      {!contacts&&<div className="lb-dates"><input aria-label="开始日期" type="date" value={start} onChange={e=>{setStart(e.target.value);update(filterRange(e.target.value,end));}}/> 至 <input aria-label="结束日期" type="date" value={end} onChange={e=>{setEnd(e.target.value);update(filterRange(start,e.target.value));}}/></div>}
+      {!contacts&&!synced&&<div className="lb-dates"><input aria-label="开始日期" type="date" value={start} onChange={e=>{setStart(e.target.value);update(filterRange(e.target.value,end));}}/> 至 <input aria-label="结束日期" type="date" value={end} onChange={e=>{setEnd(e.target.value);update(filterRange(start,e.target.value));}}/></div>}
       <select aria-label="资料导出格式" value={format} onChange={e=>setFormat(e.target.value as Format)}>{(Object.keys(fileLabels) as Format[]).filter(f=>f==='vcf'?contacts:f!=='html'||people).map(f=><option key={f} value={f}>{fileLabels[f]}</option>)}</select>
       <button className="lib-btn primary" disabled={!data?.rows.length||busy} onClick={()=>void save()}><Download/>{busy?'正在导出…':'导出'+labels[dataset]}</button>
     </div>
     {error&&<p className="lb-error" role="alert">{error}<button className="lb-link" onClick={()=>retry(n=>n+1)}>重试</button></p>}
-    {!data&&!error?<p role="status">正在读取…</p>:data?.rows.length===0?<div className="lb-empty"><UsersRound size={28}/><h3>没有匹配的{labels[dataset]}</h3></div>:
-      <div className="lb-data"><table><thead><tr>{data?.columns.map(c=><th key={c}>{c}</th>)}<th/></tr></thead><tbody>{data?.rows.map((r,i)=><tr key={i} onClick={()=>locate(r.group,r.message??undefined)}>
-        {r.values.map((v,j)=><td key={j}>{j===0?<button onClick={e=>{e.stopPropagation();locate(r.group,r.message??undefined);}}>{v||'查看会话'}</button>:v||'—'}</td>)}<td><ChevronRight size={14}/></td>
+    {!data&&!error?<p role="status">正在读取…</p>:data?.rows.length===0?<div className="lb-empty"><UsersRound size={28}/><h3>没有匹配的{labels[dataset]}</h3>
+      {synced&&!query.keyword&&!query.kind&&<small>点击「从微信更新」读取本机可用资料。{dataset==='roster'&&'缺少名单时可切到「发言成员」查看聊天统计。'}</small>}</div>:
+      <div className="lb-data"><table><thead><tr>{visible.map(i=><th key={i}>{data?.columns[i]}</th>)}<th/></tr></thead><tbody>{data?.rows.map((r,i)=><tr key={i} onClick={()=>open(r)}>
+        {visible.map(j=><td key={j}>{j===0?<button onClick={e=>{e.stopPropagation();open(r);}}>{r.values[j]||'查看会话'}</button>:r.values[j]||'—'}</td>)}<td><ChevronRight size={14}/></td>
       </tr>)}</tbody></table></div>}
     {(offset>0||data?.more)&&<div className="lb-dates"><button className="lib-btn" disabled={!offset} onClick={()=>update({offset:offset-80})}><ArrowLeft/>上一页</button>
       第 {offset/80+1} 页<button className="lib-btn" disabled={!data?.more} onClick={()=>update({offset:offset+80})}>下一页<ArrowRight/></button></div>}
+    <dialog ref={dialog} className="lb-dialog lb-profile" aria-label={heading} onCancel={e=>{if(busy)e.preventDefault();}} onClose={()=>{inspect(undefined);setAction(undefined);}}>
+      <div><header><h2>{heading}</h2><button className="lb-icon" disabled={busy} aria-label="关闭" onClick={()=>dialog.current?.close()}><X/></button></header>
+        {profile?<><dl>{data?.columns.map((name,i)=>i>0&&profile.values[i]?<div key={name}><dt>{name}</dt><dd>{profile.values[i]}</dd></div>:null)}</dl>
+          {canLocate?<button className="lib-btn primary" onClick={()=>locate(profile.group)}>{dataset==='roster'?'查看群聊':'打开聊天记录'}</button>:<small>当前没有授权查看这个会话的聊天记录。</small>}
+          {canLocate&&dataset==='directory'&&profile.values[2]==='群聊'&&<button className="lib-btn" onClick={()=>{dialog.current?.close();select('roster');change({dataset:'roster',groupId:profile.group});setFormat('xlsx');}}>查看群名单</button>}
+        </>:<><p>{action==='refresh'?'读取当前微信账号的联系人资料（含未勾选会话的联系人）和已选群的名单，替换本机副本。不会勾选新会话、读取额外的聊天正文或发送给 AI。':'将移除这个账号保存在 WePulse 的全部联系人资料和群名单。已选会话、聊天、待办、导出的文件和微信原始资料都会保留。'}</p>
+          {problem&&<p className="lb-error" role="alert">{problem}</p>}
+          <footer><button className="lib-btn" disabled={busy} onClick={()=>dialog.current?.close()}>取消</button>
+          <button className="lib-btn primary" disabled={busy} onClick={()=>void sync()}>{busy?'正在处理…':action==='refresh'?'确认更新':'确认清除'}</button></footer></>}
+      </div>
+    </dialog>
   </section>;
 }

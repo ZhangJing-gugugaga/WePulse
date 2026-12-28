@@ -102,7 +102,12 @@ impl Service {
                 }
                 Err(_) => break,
             };
-            if !addr.ip().is_loopback() {
+            // Windows 接受的连接会继承监听端的非阻塞模式。工作线程需要等到分段请求到齐。
+            if !addr.ip().is_loopback()
+                || stream.set_nonblocking(false).is_err()
+                || stream.set_read_timeout(Some(Duration::from_secs(4))).is_err()
+                || stream.set_write_timeout(Some(Duration::from_secs(8))).is_err()
+            {
                 continue;
             }
             let id = self.serial.fetch_add(1, Ordering::Relaxed);
@@ -124,8 +129,6 @@ impl Service {
                 .name("local-query".into())
                 .spawn(move || {
                     let state = app.state::<AppState>();
-                    let _ = stream.set_read_timeout(Some(Duration::from_secs(4)));
-                    let _ = stream.set_write_timeout(Some(Duration::from_secs(8)));
                     if let Err((status, code)) = api.serve(&mut stream, &state) {
                         let _ = reply(&mut stream, status, &json!({"code":code}));
                     }

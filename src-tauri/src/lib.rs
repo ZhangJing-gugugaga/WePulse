@@ -207,6 +207,7 @@ pub fn run() {
             ipc::cmd_assistant::assistant_forget,
             ipc::cmd_lock::app_lock,
             ipc::cmd_export::library_table,
+            ipc::cmd_export::directory::library_directory,
             ipc::cmd_preferences::library_preferences,
             ipc::cmd_integration::library_integration,
             ipc::cmd_export::archive::library_archive,

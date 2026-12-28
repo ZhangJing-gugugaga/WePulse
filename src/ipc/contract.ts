@@ -894,6 +894,7 @@ export interface CommandMap {
   analytics_report: { args: {query: import('../library/analyticsTypes').AnalyticsQuery}; result: import('../library/analyticsTypes').AnalyticsReport };
   analytics_save: { args: {file: import('../library/analyticsTypes').AnalyticsSave}; result: boolean };
   library_table: { args: {request: import('../library/Directory').TableRequest}; result: import('../library/Directory').TableData|{name:string;rows:number}|null };
+  library_directory: {args:{action:'refresh'|'clear'};result:{contacts:number;members:number;groups:number}};
   library_export: { args: {request: import('../library/exportApi').ExportRequest}; result: unknown };
   assistant_open: { args: {scope: import('../library/assistantTypes').AssistantScope}; result: import('../library/assistantTypes').AssistantState };
   assistant_ask: { args: {request: import('../library/assistantTypes').AssistantRequest}; result: import('../library/assistantTypes').AssistantState };
@@ -999,6 +1000,7 @@ export const CMD = {
   analyticsReport: 'analytics_report',
   analyticsSave: 'analytics_save',
   libraryTable: 'library_table',
+  libraryDirectory: 'library_directory',
   libraryExport: 'library_export',
   assistantOpen: 'assistant_open',
   assistantAsk: 'assistant_ask',

@@ -10,6 +10,8 @@ use std::{
 #[serde(rename_all = "camelCase")]
 pub enum Dataset {
     Contacts,
+    Directory,
+    Roster,
     Members,
     Payments,
     Calls,
@@ -47,6 +49,32 @@ impl Dataset {
     fn fields(self) -> (&'static str, &'static [&'static str]) {
         match self {
             Self::Contacts => ("通讯录", &["名称", "会话 ID", "类别", "人数", "最近消息"]),
+            Self::Directory => (
+                "微信通讯录",
+                &[
+                    "名称",
+                    "微信 ID",
+                    "类别",
+                    "昵称",
+                    "备注",
+                    "微信号",
+                    "更新时间",
+                ],
+            ),
+            Self::Roster => (
+                "群名单",
+                &[
+                    "名称",
+                    "成员 ID",
+                    "群聊",
+                    "身份",
+                    "群昵称",
+                    "昵称",
+                    "备注",
+                    "群 ID",
+                    "更新时间",
+                ],
+            ),
             Self::Members => (
                 "发言成员",
                 &["名称", "成员 ID", "会话", "消息数", "最近发言"],
@@ -74,8 +102,12 @@ pub(super) fn collect(state: &AppState, account: &str, q: &Query) -> AppResult<T
     let full = format.is_some();
     if let Some(f) = format {
         if !matches!(f, "csv" | "xlsx" | "json")
-            && !(f == "html" && matches!(q.dataset, Dataset::Contacts | Dataset::Members))
-            && !(f == "vcf" && q.dataset == Dataset::Contacts)
+            && !(f == "html"
+                && matches!(
+                    q.dataset,
+                    Dataset::Contacts | Dataset::Members | Dataset::Directory | Dataset::Roster
+                ))
+            && !(f == "vcf" && matches!(q.dataset, Dataset::Contacts | Dataset::Directory))
         {
             return Err(invalid("不支持此格式"));
         }
@@ -94,6 +126,14 @@ pub(super) fn collect(state: &AppState, account: &str, q: &Query) -> AppResult<T
     let limit = if full { 100_000 } else { 80 };
     let offset = if full { 0 } else { q.offset.unwrap_or(0) };
     let sql=match q.dataset{
+        Dataset::Directory=>String::from("SELECT NULL,d.username,d.display_name,d.username,d.kind,d.nickname,d.remark,d.alias,d.updated_at
+            FROM library_directory d WHERE d.account_id=?1 AND d.room='' AND (?2 IS NULL OR d.username=?2)
+            AND ?3 IS NULL AND ?4 IS NULL ORDER BY d.display_name,d.username"),
+        Dataset::Roster=>String::from("SELECT NULL,d.room,d.display_name,d.username,g.name,d.kind,d.room_name,d.nickname,d.remark,d.room,d.updated_at
+            FROM library_directory d JOIN chat_group g ON g.account_id=d.account_id AND g.id=d.room
+            WHERE d.account_id=?1 AND d.room<>'' AND g.selected=1 AND g.paused=0 AND g.policy NOT IN ('paused','intelOnly')
+            AND (?2 IS NULL OR d.room=?2) AND ?3 IS NULL AND ?4 IS NULL
+            ORDER BY g.name,d.room,(d.kind='群主') DESC,d.display_name,d.username"),
         Dataset::Contacts=>String::from("SELECT NULL,g.id,g.name,g.id,
             CASE WHEN g.id LIKE '%@chatroom' THEN '群聊' WHEN g.id GLOB 'gh_*' THEN '公众号' ELSE '好友' END,
             CAST(g.member_count AS TEXT),
@@ -134,7 +174,7 @@ pub(super) fn collect(state: &AppState, account: &str, q: &Query) -> AppResult<T
                 let mut value = row.get::<_, Option<String>>(index + 2)?.unwrap_or_default();
                 if matches!(
                     *label,
-                    "时间" | "原消息时间" | "撤回时间" | "最近发言" | "最近消息"
+                    "时间" | "原消息时间" | "撤回时间" | "最近发言" | "最近消息" | "更新时间"
                 ) && !value.is_empty()
                 {
                     value = crate::util::to_local_string(&value)
@@ -145,7 +185,7 @@ pub(super) fn collect(state: &AppState, account: &str, q: &Query) -> AppResult<T
                 }
                 values.push(value);
             }
-            if q.dataset == Dataset::Contacts
+            if matches!(q.dataset, Dataset::Contacts | Dataset::Directory)
                 && q.kind
                     .as_deref()
                     .is_some_and(|k| !k.is_empty() && k != values[2])

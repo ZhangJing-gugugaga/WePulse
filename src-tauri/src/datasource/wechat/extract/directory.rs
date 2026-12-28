@@ -1,0 +1,194 @@
+//! 读取已授权的联系人快照。群名单来自 chat_room 的结构化成员记录，不能用发言人推算。
+use super::{columns_of, has_table, AppError, AppResult, Connection, ErrCode};
+use prost::Message;
+use std::{
+    collections::{BTreeMap, HashSet},
+    path::PathBuf,
+};
+
+#[derive(Default, Clone)]
+pub(crate) struct Entry {
+    pub name: String,
+    pub kind: &'static str,
+    pub nickname: String,
+    pub remark: String,
+    pub alias: String,
+    pub room_name: String,
+}
+
+// 兼容 imldy/chatlog a7162bc 的 RoomData 字段编号。忽略邀请人等非展示资料。
+#[derive(Message)]
+struct Room {
+    #[prost(message, repeated, tag = "1")]
+    users: Vec<Member>,
+}
+#[derive(Message)]
+struct Member {
+    #[prost(string, tag = "1")]
+    username: String,
+    #[prost(string, tag = "2")]
+    name: String,
+}
+
+pub(crate) type Directory = BTreeMap<(String, String), Entry>;
+
+fn unsupported() -> AppError {
+    AppError::new(ErrCode::WxSchemaUnsupported)
+        .detail("联系人或群名单格式暂不支持，已保留上次的本机资料")
+}
+
+fn contacts(db: &Connection, people: &mut BTreeMap<String, Entry>) -> AppResult<()> {
+    if !has_table(db, "contact")? {
+        return Ok(());
+    }
+    let columns = columns_of(db, "contact")?;
+    let has = |name: &str| columns.iter().any(|c| c == name);
+    let id = ["username", "user_name"]
+        .into_iter()
+        .find(|s| has(s))
+        .ok_or_else(unsupported)?;
+    let fields = [
+        "remark",
+        "nick_name",
+        "alias",
+        "local_type",
+        "delete_flag",
+        "verify_flag",
+    ]
+    .into_iter()
+    .map(|f| if has(f) { f } else { "NULL" })
+    .collect::<Vec<_>>()
+    .join(",");
+    let mut stmt = db.prepare(&format!(
+        "SELECT {id},{fields} FROM contact WHERE {id} IS NOT NULL AND {id}<>''"
+    ))?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        let username: String = row.get(0)?;
+        let value = |index| {
+            row.get::<_, Option<String>>(index)
+                .map(Option::unwrap_or_default)
+        };
+        let (remark, nickname, alias) = (value(1)?, value(2)?, value(3)?);
+        let local = row.get::<_, Option<i64>>(4)?;
+        let deleted = row.get::<_, Option<i64>>(5)? == Some(1);
+        let verified = row.get::<_, Option<i64>>(6)?.unwrap_or_default() & 8 != 0;
+        let kind = if username.ends_with("@chatroom") {
+            if deleted {
+                continue;
+            }
+            "群聊"
+        } else if username.starts_with("gh_") || verified {
+            if deleted {
+                continue;
+            }
+            "公众号"
+        } else if matches!(
+            username.as_str(),
+            "filehelper"
+                | "weixin"
+                | "fmessage"
+                | "newsapp"
+                | "medianote"
+                | "floatbottle"
+                | "qmessage"
+                | "tmessage"
+                | "qqmail"
+                | "notifymessage"
+                | "brandsessionholder"
+                | "brandservicesessionholder"
+                | "mphelper"
+        ) {
+            continue;
+        } else if local == Some(1) && deleted {
+            "曾经的好友"
+        } else if local == Some(1) {
+            "好友"
+        } else if matches!(local, Some(5 | 6)) && !deleted {
+            "企业微信"
+        } else {
+            ""
+        }; // 仅在群内认识的人不能归为好友。
+        let name = [&remark, &nickname, &alias]
+            .into_iter()
+            .find(|s| !s.trim().is_empty())
+            .unwrap_or(&username)
+            .clone();
+        people.insert(
+            username,
+            Entry {
+                name,
+                kind,
+                nickname,
+                remark,
+                alias,
+                ..Default::default()
+            },
+        );
+    }
+    Ok(())
+}
+
+pub(crate) fn read(files: &[PathBuf], selected: &HashSet<String>) -> AppResult<Directory> {
+    let mut people = BTreeMap::new();
+    let mut members = Vec::new();
+    for path in files {
+        let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        contacts(&db, &mut people)?;
+        if selected.is_empty() || !has_table(&db, "chat_room")? {
+            continue;
+        }
+        let columns = columns_of(&db, "chat_room")?;
+        let has = |name: &str| columns.iter().any(|c| c == name);
+        if !has("username") || !has("ext_buffer") {
+            return Err(unsupported());
+        }
+        let owner = if has("owner") { "owner" } else { "NULL" };
+        let mut stmt=db.prepare(&format!("SELECT username,{owner},ext_buffer FROM chat_room WHERE username IS NOT NULL AND length(ext_buffer)>0"))?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let room: String = row.get(0)?;
+            if !selected.contains(&room) {
+                continue;
+            }
+            let owner: Option<String> = row.get(1)?;
+            let data = row.get_ref(2)?.as_blob().map_err(|_| unsupported())?;
+            if data.len() > 2 * 1024 * 1024 {
+                return Err(unsupported());
+            }
+            let list = Room::decode(data).map_err(|_| unsupported())?;
+            if list.users.is_empty() {
+                return Err(unsupported());
+            }
+            for member in list.users {
+                if member.username.trim().is_empty() {
+                    return Err(unsupported());
+                }
+                let is_owner = owner.as_ref() == Some(&member.username);
+                members.push((room.clone(), member, is_owner));
+            }
+        }
+    }
+    let mut out = Directory::new();
+    for (room, member, is_owner) in members {
+        let mut entry = people.get(&member.username).cloned().unwrap_or_default();
+        entry.kind = if is_owner { "群主" } else { "成员" };
+        entry.room_name = member.name;
+        if entry.remark.is_empty() && !entry.room_name.is_empty() {
+            entry.name = entry.room_name.clone();
+        }
+        if entry.name.is_empty() {
+            entry.name = member.username.clone();
+        }
+        out.insert((room, member.username), entry);
+    }
+    if !people.values().any(|p| !p.kind.is_empty()) {
+        return Err(unsupported());
+    }
+    for (username, entry) in people {
+        if !entry.kind.is_empty() {
+            out.insert((String::new(), username), entry);
+        }
+    }
+    Ok(out)
+}

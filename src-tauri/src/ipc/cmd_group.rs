@@ -84,8 +84,11 @@ pub fn groups_discover(state: State<'_, AppState>) -> Result<Vec<GroupView>, App
     })
 }
 
-/// 发现并写库（供命令与读取流程复用）。
-pub fn discover_into_store(state: &AppState) -> AppResult<usize> {
+/// 发现会话和手动更新通讯录共用已授权的只读快照。
+pub(super) fn with_contact_snapshot<T>(
+    state: &AppState,
+    read: impl FnOnce(crate::datasource::wechat::probe::WeChatProbe, String, Vec<std::path::PathBuf>) -> AppResult<T>,
+) -> AppResult<T> {
     if !crate::store::settings_repo::get_bool_or(&state.db, crate::config::keys::NOTICE_WX, false)? {
         return Err(AppError::new(ErrCode::InvalidArg).detail("请先在首次设置中确认本机读取范围"));
     }
@@ -103,8 +106,25 @@ pub fn discover_into_store(state: &AppState) -> AppResult<usize> {
         return Err(AppError::new(ErrCode::WxNotLoggedIn).detail("本机帐号已改变，请切回原帐号"));
     }
     let taken = snapshot::take(&probe, &state.work_dir)?;
-    let mut discovered: Vec<(String, String, Option<i64>)> = Vec::new();
     let files = snapshot::readable_files_with_keys(&taken, &state.work_dir)?;
+    // Snapshot 离开作用域时清理全部文件，读取必须在此之前完成。
+    read(probe, account_id, files)
+}
+
+/// 发现并写库（供命令与读取流程复用）。
+pub fn discover_into_store(state: &AppState) -> AppResult<usize> {
+    with_contact_snapshot(state, |probe, account_id, files| {
+        store_discovered(state, probe, account_id, files)
+    })
+}
+
+fn store_discovered(
+    state: &AppState,
+    probe: crate::datasource::wechat::probe::WeChatProbe,
+    account_id: String,
+    files: Vec<std::path::PathBuf>,
+) -> AppResult<usize> {
+    let mut discovered: Vec<(String, String, Option<i64>)> = Vec::new();
     let contacts = extract::contacts_of(&files)?;
     for plain in files {
         let conn = rusqlite::Connection::open_with_flags(

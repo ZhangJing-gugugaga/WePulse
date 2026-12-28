@@ -142,6 +142,17 @@ html[data-pale=false] .library-root{--lib-soft:color-mix(in oklab,var(--lib-bg) 
 .lb-contacts .lb-filters{padding-left:0;padding-right:0}
 .lb-contacts h1{margin-bottom:16px}
 .lb-contacts .lb-tabs{margin:12px 0}
+.lb-directory-actions,.lb-profile footer,.lb-profile header,.lb-profile dl div{display:flex;gap:12px;align-items:center}
+.lb-directory-actions{flex-wrap:wrap;gap:8px 14px;margin:14px 0}
+.lb-directory-actions small{flex:1 1 260px}
+.lb-profile h2,.lb-profile dd{overflow-wrap:anywhere}
+.lb-profile header{justify-content:space-between}
+.lb-profile footer{justify-content:flex-end}
+.lb-profile dl,.lb-profile p{line-height:1.7;font-size:14px;margin:16px 0}
+.lb-profile dl div{align-items:baseline;padding:6px 0}
+.lb-profile dt{flex:none;color:var(--lib-muted);min-width:76px}
+.lb-profile dd{margin:0}
+.lb-profile .lib-btn{margin:6px 5px 0 0}
 .lb-data{overflow:auto;max-width:100%;margin:10px 0 16px}
 .lb-data table{border-collapse:collapse;width:100%;font-size:13px}
 .lb-data td,.lb-data th{text-align:left;padding:13px 12px;max-width:260px;overflow-wrap:anywhere}
@@ -167,9 +178,11 @@ html[data-pale=false] .library-root{--lib-soft:color-mix(in oklab,var(--lib-bg) 
 .lb-task-title em{font-style:normal;color:var(--sk-danger);margin-left:8px}
 .lb-tasks{position:relative}
 .lb-tasks .wp-row-slot{display:flow-root}
-.lb-task .wp-check-box{touch-action:none}
+.lb-task .wp-check{flex:none;touch-action:none}
+/* 主窗口同时保留键盘完成入口和横划手势。 */
+[data-method=swipe] .library-root .lb-task.wp-row>.wp-check{display:grid}
+.lb-task-title .wp-row-title{text-wrap:balance}
 [data-method=swipe] .lb-task-title{touch-action:pan-y}
-.lb-task .wp-check-box:hover{color:var(--lib-accent)}
 .lb-tasks .lb-undo{position:fixed;z-index:5;bottom:25px;left:50%;transform:translateX(-50%);padding:9px 15px;border-radius:14px;background:var(--sk-base);box-shadow:0 8px 34px #0003;max-width:72%;white-space:nowrap}
 .lb-undo span{overflow:hidden;text-overflow:ellipsis}
 .lb-undo button{flex:none}

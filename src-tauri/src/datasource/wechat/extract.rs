@@ -35,6 +35,8 @@ pub(crate) const SELF_MARKER: &str = "\0wcdb:is_sender";
 
 pub type Contacts = Vec<(i64, (String, String))>;
 
+pub(crate) mod directory;
+
 pub fn contacts_of(files: &[std::path::PathBuf]) -> AppResult<Contacts> {
     let mut contacts = Vec::new();
     for path in files {

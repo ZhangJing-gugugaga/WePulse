@@ -52,13 +52,6 @@
 :root[data-skin="paper"] .wp-row-title { font-family: var(--p-hand) !important; font-weight: 400; letter-spacing: .03em; }
 :root[data-skin="paper"] .wp-simple .wp-row-title { font-size: calc(var(--sk-size) + 2px) !important; }
 :root[data-skin="paper"] .wp-due { font-family: var(--p-hand); font-size: 14px !important; }
-:root[data-skin="paper"] .wp-check-box {
-  border-radius: 3px !important;
-  border: 1.6px solid color-mix(in srgb, var(--sk-fg) 52%, transparent) !important;
-  background: transparent !important;
-  transform: rotate(-4deg);
-}
-:root[data-skin="paper"] .wp-check:hover .wp-check-box { transform: rotate(2deg) scale(1.08); }
 
 /* 铅笔屑与纸角小胶带（专属细节开关） */
 :root[data-skin="paper"][data-ornament="true"] .wp-panel::after {
@@ -320,8 +313,6 @@
 }
 :root[data-skin="board"] .wp-row-title { font-family: var(--wp-font-mono); letter-spacing: .04em; }
 :root[data-skin="board"] .wp-due { font-family: var(--wp-font-mono); color: var(--sk-accent) !important; font-weight: 700; }
-:root[data-skin="board"] .wp-check-box { border-radius: 2px !important; border-color: var(--sk-accent) !important; }
-:root[data-skin="board"] .wp-check--on .wp-check-box { background: var(--sk-accent) !important; }
 
 /* 机壳四角螺丝 */
 :root[data-skin="board"][data-ornament="true"] .wp-panel::after,
@@ -471,15 +462,6 @@
 }
 :root[data-skin="vinyl"] .wp-row:hover {
   background: radial-gradient(circle at 18px 50%, color-mix(in srgb, var(--v-ink) 16%, transparent), transparent 68%) !important;
-}
-:root[data-skin="vinyl"] .wp-check-box {
-  border-radius: 50% !important;
-  border: 2px solid var(--v-ink) !important;
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--v-ink) 14%, transparent) !important;
-}
-:root[data-skin="vinyl"] .wp-check--on .wp-check-box {
-  background: var(--v-ink) !important;
-  box-shadow: 0 0 0 3px var(--sk-base) !important;
 }
 
 /* 灵动岛：封套色小横签 + 左端半露的旋转黑胶小唱片 */
@@ -684,12 +666,6 @@
 }
 :root[data-skin="ink"] .wp-list .wp-row:nth-child(2n) { animation-delay: 35ms; }
 
-:root[data-skin="ink"] .wp-check-box {
-  border-radius: 50% 46% 52% 48% !important;
-  border: 1.5px solid var(--sk-accent) !important;
-  background: transparent !important;
-}
-:root[data-skin="ink"] .wp-check--on .wp-check-box { background: var(--sk-accent) !important; }
 
 /* 灵动岛：两轴封口的小横披卷轴 */
 :root[data-skin="ink"] .wp-capsule {
@@ -854,8 +830,6 @@
 :root[data-skin="print"] .wp-row-byline { opacity: .8; }
 :root[data-skin="print"] .wp-due { font-weight: 800 !important; color: var(--sk-accent) !important; }
 :root[data-skin="print"] .wp-due[data-urgent-due="overdue"] { color: var(--sk-red) !important; }
-:root[data-skin="print"] .wp-check-box { border-radius: 0 !important; border: 2px solid var(--sk-fg) !important; background: transparent !important; }
-:root[data-skin="print"] .wp-check--on .wp-check-box { background: var(--sk-accent) !important; }
 :root[data-skin="print"] .wp-tab-rail { height: 4px !important; background: var(--sk-red) !important; }
 :root[data-skin="print"] .wp-tab { font-weight: 700 !important; color: var(--sk-fg) !important; opacity: .6; }
 :root[data-skin="print"] .wp-tab--active { opacity: 1; }
@@ -1047,21 +1021,6 @@
 }
 :root[data-skin="ink"] .wp-row--priority .wp-row-title { font-weight: 400 !important; }
 
-:root[data-skin="paper"] .wp-check-box,
-:root[data-skin="ink"] .wp-check-box,
-:root[data-skin="vinyl"] .wp-check-box,
-:root[data-skin="board"] .wp-check-box {
-  border-color: color-mix(in srgb, var(--sk-fg) 38%, transparent) !important;
-  background: transparent !important;
-  box-shadow: none !important;
-}
-:root[data-skin] .wp-check:hover .wp-check-box {
-  border-color: var(--sk-accent) !important;
-}
-:root[data-skin] .wp-check--on .wp-check-box {
-  background: var(--sk-accent) !important;
-  border-color: var(--sk-accent) !important;
-}
 
 :root[data-skin="paper"] .wp-live-row-title {
   font-family: var(--p-hand) !important;

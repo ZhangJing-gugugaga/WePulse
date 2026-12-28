@@ -131,6 +131,9 @@ for a in ['sample-a','sample-b']:
   d.execute("INSERT INTO chat_group(id,account_id,name,selected,first_seen_at,updated_at) VALUES(?,?,?,?,?,?)",(g,a,name,int(g!='other'),time(-7),time(-7)))
 for k,v in [('account.current','sample-a'),('onboard.done','1'),('onboard.localList','0'),('privacy.wxRiskAccepted','1'),('privacy.modelNoticeAccepted','0'),('read.mode','manual')]:
  d.execute("INSERT OR REPLACE INTO setting(key,value,updated_at) VALUES (?,?,?)",(k,v,time(-4)))
+d.executemany("INSERT INTO library_directory(account_id,room,username,display_name,kind,nickname,remark,alias,room_name,updated_at) VALUES ('sample-a',?,?,?,?,?,'','',?,?)",
+ [('', 'trial@chatroom','交付计划群','群聊','交付计划群','',time(-4)),
+  ('trial@chatroom','quiet','未发言成员','成员','演示昵称','未发言成员',time(-4))])
 sql="INSERT INTO msg(account_id,group_id,source,dedupe_key,sent_at,sent_at_utc,sender_id,sender_name,type_code,text,inserted_at) VALUES(?,?,'builtin',?,?,?,?,?,1,?,?)"
 d.executemany(sql,(('sample-a','trial@chatroom','candidate-'+str(i),time(i-12000),time(i-12000),'sample-a' if i%2 else 'peer','我' if i%2 else '项目组','演示归档 '+str(i),time(-2)) for i in range(12000)))
 for a,g,key,content in [('sample-a','trial@chatroom','work','下周请核对合同日期'),('sample-a','trial-peer','design','下周二交付设计图'),('sample-b','trial@chatroom','work','仅第二个账号可见'),('sample-a','other','secret','未选中的测试原话')]:
@@ -174,6 +177,26 @@ d.commit()`);
     await p.waitForTimeout(500);
     const nativeGlass=await p.evaluate(()=>document.documentElement.dataset.libraryGlass==='true');
     console.log('PASS native six skins, material and color sync for library, panel and island. Windows blur accepted='+nativeGlass);
+    await nav('通讯录');await click(p,'微信通讯录');
+    await p.locator('.lb-data').getByRole('button',{name:'交付计划群'}).click();
+    await click(p,'查看群名单');
+    await click(p,'未发言成员');
+    await p.getByRole('dialog').getByText('演示昵称').waitFor();
+    await p.keyboard.press('Escape');
+    const memberFolder=path.join(profile,'member-output');
+    fs.mkdirSync(memberFolder);
+    await p.getByLabel('资料导出格式').selectOption('json');
+    await click(p,'导出群名单');
+    pick('选择资料导出目录',memberFolder);
+    await p.getByText(/已导出 1 条资料/).waitFor();
+    const memberFiles=fs.readdirSync(memberFolder);
+    assert.equal(memberFiles.length,1);
+    const roster=JSON.parse(fs.readFileSync(path.join(memberFolder,memberFiles[0]),'utf8'));
+    assert.deepEqual(roster.map(r=>[r['群 ID'],r['成员 ID'],r['群昵称']]),[['trial@chatroom','quiet','未发言成员']]);
+    await click(p,'发言成员');
+    await p.locator('.lb-data tbody tr').first().waitFor();
+    assert.equal(await p.getByText('未发言成员',{exact:true}).count(),0);
+    console.log('PASS native contact profile, group roster JSON and separate sender statistics');
     await nav('待办清单');
     const firstTask=p.locator('.lb-tasks .wp-row').filter({hasText:manual});
     await firstTask.getByRole('button',{name:'标为完成'}).click();
@@ -308,6 +331,8 @@ with zipfile.ZipFile(file) as z:
     await nav('账号与消息通知');
     await p.locator('.lb-account:not(:disabled)').click();
     await p.getByText('仅第二个账号可见',{exact:true}).first().waitFor();
+    await nav('通讯录');await click(p,'群名单');
+    await p.getByText('没有匹配的群名单').waitFor();
     await nav('收藏');
     await p.getByText('还没有收藏').waitFor();
     await nav('朋友圈');await p.locator('.arc-blank').waitFor();
@@ -326,6 +351,15 @@ with zipfile.ZipFile(file) as z:
     await click(p,'启动本机服务');
     await p.getByText('正在本机运行',{exact:true}).waitFor();
     const origin='http://127.0.0.1:'+localPort;
+    // Windows 非阻塞监听器的已接入端不能在下一段请求到达前主动断开。
+    const split=net.createConnection(localPort,'127.0.0.1');
+    const response=(async()=>{let result='';for await(const bytes of split)result+=bytes;return result;})();
+    await once(split,'connect');
+    split.write('GET /health HTTP/1.1\r\n');
+    await sleep(180);
+    split.write('Host: 127.0.0.1:'+localPort+'\r\n\r\n');
+    assert.match(await response,/^HTTP\/1\.1 200 OK/);
+    console.log('PASS native delayed, split HTTP request');
     assert.equal((await fetch(origin+'/health')).status,200);
     assert.equal((await fetch(origin+'/api/v1/sessions')).status,401);
     await click(p,'停止服务');
@@ -356,9 +390,9 @@ with zipfile.ZipFile(file) as z:
     await click(p,'立即锁定');
     await p.getByText('WePulse 已锁定').waitFor();
     const blocked=page=>page.evaluate(async()=>{
-      const commands=['cfg_get','library_page','todo_list','library_catalog','library_export','library_preferences','library_archive','library_media','library_transcribe'];
+      const commands=['cfg_get','library_page','todo_list','library_catalog','library_export','library_preferences','library_archive','library_media','library_transcribe','library_directory','library_table'];
       return Promise.all(commands.map(async cmd=>{
-        try{await window.__TAURI_INTERNALS__.invoke(cmd,cmd==='library_archive'?{action:'list',section:'moments'}:cmd==='library_media'?{handle:'test'}:cmd==='library_page'?{query:{}}:cmd==='library_export'?{request:{action:'status'}}:{});return false;}
+        try{await window.__TAURI_INTERNALS__.invoke(cmd,cmd==='library_directory'?{action:'clear'}:cmd==='library_table'?{request:{dataset:'directory'}}:cmd==='library_archive'?{action:'list',section:'moments'}:cmd==='library_media'?{handle:'test'}:cmd==='library_page'?{query:{}}:cmd==='library_export'?{request:{action:'status'}}:{});return false;}
         catch(e){return e.userMessage==='请先解锁 WePulse';}
       }));
     });

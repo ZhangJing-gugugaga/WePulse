@@ -647,23 +647,6 @@
 /* 兼容旧规则（.wp-switch input 是原生 checkbox 伪元素方案的残留） */
 :root[data-skin="glass"] .wp-switch input:not(:checked)::after { transform: none !important; }
 
-/* 勾选圈：小透镜，勾选高光 */
-:root[data-skin="glass"] .wp-check-box {
-  background: var(--m-card-fill) !important;
-  border: 1.5px solid color-mix(in srgb, var(--m-ink-solid) 45%, transparent) !important;
-  backdrop-filter: none !important;
-  border-radius: 50% !important;
-  box-shadow: inset 0 1px 2px rgba(255, 255, 255, 0.28), inset 0 -2px 3px rgba(0, 20, 35, 0.16);
-  transition: background-color 180ms var(--g-ease-out), border-color 180ms var(--g-ease-out), transform 200ms var(--g-ease-overshoot);
-}
-:root[data-skin="glass"] .wp-check:hover .wp-check-box {
-  border-color: var(--sk-accent) !important;
-}
-:root[data-skin="glass"] .wp-check--on .wp-check-box {
-  background: var(--sk-accent) !important;
-  border-color: var(--sk-accent) !important;
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--sk-accent) 20%, transparent), inset 0 1px 1px rgba(255, 255, 255, 0.5) !important;
-}
 
 /* 分段控件与设置内选项胶囊 */
 :root[data-skin="glass"] .wp-segmented {

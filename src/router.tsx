@@ -14,6 +14,7 @@ import React, { useEffect, useState } from 'react';
 import { usePaint } from './skins/appearance';
 import { useLiquidGlassController } from './skins/useLiquidGlass';
 import './skins/skins.css';
+import './skins/checkSkin.css';
 import { ChatDraftDialog } from './ChatDraftDialog';
 import { StoreProvider } from './state/store';
 import { listenEvent } from './ipc/events';
