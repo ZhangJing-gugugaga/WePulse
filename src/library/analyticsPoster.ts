@@ -8,9 +8,9 @@ export const papers = [
 ] as const;
 
 export type PosterData = ReturnType<typeof posterData>;
-export function posterData(report:AnalyticsReport, year:string, friend:string) {
+export function posterData(report:AnalyticsReport, year:string, friend:string, chatTitle?:string) {
   const d=describe(report);
-  return { ...d, year, friend, report };
+  return { ...d, year, friend, report, chatTitle };
 }
 
 type Painter = CanvasRenderingContext2D;
@@ -64,7 +64,7 @@ export function paintPoster(canvas: HTMLCanvasElement, data: PosterData, paper: 
   const p=papers[paper]??papers[0];
   const animated=phase!==undefined;
   const t=phase??1;
-  const {year,friend,total,report,activeDays,longest,months,night,peakHour,privateChats}=data;
+  const {year,friend,total,report,activeDays,longest,months,night,peakHour,privateChats,chatTitle}=data;
   const text=(s:string,x:number,y:number,size:number,weight=500,opacity=1,limit=770)=>{
     c.save();
     c.fillStyle=p.ink; c.globalAlpha=opacity;
@@ -74,14 +74,14 @@ export function paintPoster(canvas: HTMLCanvasElement, data: PosterData, paper: 
   };
   c.fillStyle=p.base;c.fillRect(0,0,WIDTH,HEIGHT);
   landscape(c,p,t);
-  text(year+'   /   '+(friend?'双人报告':'年度报告'),64,90,29,600,.85);
+  text(chatTitle?'聊天海报':year+'   /   '+(friend?'双人报告':'年度报告'),64,90,29,600,.85);
   text('WePulse',693,90,30,650,.9,150);
   const scene=animated ? Math.min(2,Math.floor(t*3)) : 0;
   const reveal=animated?ease((t*3-scene)*3.1):1;
   c.save();
   c.translate(0,20*(1-reveal));
   const groups=report.people.length-privateChats.length;
-  const title=scene===0?(friend?'我和'+friend:'这一年的对话'):scene===1?'相遇的日子':privateChats.length?'第一句问候':'群聊里的声音';
+  const title=chatTitle || (scene===0?(friend?'我和'+friend:'这一年的对话'):scene===1?'相遇的日子':privateChats.length?'第一句问候':'群聊里的声音');
   text(title,60,185,56,650,reveal,735);
   const headline=scene===0?total:scene===1?activeDays:privateChats.length?report.openedMine:report.memberTotal;
   const copy=scene===0?'条消息':scene===1?'天有联络':privateChats.length?'次我先开口':'位发言成员';
@@ -96,7 +96,8 @@ export function paintPoster(canvas: HTMLCanvasElement, data: PosterData, paper: 
     !privateChats.length?'群里有 '+count(report.mentions)+' 条消息点名了我':
     report.myWait.count?'每段私聊里，我的首次回复平均用时 '+duration(mean(report.myWait)):
     '对方先开口 '+count(report.openedPeer)+' 次';
-  text(sub,66,375,28,500,reveal*.84,550);
+  const span=data.days.length===1?data.days[0]:data.days[0]+'  —  '+data.days.at(-1);
+  text(chatTitle?span!:sub,66,375,28,500,reveal*.84,550);
   c.restore();
   c.fillStyle=p.base;
   c.fillRect(0,810,WIDTH,HEIGHT-810);
@@ -106,15 +107,16 @@ export function paintPoster(canvas: HTMLCanvasElement, data: PosterData, paper: 
     text(label!,64+263*i,885,24,500,.7);
     text(value!,64+263*i,950,43,650);
   });
-  const max=Math.max(...months,1);
-  const offset=66, step=66;
-  months.forEach((value,i)=>{
-    const h=Math.max(5,(value/max)*108*(animated?ease(t*5-i/12):1));
+  const values=chatTitle?report.weekdays:months;
+  const max=Math.max(...values,1);
+  const offset=chatTitle?90:66, step=chatTitle?112:66;
+  values.forEach((value,i)=>{
+    const h=Math.max(5,(value/max)*108*(animated?ease(t*5-i/values.length):1));
     c.fillStyle=value===max?p.sun:p.ink;
     c.globalAlpha=value===0?.1:value===max?1:.62;
-    c.beginPath();c.roundRect(offset+step*i,1118-h,38,h,5);c.fill();
+    c.beginPath();c.roundRect(offset+step*i,1118-h,chatTitle?48:38,h,5);c.fill();
     c.globalAlpha=1;
-    text(String(i+1)+'月',offset+step*i-2,1163,21,500,.66,48);
+    text(chatTitle?'周'+'一二三四五六日'[i]:String(i+1)+'月',offset+step*i-2,1163,21,500,.66,48);
   });
 }
 

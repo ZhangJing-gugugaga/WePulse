@@ -1,6 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { activity, csvText, currentPeriod, duration, longestRun, timelineRows, timelineFilter, weekStart } from '../../src/library/analyticsTools.ts';
+import { activity, chatStreak, csvText, currentPeriod, duration, longestRun, timelineRows, timelineFilter, weekStart } from '../../src/library/analyticsTools.ts';
+
+test('共同旅程跨年连续记录并列取较早一段，零记录不生成日期', () => {
+  assert.deepEqual(chatStreak(['2024-01-05','2024-01-01','2023-12-31','2024-01-04','2024-01-05']),
+    {length:2,start:'2023-12-31',end:'2024-01-01'});
+  assert.deepEqual(chatStreak([]), {length:0,start:'',end:''});
+});
 
 test('跨年、闰年连续聊天和本地日期按自然日计算', () => {
   assert.equal(longestRun(['2024-01-01', '2023-12-31', '2024-01-01', '2024-01-03']), 2);

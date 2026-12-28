@@ -52,7 +52,7 @@ for attempt in range(130):
  windows=[h for h,k,t,_,_ in collect(None) if k=='#32770' and t==caption]
  if len(windows)==1:
   items=collect(windows[0])
-  edits=[h for h,k,t,i,p in items if k=='Edit' and (i in (1148,1152) or p==1148)]
+  edits=[h for h,k,t,i,p in items if k=='Edit' and (i in (1148,1152) or p==1148 or (caption=='保存分析结果' and i==1001))]
   buttons=[h for h,k,t,i,p in items if k=='Button' and i==1]
   if len(edits)==1 and len(buttons)==1:
    time.sleep(.25)
@@ -61,7 +61,10 @@ for attempt in range(130):
    user.PostMessageW(buttons[0],245,0,0)
    break
  time.sleep(.1)
-else:raise RuntimeError('未匹配到本次进程的系统选择框')`,String(app.pid),title,target],{windowsHide:true,timeout:23000});
+else:
+ dialogs=[h for h,k,t,_,_ in collect(None) if k=='#32770']
+ controls=[(k,i,p) for h in dialogs for _,k,_,i,p in collect(h) if k in ('Button','Edit')]
+ raise RuntimeError(f'未匹配到本次进程的系统选择框 {caption}，同标题 {len(windows)}，对话框 {len(dialogs)}，控件 {controls}')`,String(app.pid),title,target],{windowsHide:true,timeout:23000});
   }
   async function start(){
     check();
@@ -197,6 +200,34 @@ d.commit()`);
     await p.locator('.lb-data tbody tr').first().waitFor();
     assert.equal(await p.getByText('未发言成员',{exact:true}).count(),0);
     console.log('PASS native contact profile, group roster JSON and separate sender statistics');
+    await nav('聊天记录');
+    const session=name=>p.locator('.lb-session-list button').filter({hasText:name}).click();
+    await session('项目设计');
+    await click(p,'会话详情');
+    const details=p.getByRole('dialog',{name:'会话详情'});
+    await details.getByText('对方先开口').waitFor();
+    await p.keyboard.press('Escape');
+    await session('交付计划群');
+    await click(p,'会话详情');
+    await details.getByText('12,001',{exact:true}).waitFor();
+    await click(details,'聊天海报');
+    await click(details,'夜航');
+    assert.equal(await details.getByLabel('显示会话名称').isChecked(),false);
+    await click(details,'保存聊天海报');
+    const posterPath=path.join(profile,'chat-card.png');
+    try{pick('保存分析结果',posterPath);}
+    catch(e){
+      console.error('poster status',await details.locator('[role=status],[role=alert]').allTextContents());
+      throw e;
+    }
+    await details.getByText('已保存聊天海报').waitFor();
+    const posterData=fs.readFileSync(posterPath);
+    assert.equal(posterData.subarray(1,4).toString(),'PNG');
+    assert.deepEqual([posterData.readUInt32BE(16),posterData.readUInt32BE(20)],[900,1230]);
+    await click(details,'共同旅程');
+    await details.getByText('本机最早的一条').click();
+    await p.locator('.lb-message[data-focused=true] .lb-text').filter({hasText:/^演示归档 0$/}).waitFor();
+    console.log('PASS native conversation details, private and group stats, poster PNG and first message of 12001');
     await nav('待办清单');
     const firstTask=p.locator('.lb-tasks .wp-row').filter({hasText:manual});
     await firstTask.getByRole('button',{name:'标为完成'}).click();

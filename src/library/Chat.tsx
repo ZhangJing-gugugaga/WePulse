@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowLeft, BookmarkPlus, CalendarDays, ChartNoAxesCombined, ChevronRight, CircleUserRound, Copy, Download, FileText, History, Image, ListChecks, ListPlus, LocateFixed, MessageCircle, RefreshCw, Search, SlidersHorizontal, Sparkles, Star, UsersRound, X } from 'lucide-react';
 import { invokeCmd } from '../ipc/client';
 import type { GroupView, LibraryConversation, LibraryMessage, LibraryPage, LibraryQuery } from '../ipc/contract';
@@ -15,6 +15,7 @@ type Props={
 };
 const titles:Partial<Record<LibraryArea,string>>={search:'全局搜索',saved:'本机收藏',media:'图片与视频',records:'其他资料',contacts:'通讯录',chats:'聊天记录'};
 const emptyPage:LibraryPage={items:[],older:false,newer:false};
+const ConversationDetails=lazy(()=>import('./ConversationDetails'));
 
 function Avatar({name,group}:{name:string;group?:boolean}){
   const seed=Array.from(name).reduce((a,c)=>a+c.charCodeAt(0),0);
@@ -49,6 +50,7 @@ export function Chat({area,group,anchor,go,notify,catalog,groups,revision,busy,r
   const [pending,setPending]=useState(false);
   const [error,setError]=useState('');
   const [action,setAction]=useState<number>();
+  const [details,showDetails]=useState<string>();
   const [update,setUpdate]=useState(0);
   const req=useRef(0);
   const scroller=useRef<HTMLDivElement>(null);
@@ -124,7 +126,9 @@ export function Chat({area,group,anchor,go,notify,catalog,groups,revision,busy,r
     <section className="lb-conversation">
       <header className="lb-toolbar">
         {focus&&<button className="lb-icon" aria-label="返回最新" title="返回最新" onClick={()=>jump(resolved||catalog[0]!.id)}><ArrowLeft/></button>}
-        <div><h1>{chat?current?.name||'定位原话':title}</h1>
+        <div><h1>{chat&&current?<button className="lb-name" aria-label="会话详情" title={current.name+' · 会话详情'} onClick={()=>showDetails(current.id)}>
+          <span>{current.name}</span><ChevronRight size={16}/>
+        </button>:chat?'定位原话':title}</h1>
         <small>{chat?(current?.kind==='private'?'私聊':current?.memberCount?current.memberCount+' 人':'群聊')+' · 本机记录':area==='saved'?'在 WePulse 中标星的消息':gallery?'本机已收录的图片和视频消息':'在已选会话中查找'}</small></div>
         {archives}
         {area==='search'&&<button className="lib-btn" onClick={history}><History/>搜索记录</button>}
@@ -189,5 +193,9 @@ export function Chat({area,group,anchor,go,notify,catalog,groups,revision,busy,r
       </div>
     </section>
     {action!==undefined&&<MessageActions id={action} close={()=>setAction(undefined)} changed={()=>setUpdate(n=>n+1)} notify={notify}/>}
+    {current&&details===current.id&&<Suspense fallback={<p role="status">正在打开会话详情…</p>}>
+      <ConversationDetails key={revision} group={current} close={()=>showDetails(undefined)}
+        locate={id=>go('chats',current.id,id)} analyze={()=>go('analytics',current.id)}/>
+    </Suspense>}
   </div>;
 }

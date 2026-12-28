@@ -39,6 +39,10 @@ export async function analyticsDemo(query: AnalyticsQuery): Promise<AnalyticsRep
     result.hours[hour]=(result.hours[hour]??0)+1;
     result.weekdays[weekday]=(result.weekdays[weekday]??0)+1;
     result.days[day]=(result.days[day]??0)+1;
+    if (query.groupId) {
+      result.dayAnchors ??= {};
+      (result.dayAnchors[day] ??= [m.id,m.id])[1] = m.id;
+    }
     result.types['文字']=(result.types['文字']??0)+1;
     const event:TimelineItem = {kind:'session', id:m.id,groupId:g.id,name:g.name,sender,at,end:at,excerpt:m.text,
       sent:0,received:0,mine,myWait:null,peerWait:null};

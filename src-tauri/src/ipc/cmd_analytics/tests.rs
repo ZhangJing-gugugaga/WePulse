@@ -54,6 +54,31 @@ fn report(db: &Db, q: AnalyticsQuery) -> AnalyticsReport {
 }
 
 #[test]
+fn single_chat_dates_point_to_visible_rows_even_with_unknown_sender_and_ties() {
+    let db = sample();
+    db.with(|c| {
+        c.execute(
+            "UPDATE msg SET sent_at_utc='2026-08-04T00:01:00Z' WHERE id IN (1,3,4,5,14,16)",
+            [],
+        )?;
+        c.execute("UPDATE msg SET sender_id='' WHERE id=1", [])?;
+        Ok(())
+    })
+    .unwrap();
+    let mut q = query(Scope::Private);
+    assert!(report(&db, q.clone()).day_anchors.is_empty());
+    q.group_id = Some("ava".into());
+    let single = report(&db, q.clone());
+    assert_eq!(
+        single.day_anchors.values().copied().collect::<Vec<_>>(),
+        vec![[1, 5]]
+    );
+    assert_eq!(single.unknown, 1);
+    q.excluded.push("ava".into());
+    assert!(report(&db, q).day_anchors.is_empty());
+}
+
+#[test]
 fn five_minute_sessions_are_per_person_and_boundaries_are_inclusive() {
     let db = sample();
     let r = report(&db, query(Scope::Private));

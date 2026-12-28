@@ -35,15 +35,20 @@ export function currentPeriod(period: Period, date = new Date()): Pick<Analytics
   return {from: dateKey(d), to};
 }
 
-export function longestRun(days: string[]) {
-  let max = 0, n = 0, last = 0;
+export function chatStreak(days: string[]) {
+  let length = 0, n = 0, last = Number.NaN, start = '', end = '', since = '';
   for (const day of Array.from(new Set(days)).sort()) {
     const now = Date.parse(day);
     n = now - last === 86400000 ? n+1 : 1;
-    max = Math.max(max,n);
+    if(n===1) since = day;
+    if(n>length) {length=n; start=since; end=day;}
     last = now;
   }
-  return max;
+  return {length,start,end};
+}
+
+export function longestRun(days: string[]) {
+  return chatStreak(days).length;
 }
 
 // 用 UTC 仅作自然日加减，输入的日期已经按本地时区归档。
@@ -94,8 +99,9 @@ export function describe(report: AnalyticsReport) {
   const night = report.hours.slice(0,6).reduce((a,b)=>a+b,0);
   const first = report.people.reduce<typeof report.people[number] | null>((a,b)=>!a || a.firstAt>b.firstAt?b:a,null);
   const last = report.people.reduce<typeof report.people[number] | null>((a,b)=>!a || a.lastAt<b.lastAt?b:a,null);
+  const streak = chatStreak(days);
   return { total, days, peakDay, months, peakHour, activeDays, privateChats, awaiting, waiting, sessions, mentions,
-    replyRate, night, first, last, longest: longestRun(days) };
+    replyRate, night, first, last, streak, longest: streak.length };
 }
 
 export function timelineFilter(entries: TimelineItem[], filter: Filter, keyword: string) {
@@ -130,7 +136,7 @@ export function csvText(rows: Cell[][]) {
 }
 
 export function exportText(query: AnalyticsQuery, report: AnalyticsReport, items: TimelineItem[], asJson:boolean, detail:boolean) {
-  const { signature: _signature, timeline: _timeline, ...stats } = report;
+  const { signature: _signature, timeline: _timeline, dayAnchors: _anchors, ...stats } = report;
   const { excluded, ...range } = query;
   if (asJson) {
     return JSON.stringify({ range, excludedCount: excluded.length, ...stats, timeline: items,

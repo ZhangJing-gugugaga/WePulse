@@ -141,6 +141,9 @@ pub struct AnalyticsReport {
     hours: [u64; 24],
     weekdays: [u64; 7],
     days: BTreeMap<NaiveDate, u64>,
+    // 单会话详情按本地自然日定位首尾消息，避免在分页时间线上猜测原话。
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    day_anchors: BTreeMap<NaiveDate, [i64; 2]>,
     types: BTreeMap<&'static str, u64>,
     people: Vec<Contact>,
     members: Vec<Member>,
@@ -351,6 +354,12 @@ fn aggregate(
         report.hours[local.hour() as usize] += 1;
         report.weekdays[local.weekday().num_days_from_monday() as usize] += 1;
         *report.days.entry(local.date_naive()).or_default() += 1;
+        if query.group_id.is_some() {
+            report
+                .day_anchors
+                .entry(local.date_naive())
+                .or_insert([id, id])[1] = id;
+        }
         *report.types.entry(kind).or_default() += 1;
         if key.is_empty() {
             report.unknown += 1;
@@ -616,6 +625,7 @@ pub fn analytics_save(
         .dialog()
         .file()
         .set_parent(&window)
+        .set_title("保存分析结果")
         .add_filter("WePulse", &[&file.format])
         .set_file_name(name);
     let Some(path) = dialog.blocking_save_file() else {

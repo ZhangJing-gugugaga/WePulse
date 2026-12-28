@@ -56,6 +56,7 @@ export interface AnalyticsReport {
   hours: number[];
   weekdays: number[];
   days: Record<string, number>;
+  dayAnchors?: Record<string, [number,number]>;
   types: Record<string, number>;
   people: ContactStat[];
   members: {name: string; count: number; lastId: number; mine: boolean}[];
