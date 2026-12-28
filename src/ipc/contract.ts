@@ -503,7 +503,7 @@ export interface MsgDetail extends MsgItem {
 
 export type MessageAlerts={enabled:boolean;only:boolean;groups:string[]};
 export type ProfileState={accounts:{key:string;label:string;lastAt?:string;current:boolean}[];alerts:MessageAlerts};
-export type LockState={locked:boolean;enabled:boolean;hello:boolean};
+export type LockState={initializing?:boolean;locked:boolean;enabled:boolean;hello:boolean};
 export type LockRequest={action:'status'|'set'|'disable'|'lock'|'password'|'hello';password?:string;newPassword?:string;hello?:boolean};
 
 export interface LibraryMessage extends MsgItem {
@@ -885,6 +885,7 @@ export interface CommandMap {
   app_lock: { args: LockRequest; result: LockState };
   library_archive: {args:import('../library/archiveModel').ArchiveRequest;result:import('../library/archiveModel').ArchiveResult};
   library_media: {args:{handle:string};result:ArrayBuffer};
+  library_transcribe: {args:Uint8Array;result:string};
   library_glass: {args:{enabled:boolean};result:boolean};
   library_open: { args: Record<string, never>; result: void };
   library_catalog: { args: Record<string, never>; result: LibraryConversation[] };
@@ -989,6 +990,7 @@ export const CMD = {
   appLock: 'app_lock',
   libraryArchive: 'library_archive',
   libraryMedia: 'library_media',
+  libraryTranscribe: 'library_transcribe',
   libraryGlass: 'library_glass',
   libraryOpen: 'library_open',
   libraryCatalog: 'library_catalog',

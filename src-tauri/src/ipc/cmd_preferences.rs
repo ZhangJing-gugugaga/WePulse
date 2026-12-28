@@ -46,8 +46,9 @@ pub(super) fn select_known(state: &AppState, id: &str) -> AppResult<()> {
                 let _ = w.destroy();
             }
         }
+        // 路由收到账号变更会重建各窗口的 Store，旧订阅在这里已开始释放。
+        // 不再紧接着给上一账号的监听器发送重复的待办刷新。
         let _ = app.emit("wp://account-changed", ());
-        super::emit_todos_changed(state, "account");
         super::cmd_lock::show_notes(state);
     }
     Ok(())

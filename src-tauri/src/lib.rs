@@ -211,6 +211,7 @@ pub fn run() {
             ipc::cmd_integration::library_integration,
             ipc::cmd_export::archive::library_archive,
             ipc::cmd_export::archive::library_media,
+            ipc::cmd_export::archive::voice::library_transcribe,
             ipc::cmd_library::library_glass,
             ipc::cmd_library::library_open,
             ipc::cmd_library::library_catalog,

@@ -34,11 +34,18 @@ pub fn decode_content(raw: &str, msg_type: i64) -> (String, bool) {
     let kind = msg_type & 0xffff_ffff;
     let body = match kind {
         3 => "[图片]".into(),
-        34 => attr("voicelength")
-            .and_then(|v| v.parse::<u64>().ok())
-            .map_or("[语音]".into(), |ms| {
-                format!("[语音 {}s]", ms.div_euclid(1000).max(1))
-            }),
+        34 => {
+            let duration=attr("voicelength")
+                .and_then(|v| v.parse::<u64>().ok())
+                .map_or("[语音]".into(), |ms| format!("[语音 {}s]", ms.div_euclid(1000).max(1)));
+            // 只展示来源明确给出的转写，忽略其他属性、媒体地址和嵌套 XML。
+            let transcript=["voicetrans","voicetext","transcription"].iter()
+                .map(|name|tag(name)).find(|s|!s.is_empty()&&!s.contains('<'));
+            match transcript {
+                Some(s)=>format!("{duration} {}",s.chars().take(4000).collect::<String>()),
+                None=>duration,
+            }
+        }
         42 => "[名片]".into(),
         43 => "[视频]".into(),
         47 => "[表情]".into(),
@@ -364,6 +371,8 @@ mod mixed_tests {
     use super::*;
     #[test]
     fn mixed_cards() {
+        assert_eq!(decode_content(r#"<voicemsg voicelength="2400"><voicetrans><![CDATA[下午三点开会]]></voicetrans></voicemsg>"#,34).0,"[语音 2s] 下午三点开会");
+        assert_eq!(decode_content("<voicemsg><transcription><url>无关数据</url></transcription></voicemsg>",34).0,"[语音]");
         assert_eq!(decode_content(r#"<voicemsg voicelength="2400"/>"#, 34).0, "[语音 2s]");
         assert_eq!(decode_content("x", 43).0, "[视频]");
         assert_eq!(decode_content(r#"<location label="长沙"/>"#, 48).0, "[位置] 长沙");

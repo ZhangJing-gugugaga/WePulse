@@ -40,6 +40,82 @@ fn fixture() -> (Tmp, AppState, PathBuf) {
 }
 const SNS: Section = Section::Moments;
 #[test]
+fn voice_review_is_scoped_persistent_and_searchable_in_all_exports() {
+    let (dir, state, _) = fixture();
+    let path = dir.0.join("voice.zip");
+    let make = |order: [&str; 2]| {
+        let mut z = ZipWriter::new(File::create(&path).unwrap());
+        let opt = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        z.start_file("media.json", opt).unwrap();
+        serde_json::to_writer(
+            &mut z,
+            &json!({"section":"media","items":[{
+                "id":"1","username":"user","timestamp":1797926300,"media":order
+            }]}),
+        )
+        .unwrap();
+        for name in ["a.wav", "b.wav", "c.wav"] {
+            z.start_file(name, opt).unwrap();
+            z.write_all(format!("RIFF1234WAVE{name}").as_bytes())
+                .unwrap();
+        }
+        z.finish().unwrap();
+    };
+    let section = Section::Media;
+    let add = || {
+        input::save_batch(
+            &state,
+            "a",
+            section,
+            input::read(&path, section, "a").unwrap(),
+        )
+    };
+    make(["a.wav", "b.wav"]);
+    add().unwrap();
+    let list = |q: &Query| read_feed(&state, "a", section, q, true).unwrap().items;
+    let id = list(&Query::default())[0].media[0].handle.clone();
+    state.locked.store(true, Ordering::Release);
+    assert!(voice::save(&state, "a", section, &id, "不能保存").is_err());
+    state.locked.store(false, Ordering::Release);
+    assert!(voice::save(&state, "b", section, &id, "不能跨账号").is_err());
+    assert!(voice::save(&state, "a", SNS, &id, "不能跨类别").is_err());
+    assert!(voice::save(&state, "a", section, &id, &"甲".repeat(4001)).is_err());
+    voice::save(&state, "a", section, &id, "下午三点开会 <script>").unwrap();
+    let query = Query {
+        keyword: Some("三点开会".into()),
+        ..Default::default()
+    };
+    make(["b.wav", "a.wav"]);
+    add().unwrap();
+    assert!(voice::save(&state, "a", section, &id, "旧句柄无效").is_err());
+    make(["b.wav", "c.wav"]);
+    assert!(add().is_err());
+    let rows = list(&query);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].media[1].transcript, "下午三点开会 <script>");
+    assert!(rows[0].media[0].transcript.is_empty());
+    for format in ["txt", "html", "md", "json"] {
+        for attachments in [true, false] {
+            let mut bytes = Vec::new();
+            output::render(&mut bytes, section, &rows, format, attachments).unwrap();
+            let s = String::from_utf8(bytes).unwrap();
+            assert!(s.contains("三点开会"));
+            if format == "html" {
+                assert!(!s.contains("<script>"));
+            }
+            if format == "json" && attachments {
+                let v: Value = serde_json::from_str(&s).unwrap();
+                assert_eq!(
+                    v["items"][0]["media"][1]["transcription"],
+                    "下午三点开会 <script>"
+                );
+            }
+        }
+    }
+    voice::save(&state, "a", section, &rows[0].media[1].handle, "").unwrap();
+    assert!(list(&query).is_empty());
+}
+#[test]
 fn archive_is_scoped_searchable_and_deduplicated() {
     let (_dir, state, path) = fixture();
     assert!(input::read(&path, SNS, "b").is_err());

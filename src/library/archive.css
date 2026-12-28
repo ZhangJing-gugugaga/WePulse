@@ -40,6 +40,11 @@
 .arc-wide :is(video,img,audio){max-width:100%;max-height:62vh;border-radius:12px}
 .arc-wide footer{padding-top:16px}
 .arc-dialog p{line-height:1.8}
+.arc-voice,.arc-voice section{display:grid;gap:12px;align-items:start}
+.arc-voice section{padding-block:10px;overflow-wrap:anywhere}
+.arc-voice button{justify-self:start}
+.arc-voice audio,.arc-voice textarea{width:100%;resize:vertical}
+.arc-written{margin-top:10px;white-space:pre-wrap}
 @container(max-width:650px){
  .arc-layout{display:flex;flex-direction:column;gap:18px}
  .arc-list{width:100%}

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Aperture, ArrowLeft, CalendarDays, ChevronLeft, ChevronRight, Download, FolderOpen, Heart, Image, ListPlus, MessageCircle, Play, Search, Star, Trash2, X } from 'lucide-react';
 import { invokeCmd, USE_MOCK } from '../ipc/client';
 import { readableError } from './libraryModel';
+import { VoiceReview, type Clip } from './VoiceReview';
 import { archiveTitles, monthDays, shiftMonth, type ArchiveMedia, type ArchiveQuery, type ArchiveSection, type Feed } from './archiveModel';
 import './archive.css';
 
@@ -63,6 +64,9 @@ function Timeline({section,back,notify,embedded}:Props){
   const [dialog,show]=useState<'import'|'export'|'clear'|'task'>();
   const [title,edit]=useState('');
   const [viewer,view]=useState<{files:ArchiveMedia[];index:number}>();
+  const [voices,review]=useState<Clip[]>();
+  const pendingVoices=feed?.items.flatMap(e=>e.media.filter(m=>m.mime.startsWith('audio/')&&!m.transcript)
+    .map(file=>({file,label:e.author+' · '+e.day}))).slice(0,8)??[];
   const page=useRef<HTMLElement>(null);
   const moments=section==='moments', label=archiveTitles[section], Icon=icons[section];
   const patch=(q:ArchiveQuery)=>setQuery(v=>({...v,offset:0,...q}));
@@ -105,6 +109,7 @@ function Timeline({section,back,notify,embedded}:Props){
   }
   const action=(name:typeof dialog)=>{fail('');show(name);};
   const controls=<>
+    {pendingVoices.length>1&&<button className="lib-btn" disabled={pending} title="本页未转写语音，每次最多 8 段" onClick={()=>review(pendingVoices)}>批量转写 {pendingVoices.length} 段</button>}
     <button className="lib-btn" onClick={()=>action('import')}><FolderOpen/>添加档案</button>
     <button className="lib-btn primary" disabled={!feed?.count||invalid||pending} onClick={()=>action('export')}><Download/>导出{feed?.count?' '+feed.count+' 条':''}</button>
     {!!feed?.total&&<button aria-label="清除本机档案" title="清除本机档案" className="lb-icon" onClick={()=>action('clear')}><Trash2/></button>}
@@ -141,9 +146,14 @@ function Timeline({section,back,notify,embedded}:Props){
             <header><i className="lb-avatar">{Array.from(e.author)[0]}</i>
               <div><button className="arc-author" onClick={()=>patch({username:e.username})}>{e.author}</button>
                 <small>{e.day} · {new Date(e.timestamp*1000).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})}{e.kind&&!/^\d+$/.test(e.kind)?' · '+e.kind:''}</small></div>
-              <button title="转为待办" className="lb-icon" aria-label="从档案添加待办" onClick={()=>{edit((e.text||'查看'+e.author+'的'+label).slice(0,100));action('task');}}><ListPlus/></button></header>
+              <button title="转为待办" className="lb-icon" aria-label="从档案添加待办" onClick={()=>{edit((e.media.find(m=>m.transcript)?.transcript||e.text||'查看'+e.author+'的'+label).slice(0,100));action('task');}}><ListPlus/></button></header>
             {e.text&&<p>{e.text}</p>}
             {e.media.length>0&&<div className="arc-grid">{e.media.map((m,index)=><Preview file={m} key={m.handle} open={()=>view({files:e.media,index})}/>)}</div>}
+            {e.media.map((file,i)=>file.mime.startsWith('audio/')&&<div className="arc-written" key={file.handle}>
+              {file.transcript&&<p>{file.transcript}</p>}
+              <button className="lb-link" onClick={()=>review([{file,label:e.author+' · '+e.day}])}>
+                {file.transcript?'校对转写':'语音转文字'}{e.media.length>1?' · 附件 '+(i+1):''}</button>
+            </div>)}
             {!!e.missing&&<small>{e.missing} 件媒体未随附或格式不支持</small>}
             {!!(e.likes.length||e.comments.length)&&<aside>{!!e.likes.length&&<p><Heart/>{e.likes.join('、')}</p>}{e.comments.map((comment,i)=><p key={i}><MessageCircle/>{comment}</p>)}</aside>}
           </article>)}
@@ -163,6 +173,9 @@ function Timeline({section,back,notify,embedded}:Props){
         {error&&<p role="alert">{error}</p>}
         <button type="submit" className="lib-btn primary" disabled={busy||dialog==='task'&&!title.trim()}>{busy?'处理中…':dialog==='export'?'选择导出目录':dialog==='task'?'加入待办':dialog==='clear'?'确认清除':'选择文件并添加'}</button>
       </form>
+    </Dialog>}
+    {voices&&<Dialog label="语音转文字" close={()=>review(undefined)}>
+      <VoiceReview clips={voices} section={section} changed={()=>reload(n=>n+1)} player={file=><Preview file={file}/>}/>
     </Dialog>}
     {viewer&&<Dialog large label={'媒体预览 · '+(viewer.index+1)+' / '+viewer.files.length} close={()=>view(undefined)}>
       <Preview file={viewer.files[viewer.index]!} key={viewer.index}/>

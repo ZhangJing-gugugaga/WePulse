@@ -16,6 +16,7 @@ mod input;
 mod output;
 #[cfg(test)]
 mod tests;
+pub(crate) mod voice;
 
 #[derive(Clone, Copy, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -46,6 +47,8 @@ struct Media {
     handle: String,
     mime: String,
     size: usize,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    transcript: String,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -62,9 +65,35 @@ struct Entry {
     media: Vec<Media>,
     missing: usize,
 }
+impl Entry {
+    fn text_with_voice(&self) -> String {
+        let mut value = self.text.clone();
+        for m in &self.media {
+            if !m.transcript.is_empty() {
+                value.push_str("\n[语音转写] ");
+                value.push_str(&m.transcript);
+            }
+        }
+        value
+    }
+    fn search_text(&self) -> String {
+        format!(
+            "{}\n{}\n{}\n{}\n{}\n{}",
+            self.author,
+            self.username,
+            self.kind,
+            self.text_with_voice(),
+            self.likes.join("\n"),
+            self.comments.join("\n")
+        )
+        .to_lowercase()
+    }
+}
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Query {
+    voice_handle: Option<String>,
+    transcript: Option<String>,
     keyword: Option<String>,
     username: Option<String>,
     from: Option<String>,
@@ -219,6 +248,18 @@ pub fn library_archive(
     authorize(&state, &account)?;
     let q = query.unwrap_or_default();
     match action.as_str() {
+        "transcript" => {
+            let coord = window.state::<Coordinator>();
+            let _slot = coord.0.lock().map_err(|_| invalid("请稍后再试"))?;
+            voice::save(
+                &state,
+                &account,
+                section,
+                q.voice_handle.as_deref().ok_or_else(invalid_archive)?,
+                q.transcript.as_deref().ok_or_else(invalid_archive)?,
+            )?;
+            Ok(json!({"count":1}))
+        }
         "list" => Ok(json!(read_feed(&state, &account, section, &q, false)?)),
         "import" => {
             let Some(file) = window

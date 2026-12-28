@@ -26,7 +26,8 @@ export function listenEvent<K extends EventName>(
     });
   } else {
     void import('@tauri-apps/api/event').then(async (mod) => {
-      const un = await mod.listen<EventMap[K]>(name, (e) => handler(e.payload));
+      if (cancelled) return;
+      const un = await mod.listen<EventMap[K]>(name, (e) => { if (!cancelled) handler(e.payload); });
       if (cancelled) {
         un();
         return;

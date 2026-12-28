@@ -2,6 +2,7 @@
 
 pub mod autostart;
 pub mod notify;
+pub mod speech;
 pub mod tray;
 pub mod windows;
 pub mod win32;

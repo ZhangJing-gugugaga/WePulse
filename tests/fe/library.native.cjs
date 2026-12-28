@@ -84,7 +84,10 @@ else:raise RuntimeError('未匹配到本次进程的系统选择框')`,String(ap
     assert(browser&&fs.existsSync(db),'调试环境没有启动');
     const ctx=browser.contexts()[0];
     ctx.setDefaultTimeout(15000);
-    const attach=p=>p.on('pageerror',e=>errors.push(e.name));
+    const attach=p=>{
+      p.on('pageerror',e=>errors.push(e.name));
+      p.on('console',m=>{if(m.text().includes('state not managed'))errors.push('startup IPC before state');});
+    };
     ctx.pages().forEach(attach);
     ctx.on('page',attach);
     const win=async name=>{
@@ -240,6 +243,67 @@ with zipfile.ZipFile(file) as z:
     await nav('待办清单');
     await p.locator('.lb-task').filter({hasText:'整理周末相册'}).waitFor();
     console.log('PASS native system picker, ZIP, image, comment search, task and filtered JSON with attachment');
+    if(process.env.WEPULSE_TEST_SPEECH==='1'){
+      // 只在启用简体中文语音包的 Windows 上跑。用系统合成语音，不连接麦克风。
+      const source=path.join(profile,'voice.wav');
+      execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',`
+        $ErrorActionPreference='Stop'
+        Add-Type -AssemblyName System.Speech
+        $s=[System.Speech.Synthesis.SpeechSynthesizer]::new()
+        try {
+          $s.SelectVoiceByHints('NotSet','NotSet',0,[Globalization.CultureInfo]::GetCultureInfo('zh-CN'))
+          $s.SetOutputToWaveFile($env:WE_TEST_VOICE)
+          $s.Speak('你好，今天是星期五。明天下午三点开会。')
+        } finally { $s.Dispose() }
+      `],{windowsHide:true,timeout:20000,env:{...process.env,WE_TEST_VOICE:source}});
+      python(`import sys,json,pathlib,zipfile
+folder=pathlib.Path(sys.argv[1]).parent
+with zipfile.ZipFile(folder/'voice.zip','w') as z:
+ z.writestr('media.json',json.dumps({'section':'media','items':[
+  {'id':str(i),'username':'sample','author':'语音演示','timestamp':1797926300+i,'media':['voice.wav']} for i in [1,2]
+ ]}))
+ z.write(folder/'voice.wav','voice.wav')`);
+      await nav('图片与视频');
+      await click(p,'本机媒体档案');await click(p,'添加档案');await click(p,'选择文件并添加');
+      pick('添加聊天媒体档案到本机',path.join(profile,'voice.zip'));
+      await click(p,'批量转写 2 段');
+      await click(p,'本机转写 2 段');
+      await p.waitForFunction(()=>document.querySelectorAll('.arc-voice textarea').length===2&&
+        [...document.querySelectorAll('.arc-voice textarea')].every(t=>!t.disabled)&&
+        [...document.querySelectorAll('.arc-voice section')].every(s=>s.querySelector('textarea').value||s.querySelector('[role=alert]')),null,{timeout:210000});
+      const errs=await modal.locator('[role=alert]').allTextContents();
+      assert.deepEqual(errs,[]);
+      const drafts=await modal.locator('textarea').evaluateAll(nodes=>nodes.map(n=>n.value));
+      console.log('native synthesized speech results',drafts);
+      for(const draft of drafts)assert.match(draft,/星期|下午|开会|明天|今天|你好/);
+      const corrected='明天下午三点开会，准备周报';
+      await modal.getByLabel('核对第 1 段文字').fill(corrected);
+      await click(modal,'保存转写');
+      await modal.getByText('已保存',{exact:true}).waitFor();
+      await p.keyboard.press('Escape');
+      await p.getByLabel('检索档案').fill('准备周报');
+      await p.waitForFunction(()=>document.querySelectorAll('.arc-entry').length===1);
+      await p.getByText(corrected,{exact:true}).waitFor();
+      await click(p,'从档案添加待办');
+      assert.equal(await modal.getByLabel('待办标题').inputValue(),corrected);
+      await p.keyboard.press('Escape');
+      const output=path.join(profile,'voice-output');
+      fs.mkdirSync(output);
+      await click(p,'导出 1 条');
+      await modal.getByLabel('文件格式').selectOption('json');
+      await click(p,'选择导出目录');
+      pick('选择导出目录',output);
+      await modal.waitFor({state:'hidden'});
+      python(`import sys,zipfile,json,pathlib
+folder=pathlib.Path(sys.argv[1]).parent
+file,=(folder/'voice-output').glob('*.zip')
+with zipfile.ZipFile(file) as z:
+ item,=json.loads(z.read(next(n for n in z.namelist() if n.endswith('.json'))))['items']
+ audio,=item['media']
+ assert audio['transcription']=='明天下午三点开会，准备周报'
+ assert z.read(audio['path'])==(folder/'voice.wav').read_bytes()`);
+      console.log('PASS native offline Chinese dictation, batch review, search, task title and original WAV export');
+    }
     await nav('导出中心');await p.locator('.ex-page').waitFor();
     await nav('账号与消息通知');
     await p.locator('.lb-account:not(:disabled)').click();
@@ -292,7 +356,7 @@ with zipfile.ZipFile(file) as z:
     await click(p,'立即锁定');
     await p.getByText('WePulse 已锁定').waitFor();
     const blocked=page=>page.evaluate(async()=>{
-      const commands=['cfg_get','library_page','todo_list','library_catalog','library_export','library_preferences','library_archive','library_media'];
+      const commands=['cfg_get','library_page','todo_list','library_catalog','library_export','library_preferences','library_archive','library_media','library_transcribe'];
       return Promise.all(commands.map(async cmd=>{
         try{await window.__TAURI_INTERNALS__.invoke(cmd,cmd==='library_archive'?{action:'list',section:'moments'}:cmd==='library_media'?{handle:'test'}:cmd==='library_page'?{query:{}}:cmd==='library_export'?{request:{action:'status'}}:{});return false;}
         catch(e){return e.userMessage==='请先解锁 WePulse';}
@@ -314,6 +378,12 @@ with zipfile.ZipFile(file) as z:
     await lock.locator('.lb-message').filter({hasText:'核对合同日期'}).waitFor();
     await lock.locator('.lb-rail').getByRole('button',{name:'朋友圈',exact:true}).click();
     await lock.locator('.arc-entry').filter({hasText:'合成图片记录'}).waitFor();
+    if(process.env.WEPULSE_TEST_SPEECH==='1'){
+      await lock.locator('.lb-rail').getByRole('button',{name:'图片与视频',exact:true}).click();
+      await click(lock,'本机媒体档案');
+      await lock.getByText('明天下午三点开会，准备周报',{exact:true}).waitFor();
+      assert.equal(await lock.getByRole('button',{name:'校对转写'}).count(),1);
+    }
     console.log('PASS native app lock, IPC guard, restart, unlock and persistence');
     assert.deepEqual(errors,[]);
   }finally{

@@ -76,11 +76,14 @@ export function AppRouter(): React.ReactElement | null {
   const [lock,setLock]=useState<LockState>();
   useEffect(()=>{
     let cancelled=false, revision=0, timer:number|undefined;
-    const dispose=listenEvent('wp://lock-changed',value=>{revision++;setLock(value);});
+    const dispose=listenEvent('wp://lock-changed',value=>{window.clearTimeout(timer);revision++;setLock(value);});
     const check=()=>{
+      window.clearTimeout(timer);
       const current=++revision;
       void invokeCmd('app_lock',{action:'status'}).then(status=>{
-        if(!cancelled&&current===revision)setLock(status);
+        if(cancelled||current!==revision)return;
+        if(status.initializing){timer=window.setTimeout(check,200);return;}
+        setLock(status);
       }).catch(()=>{if(!cancelled&&current===revision)timer=window.setTimeout(check,1500);});
     };
     check();

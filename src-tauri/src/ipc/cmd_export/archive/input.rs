@@ -170,6 +170,7 @@ fn parse(root: Value, section: Section, account: &str, mut zip: Option<Zip>) -> 
     let mut budget = 128 * MB;
     for row in rows {
         let mut paths = vec![];
+        let mut transcripts = BTreeMap::new();
         let list = row["media"]
             .as_array()
             .or_else(|| row["mediaList"].as_array())
@@ -180,6 +181,10 @@ fn parse(root: Value, section: Section, account: &str, mut zip: Option<Zip>) -> 
                     .map(str::to_owned)
                     .unwrap_or_else(|| field(m, &["path", "localPath", "file", "src", "url"])),
             );
+            let voice = field(m, &["transcription", "voiceText", "transcript"]);
+            if !voice.is_empty() {
+                transcripts.insert(paths.len() - 1, voice);
+            }
             let live = field(m, &["liveVideoPath", "livePhotoVideo", "videoPath"]);
             if !live.is_empty() {
                 paths.push(live);
@@ -216,9 +221,6 @@ fn parse(root: Value, section: Section, account: &str, mut zip: Option<Zip>) -> 
             }
         }
         let transcript = field(row, &["transcription", "voiceText", "transcript"]);
-        if !transcript.is_empty() {
-            text += &format!("\n[语音转写] {transcript}");
-        }
         let date = field(
             row,
             &[
@@ -295,7 +297,7 @@ fn parse(root: Value, section: Section, account: &str, mut zip: Option<Zip>) -> 
         if username.is_empty()
             || author.len() > 512
             || username.len() > 512
-            || (text.is_empty() && paths.is_empty())
+            || (text.is_empty() && paths.is_empty() && transcript.is_empty())
         {
             return Err(invalid_archive());
         }
@@ -304,7 +306,15 @@ fn parse(root: Value, section: Section, account: &str, mut zip: Option<Zip>) -> 
             &["id", "snsId", "sns_id", "favId", "platformMessageId"],
         );
         if id.is_empty() {
-            id = digest(serde_json::to_string(&(&username, timestamp, &text, &paths))?.as_bytes());
+            // 保留旧版用整条转写生成的记录编号，避免升级后重复导入。
+            let identity = if transcript.is_empty() {
+                text.clone()
+            } else {
+                format!("{text}\n[语音转写] {transcript}")
+            };
+            id = digest(
+                serde_json::to_string(&(&username, timestamp, &identity, &paths))?.as_bytes(),
+            );
         } else if chatlab {
             id = digest(serde_json::to_string(&(&username, &id))?.as_bytes());
         }
@@ -317,7 +327,7 @@ fn parse(root: Value, section: Section, account: &str, mut zip: Option<Zip>) -> 
         let kind = field(row, &["kind", "typeName", "type"]);
         let mut media = vec![];
         let mut content = vec![];
-        for p in &paths {
+        for (index, p) in paths.iter().enumerate() {
             // 只读压缩包中的条目，不解压到磁盘，不回退到文件系统。
             let name = p.strip_prefix("./").unwrap_or(p);
             if name.starts_with('/')
@@ -336,11 +346,26 @@ fn parse(root: Value, section: Section, account: &str, mut zip: Option<Zip>) -> 
             budget -= data.len();
             let Some(mime) = mime(&data) else { continue };
             media.push(Media {
+                transcript: if mime.starts_with("audio/") {
+                    transcripts.remove(&index).unwrap_or_default()
+                } else {
+                    String::new()
+                },
                 handle: Uuid::new_v4().to_string(),
                 mime: mime.to_owned(),
                 size: data.len(),
             });
             content.push(data);
+        }
+        if !transcript.is_empty() {
+            let mut audio = media.iter_mut().filter(|m| m.mime.starts_with("audio/"));
+            if let (Some(file), None) = (audio.next(), audio.next()) {
+                if file.transcript.is_empty() {
+                    file.transcript = transcript;
+                }
+            } else {
+                text += &format!("\n[语音转写] {transcript}");
+            }
         }
         let entry = Entry {
             id,
@@ -370,7 +395,7 @@ pub(super) fn save_batch(
     state: &AppState,
     account: &str,
     section: Section,
-    batch: Batch,
+    mut batch: Batch,
 ) -> AppResult<Value> {
     authorize(state, account)?;
     let mut missing = 0;
@@ -379,7 +404,7 @@ pub(super) fn save_batch(
         let mut insert=tx.prepare("INSERT INTO library_archive(account_id,section,entry_id,stamp,author,username,search,record)
           VALUES(?1,?2,?3,?4,?5,?6,?7,?8) ON CONFLICT(account_id,section,entry_id) DO UPDATE SET
           stamp=excluded.stamp,author=excluded.author,username=excluded.username,search=excluded.search,record=excluded.record")?;
-        for (e,content) in &batch.0{
+        for (e,content) in &mut batch.0{
             if state.account()!=account||state.locked.load(Ordering::Acquire){return Err(invalid("账号或锁定状态已变化，导入已取消。"));}
             let key=params![account,section.key(),e.id];
             let existing:Option<String>=tx.query_row("SELECT MAX(username) FROM library_archive WHERE account_id=?1 AND section=?2 AND entry_id=?3",key,|r|r.get(0))?;
@@ -387,11 +412,12 @@ pub(super) fn save_batch(
             added+=usize::from(existing.is_none());
             let old:usize=tx.query_row("SELECT COUNT(*) FROM library_media WHERE account_id=?1 AND section=?2 AND entry_id=?3",key,|r|r.get(0))?;
             if old>e.media.len(){return Err(invalid("此次档案缺少此前保存的附件，已保留原有资料。请选择含完整附件的 ZIP。"));}
-            tx.execute("DELETE FROM library_media WHERE account_id=?1 AND section=?2 AND entry_id=?3",key)?;
-            let search=format!("{}\n{}\n{}\n{}\n{}\n{}",e.author,e.username,e.kind,e.text,e.likes.join("\n"),e.comments.join("\n")).to_lowercase();
+            if old>0 {voice::retain(tx,account,section,e,content)?;}
+            tx.execute("DELETE FROM library_media WHERE account_id=?1 AND section=?2 AND entry_id=?3",params![account,section.key(),e.id])?;
+            let search=e.search_text();
             insert.execute(params![account,section.key(),e.id,e.timestamp,e.author,e.username,search,serde_json::to_string(e)?])?;
             missing+=e.missing;
-            for (m,bytes) in e.media.iter().zip(content){
+            for (m,bytes) in e.media.iter().zip(content.iter()){
                 tx.execute("INSERT INTO library_media(account_id,section,entry_id,handle,content) VALUES(?1,?2,?3,?4,?5)",params![account,section.key(),e.id,m.handle,bytes])?;
             }
         }

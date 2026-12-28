@@ -12,7 +12,7 @@ use std::{
     sync::atomic::Ordering,
     time::{Duration, Instant},
 };
-use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
 const KEY: &str = "security.appLock.v1";
 const EVENT: &str = "wp://lock-changed";
@@ -31,6 +31,7 @@ struct Credential {
 
 #[derive(Serialize, Clone)]
 pub struct Status {
+    initializing: bool,
     locked: bool,
     enabled: bool,
     hello: bool,
@@ -160,6 +161,7 @@ fn windows_hello(window: &WebviewWindow) -> AppResult<()> {
 
 fn status(state: &AppState, credential: Option<&Credential>) -> Status {
     Status {
+        initializing: false,
         locked: is_locked(state),
         enabled: credential.is_some(),
         hello: credential.is_some_and(|c| c.hello),
@@ -169,12 +171,19 @@ fn status(state: &AppState, credential: Option<&Credential>) -> Status {
 #[tauri::command(async)]
 pub fn app_lock(
     window: WebviewWindow,
-    state: State<'_, AppState>,
     action: String,
     password: Option<String>,
     new_password: Option<String>,
     hello: Option<bool>,
 ) -> AppResult<Status> {
+    // 配置中预建的 WebView 有时先于数据库迁移完成。此时禁止访问资料，等宿主就绪后再查。
+    let Some(state) = window.try_state::<AppState>() else {
+        return if action == "status" {
+            Ok(Status { initializing:true, locked:true, enabled:false, hello:false })
+        } else {
+            Err(error("本机资料正在初始化，请稍后再试"))
+        };
+    };
     if action == "status" {
         return Ok(status(&state, read(&state)?.as_ref()));
     }

@@ -66,7 +66,22 @@ pub(super) fn render(
                 write!(w, ",")?;
             }
             let mut record = serde_json::to_value(e)?;
-            record["media"] = json!(paths);
+            if !attachments {
+                record["text"] = json!(e.text_with_voice());
+            }
+            record["media"] = Value::Array(
+                e.media
+                    .iter()
+                    .zip(paths)
+                    .map(|(m, path)| {
+                        if m.transcript.is_empty() {
+                            json!(path)
+                        } else {
+                            json!({"path":path,"transcription":m.transcript})
+                        }
+                    })
+                    .collect(),
+            );
             record["missing"] = json!(missing);
             serde_json::to_writer(&mut w, &record)?;
         } else if format == "html" {
@@ -74,7 +89,7 @@ pub(super) fn render(
                 w,
                 "<article><h2>{}</h2><time>{at}</time><p>{}</p>",
                 escaped(&e.author),
-                escaped(&e.text)
+                escaped(&e.text_with_voice())
             )?;
             for (m, p) in e.media.iter().zip(paths) {
                 if m.mime.starts_with("image/") {
@@ -110,7 +125,7 @@ pub(super) fn render(
                 "{}{} · {at}\n\n{}\n",
                 if md { "## " } else { "" },
                 clean(&e.author),
-                clean(&e.text)
+                clean(&e.text_with_voice())
             )?;
             for (m, p) in e.media.iter().zip(paths) {
                 if md {
