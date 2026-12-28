@@ -6,7 +6,7 @@ import { chatKind, filterChats, type ChatFilter } from '../lib/conversations';
 import { toIsoLocal } from '../lib/format';
 import { readableError } from './libraryModel';
 import {
-  categories, columns, effectiveOptions, eligibleGroups, formats, initialOptions, periods,
+  canPackMedia, categories, columns, effectiveOptions, eligibleGroups, formats, initialOptions, periods,
   type ExportRequest, type ExportStatus, type Options, type Report, type Stats,
 } from './exportApi';
 import { Archive } from './Archive';
@@ -92,7 +92,8 @@ function HistoryItem({report:r,open}:{report:Report;open:()=>void}) {
       <span className="ex-muted">{r.scheduled?'定时任务':'手动导出'} · {time(r.at)}</span>
       {r.written+r.unchanged>0&&!USE_MOCK&&<button className="lib-btn" onClick={open}><FolderOpen size={15}/>打开目录</button>}
     </div>
-    <p>写入 {r.written} / {r.total} 个会话 · {count(r.rows)} 条消息{r.unchanged>0?' · '+r.unchanged+' 个无变化':''}</p>
+    <p>写入 {r.written} / {r.total} 个会话 · {count(r.rows)} 条消息{r.attachments!=null&&' · '+count(r.attachments)+' 件媒体'}{r.unchanged>0?' · '+r.unchanged+' 个无变化':''}</p>
+    {r.attachments===0&&r.written>0&&<small>所选记录没有已匹配的本机媒体，ZIP 仅包含聊天文档。</small>}
     <small>{r.folder}</small>
     {r.files.length>0&&<details><summary>导出文件{r.written>r.files.length?'（前 100 个）':''}</summary>
       {r.files.map(f=><div key={f}>{f}</div>)}</details>}
@@ -118,7 +119,11 @@ export function ExportCenter({groups,initialGroup,revision,notify,locate,openRec
   const [remove,setRemove]=useState('');
   const requestId=useRef(0);
   const options=useMemo(()=>effectiveOptions(draft,available),[draft,available]);
-  const patch=(changes:Partial<Options>)=>setDraft(prev=>({...prev,...changes}));
+  const patch=(changes:Partial<Options>)=>setDraft(prev=>{
+    const next={...prev,...changes};
+    if(!canPackMedia(next))next.includeMedia=false;
+    return next;
+  });
   const {format,types,from,to,days}=options;
   const invalidRange=range==='custom' && (!from||!to||from>to);
   const noTypes=typeMode==='custom'&&!types.length;
@@ -226,7 +231,10 @@ export function ExportCenter({groups,initialGroup,revision,notify,locate,openRec
           {Object.entries(categories).map(([key,label])=><label key={key}><input type="checkbox" checked={types.includes(Number(key))}
             onChange={()=>patch({types:toggle(types,Number(key))})}/>{label}</label>)}
         </div>}
-        <small>图片、语音、视频和文件保留消息说明，不包含附件原件或头像。</small>
+        {canPackMedia(options)&&<label className="ex-check"><input type="checkbox" checked={!!options.includeMedia}
+          onChange={e=>patch({includeMedia:e.target.checked})}/>打包已关联的本机媒体</label>}
+        <small>{options.includeMedia?'每个会话保存为 ZIP，仅附上匹配的 ChatLab 图片、视频、语音和转写。单个会话媒体上限 512 MB，解压后阅读。':
+          options.names==='anonymous'?'使用代称时不导出附件。':'默认只保留消息说明。HTML、Markdown、TXT、JSON 和 ChatLab 可附上本机媒体。'}</small>
         <label className="ex-field">发送人<select value={options.names} onChange={e=>patch({names:e.target.value as Options['names']})}>
           <option value="display">已记录的名称</option><option value="remark">优先用备注</option><option value="roomName">优先用群昵称</option>
           <option value="nickname">优先用微信昵称</option><option value="id">微信 ID</option><option value="anonymous">使用代称</option>
@@ -276,7 +284,7 @@ export function ExportCenter({groups,initialGroup,revision,notify,locate,openRec
       </div>
       {status.schedules.map(p=><article key={p.id} className="ex-entry">
         <div className="ex-line">
-          <strong>{periods[p.hours]} · {formats[p.spec.options.format][0]} · {p.spec.options.groups.length} 个会话</strong>
+          <strong>{periods[p.hours]} · {formats[p.spec.options.format][0]}{p.spec.options.includeMedia?' + 媒体 ZIP':''} · {p.spec.options.groups.length} 个会话</strong>
           <button className="lib-btn" disabled={busy||!!active} onClick={()=>void run({action:'run',id:p.id})}><Play size={14}/>立即执行</button>
           {remove===p.id?<><button className="lib-btn" disabled={busy} onClick={()=>void run({action:'delete',id:p.id})}>确认删除计划</button>
             <button className="ex-link" onClick={()=>setRemove('')}>取消</button></>

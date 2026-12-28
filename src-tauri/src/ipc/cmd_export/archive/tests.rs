@@ -73,6 +73,87 @@ fn fixture() -> (Tmp, AppState, PathBuf) {
     (dir, state, path)
 }
 const SNS: Section = Section::Moments;
+
+#[test]
+fn packed_exports_apply_filters_and_refresh_after_withdrawal() {
+    let (dir, state, _) = fixture();
+    let path = dir.0.join("voice-linked.zip");
+    let mut z = ZipWriter::new(File::create(&path).unwrap());
+    let opt = SimpleFileOptions::default();
+    z.start_file("chat.json", opt).unwrap();
+    serde_json::to_writer(&mut z,&json!({"chatlab":{"version":"0.0.2"},
+        "meta":{"ownerId":"a","platform":"wechat","peerId":"peer","type":"private","name":"同名联系人"},
+        "messages":[{"platformMessageId":"501","sender":"peer","timestamp":1700000000,
+           "mediaPath":"sample.wav","transcription":"测试语音 <script>"}]
+    })).unwrap();
+    z.start_file("sample.wav", opt).unwrap();
+    z.write_all(b"RIFF1234WAVEdata").unwrap();
+    z.finish().unwrap();
+    input::save_batch(
+        &state,
+        "a",
+        Section::Media,
+        input::read(&path, Section::Media, "a").unwrap(),
+    )
+    .unwrap();
+    state.db.with(|db| {
+        db.execute_batch("INSERT INTO chat_group(id,account_id,name,selected,first_seen_at,updated_at) VALUES ('peer','a','同名联系人',1,'','');
+        INSERT INTO msg (account_id,group_id,source,dedupe_key,server_id,sent_at,sent_at_utc,sender_id,type_code,text,inserted_at)
+        VALUES ('a','peer','builtin','one','501','2023-11-14T22:13:20Z','2023-11-14T22:13:20Z','peer',34,'[语音]','');")?;
+        Ok(())
+    }).unwrap();
+    let run = |format: &str, types: Vec<i32>| {
+        let spec=Spec{folder:dir.0.clone(),options:serde_json::from_value(json!({
+            "groups":["peer"],"format":format,"mode":"incremental","layout":"fixed","types":types,"includeMedia":true
+        })).unwrap()};
+        let r = run_job(&state, &spec, &Task::new("a", &spec, false));
+        assert!(r.errors.is_empty(), "{:?}", r.errors);
+        r
+    };
+    for kind in [
+        "html",
+        "markdown",
+        "txt",
+        "json",
+        "chatlab-jsonl",
+        "chatlab-json",
+    ] {
+        let r = run(kind, vec![]);
+        assert_eq!(r.attachments, Some(1));
+        let file = dir.0.join(&r.files[0]);
+        assert_eq!(file.extension().unwrap(), "zip");
+        let mut zip = zip::ZipArchive::new(File::open(&file).unwrap()).unwrap();
+        assert_eq!(zip.len(), 2);
+        let mut body = String::new();
+        zip.by_index(0).unwrap().read_to_string(&mut body).unwrap();
+        assert!(
+            body.contains("media/1-1.wav") && body.contains("测试语音") && !body.contains("handle"),
+            "{kind}"
+        );
+        if kind == "html" {
+            assert!(body.contains("audio preload") && !body.contains("<script>"));
+        }
+        if kind == "chatlab-json" {
+            assert!(input::read(&file, Section::Media, "a").is_ok());
+        }
+        assert_eq!(run(kind, vec![]).unchanged, 1);
+    }
+    let check_no_media = |r: Report| {
+        let file = dir.0.join(&r.files[0]);
+        let zip = zip::ZipArchive::new(File::open(file).unwrap()).unwrap();
+        assert_eq!(zip.len(), 1);
+        assert_eq!(r.rows, 0);
+    };
+    check_no_media(run("json", vec![1]));
+    state
+        .db
+        .with(|db| {
+            db.execute("UPDATE msg SET withdraw_at='2026'", [])?;
+            Ok(())
+        })
+        .unwrap();
+    check_no_media(run("html", vec![]));
+}
 #[test]
 fn chatlab_attachments_require_an_unambiguous_visible_wechat_message() {
     use crate::ipc::cmd_library;

@@ -21,6 +21,16 @@ test('只向原生导出传递已选中且当前授权的会话，保护类型�
   assert.equal(Object.keys(formats).length,9);
 });
 
+test('导出媒体须显式勾选，代称和纯表格格式始终不打包',()=>{
+  const base=initialOptions('group');
+  assert.equal(effectiveOptions(base,[enabled]).includeMedia,false);
+  const packed={...base,includeMedia:true};
+  assert.equal(effectiveOptions({...packed,names:'anonymous'},[enabled]).includeMedia,false);
+  for(const format of Object.keys(formats) as (keyof typeof formats)[]){
+    assert.equal(effectiveOptions({...packed,format},[enabled]).includeMedia,!['sql','weclone','xlsx'].includes(format));
+  }
+});
+
 test('演示导出支持创建计划、执行、取消和删除，未操作系统目录',()=>{
   const options=initialOptions('group');
   const run=(request:Parameters<typeof exportMock>[0])=>exportMock(request) as ExportStatus;

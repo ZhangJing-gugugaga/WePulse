@@ -102,6 +102,8 @@ pub struct Options {
     columns: Vec<String>,
     #[serde(default)]
     linked_todos: bool,
+    #[serde(default)]
+    include_media: bool,
 }
 
 impl Options {
@@ -142,6 +144,12 @@ impl Options {
         }
         if self.names == Names::Anonymous && self.linked_todos {
             return Err(invalid("使用代称时请关闭关联待办。"));
+        }
+        if self.include_media
+            && (self.names == Names::Anonymous
+                || matches!(self.format, Format::Xlsx | Format::Sql | Format::Weclone))
+        {
+            return Err(invalid("代称或当前文件格式不支持打包媒体。"));
         }
         if self.linked_todos
             && matches!(
@@ -247,6 +255,8 @@ struct Report {
     total: usize,
     processed: usize,
     rows: u64,
+    #[serde(default)]
+    attachments: Option<usize>,
     written: usize,
     unchanged: usize,
     canceled: bool,
@@ -268,6 +278,7 @@ impl Task {
             id: Uuid::new_v4().to_string(),
             at: now_utc(),
             scheduled,
+            attachments: spec.options.include_media.then_some(0),
             folder: spec.folder.to_string_lossy().into_owned(),
             format: json!(spec.options.format)
                 .as_str()

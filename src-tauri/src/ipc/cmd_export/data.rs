@@ -135,6 +135,8 @@ pub(super) struct Message {
     pub todos: String,
     #[serde(skip)]
     pub cursor: (String, i64),
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub media: Vec<archive::links::Asset>,
 }
 #[derive(Serialize, PartialEq, Eq, Debug)]
 pub(super) struct Version {
@@ -144,6 +146,8 @@ pub(super) struct Version {
     updated: Option<String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     labels: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub media: archive::links::Bundle,
 }
 pub(super) struct Chat<'a> {
     pub account: &'a str,
@@ -254,6 +258,24 @@ impl<'a> Chat<'a> {
             "SELECT COUNT(*),COALESCE(MAX(id),0),{stamp} FROM msg WHERE {}",
             self.predicate
         );
+        let media = if self.options.include_media {
+            let mut scoped = conn.prepare_cached(&format!(
+                "SELECT 1 FROM msg WHERE {} AND id=?6",
+                self.predicate
+            ))?;
+            archive::links::bundle(conn, self.account, self.group, |id| {
+                Ok(scoped.exists(params![
+                    self.account,
+                    self.group,
+                    self.range.0,
+                    self.range.1,
+                    high,
+                    id
+                ])?)
+            })?
+        } else {
+            Default::default()
+        };
         Ok(conn.query_row(
             &sql,
             params![self.account, self.group, self.range.0, self.range.1, high],
@@ -264,6 +286,7 @@ impl<'a> Chat<'a> {
                     high: r.get(1)?,
                     updated: r.get(2)?,
                     labels,
+                    media,
                 })
             },
         )?)
@@ -365,6 +388,7 @@ impl<'a> Chat<'a> {
                     .get::<_, Option<String>>(18)?
                     .map(|key| self.alias(&key)),
                 todos: row.get(19)?,
+                media: version.media.get(&id).cloned().unwrap_or_default(),
             });
             if bytes >= 4 * 1024 * 1024 {
                 break;

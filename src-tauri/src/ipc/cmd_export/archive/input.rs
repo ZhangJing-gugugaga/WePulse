@@ -213,7 +213,7 @@ fn parse(root: Value, section: Section, account: &str, mut zip: Option<Zip>) -> 
             }
         }
         let path = field(row, &["mediaPath", "filePath", "localPath"]);
-        if !path.is_empty() {
+        if !path.is_empty() && !paths.contains(&path) {
             paths.push(path);
         }
         if chatlab && paths.is_empty() {

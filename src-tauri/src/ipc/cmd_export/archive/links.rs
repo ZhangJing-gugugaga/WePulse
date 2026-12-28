@@ -26,6 +26,95 @@ pub struct Attachment {
     files: Vec<Media>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(in crate::ipc::cmd_export) struct Asset {
+    pub path: String,
+    pub mime: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub transcription: String,
+    // 本机句柄仅供写包和增量比较，不能写进文档。
+    #[serde(skip)]
+    handle: String,
+}
+
+pub(in crate::ipc::cmd_export) type Bundle = BTreeMap<i64, Vec<Asset>>;
+
+pub(in crate::ipc::cmd_export) fn bundle(
+    conn: &Connection,
+    account: &str,
+    group: &str,
+    mut includes: impl FnMut(i64) -> AppResult<bool>,
+) -> AppResult<Bundle> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT record FROM library_archive WHERE account_id=?1 AND section='media' AND username=?2
+         AND json_extract(record,'$.origin.message') IS NOT NULL ORDER BY stamp,entry_id",
+    )?;
+    let mut rows = stmt.query((account, group))?;
+    let mut result = Bundle::new();
+    let mut seen = HashSet::new();
+    let mut size = 0;
+    while let Some(row) = rows.next()? {
+        let entry: Entry =
+            serde_json::from_str(row.get_ref(0)?.as_str().map_err(|_| invalid_archive())?)?;
+        let Some(id) = message(conn, account, &entry)? else {
+            continue;
+        };
+        if !includes(id)? {
+            continue;
+        }
+        if !seen.insert(id) {
+            result.remove(&id);
+            continue;
+        }
+        let mut files = Vec::new();
+        for (j, file) in entry.media.into_iter().enumerate() {
+            size += file.size;
+            if size > 512 * 1024 * 1024 {
+                return Err(invalid("单个会话的媒体超过 512 MB，请缩小导出时段。"));
+            }
+            files.push(Asset {
+                path: output::filename(seen.len() - 1, j, &file),
+                mime: file.mime,
+                transcription: file.transcript,
+                handle: file.handle,
+            });
+        }
+        result.insert(id, files);
+    }
+    Ok(result)
+}
+
+pub(in crate::ipc::cmd_export) fn handles(files: &Bundle) -> Vec<&str> {
+    files
+        .values()
+        .flatten()
+        .map(|m| m.handle.as_str())
+        .collect()
+}
+
+pub(in crate::ipc::cmd_export) fn pack(
+    state: &AppState,
+    task: &Task,
+    file: &mut std::fs::File,
+    name: &str,
+    files: &Bundle,
+    document: impl FnOnce(&mut dyn Write) -> AppResult<()>,
+) -> AppResult<()> {
+    use zip::{write::SimpleFileOptions, ZipWriter};
+    let failed = || invalid("写入媒体压缩包失败，请检查磁盘空间。");
+    let mut zip = ZipWriter::new(file);
+    let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    zip.start_file(name, opts).map_err(|_| failed())?;
+    document(&mut zip)?;
+    for asset in files.values().flatten() {
+        task.check(state)?;
+        zip.start_file(&asset.path, opts).map_err(|_| failed())?;
+        zip.write_all(&media_bytes(state, &task.account, &asset.handle)?)?;
+    }
+    zip.finish().map_err(|_| failed())?;
+    Ok(())
+}
+
 fn matches_media(item: &Entry, code: i64) -> bool {
     let kind = match code {
         3 | 47 => "image/",

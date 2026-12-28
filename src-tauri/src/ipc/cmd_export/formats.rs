@@ -14,7 +14,7 @@ pub(super) mod xlsx;
 pub(super) const COLUMNS: [&str; 9] = [
     "time", "name", "sender", "mine", "type", "content", "id", "replyTo", "todos",
 ];
-type Visit<'a> = dyn FnMut(&Message) -> AppResult<()> + 'a;
+pub(super) type Visit<'a> = dyn FnMut(&Message) -> AppResult<()> + 'a;
 
 pub(super) fn escaped(text: &str) -> String {
     text.replace('&', "&amp;")
@@ -57,6 +57,17 @@ pub(super) fn write(
     if format == Format::Xlsx {
         return xlsx::write(file, options, rows);
     }
+    text(file, options, identity, members, rows)
+}
+
+pub(super) fn text(
+    file: &mut dyn Write,
+    options: &Options,
+    identity: &Identity,
+    members: BTreeMap<String, String>,
+    rows: impl FnOnce(&mut Visit<'_>) -> AppResult<()>,
+) -> AppResult<()> {
+    let format = options.format;
     let mut out = BufWriter::new(file);
     let title = &identity.name;
     let chatlab =
@@ -65,11 +76,14 @@ pub(super) fn write(
         "type":if identity.private{"private"}else{"group"}});
     if !identity.private {
         meta["groupId"] = json!(identity.group);
+    } else if options.include_media {
+        meta["peerId"] = json!(identity.group);
     }
     match format {
         Format::Html=>{
             let label=escaped(title);
-            writeln!(out,r#"<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>{label}</title>
+            let assets=if options.include_media {"; img-src 'self'; media-src 'self'"}else{""};
+            writeln!(out,r#"<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'{assets}"><title>{label}</title>
 <style>body{{margin:36px auto;max-width:760px;padding:0 18px;color:#173437;background:#f8faf9;font:16px/1.6 system-ui,sans-serif;overflow-wrap:anywhere}}h1{{font-size:24px}}article{{margin:22px 0}}header,small{{color:#55716d;font-size:13px}}time{{margin-inline:10px}}p{{margin:6px 0;white-space:pre-wrap}}.mine{{padding:12px 18px;background:#e9f5ef;border-radius:14px}}</style></head><body><h1>{label}</h1>"#)?;
         }
         Format::Txt=>writeln!(out,"{title}\n")?,
@@ -104,12 +118,40 @@ CREATE TABLE IF NOT EXISTS messages (conversation_id TEXT, conversation_name TEX
                 if !msg.todos.is_empty() {
                     write!(out, "<small>待办 · {}</small>", escaped(&msg.todos))?;
                 }
+                for file in &msg.media {
+                    let path = &file.path;
+                    if file.mime.starts_with("image/") {
+                        writeln!(
+                            out,
+                            r#"<img loading="lazy" style="max-width:100%" alt="图片" src="{path}">"#
+                        )?;
+                    } else {
+                        let tag = if file.mime.starts_with("audio/") {
+                            "audio"
+                        } else {
+                            "video"
+                        };
+                        writeln!(
+                            out,
+                            r#"<{tag} preload="none" controls style="max-width:100%" src="{path}"></{tag}>"#
+                        )?;
+                    }
+                    if !file.transcription.is_empty() {
+                        writeln!(out, "<p>语音转写 · {}</p>", escaped(&file.transcription))?;
+                    }
+                }
                 writeln!(out, "</article>")?;
             }
             Format::Txt => {
                 writeln!(out, "{stamp}  {}  ·  {kind}\n{}", msg.name, msg.content)?;
                 if !msg.todos.is_empty() {
                     writeln!(out, "待办 · {}", msg.todos)?;
+                }
+                for file in &msg.media {
+                    writeln!(out, "附件 · {}", file.path)?;
+                    if !file.transcription.is_empty() {
+                        writeln!(out, "语音转写 · {}", file.transcription)?;
+                    }
                 }
                 writeln!(out)?;
             }
@@ -122,6 +164,12 @@ CREATE TABLE IF NOT EXISTS messages (conversation_id TEXT, conversation_name TEX
                 )?;
                 if !msg.todos.is_empty() {
                     writeln!(out, "> 待办 · {}\n", markdown(&msg.todos))?;
+                }
+                for file in &msg.media {
+                    writeln!(out, "[附件]({})\n", file.path)?;
+                    if !file.transcription.is_empty() {
+                        writeln!(out, "语音转写 · {}\n", markdown(&file.transcription))?;
+                    }
                 }
             }
             Format::Json => {
@@ -202,6 +250,15 @@ pub(super) fn chatlab_message(msg: &Message) -> Value {
         "timestamp":msg.timestamp,"type":msg.kind,"content":msg.content});
     if let Some(reply) = &msg.reply_to {
         row["replyToMessageId"] = json!(reply);
+    }
+    if let Some(first) = msg.media.first() {
+        row["mediaPath"] = json!(first.path);
+        if !first.transcription.is_empty() {
+            row["transcription"] = json!(first.transcription);
+        }
+        if msg.media.len() > 1 {
+            row["media"] = json!(msg.media);
+        }
     }
     row
 }

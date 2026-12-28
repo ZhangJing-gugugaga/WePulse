@@ -341,6 +341,29 @@ with zipfile.ZipFile(os.path.join(root,'moments.zip')) as source,zipfile.ZipFile
     await p.locator('.lb-gallery .lb-attachment img').waitFor();
     await click(p,'查看媒体档案');
     await p.getByRole('button',{name:'查看全部媒体'}).waitFor();
+    await click(p,'定位聊天原话');
+    await photo.waitFor();
+    await click(p,'导出记录');
+    await p.getByLabel('文件格式').selectOption('chatlab-json');
+    const packMedia=p.getByLabel('打包已关联的本机媒体');
+    assert.equal(await packMedia.isChecked(),false);
+    await packMedia.check();
+    const chatFolder=path.join(profile,'packed-chat');
+    fs.mkdirSync(chatFolder);
+    await click(p,'选择目录');pick('选择导出目录',chatFolder);
+    await click(p,'开始导出');
+    await p.locator('.ex-entry').filter({hasText:'ChatLab JSON · 已完成'}).waitFor({timeout:30000});
+    await p.locator('.ex-entry').getByText(/1 件媒体/).waitFor();
+    python(`import sys,json,pathlib,zipfile
+file,=(pathlib.Path(sys.argv[1]).parent/'packed-chat').glob('*.zip')
+with zipfile.ZipFile(file) as z:
+ data=json.loads(z.read('messages.chatlab.json'))
+ assert data['meta']['groupId']=='trial@chatroom' and len(data['messages'])==12001
+ photo,=[r for r in data['messages'] if r.get('mediaPath')]
+ assert photo['platformMessageId']=='70111' and z.read(photo['mediaPath'])[1:4]==b'PNG' and len(z.namelist())==2`);
+    console.log('PASS native ChatLab 12001 messages packed with exactly one matched local PNG');
+    await nav('图片与视频');
+    await click(p,'查看媒体档案');
     await click(p,'清除本机档案');await click(p,'确认清除');
     await p.locator('.arc-blank').waitFor();
     await nav('图片与视频');

@@ -2,7 +2,7 @@ use super::super::formats::escaped;
 use super::*;
 use zip::{write::SimpleFileOptions, ZipWriter};
 
-fn filename(i: usize, j: usize, m: &Media) -> String {
+pub(super) fn filename(i: usize, j: usize, m: &Media) -> String {
     let ext = match m.mime.as_str() {
         "audio/mp4" => "m4a",
         "audio/mpeg" => "mp3",

@@ -79,13 +79,8 @@ fn stem(chat: &Chat<'_>, version: &Version) -> String {
     let id = digest(format!("{}\0{}", chat.account, chat.group).as_bytes());
     format!("WePulse-{}-{}", name.trim_matches([' ', '.']), &id[..12])
 }
-fn location(
-    directory: &Path,
-    base: &str,
-    options: &Options,
-    count: u64,
-) -> AppResult<(PathBuf, bool)> {
-    let extension = match options.format {
+fn extension(format: Format) -> &'static str {
+    match format {
         Format::Txt => "txt",
         Format::Markdown => "md",
         Format::Html => "html",
@@ -95,7 +90,15 @@ fn location(
         Format::Weclone => "csv",
         Format::Sql => "sql",
         Format::Xlsx => "xlsx",
-    };
+    }
+}
+fn location(
+    directory: &Path,
+    base: &str,
+    options: &Options,
+    count: u64,
+) -> AppResult<(PathBuf, bool)> {
+    let extension = extension(options.format);
     for i in 1..=9999 {
         let prefix = if i == 1 {
             base.to_owned()
@@ -113,6 +116,8 @@ fn location(
                 fs::create_dir(&folder)?;
             }
             folder.join(format!("messages_1_{count}.csv"))
+        } else if options.include_media {
+            directory.join(format!("{prefix}.{extension}.zip"))
         } else {
             directory.join(format!("{prefix}.{extension}"))
         };
@@ -190,11 +195,11 @@ pub(super) fn write_chat(
     check_folder(directory)?;
     let (path, primary) = location(directory, &base, options, version.rows)?;
     let parent = path.parent().ok_or_else(|| invalid("文件夹路径无效。"))?;
-    let key = format!(
+    let mut key = format!(
         "export.snapshot.{}",
         digest(&serde_json::to_vec(&(directory, &base, options.format))?)
     );
-    let signature = digest(&serde_json::to_vec(&(
+    let mut signature = digest(&serde_json::to_vec(&(
         &version,
         options.names,
         &options.columns,
@@ -202,6 +207,13 @@ pub(super) fn write_chat(
         &options.types,
         range,
     ))?);
+    if options.include_media {
+        key.push_str(".zip");
+        signature = digest(&serde_json::to_vec(&(
+            signature,
+            archive::links::handles(&version.media),
+        ))?);
+    }
     let previous = if options.mode != Mode::Copy {
         settings_repo::get(&state.db, &key)?.and_then(|s| serde_json::from_str::<Snapshot>(&s).ok())
     } else {
@@ -242,7 +254,7 @@ pub(super) fn write_chat(
     let pending = Pending(temp);
     let mut cursor = (String::new(), 0);
     let mut count = 0;
-    formats::write(&mut file, options, &version.identity, members, |visit| {
+    let rows = |visit: &mut formats::Visit<'_>| -> AppResult<()> {
         while count < version.rows {
             task.check(state)?;
             let page = state.db.with(|c| chat.page(c, &version, &cursor))?;
@@ -258,7 +270,15 @@ pub(super) fn write_chat(
             task.update(report);
         }
         Ok(())
-    })?;
+    };
+    if options.include_media {
+        let name = format!("messages.{}", extension(options.format));
+        archive::links::pack(state, task, &mut file, &name, &version.media, |zip| {
+            formats::text(zip, options, &version.identity, members, rows)
+        })?;
+    } else {
+        formats::write(&mut file, options, &version.identity, members, rows)?;
+    }
     file.sync_all()?;
     drop(file);
     task.check(state)?;
@@ -305,6 +325,9 @@ pub(super) fn write_chat(
             modified: info.modified()?,
         };
         settings_repo::set(&state.db, &key, &serde_json::to_string(&snap)?)?;
+    }
+    if let Some(total) = &mut report.attachments {
+        *total += version.media.values().map(Vec::len).sum::<usize>();
     }
     Ok(Some(
         path.strip_prefix(directory)

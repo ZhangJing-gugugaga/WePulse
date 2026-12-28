@@ -29,11 +29,13 @@ export interface Options {
   to?: string;
   columns: string[];
   linkedTodos: boolean;
+  includeMedia?: boolean;
 }
 
 export interface Report {
   id:string; at:string; scheduled:boolean; format:Options['format'];
   total:number; processed:number; rows:number; written:number; unchanged:number;
+  attachments?:number|null;
   canceled:boolean; folder:string; files:string[]; errors:string[];
 }
 interface Plan {id:string; spec:{options:Options; folder:string}; hours:number; next:number}
@@ -57,7 +59,11 @@ export function eligibleGroups(groups:GroupView[]){
 
 export function initialOptions(group?:string):Options {
   return {groups:group?[group]:[], format:'html',mode:'copy',layout:'fixed',names:'display',types:[],
-    columns:['time','name','type','content'],linkedTodos:false};
+    columns:['time','name','type','content'],linkedTodos:false,includeMedia:false};
+}
+
+export function canPackMedia(options:Options){
+  return options.names!=='anonymous' && !['weclone','sql','xlsx'].includes(options.format);
 }
 
 export function effectiveOptions(options:Options, available:GroupView[]):Options {
@@ -65,7 +71,8 @@ export function effectiveOptions(options:Options, available:GroupView[]):Options
   const groups=options.groups.filter(id=>allowed.has(id));
   const linkedTodos=options.linkedTodos && options.names!=='anonymous' &&
     !['weclone','chatlab-json','chatlab-jsonl'].includes(options.format);
-  return {...options,groups,linkedTodos,mode:options.layout==='job'?'copy':options.mode};
+  const includeMedia=!!options.includeMedia && canPackMedia(options);
+  return {...options,groups,linkedTodos,includeMedia,mode:options.layout==='job'?'copy':options.mode};
 }
 
 // 仅供 mockInvoke 使用。演示状态保存在页面内存中，不调用本机文件接口。
