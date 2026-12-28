@@ -139,6 +139,7 @@ d.executemany("INSERT INTO library_directory(account_id,room,username,display_na
   ('trial@chatroom','quiet','未发言成员','成员','演示昵称','未发言成员',time(-4))])
 sql="INSERT INTO msg(account_id,group_id,source,dedupe_key,sent_at,sent_at_utc,sender_id,sender_name,type_code,text,inserted_at) VALUES(?,?,'builtin',?,?,?,?,?,1,?,?)"
 d.executemany(sql,(('sample-a','trial@chatroom','candidate-'+str(i),time(i-12000),time(i-12000),'sample-a' if i%2 else 'peer','我' if i%2 else '项目组','演示归档 '+str(i),time(-2)) for i in range(12000)))
+d.execute("UPDATE msg SET server_id='70111',type_code=3,text='[图片]' WHERE dedupe_key='candidate-11990'")
 for a,g,key,content in [('sample-a','trial@chatroom','work','下周请核对合同日期'),('sample-a','trial-peer','design','下周二交付设计图'),('sample-b','trial@chatroom','work','仅第二个账号可见'),('sample-a','other','secret','未选中的测试原话')]:
  d.execute(sql,(a,g,key,time(0),time(0),'peer','项目组',content,time(0)))
 d.commit()`);
@@ -317,6 +318,35 @@ with zipfile.ZipFile(file) as z:
     await p.locator('.arc-entry').filter({hasText:'合成图片记录'}).waitFor();
     assert.equal(await p.locator('.arc-entry').count(),1);
     console.log('PASS native saved search, JSON interaction export and exact archive navigation');
+    python(`import sys,os,json,zipfile,sqlite3,datetime
+root=os.path.dirname(sys.argv[1])
+db=sqlite3.connect('file:'+sys.argv[1]+'?mode=ro',uri=True)
+at,=db.execute("SELECT sent_at_utc FROM msg WHERE server_id='70111'").fetchone()
+with zipfile.ZipFile(os.path.join(root,'moments.zip')) as source,zipfile.ZipFile(os.path.join(root,'chat.zip'),'w') as z:
+ z.writestr('chat.json',json.dumps({'chatlab':{'version':'0.0.2'},
+  'meta':{'platform':'wechat','ownerId':'sample-a','groupId':'trial@chatroom','name':'交付计划群','type':'group'},
+  'messages':[{'platformMessageId':'70111','sender':'peer','timestamp':int(datetime.datetime.fromisoformat(at.replace('Z','+00:00')).timestamp()),'mediaPath':'image.png'}]}))
+ z.writestr('image.png',source.read('images/demo.png'))`);
+    await nav('图片与视频');
+    await click(p,'本机媒体档案');
+    await click(p,'添加档案');await click(p,'选择文件并添加');
+    pick('添加聊天媒体档案到本机',path.join(profile,'chat.zip'));
+    await click(p,'定位聊天原话');
+    const photo=p.locator('.lb-message[data-focused=true] .lb-attachment');
+    await photo.locator('img').waitFor();
+    await click(photo,'查看图片');
+    await p.waitForFunction(()=>document.querySelector('.arc-wide img')?.naturalWidth===1);
+    await p.keyboard.press('Escape');
+    await nav('图片与视频');
+    await p.locator('.lb-gallery .lb-attachment img').waitFor();
+    await click(p,'查看媒体档案');
+    await p.getByRole('button',{name:'查看全部媒体'}).waitFor();
+    await click(p,'清除本机档案');await click(p,'确认清除');
+    await p.locator('.arc-blank').waitFor();
+    await nav('图片与视频');
+    await p.locator('.lb-gallery .lb-message .lb-text').waitFor();
+    assert.equal(await p.locator('.lb-attachment').count(),0);
+    console.log('PASS native ChatLab ZIP → visible message → media wall → original archive → cleared attachment');
     if(process.env.WEPULSE_TEST_SPEECH==='1'){
       // 只在启用简体中文语音包的 Windows 上跑。用系统合成语音，不连接麦克风。
       const source=path.join(profile,'voice.wav');

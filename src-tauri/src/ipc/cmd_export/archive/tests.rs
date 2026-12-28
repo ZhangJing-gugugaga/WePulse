@@ -74,6 +74,84 @@ fn fixture() -> (Tmp, AppState, PathBuf) {
 }
 const SNS: Section = Section::Moments;
 #[test]
+fn chatlab_attachments_require_an_unambiguous_visible_wechat_message() {
+    use crate::ipc::cmd_library;
+    let (dir, state, _) = fixture();
+    let path = dir.0.join("photos.zip");
+    let make = |owner: &str, sender: &str, platform: &str| {
+        let mut z = ZipWriter::new(File::create(&path).unwrap());
+        let opt = SimpleFileOptions::default();
+        z.start_file("chat.json", opt).unwrap();
+        serde_json::to_writer(&mut z,&json!({"chatlab":{"version":"0.0.2"},
+            "meta":{"ownerId":owner,"platform":platform,"name":"同名联系人","type":"private"},
+            "members":[{"platformId":"a"},{"platformId":"peer"}],
+            "messages":[{"platformMessageId":"6789","sender":sender,"timestamp":1700000000,"mediaPath":"a.png"}]
+        })).unwrap();
+        z.start_file("a.png", opt).unwrap();
+        z.write_all(b"\x89PNG\r\n\x1a\n123").unwrap();
+        z.finish().unwrap();
+        input::save_batch(
+            &state,
+            "a",
+            Section::Media,
+            input::read(&path, Section::Media, "a").unwrap(),
+        )
+        .unwrap();
+    };
+    let sql = |s: &str| {
+        state
+            .db
+            .with(|db| {
+                db.execute_batch(s)?;
+                Ok(())
+            })
+            .unwrap()
+    };
+    sql("INSERT INTO chat_group(id,account_id,name,selected,first_seen_at,updated_at) VALUES ('peer','a','同名联系人',1,'','');
+        INSERT INTO msg (account_id,group_id,source,dedupe_key,server_id,sent_at,sent_at_utc,sender_id,type_code,text,inserted_at)
+        VALUES ('a','peer','builtin','one','6789','2023-11-14T22:13:20Z','2023-11-14T22:13:20Z','peer',3,'[图片]',''),
+               ('a','peer','builtin','two','6790','2023-11-14T22:13:20Z','2023-11-14T22:13:20Z','peer',3,'[图片]','');");
+    let check = |expected: bool| {
+        let mut page = cmd_library::page(&state.db, "a", &Default::default()).unwrap();
+        assert!(page.items.iter().all(|m| m.attachment.is_none()));
+        state
+            .db
+            .with(|c| links::attach(c, "a", &mut page.items))
+            .unwrap();
+        let ids: Vec<_> = page
+            .items
+            .iter()
+            .filter(|m| m.attachment.is_some())
+            .map(|m| m.item.id)
+            .collect();
+        let feed = read_feed(&state, "a", Section::Media, &Query::default(), false).unwrap();
+        assert_eq!(ids, if expected { vec![1] } else { vec![] });
+        assert_eq!(ids, feed.links.values().copied().collect::<Vec<_>>());
+        assert!(feed.items[0].origin.is_none());
+    };
+    for (owner, sender, service) in [
+        ("", "peer", "wechat"),
+        ("a", "other", "wechat"),
+        ("a", "peer", "other"),
+    ] {
+        make(owner, sender, service);
+        check(false);
+    }
+    make("a", "peer", "wechat");
+    check(true);
+    sql("UPDATE msg SET server_id='6789' WHERE id=2");
+    check(false);
+    sql("UPDATE msg SET server_id='6790' WHERE id=2; UPDATE msg SET type_code=34 WHERE id=1");
+    check(false);
+    sql("UPDATE msg SET type_code=3,withdraw_at='2026' WHERE id=1");
+    check(false);
+    sql("UPDATE msg SET withdraw_at=NULL WHERE id=1; UPDATE chat_group SET paused=1");
+    check(false);
+    sql("UPDATE chat_group SET paused=0; UPDATE msg SET sent_at_utc='2023-11-14T22:13:21Z' WHERE id=1");
+    check(false);
+}
+
+#[test]
 fn voice_review_is_scoped_persistent_and_searchable_in_all_exports() {
     let (dir, state, _) = fixture();
     let path = dir.0.join("voice.zip");

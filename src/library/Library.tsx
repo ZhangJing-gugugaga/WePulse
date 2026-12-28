@@ -47,9 +47,9 @@ export default function Library(){
     setDestination(old=>({area,group,anchor,serial:old.serial+1}));
   },[]);
   const locate=useCallback((id:number)=>go('chats',undefined,id),[go]);
-  const openRecord=(view:'moments'|'search'|'searches',value?:string,group?:string)=>setDestination(old=>({
+  const openRecord=(view:'moments'|'search'|'searches'|'files',value?:string,group?:string)=>setDestination(old=>({
     area:view==='searches'?'records':view,group,serial:old.serial+1,searches:view==='searches',
-    entryId:view==='moments'?value:undefined,keyword:view==='search'?value:undefined,
+    entryId:view==='moments'||view==='files'?value:undefined,keyword:view==='search'?value:undefined,
   }));
   const reload=useCallback(async (clear=false)=>{
     const current=++request.current;
@@ -120,7 +120,7 @@ export default function Library(){
     <main className="lb-main" key={area + ':' +serial}>
       {error?<section className="lb-empty" role="alert"><h2>资料暂时不可用</h2><p>{error}</p><button className="lib-btn" onClick={()=>void reload()}>重试</button></section>:
       !snapshot?<Loading/>:<Suspense fallback={<Loading/>}>
-        {area==='moments'||area==='favorites'||area==='files'?<Archive section={area==='files'?'media':area} entryId={destination.entryId} notify={notify} back={area==='favorites'?()=>go('saved'):area==='files'?()=>go('media'):undefined}/>:
+        {area==='moments'||area==='favorites'||area==='files'?<Archive section={area==='files'?'media':area} entryId={destination.entryId} locate={locate} notify={notify} back={area==='favorites'?()=>go('saved'):area==='files'?()=>go('media'):undefined}/>:
           area==='tasks'?<TaskList onMessage={locate} notify={notify} revision={revision}/>:
           area==='analytics'||area==='report'?<Analytics revision={revision} groups={groups} initialGroup={group} report={area==='report'} onMessage={locate}/>:
           area==='assistant'?<Assistant groups={groups} initialGroup={group} onMessage={locate}/>:
@@ -129,7 +129,7 @@ export default function Library(){
           area==='profiles'?<Profiles integration={()=>go('integration')} groups={groups} notify={notify} settings={()=>openSettings('wechat')}/>:
           area==='security'?<Security notify={notify}/>:
           area==='export'?<ExportCenter groups={groups} initialGroup={group} revision={revision} notify={notify} openRecord={openRecord} locate={(g,id)=>go('chats',g,id)}/>:
-          <Chat {...{area,group,anchor,go,notify,revision,busy}} initialKeyword={destination.keyword} history={()=>openRecord('searches')} catalog={snapshot.catalog} groups={groups} refresh={()=>void reload()} settings={()=>openSettings('wechat')}/>}
+          <Chat {...{area,group,anchor,go,notify,revision,busy}} initialKeyword={destination.keyword} history={()=>openRecord('searches')} media={id=>openRecord('files',id)} catalog={snapshot.catalog} groups={groups} refresh={()=>void reload()} settings={()=>openSettings('wechat')}/>}
       </Suspense>}
     </main>
     {notice&&<div role="status" className="lb-notice" onClick={()=>setNotice('')}>{notice}</div>}

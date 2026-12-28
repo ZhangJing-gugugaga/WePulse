@@ -8,7 +8,7 @@ import { useAppearance } from '../skins/appearance';
 
 type Props={
   area: LibraryArea; group?:string; anchor?:number;
-  initialKeyword?:string;history:()=>void;
+  initialKeyword?:string;history:()=>void;media:(id:string)=>void;
   groups:GroupView[]; catalog:LibraryConversation[];
   go:(area:LibraryArea,group?:string,anchor?:number)=>void; notify:(s:string)=>void;
   revision:number; busy:boolean; refresh:()=>void; settings:()=>void;
@@ -16,6 +16,7 @@ type Props={
 const titles:Partial<Record<LibraryArea,string>>={search:'全局搜索',saved:'本机收藏',media:'图片与视频',records:'其他资料',contacts:'通讯录',chats:'聊天记录'};
 const emptyPage:LibraryPage={items:[],older:false,newer:false};
 const ConversationDetails=lazy(()=>import('./ConversationDetails'));
+const MediaGrid=lazy(()=>import('./MediaGrid').then(m=>({default:m.MediaGrid})));
 
 function Avatar({name,group}:{name:string;group?:boolean}){
   const seed=Array.from(name).reduce((a,c)=>a+c.charCodeAt(0),0);
@@ -25,7 +26,7 @@ function Match({text,query}:{text:string;query:string}){
   const i=query?text.toLowerCase().indexOf(query.toLowerCase()):-1;
   return i<0?<>{text}</>:<>{text.slice(0,i)}<mark>{text.slice(i,i+query.length)}</mark>{text.slice(i+query.length)}</>;
 }
-export function Chat({area,group,anchor,go,notify,catalog,groups,revision,busy,refresh,settings,initialKeyword,history}:Props) {
+export function Chat({area,group,anchor,go,notify,catalog,groups,revision,busy,refresh,settings,initialKeyword,history,media}:Props) {
   const {quoteAbove}=useAppearance();
   const chat=area==='chats', gallery=area==='media';
   const [selected,pick]=useState(group??(chat&&!anchor?catalog[0]?.id:''));
@@ -174,10 +175,15 @@ export function Chat({area,group,anchor,go,notify,catalog,groups,revision,busy,r
               {m.starred&&<Star className="lb-star" size={13} fill="currentColor"/>}
             </header>
             {quoteAbove&&quote}
-            <div className="lb-text" data-withdrawn={m.withdrawn}>
-              {gallery&&(m.typeCode===3?<Image/>:<FileText/>)}
+            {m.attachment&&!m.withdrawn&&<div className="lb-attachment">
+              <Suspense fallback={<small>正在加载附件…</small>}><MediaGrid files={m.attachment.files}/></Suspense>
+              {m.attachment.files.map(file=>file.transcript&&<p key={file.handle}>{file.transcript}</p>)}
+              <button className="lb-link" onClick={()=>media(m.attachment!.entryId)}>查看媒体档案 <ChevronRight size={13}/></button>
+            </div>}
+            {(!m.attachment||m.withdrawn||m.textDecoded&&m.text.trim()&&!/^\[(图片|视频|语音|表情)\]$/.test(m.text))&&<div className="lb-text" data-withdrawn={m.withdrawn}>
+              {gallery&&!m.attachment&&(m.typeCode===3?<Image/>:<FileText/>)}
               <Match text={title} query={keyword.trim()}/>
-            </div>
+            </div>}
             {!quoteAbove&&quote}</div>
             <div className="lb-actions">
               {!flow&&<button className="lb-icon" aria-label="定位原话" title="定位原话" onClick={()=>go('chats',m.groupId,m.id)}><LocateFixed/></button>}

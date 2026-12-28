@@ -99,6 +99,13 @@ html[data-pale=false] .library-root{--lib-soft:color-mix(in oklab,var(--lib-bg) 
 .lb-gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(205px,1fr));gap:12px;align-content:start}
 .lb-gallery .lb-message{flex-direction:column;align-items:flex-start;border-radius:14px;background:var(--lib-soft);justify-content:space-between;padding:14px;gap:10px}
 .lb-gallery .lb-text>svg{display:block;margin-bottom:8px;color:var(--lib-muted)}
+.lb-gallery .lb-body{width:100%}
+.lb-attachment{width:min(242px,100%);max-width:100%;margin:4px 0}
+.lb-flow .lb-attachment{width:230px}
+.lb-flow [data-mine=true] .lb-attachment{margin-left:auto}
+.lb-attachment .arc-grid{margin:0;grid-template-columns:repeat(2,minmax(0,1fr))}
+.lb-attachment .arc-preview button{border-radius:var(--lb-radius);background:var(--lb-over)}
+.lb-attachment p{white-space:pre-wrap;user-select:text;margin:6px 0}
 .lb-message{position:relative;display:flex;gap:10px;padding:13px 9px;border-radius:12px;align-items:center;overflow-wrap:anywhere;transition:background-color .14s}
 .lb-message:hover{background:var(--lb-over)}
 .lb-message[data-focused=true]{background:var(--lb-tint)}

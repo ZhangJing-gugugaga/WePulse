@@ -13,6 +13,7 @@ use std::{
 use tauri::{State, WebviewWindow};
 
 mod input;
+pub(in crate::ipc) mod links;
 mod output;
 #[cfg(test)]
 mod tests;
@@ -64,6 +65,8 @@ struct Entry {
     comments: Vec<String>,
     media: Vec<Media>,
     missing: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    origin: Option<links::Origin>,
 }
 impl Entry {
     fn text_with_voice(&self) -> String {
@@ -111,6 +114,8 @@ struct Feed {
     days: BTreeMap<String, usize>,
     authors: BTreeMap<String, String>,
     items: Vec<Entry>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    links: BTreeMap<String, i64>,
 }
 pub(in crate::ipc) fn document(items: Value, format: &str) -> AppResult<Vec<u8>> {
     let items: Vec<Entry> = serde_json::from_value(items)?;
@@ -154,6 +159,7 @@ fn read_feed(
             days: BTreeMap::new(),
             authors: BTreeMap::new(),
             items: vec![],
+            links: BTreeMap::new(),
         };
         let mut stmt = conn.prepare(
             "SELECT username,author,stamp,instr(search,?3)>0 AND (?4 IS NULL OR entry_id=?4),record FROM library_archive
@@ -187,6 +193,12 @@ fn read_feed(
                 return Err(invalid("结果过多，请缩小日期范围"));
             }
             let mut item: Entry = serde_json::from_str(&raw)?;
+            if !full && section == Section::Media {
+                if let Some(id) = links::message(conn, account, &item)? {
+                    feed.links.insert(item.id.clone(), id);
+                }
+            }
+            item.origin = None;
             item.day = day;
             feed.items.push(item);
         }

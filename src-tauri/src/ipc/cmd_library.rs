@@ -80,6 +80,8 @@ pub struct Entry {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quote: Option<super::dto::MsgQuote>,
     pub starred: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attachment: Option<super::cmd_export::archive::links::Attachment>,
 }
 
 #[derive(Default, Deserialize, Debug)]
@@ -111,11 +113,14 @@ fn invalid() -> AppError {
 }
 
 #[tauri::command(async)]
-pub fn library_page(state: State<'_, AppState>, query: PageQuery) -> AppResult<Page> {
+pub fn library_page(window: tauri::WebviewWindow, state: State<'_, AppState>, query: PageQuery) -> AppResult<Page> {
     ensure_unlocked(&state)?;
     let account = state.account();
     ensure_access(&state)?;
-    let result = page(&state.db, &account, &query)?;
+    let mut result = page(&state.db, &account, &query)?;
+    if window.label() == "library" {
+        state.db.with(|conn| super::cmd_export::archive::links::attach(conn, &account, &mut result.items))?;
+    }
     ensure_access(&state)?;
     if account != state.account() {
         return Err(AppError::new(ErrCode::Cancelled));
@@ -289,6 +294,7 @@ pub(super) fn page(db: &Db, account: &str, q: &PageQuery) -> AppResult<Page> {
                     quoted_id:r.get(18)?,
                     quote:r.get::<_,Option<String>>(20)?.map(|text| super::dto::MsgQuote{sender_name,text}),
                     starred:visible && r.get::<_,bool>(17)?,
+                    attachment:None,
                 })
             })?;
             let mut items=rows.collect::<Result<Vec<_>,_>>()?;

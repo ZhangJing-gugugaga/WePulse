@@ -1,48 +1,13 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Aperture, ArrowLeft, CalendarDays, ChevronLeft, ChevronRight, Download, FolderOpen, Heart, Image, ListPlus, MessageCircle, Play, Search, Star, Trash2, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Aperture, ArrowLeft, CalendarDays, ChevronLeft, ChevronRight, Download, FolderOpen, Heart, Image, ListPlus, LocateFixed, MessageCircle, Search, Star, Trash2 } from 'lucide-react';
 import { invokeCmd, USE_MOCK } from '../ipc/client';
 import { readableError } from './libraryModel';
 import { VoiceReview, type Clip } from './VoiceReview';
-import { archiveTitles, monthDays, shiftMonth, type ArchiveMedia, type ArchiveQuery, type ArchiveSection, type Feed } from './archiveModel';
-import './archive.css';
+import { archiveTitles, monthDays, shiftMonth, type ArchiveQuery, type ArchiveSection, type Feed } from './archiveModel';
+import { Dialog, MediaGrid, Preview } from './MediaGrid';
 
-interface Props{section:ArchiveSection;back?:()=>void;notify:(s:string)=>void;embedded?:boolean;entryId?:string}
+interface Props{section:ArchiveSection;back?:()=>void;notify:(s:string)=>void;embedded?:boolean;entryId?:string;locate?:(id:number)=>void}
 const icons={favorites:Star,moments:Aperture,media:Image};
-function Dialog({label,children,close,large}:{label:string;children:ReactNode;close:()=>void;large?:boolean}){
-  const ref=useRef<HTMLDialogElement>(null);
-  useEffect(()=>{const d=ref.current!;d.showModal();return ()=>d.close();},[]);
-  return <dialog ref={ref} aria-label={label} className={'lb-dialog arc-dialog'+(large?' arc-wide':'')} onCancel={e=>{e.preventDefault();close();}} onClick={e=>{if(e.target===ref.current)close();}}>
-    <div><header><h2>{label}</h2><button aria-label="关闭" className="lb-icon" onClick={close}><X/></button></header>{children}</div>
-  </dialog>;
-}
-function Preview({file,open}:{file:ArchiveMedia;open?:()=>void}){
-  const [url,setUrl]=useState('');
-  const [failure,fail]=useState(false);
-  const box=useRef<HTMLDivElement>(null);
-  const picture=file.mime.startsWith('image/');
-  const audio=file.mime.startsWith('audio/');
-  const thumb=!!open;
-  useEffect(()=>{
-    if(thumb&&(!picture||file.size>5*1024*1024))return;
-    let disposed=false, link='';
-    const observer=new IntersectionObserver(([e])=>{
-      if(!e?.isIntersecting||disposed)return;
-      observer.disconnect();
-      void invokeCmd('library_media',{handle:file.handle}).then(data=>{
-        if(disposed)return;
-        link=URL.createObjectURL(new Blob([data],{type:file.mime}));setUrl(link);
-      }).catch(()=>{if(!disposed)fail(true);});
-    });
-    observer.observe(box.current!);
-    return ()=>{disposed=true;observer.disconnect();if(link)URL.revokeObjectURL(link);};
-  },[file.handle,file.mime,file.size,picture,thumb]);
-  const label=picture?'图片':audio?'语音':'视频';
-  return <div className="arc-preview" ref={box}>
-    {thumb?<button onClick={open} aria-label={'查看'+label}>{url&&!failure?<img src={url} alt="" onError={()=>fail(true)}/>:<>{picture?<Image/>:<Play/>}{label}</>}</button>:
-      failure?<p role="alert">系统暂时无法预览此附件，可导出后使用本机播放器查看。</p>:!url?<p>正在读取…</p>:
-      picture?<img src={url} alt="大图" onError={()=>fail(true)}/>:audio?<audio src={url} controls onError={()=>fail(true)}/>:<video src={url} controls onError={()=>fail(true)}/>}
-  </div>;
-}
 
 export function Archive(props:Props){
   const [section,setSection]=useState(props.section);
@@ -51,7 +16,7 @@ export function Archive(props:Props){
     <Timeline {...props} key={section} section={section}/>
   </>;
 }
-function Timeline({section,back,notify,embedded,entryId}:Props){
+function Timeline({section,back,notify,embedded,entryId,locate}:Props){
   const [query,setQuery]=useState<ArchiveQuery>({entryId});
   const [feed,setFeed]=useState<Feed>();
   const [month,setMonth]=useState('');
@@ -63,7 +28,6 @@ function Timeline({section,back,notify,embedded,entryId}:Props){
   const [busy,setBusy]=useState(false);
   const [dialog,show]=useState<'import'|'export'|'clear'|'task'>();
   const [title,edit]=useState('');
-  const [viewer,view]=useState<{files:ArchiveMedia[];index:number}>();
   const [voices,review]=useState<Clip[]>();
   const pendingVoices=feed?.items.flatMap(e=>e.media.filter(m=>m.mime.startsWith('audio/')&&!m.transcript)
     .map(file=>({file,label:e.author+' · '+e.day}))).slice(0,8)??[];
@@ -123,7 +87,7 @@ function Timeline({section,back,notify,embedded,entryId}:Props){
       <label className="lb-find"><Search/><input aria-label="检索档案" placeholder={moments?'搜索动态、点赞或评论':'搜索档案'} value={query.keyword||''} onChange={e=>patch({keyword:e.target.value})}/></label>
       <select aria-label="筛选作者" value={query.username||''} onChange={e=>{setMonth('');patch({username:e.target.value,from:'',to:''});}}><option value="">全部{section==='media'?'来源':'作者'}</option>{Object.entries(feed.authors).map(([id,name])=><option value={id} key={id}>{name}</option>)}</select>
       <div className="lb-dates"><input type="date" aria-label="档案起始日" value={query.from||''} onChange={e=>{patch({from:e.target.value});setMonth(e.target.value.slice(0,7));}}/>至<input aria-label="档案结束日" type="date" value={query.to||''} onChange={e=>patch({to:e.target.value})}/></div>
-      {active&&<button className="lb-link" onClick={()=>{setQuery({});setMonth('');}}>{query.entryId?'查看全部动态':'重置'}</button>}
+      {active&&<button className="lb-link" onClick={()=>{setQuery({});setMonth('');}}>{query.entryId?(moments?'查看全部动态':'查看全部媒体'):'重置'}</button>}
     </div>}
     {error&&!dialog&&<p role="alert">{error} <button className="lb-link" onClick={()=>reload(n=>n+1)}>重试</button></p>}
     {invalid?<p role="alert">开始日期不能晚于结束日期</p>:!feed?pending&&<p role="status">正在读取…</p>:!feed.total?
@@ -148,7 +112,8 @@ function Timeline({section,back,notify,embedded,entryId}:Props){
                 <small>{e.day} · {new Date(e.timestamp*1000).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})}{e.kind&&!/^\d+$/.test(e.kind)?' · '+e.kind:''}</small></div>
               <button title="转为待办" className="lb-icon" aria-label="从档案添加待办" onClick={()=>{edit((e.media.find(m=>m.transcript)?.transcript||e.text||'查看'+e.author+'的'+label).slice(0,100));action('task');}}><ListPlus/></button></header>
             {e.text&&<p>{e.text}</p>}
-            {e.media.length>0&&<div className="arc-grid">{e.media.map((m,index)=><Preview file={m} key={m.handle} open={()=>view({files:e.media,index})}/>)}</div>}
+            {e.media.length>0&&<MediaGrid files={e.media}/>}
+            {locate&&feed.links?.[e.id]&&<button className="lb-link" onClick={()=>locate(feed.links![e.id]!)}><LocateFixed size={15}/>定位聊天原话</button>}
             {e.media.map((file,i)=>file.mime.startsWith('audio/')&&<div className="arc-written" key={file.handle}>
               {file.transcript&&<p>{file.transcript}</p>}
               <button className="lb-link" onClick={()=>review([{file,label:e.author+' · '+e.day}])}>
@@ -176,11 +141,6 @@ function Timeline({section,back,notify,embedded,entryId}:Props){
     </Dialog>}
     {voices&&<Dialog label="语音转文字" close={()=>review(undefined)}>
       <VoiceReview clips={voices} section={section} changed={()=>reload(n=>n+1)} player={file=><Preview file={file}/>}/>
-    </Dialog>}
-    {viewer&&<Dialog large label={'媒体预览 · '+(viewer.index+1)+' / '+viewer.files.length} close={()=>view(undefined)}>
-      <Preview file={viewer.files[viewer.index]!} key={viewer.index}/>
-      {viewer.files.length>1&&<footer><button className="lib-btn" disabled={!viewer.index} onClick={()=>view({...viewer,index:viewer.index-1})}>上一项</button>
-      <button className="lib-btn" disabled={viewer.index===viewer.files.length-1} onClick={()=>view({...viewer,index:viewer.index+1})}>下一项</button></footer>}
     </Dialog>}
   </section>;
 }

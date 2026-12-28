@@ -138,7 +138,10 @@ pub(super) fn read(path: &Path, section: Section, account: &str) -> AppResult<Ba
 fn parse(root: Value, section: Section, account: &str, mut zip: Option<Zip>) -> AppResult<Batch> {
     let owner = field(&root, &["accountId", "account_id", "ownerId"]);
     let other = field(&root["meta"], &["ownerId", "accountId"]);
-    if [owner, other].iter().any(|s| !s.is_empty() && s != account) {
+    if [&owner, &other]
+        .into_iter()
+        .any(|s| !s.is_empty() && s != account)
+    {
         return Err(invalid("档案账号与当前账号不一致，请先切换账号。"));
     }
     if root.get("section").is_some_and(|v| v != section.key()) {
@@ -148,6 +151,25 @@ fn parse(root: Value, section: Section, account: &str, mut zip: Option<Zip>) -> 
     if chatlab && section != Section::Media {
         return Err(invalid("ChatLab 附件请从「图片与视频」打开。"));
     }
+    let meta = &root["meta"];
+    let mut chat_id = field(meta, &["groupId", "peerId"]);
+    if chatlab && chat_id.is_empty() && meta["type"] == "private" {
+        // 私聊不一定有 groupId，只认成员表中唯一的对方编号，不按昵称推断。
+        let peers: HashSet<_> = root["members"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|m| field(m, &["platformId"]))
+            .filter(|id| !id.is_empty() && id != account)
+            .collect();
+        if peers.len() == 1 {
+            chat_id = peers.into_iter().next().unwrap_or_default();
+        }
+    }
+    let can_link = chatlab
+        && (owner == account || other == account)
+        && field(meta, &["platform"]).eq_ignore_ascii_case("wechat")
+        && !chat_id.is_empty();
     let rows = root
         .as_array()
         .or_else(|| root[section.key()].as_array())
@@ -277,13 +299,25 @@ fn parse(root: Value, section: Section, account: &str, mut zip: Option<Zip>) -> 
                 "name",
             ],
         );
+        let origin = can_link
+            .then(|| {
+                links::Origin::new(
+                    field(row, &["platformMessageId"]),
+                    field(row, &["sender", "senderId"]),
+                )
+            })
+            .flatten();
         if chatlab {
-            let chat = field(&root["meta"], &["name", "groupId"]);
+            let chat = field(meta, &["name", "groupId", "peerId"]);
             if !chat.is_empty() {
                 text = format!("{author}  {text}");
                 author = chat;
-                username = field(&root["meta"], &["groupId", "name"]);
             }
+            username = if chat_id.is_empty() {
+                author.clone()
+            } else {
+                chat_id.clone()
+            };
         }
         if author.is_empty() {
             author = username.clone();
@@ -377,6 +411,7 @@ fn parse(root: Value, section: Section, account: &str, mut zip: Option<Zip>) -> 
             text,
             likes: interactions(row, "likes"),
             comments: interactions(row, "comments"),
+            origin,
             missing: (paths.len() - media.len())
                 .saturating_add(row["missing"].as_u64().unwrap_or(0).min(32) as usize),
             media,

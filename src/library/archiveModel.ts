@@ -8,7 +8,7 @@ export type ArchiveEntry={
 export type ArchiveQuery={entryId?:string;keyword?:string;username?:string;from?:string;to?:string;offset?:number;format?:string;includeMedia?:boolean};
 export type ArchiveRequest={action:'import'|'list'|'export'|'clear';section:ArchiveSection;query?:ArchiveQuery}
   | {action:'transcript';section:ArchiveSection;query:ArchiveQuery & {voiceHandle:string;transcript:string}};
-export type Feed={authors:Record<string,string>;days:Record<string,number>;total:number;count:number;items:ArchiveEntry[]};
+export type Feed={authors:Record<string,string>;days:Record<string,number>;total:number;count:number;items:ArchiveEntry[];links?:Record<string,number>};
 export type ArchiveResult=Feed|{count:number;name?:string;added?:number;missing?:number}|null;
 
 export function monthDays(month:string){
