@@ -92,6 +92,7 @@ impl Entry {
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Query {
+    entry_id: Option<String>,
     voice_handle: Option<String>,
     transcript: Option<String>,
     keyword: Option<String>,
@@ -155,10 +156,10 @@ fn read_feed(
             items: vec![],
         };
         let mut stmt = conn.prepare(
-            "SELECT username,author,stamp,instr(search,?3)>0,record FROM library_archive
+            "SELECT username,author,stamp,instr(search,?3)>0 AND (?4 IS NULL OR entry_id=?4),record FROM library_archive
           WHERE account_id=?1 AND section=?2 ORDER BY stamp DESC,entry_id",
         )?;
-        let mut rows = stmt.query(params![account, section.key(), keyword])?;
+        let mut rows = stmt.query(params![account, section.key(), keyword,q.entry_id])?;
         let mut bytes = 0;
         while let Some(row) = rows.next()? {
             feed.total += 1;

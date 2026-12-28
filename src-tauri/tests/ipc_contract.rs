@@ -15,7 +15,7 @@ use wepulse_lib::ipc::COMMAND_NAMES;
 
 #[test]
 fn 命令名清单与前端契约一致() {
-    assert_eq!(COMMAND_NAMES.len(), 83, "命令数量必须与 contract.ts 一致");
+    assert_eq!(COMMAND_NAMES.len(), 84, "命令数量必须与 contract.ts 一致");
 
     for required in [
         "analytics_report",
@@ -27,6 +27,7 @@ fn 命令名清单与前端契约一致() {
         "app_lock",
         "library_table",
         "library_directory",
+        "library_search_history",
         "library_preferences",
         "library_integration",
         "library_archive",

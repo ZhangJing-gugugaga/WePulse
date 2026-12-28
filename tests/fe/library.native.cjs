@@ -213,6 +213,11 @@ d.commit()`);
     const hit=p.locator('.lb-message').filter({hasText:'核对合同日期'});
     await hit.locator('mark').waitFor();
     const elapsed=Date.now()-t;
+    await click(p,'保存搜索');
+    await p.getByText(/已保存关键词/).waitFor();
+    await click(p,'搜索记录');
+    await p.locator('.lb-data tbody').getByText('核对合同',{exact:true}).click();
+    await hit.locator('mark').waitFor();
     await hit.getByRole('button',{name:'收藏原话'}).click();
     await hit.getByRole('button',{name:'取消收藏'}).waitFor();
     await hit.getByRole('button',{name:'定位原话'}).click();
@@ -266,6 +271,21 @@ with zipfile.ZipFile(file) as z:
     await nav('待办清单');
     await p.locator('.lb-task').filter({hasText:'整理周末相册'}).waitFor();
     console.log('PASS native system picker, ZIP, image, comment search, task and filtered JSON with attachment');
+    await nav('其他资料');await click(p,'朋友圈互动');
+    await p.getByLabel('互动类型').selectOption('评论');
+    const interactionOutput=path.join(profile,'interaction-output');
+    fs.mkdirSync(interactionOutput);
+    await p.locator('.lb-data tbody').getByText('请整理至相册').waitFor();
+    await p.getByLabel('资料导出格式').selectOption('json');
+    await click(p,'导出朋友圈互动');
+    pick('选择资料导出目录',interactionOutput);
+    await p.getByText(/已导出 1 条资料 · 朋友圈互动/).waitFor();
+    const interactions=JSON.parse(fs.readFileSync(path.join(interactionOutput,fs.readdirSync(interactionOutput)[0]),'utf8'));
+    assert.deepEqual(interactions.map(r=>[r['类别'],r['互动']]),[['评论','请整理至相册']]);
+    await p.locator('.lb-data tbody').getByText('请整理至相册').click();
+    await p.locator('.arc-entry').filter({hasText:'合成图片记录'}).waitFor();
+    assert.equal(await p.locator('.arc-entry').count(),1);
+    console.log('PASS native saved search, JSON interaction export and exact archive navigation');
     if(process.env.WEPULSE_TEST_SPEECH==='1'){
       // 只在启用简体中文语音包的 Windows 上跑。用系统合成语音，不连接麦克风。
       const source=path.join(profile,'voice.wav');
@@ -333,6 +353,8 @@ with zipfile.ZipFile(file) as z:
     await p.getByText('仅第二个账号可见',{exact:true}).first().waitFor();
     await nav('通讯录');await click(p,'群名单');
     await p.getByText('没有匹配的群名单').waitFor();
+    await nav('其他资料');await click(p,'搜索记录');
+    await p.getByText('没有匹配的搜索记录').waitFor();
     await nav('收藏');
     await p.getByText('还没有收藏').waitFor();
     await nav('朋友圈');await p.locator('.arc-blank').waitFor();
@@ -408,6 +430,11 @@ with zipfile.ZipFile(file) as z:
     for(const page of [lock,await third.win('panel'),await third.win('island')])
       assert.equal(await checkInk(page),savedInk);
     console.log('PASS native dark ink palette restored after restart across three windows');
+    await lock.locator('.lb-rail').getByRole('button',{name:'其他资料',exact:true}).click();
+    await click(lock,'搜索记录');
+    await lock.locator('.lb-data tbody').getByText('核对合同',{exact:true}).waitFor();
+    await click(lock,'清除搜索记录');await click(lock,'确认清除');
+    await lock.getByText('没有匹配的搜索记录').waitFor();
     await lock.locator('.lb-rail').getByRole('button',{name:'收藏',exact:true}).click();
     await lock.locator('.lb-message').filter({hasText:'核对合同日期'}).waitFor();
     await lock.locator('.lb-rail').getByRole('button',{name:'朋友圈',exact:true}).click();

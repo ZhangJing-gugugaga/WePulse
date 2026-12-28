@@ -139,6 +139,7 @@ pub const COMMAND_NAMES: &[&str] = &[
     "app_lock",
     "library_table",
     "library_directory",
+    "library_search_history",
     "library_preferences",
     "library_integration",
     "library_archive",

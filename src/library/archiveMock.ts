@@ -13,7 +13,7 @@ export function archiveMock({section,action,query:q={}}:ArchiveRequest):ArchiveR
     text:moments?body!:section==='media'?'[语音转写] 记得带上样书。':'笔记 · '+body,kind:'',
     likes:moments?['小雨','安然']:[],comments:moments&&reply?['小雨：'+reply]:[],media:[],missing:section==='media'?1:0,
   }));
-  const hits=entries.filter(e=>(!q.username||q.username===e.username)&&(!q.keyword||[e.author,e.text,...e.comments,...e.likes].join(' ').includes(q.keyword)));
+  const hits=entries.filter(e=>(!q.entryId||e.id===q.entryId)&&(!q.username||q.username===e.username)&&(!q.keyword||[e.author,e.text,...e.comments,...e.likes].join(' ').includes(q.keyword)));
   const items=hits.filter(e=>(!q.from||e.day>=q.from)&&(!q.to||e.day<=q.to));
   if(action!=='list')return {count:items.length};
   return {items,authors:Object.fromEntries(entries.map(e=>[e.username,e.author])),days:Object.fromEntries(hits.map(e=>[e.day,1])),total:entries.length,count:items.length};

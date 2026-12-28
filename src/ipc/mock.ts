@@ -254,6 +254,8 @@ let cfg: ConfigView = defaultCfg([]);
 
 let groups: GroupView[] = [];
 let hasDirectory=false;
+let recentSearches: {id:number;word:string;group:string;at:string}[]=[];
+let searchSerial=0;
 let messages: MockMsg[] = [];
 const ignoredReplies = new Set<number>();
 let todos: MockTodo[] = [];
@@ -2218,15 +2220,41 @@ const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K>
     const rooms=available.filter(g=>g.kind==='group').length;
     return hasDirectory?{contacts:available.length+1,groups:rooms,members:rooms*2}:{contacts:0,groups:0,members:0};
   },
-  library_table: ({request:q})=>{
-    const names:Record<typeof q.dataset,string>={contacts:'通讯录',directory:'微信通讯录',roster:'群名单',members:'发言成员',calls:'通话记录',withdrawals:'撤回记录',payments:'转账与红包',verifications:'好友验证'};
+  library_search_history:({request:r})=>{
+    if(r.action==='save'){
+      const group=r.groupId||'',word=r.keyword.trim();
+      recentSearches=recentSearches.filter(s=>s.word!==word||s.group!==group);
+      recentSearches.unshift({id:++searchSerial,word,group,at:new Date().toISOString()});
+      recentSearches=recentSearches.slice(0,200);return 1;
+    }
+    const count=recentSearches.length;
+    recentSearches=r.action==='clear'?[]:recentSearches.filter(s=>s.id!==r.id);
+    return count-recentSearches.length;
+  },
+  library_table: async ({request:q})=>{
+    const names:Record<typeof q.dataset,string>={contacts:'通讯录',directory:'微信通讯录',roster:'群名单',members:'发言成员',calls:'通话记录',withdrawals:'撤回记录',payments:'转账与红包',verifications:'好友验证',interactions:'朋友圈互动',searches:'搜索记录'};
     const scope=groups.filter(g=>g.selected&&!g.paused&&!['paused','intelOnly'].includes(g.policy)&&(!q.groupId||g.id===q.groupId));
     const allowed=visibleMessages().filter(m=>(!q.from||Date.parse(m.sentAtLocal)>=Date.parse(q.from))&&(!q.to||Date.parse(m.sentAtLocal)<=Date.parse(q.to)));
     const rows:import('../library/Directory').TableData['rows']=[];
-    const cols=q.dataset==='directory'?['名称','微信 ID','类别','昵称','备注','微信号','更新时间']:q.dataset==='roster'?['名称','成员 ID','群聊','身份','群昵称','昵称','备注','群 ID','更新时间']:q.dataset==='contacts'?['名称','会话 ID','类别','人数','最近消息']:q.dataset==='members'?['名称','成员 ID','会话','消息数','最近发言']:['时间','会话','内容'];
+    const cols=q.dataset==='interactions'?['动态时间','发布者','类别','互动','动态正文']:q.dataset==='searches'?['时间','关键词','搜索范围']:q.dataset==='directory'?['名称','微信 ID','类别','昵称','备注','微信号','更新时间']:q.dataset==='roster'?['名称','成员 ID','群聊','身份','群昵称','昵称','备注','群 ID','更新时间']:q.dataset==='contacts'?['名称','会话 ID','类别','人数','最近消息']:q.dataset==='members'?['名称','成员 ID','会话','消息数','最近发言']:['时间','会话','内容'];
+    const within=(t:number)=>(!q.from||t>=Date.parse(q.from))&&(!q.to||t<=Date.parse(q.to));
+    if(q.dataset==='searches'){
+      for(const s of recentSearches){
+        const g=scope.find(g=>g.id===s.group);
+        if((g||!s.group&&!q.groupId)&&within(Date.parse(s.at)))rows.push({group:s.group,message:s.id,values:[new Date(s.at).toLocaleString(),s.word,g?.name||'全部会话']});
+      }
+    }else if(q.dataset==='interactions'){
+      const feed=(await import('../library/archiveMock')).archiveMock({action:'list',section:'moments'});
+      if(feed&&'items' in feed)for(const post of feed.items){
+        if(!within(post.timestamp*1000))continue;
+        for(const [kind,items] of [['点赞',post.likes],['评论',post.comments]] as const){
+          if(!q.kind||q.kind===kind)for(const item of items)rows.push({group:post.id,values:[post.day,post.author,kind,item,post.text]});
+        }
+      }
+    }
     const stamp='2026-12-22 09:30:00';
     if(q.dataset==='directory'&&hasDirectory&&(!q.kind||q.kind==='公众号'))rows.push({group:'gh_sample',values:['读书简报','gh_sample','公众号','读书简报','','',stamp]});
-    for(const group of scope){
+    if(q.dataset!=='searches'&&q.dataset!=='interactions')for(const group of scope){
       const list=allowed.filter(m=>m.groupId===group.id);
       if(q.dataset==='directory'){
         const kind=group.kind==='private'?'好友':'群聊';

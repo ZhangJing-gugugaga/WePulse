@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowLeft, CalendarDays, ChartNoAxesCombined, ChevronRight, CircleUserRound, Copy, Download, FileText, Image, ListChecks, ListPlus, LocateFixed, MessageCircle, RefreshCw, Search, SlidersHorizontal, Sparkles, Star, UsersRound, X } from 'lucide-react';
+import { ArrowDown, ArrowLeft, BookmarkPlus, CalendarDays, ChartNoAxesCombined, ChevronRight, CircleUserRound, Copy, Download, FileText, History, Image, ListChecks, ListPlus, LocateFixed, MessageCircle, RefreshCw, Search, SlidersHorizontal, Sparkles, Star, UsersRound, X } from 'lucide-react';
 import { invokeCmd } from '../ipc/client';
 import type { GroupView, LibraryConversation, LibraryMessage, LibraryPage, LibraryQuery } from '../ipc/contract';
 import { categories, filterRange, localStamp, mergeMessages, messageTitle, readableError, type LibraryArea } from './libraryModel';
@@ -8,6 +8,7 @@ import { useAppearance } from '../skins/appearance';
 
 type Props={
   area: LibraryArea; group?:string; anchor?:number;
+  initialKeyword?:string;history:()=>void;
   groups:GroupView[]; catalog:LibraryConversation[];
   go:(area:LibraryArea,group?:string,anchor?:number)=>void; notify:(s:string)=>void;
   revision:number; busy:boolean; refresh:()=>void; settings:()=>void;
@@ -23,13 +24,20 @@ function Match({text,query}:{text:string;query:string}){
   const i=query?text.toLowerCase().indexOf(query.toLowerCase()):-1;
   return i<0?<>{text}</>:<>{text.slice(0,i)}<mark>{text.slice(i,i+query.length)}</mark>{text.slice(i+query.length)}</>;
 }
-export function Chat({area,group,anchor,go,notify,catalog,groups,revision,busy,refresh,settings}:Props) {
+export function Chat({area,group,anchor,go,notify,catalog,groups,revision,busy,refresh,settings,initialKeyword,history}:Props) {
   const {quoteAbove}=useAppearance();
   const chat=area==='chats', gallery=area==='media';
   const [selected,pick]=useState(group??(chat&&!anchor?catalog[0]?.id:''));
   const [focus,setFocus]=useState(anchor);
   const [session,setSession]=useState('');
-  const [keyword,search]=useState('');
+  const [keyword,search]=useState(initialKeyword||'');
+  const saveSearch=async()=>{
+    if(!keyword.trim())return;
+    try{
+      await invokeCmd('library_search_history',{request:{action:'save',keyword:keyword.trim(),groupId:selected||undefined}});
+      notify('已保存关键词和会话范围，可在「搜索记录」再次查找');
+    }catch(e){notify(readableError(e));}
+  };
   const [filter,setFilter]=useState(false);
   const [dates,setDates]=useState(false);
   const [start,setStart]=useState('');
@@ -119,6 +127,7 @@ export function Chat({area,group,anchor,go,notify,catalog,groups,revision,busy,r
         <div><h1>{chat?current?.name||'定位原话':title}</h1>
         <small>{chat?(current?.kind==='private'?'私聊':current?.memberCount?current.memberCount+' 人':'群聊')+' · 本机记录':area==='saved'?'在 WePulse 中标星的消息':gallery?'本机已收录的图片和视频消息':'在已选会话中查找'}</small></div>
         {archives}
+        {area==='search'&&<button className="lib-btn" onClick={history}><History/>搜索记录</button>}
         {chat&&current?.kind==='group'&&<button className="lb-icon" aria-label="发言成员" title="发言成员" onClick={()=>go('contacts',resolved)}><UsersRound/></button>}
         {chat&&<button className="lb-icon" data-on={showFilters} aria-label="会话内搜索" title="会话内搜索" onClick={()=>{if(focus)jump(resolved||catalog[0]!.id);if(filter)reset();else setFilter(true);}}><Search/></button>}
         <button className="lb-icon" aria-label="聊天分析" title="聊天分析" onClick={()=>go('analytics',resolved)}><ChartNoAxesCombined/></button>
@@ -127,6 +136,7 @@ export function Chat({area,group,anchor,go,notify,catalog,groups,revision,busy,r
       </header>
       {showFilters&&<div className="lb-filters">
         <label className="lb-find"><Search/><input autoFocus aria-label="检索正文" placeholder={chat?'搜索当前会话':'输入消息关键词'} value={keyword} onChange={e=>search(e.target.value)}/></label>
+        {(chat||area==='search')&&keyword.trim()&&<button className="lb-icon" aria-label="保存搜索" title="保存关键词和会话范围" onClick={()=>void saveSearch()}><BookmarkPlus/></button>}
         {!chat&&<select aria-label="选择会话" value={selected||''} onChange={e=>{pick(e.target.value);setSender(undefined);}}><option value="">全部会话</option>{catalog.map(g=><option key={g.id} value={g.id}>{g.name}</option>)}</select>}
         <select aria-label="消息类型" value={category} onChange={e=>setCategory(e.target.value)}>
           {gallery&&<option value="media">照片与视频</option>}{Object.entries(categories).filter(([k])=>canPick(k)).map(([k,v])=><option key={k} value={k}>{v}</option>)}

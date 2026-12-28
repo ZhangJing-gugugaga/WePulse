@@ -10,7 +10,7 @@ import {
   type ExportRequest, type ExportStatus, type Options, type Report, type Stats,
 } from './exportApi';
 import { Archive } from './Archive';
-import { Directory } from './Directory';
+import { Directory, type OpenRecord } from './Directory';
 import './export.css';
 
 const tabs = {edit:'聊天记录',tables:'通讯录与其他资料',archive:'朋友圈与档案',history:'导出记录',plans:'定时导出'} as const;
@@ -100,7 +100,7 @@ function HistoryItem({report:r,open}:{report:Report;open:()=>void}) {
   </article>;
 }
 
-export function ExportCenter({groups,initialGroup,revision,notify,locate}:{groups:GroupView[];initialGroup?:string;revision:number;notify:(s:string)=>void;locate:(group:string,id?:number)=>void}) {
+export function ExportCenter({groups,initialGroup,revision,notify,locate,openRecord}:{groups:GroupView[];initialGroup?:string;revision:number;notify:(s:string)=>void;locate:(group:string,id?:number)=>void;openRecord:OpenRecord}) {
   const available=useMemo(()=>eligibleGroups(groups),[groups]);
   const [tab,setTab]=useState<keyof typeof tabs>('edit');
   const [draft,setDraft]=useState<Options>(()=>initialOptions(initialGroup));
@@ -199,7 +199,7 @@ export function ExportCenter({groups,initialGroup,revision,notify,locate}:{group
       <small>取消会保留已完成的文件。</small>
     </section>}
     {tab==='archive'&&<Archive section="moments" embedded notify={notify}/>}
-    {tab==='tables'&&<Directory embedded groups={available} revision={revision} notify={notify} locate={locate}/>}
+    {tab==='tables'&&<Directory embedded groups={available} revision={revision} notify={notify} locate={locate} openRecord={openRecord}/>}
     {tab==='edit'&&<div className="ex-grid">
       <ConversationPicker groups={available} selected={options.groups} change={groups=>patch({groups})} stats={stats} loading={loading}/>
       <section className="ex-options">

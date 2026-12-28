@@ -6,7 +6,7 @@ import { VoiceReview, type Clip } from './VoiceReview';
 import { archiveTitles, monthDays, shiftMonth, type ArchiveMedia, type ArchiveQuery, type ArchiveSection, type Feed } from './archiveModel';
 import './archive.css';
 
-interface Props{section:ArchiveSection;back?:()=>void;notify:(s:string)=>void;embedded?:boolean}
+interface Props{section:ArchiveSection;back?:()=>void;notify:(s:string)=>void;embedded?:boolean;entryId?:string}
 const icons={favorites:Star,moments:Aperture,media:Image};
 function Dialog({label,children,close,large}:{label:string;children:ReactNode;close:()=>void;large?:boolean}){
   const ref=useRef<HTMLDialogElement>(null);
@@ -51,8 +51,8 @@ export function Archive(props:Props){
     <Timeline {...props} key={section} section={section}/>
   </>;
 }
-function Timeline({section,back,notify,embedded}:Props){
-  const [query,setQuery]=useState<ArchiveQuery>({});
+function Timeline({section,back,notify,embedded,entryId}:Props){
+  const [query,setQuery]=useState<ArchiveQuery>({entryId});
   const [feed,setFeed]=useState<Feed>();
   const [month,setMonth]=useState('');
   const [format,choose]=useState('html');
@@ -71,7 +71,7 @@ function Timeline({section,back,notify,embedded}:Props){
   const moments=section==='moments', label=archiveTitles[section], Icon=icons[section];
   const patch=(q:ArchiveQuery)=>setQuery(v=>({...v,offset:0,...q}));
   const offset=query.offset??0;
-  const active=!!(query.keyword||query.username||query.from||query.to);
+  const active=!!(query.entryId||query.keyword||query.username||query.from||query.to);
   const invalid=!!(query.from&&query.to&&query.from>query.to);
   const close=()=>{if(!busy)show(undefined);};
   useEffect(()=>{
@@ -123,7 +123,7 @@ function Timeline({section,back,notify,embedded}:Props){
       <label className="lb-find"><Search/><input aria-label="检索档案" placeholder={moments?'搜索动态、点赞或评论':'搜索档案'} value={query.keyword||''} onChange={e=>patch({keyword:e.target.value})}/></label>
       <select aria-label="筛选作者" value={query.username||''} onChange={e=>{setMonth('');patch({username:e.target.value,from:'',to:''});}}><option value="">全部{section==='media'?'来源':'作者'}</option>{Object.entries(feed.authors).map(([id,name])=><option value={id} key={id}>{name}</option>)}</select>
       <div className="lb-dates"><input type="date" aria-label="档案起始日" value={query.from||''} onChange={e=>{patch({from:e.target.value});setMonth(e.target.value.slice(0,7));}}/>至<input aria-label="档案结束日" type="date" value={query.to||''} onChange={e=>patch({to:e.target.value})}/></div>
-      {active&&<button className="lb-link" onClick={()=>{setQuery({});setMonth('');}}>重置</button>}
+      {active&&<button className="lb-link" onClick={()=>{setQuery({});setMonth('');}}>{query.entryId?'查看全部动态':'重置'}</button>}
     </div>}
     {error&&!dialog&&<p role="alert">{error} <button className="lb-link" onClick={()=>reload(n=>n+1)}>重试</button></p>}
     {invalid?<p role="alert">开始日期不能晚于结束日期</p>:!feed?pending&&<p role="status">正在读取…</p>:!feed.total?

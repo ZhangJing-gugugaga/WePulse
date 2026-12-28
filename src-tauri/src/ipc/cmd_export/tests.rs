@@ -341,6 +341,70 @@ fn contact_member_and_event_tables_respect_scope_and_share_spreadsheet_writer() 
 }
 
 #[test]
+fn searches_are_scoped_deduplicated_removable_and_bounded() {
+    let (state, _, _) = fixture();
+    let save = |keyword: &str, group: Option<&str>| {
+        searches::apply(
+            &state,
+            "me",
+            searches::Action::Save {
+                keyword: keyword.into(),
+                group_id: group.map(String::from),
+            },
+        )
+    };
+    let list = |account: &str| {
+        tables::collect(
+            &state,
+            account,
+            &serde_json::from_value(json!({"dataset":"searches","format":"json"})).unwrap(),
+        )
+        .unwrap()
+    };
+    for missing in ["hidden", "paused", "intel", "other"] {
+        assert!(save("测试", Some(missing)).is_err());
+    }
+    assert!(save("  ", None).is_err());
+    save("周会", Some("peer")).unwrap();
+    save(" 周会 ", Some("peer")).unwrap();
+    save("周会", None).unwrap();
+    let data = list("me");
+    assert_eq!(data.rows.len(), 2);
+    assert_eq!(data.rows[0].values[2], "全部会话");
+    let remove = || searches::Action::Remove {
+        id: data.rows[0].message.unwrap(),
+    };
+    state.set_account("another");
+    assert_eq!(searches::apply(&state, "another", remove()).unwrap(), 0);
+    assert!(list("another").rows.is_empty());
+    state.set_account("me");
+    assert_eq!(searches::apply(&state, "me", remove()).unwrap(), 1);
+    state
+        .db
+        .with(|c| {
+            c.execute(
+                "UPDATE chat_group SET selected=0 WHERE account_id='me' AND id='peer'",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    assert!(list("me").rows.is_empty());
+    for i in 0..202 {
+        save(&format!("搜索 {i}"), None).unwrap();
+    }
+    assert_eq!(list("me").rows.len(), 200);
+    assert_eq!(list("me").rows[0].values[1], "搜索 201");
+    state.locked.store(true, Ordering::Release);
+    assert!(save("不保存", None).is_err());
+    state.locked.store(false, Ordering::Release);
+    assert_eq!(
+        searches::apply(&state, "me", searches::Action::Clear).unwrap(),
+        200
+    );
+}
+
+#[test]
 fn directory_names_follow_selected_chat_and_refresh_incremental_exports() {
     let (state, home, mut spec) = fixture();
     state.db.with(|db|{

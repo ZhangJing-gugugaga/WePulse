@@ -2,6 +2,40 @@ use super::*;
 use crate::{config::Preset, store::Db};
 use std::fs;
 use zip::{write::SimpleFileOptions, ZipWriter};
+
+#[test]
+fn interactions_filter_by_post_time_and_open_the_exact_entry() {
+    let (_home, state, path) = fixture();
+    input::save_batch(&state, "a", SNS, input::read(&path, SNS, "a").unwrap()).unwrap();
+    let load =
+        |v: Value| tables::collect(&state, "a", &serde_json::from_value(v).unwrap()).unwrap();
+    let all = load(json!({"dataset":"interactions"}));
+    assert_eq!(all.rows.len(), 2);
+    assert_eq!(all.rows[0].values[3], "乙");
+    let comment = load(
+        json!({"dataset":"interactions","kind":"评论","keyword":"有空","from":"2026-12-01T00:00:00Z","format":"csv"}),
+    );
+    assert_eq!(comment.rows.len(), 1);
+    assert_eq!(comment.rows[0].values[3], "小明：有空吗");
+    assert!(
+        load(json!({"dataset":"interactions","to":"2026-11-01T00:00:00Z"}))
+            .rows
+            .is_empty()
+    );
+    let q = Query {
+        entry_id: Some(comment.rows[0].group.clone()),
+        ..Default::default()
+    };
+    let feed = read_feed(&state, "a", SNS, &q, false).unwrap();
+    assert_eq!(feed.items.len(), 1);
+    assert_eq!(feed.items[0].id, "one");
+    state.set_account("b");
+    assert!(read_feed(&state, "b", SNS, &q, false)
+        .unwrap()
+        .items
+        .is_empty());
+}
+
 struct Tmp(PathBuf);
 impl Drop for Tmp {
     fn drop(&mut self) {

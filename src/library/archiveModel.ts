@@ -5,7 +5,7 @@ export type ArchiveEntry={
   id:string;username:string;author:string;day:string;timestamp:number;text:string;kind:string;likes:string[];comments:string[];
   media:ArchiveMedia[];missing:number;
 };
-export type ArchiveQuery={keyword?:string;username?:string;from?:string;to?:string;offset?:number;format?:string;includeMedia?:boolean};
+export type ArchiveQuery={entryId?:string;keyword?:string;username?:string;from?:string;to?:string;offset?:number;format?:string;includeMedia?:boolean};
 export type ArchiveRequest={action:'import'|'list'|'export'|'clear';section:ArchiveSection;query?:ArchiveQuery}
   | {action:'transcript';section:ArchiveSection;query:ArchiveQuery & {voiceHandle:string;transcript:string}};
 export type Feed={authors:Record<string,string>;days:Record<string,number>;total:number;count:number;items:ArchiveEntry[]};

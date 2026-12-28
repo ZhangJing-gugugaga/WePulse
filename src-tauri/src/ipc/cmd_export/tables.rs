@@ -17,6 +17,8 @@ pub enum Dataset {
     Calls,
     Withdrawals,
     Verifications,
+    Interactions,
+    Searches,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -83,6 +85,11 @@ impl Dataset {
             Self::Calls => ("通话记录", &["时间", "发送人", "会话", "通话"]),
             Self::Payments => ("转账与红包", &["时间", "发送人", "会话", "内容"]),
             Self::Verifications => ("好友验证", &["时间", "发送人", "会话", "内容"]),
+            Self::Interactions => (
+                "朋友圈互动",
+                &["动态时间", "发布者", "类别", "互动", "动态正文"],
+            ),
+            Self::Searches => ("搜索记录", &["时间", "关键词", "搜索范围"]),
         }
     }
 }
@@ -126,6 +133,17 @@ pub(super) fn collect(state: &AppState, account: &str, q: &Query) -> AppResult<T
     let limit = if full { 100_000 } else { 80 };
     let offset = if full { 0 } else { q.offset.unwrap_or(0) };
     let sql=match q.dataset{
+        Dataset::Interactions=>String::from("SELECT NULL,a.entry_id,strftime('%Y-%m-%dT%H:%M:%SZ',a.stamp,'unixepoch'),a.author,
+            CASE k.value WHEN 'likes' THEN '点赞' ELSE '评论' END,j.value,json_extract(a.record,'$.text')
+            FROM library_archive a, json_each('[\"likes\",\"comments\"]') k, json_each(a.record,'$.'||k.value) j
+            WHERE a.account_id=?1 AND a.section='moments' AND ?2 IS NULL
+            AND (?3 IS NULL OR a.stamp>=unixepoch(?3)) AND (?4 IS NULL OR a.stamp<=unixepoch(?4))
+            ORDER BY a.stamp DESC,a.entry_id,k.key,j.key"),
+        Dataset::Searches=>String::from("SELECT h.id,h.group_id,h.searched_at,h.keyword,COALESCE(g.name,'全部会话')
+            FROM library_search h LEFT JOIN chat_group g ON g.account_id=h.account_id AND g.id=h.group_id
+            WHERE h.account_id=?1 AND (h.group_id='' OR (g.selected=1 AND g.paused=0 AND g.policy NOT IN ('paused','intelOnly')))
+            AND (?2 IS NULL OR h.group_id=?2) AND (?3 IS NULL OR h.searched_at>=?3) AND (?4 IS NULL OR h.searched_at<=?4)
+            ORDER BY h.id DESC"),
         Dataset::Directory=>String::from("SELECT NULL,d.username,d.display_name,d.username,d.kind,d.nickname,d.remark,d.alias,d.updated_at
             FROM library_directory d WHERE d.account_id=?1 AND d.room='' AND (?2 IS NULL OR d.username=?2)
             AND ?3 IS NULL AND ?4 IS NULL ORDER BY d.display_name,d.username"),
@@ -174,7 +192,13 @@ pub(super) fn collect(state: &AppState, account: &str, q: &Query) -> AppResult<T
                 let mut value = row.get::<_, Option<String>>(index + 2)?.unwrap_or_default();
                 if matches!(
                     *label,
-                    "时间" | "原消息时间" | "撤回时间" | "最近发言" | "最近消息" | "更新时间"
+                    "时间"
+                        | "原消息时间"
+                        | "撤回时间"
+                        | "最近发言"
+                        | "最近消息"
+                        | "更新时间"
+                        | "动态时间"
                 ) && !value.is_empty()
                 {
                     value = crate::util::to_local_string(&value)
@@ -185,10 +209,13 @@ pub(super) fn collect(state: &AppState, account: &str, q: &Query) -> AppResult<T
                 }
                 values.push(value);
             }
-            if matches!(q.dataset, Dataset::Contacts | Dataset::Directory)
-                && q.kind
-                    .as_deref()
-                    .is_some_and(|k| !k.is_empty() && k != values[2])
+            if matches!(
+                q.dataset,
+                Dataset::Contacts | Dataset::Directory | Dataset::Interactions
+            ) && q
+                .kind
+                .as_deref()
+                .is_some_and(|k| !k.is_empty() && k != values[2])
             {
                 continue;
             }
