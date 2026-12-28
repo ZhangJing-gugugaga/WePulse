@@ -1,0 +1,274 @@
+//! 用户选取的朋友圈、收藏和 ChatLab 媒体档案。所有附件都从同一个 ZIP 读，
+//! 不把内容里的路径、URL 或会话名称当成本机授权。
+use super::*;
+use crate::error::AppError;
+use chrono::{DateTime, Datelike};
+use rusqlite::params;
+use std::{
+    collections::{BTreeMap, HashSet},
+    fs::File,
+    io::{Read, Write},
+    path::Path,
+};
+use tauri::{State, WebviewWindow};
+
+mod input;
+mod output;
+#[cfg(test)]
+mod tests;
+
+#[derive(Clone, Copy, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum Section {
+    Moments,
+    Favorites,
+    Media,
+}
+impl Section {
+    fn key(self) -> &'static str {
+        match self {
+            Self::Moments => "moments",
+            Self::Favorites => "favorites",
+            Self::Media => "media",
+        }
+    }
+    fn title(self) -> &'static str {
+        match self {
+            Self::Moments => "朋友圈",
+            Self::Favorites => "微信收藏",
+            Self::Media => "聊天媒体",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+struct Media {
+    handle: String,
+    mime: String,
+    size: usize,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+struct Entry {
+    id: String,
+    username: String,
+    author: String,
+    timestamp: i64,
+    day: String,
+    kind: String,
+    text: String,
+    likes: Vec<String>,
+    comments: Vec<String>,
+    media: Vec<Media>,
+    missing: usize,
+}
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Query {
+    keyword: Option<String>,
+    username: Option<String>,
+    from: Option<String>,
+    to: Option<String>,
+    offset: Option<usize>,
+    format: Option<String>,
+    #[serde(default)]
+    include_media: bool,
+}
+#[derive(Serialize, PartialEq)]
+struct Feed {
+    total: usize,
+    count: usize,
+    days: BTreeMap<String, usize>,
+    authors: BTreeMap<String, String>,
+    items: Vec<Entry>,
+}
+pub(in crate::ipc) fn document(items: Value, format: &str) -> AppResult<Vec<u8>> {
+    let items: Vec<Entry> = serde_json::from_value(items)?;
+    let mut bytes = Vec::new();
+    output::render(
+        &mut bytes,
+        Section::Moments,
+        &items,
+        if format == "markdown" { "md" } else { format },
+        false,
+    )?;
+    Ok(bytes)
+}
+
+fn invalid_archive() -> AppError {
+    invalid("无法识别资料，请检查所选分类、时间、作者和文件格式。")
+}
+fn read_feed(
+    state: &AppState,
+    account: &str,
+    section: Section,
+    q: &Query,
+    full: bool,
+) -> AppResult<Feed> {
+    authorize(state, account)?;
+    let keyword = q.keyword.as_deref().unwrap_or("").trim().to_lowercase();
+    let from = q.from.as_deref().unwrap_or("");
+    let to = q.to.as_deref().unwrap_or("");
+    if (!to.is_empty() && from > to)
+        || keyword.len() > 768
+        || [from, to]
+            .iter()
+            .any(|s| !s.is_empty() && NaiveDate::parse_from_str(s, "%Y-%m-%d").is_err())
+    {
+        return Err(invalid("请检查关键词和日期范围"));
+    }
+    let result = state.db.with(|conn| {
+        let mut feed = Feed {
+            total: 0,
+            count: 0,
+            days: BTreeMap::new(),
+            authors: BTreeMap::new(),
+            items: vec![],
+        };
+        let mut stmt = conn.prepare(
+            "SELECT username,author,stamp,instr(search,?3)>0,record FROM library_archive
+          WHERE account_id=?1 AND section=?2 ORDER BY stamp DESC,entry_id",
+        )?;
+        let mut rows = stmt.query(params![account, section.key(), keyword])?;
+        let mut bytes = 0;
+        while let Some(row) = rows.next()? {
+            feed.total += 1;
+            let user: String = row.get(0)?;
+            feed.authors.entry(user.clone()).or_insert(row.get(1)?);
+            if !row.get::<_, bool>(3)?
+                || q.username
+                    .as_ref()
+                    .is_some_and(|u| !u.is_empty() && u != &user)
+            {
+                continue;
+            }
+            let day = local_day(row.get(2)?)?;
+            *feed.days.entry(day.clone()).or_default() += 1;
+            if day.as_str() < from || (!to.is_empty() && day.as_str() > to) {
+                continue;
+            }
+            feed.count += 1;
+            if !full && (feed.count <= q.offset.unwrap_or(0) || feed.items.len() >= 30) {
+                continue;
+            }
+            let raw: String = row.get(4)?;
+            bytes += raw.len();
+            if bytes > 64 * 1024 * 1024 {
+                return Err(invalid("结果过多，请缩小日期范围"));
+            }
+            let mut item: Entry = serde_json::from_str(&raw)?;
+            item.day = day;
+            feed.items.push(item);
+        }
+        Ok(feed)
+    })?;
+    authorize(state, account)?;
+    Ok(result)
+}
+fn local_day(timestamp: i64) -> AppResult<String> {
+    let t = DateTime::from_timestamp(timestamp, 0)
+        .ok_or_else(invalid_archive)?
+        .with_timezone(&Local);
+    if !(1990..=2100).contains(&t.year()) {
+        return Err(invalid_archive());
+    }
+    Ok(t.format("%Y-%m-%d").to_string())
+}
+
+fn media_bytes(state: &AppState, account: &str, handle: &str) -> AppResult<Vec<u8>> {
+    authorize(state, account)?;
+    let bytes = state.db.with(|db| {
+        Ok(db.query_row(
+            "SELECT content FROM library_media WHERE account_id=?1 AND handle=?2",
+            (account, handle),
+            |row| row.get(0),
+        )?)
+    })?;
+    authorize(state, account)?;
+    Ok(bytes)
+}
+
+#[tauri::command(async)]
+pub fn library_media(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    handle: String,
+) -> AppResult<tauri::ipc::Response> {
+    if window.label() != "library" {
+        return Err(invalid("请在主窗口中查看附件"));
+    }
+    Ok(tauri::ipc::Response::new(media_bytes(
+        &state,
+        &state.account(),
+        &handle,
+    )?))
+}
+
+#[tauri::command(async)]
+pub fn library_archive(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    action: String,
+    section: Section,
+    query: Option<Query>,
+) -> AppResult<Value> {
+    if window.label() != "library" {
+        return Err(invalid("请在主窗口中打开资料"));
+    }
+    let account = state.account();
+    authorize(&state, &account)?;
+    let q = query.unwrap_or_default();
+    match action.as_str() {
+        "list" => Ok(json!(read_feed(&state, &account, section, &q, false)?)),
+        "import" => {
+            let Some(file) = window
+                .dialog()
+                .file()
+                .set_parent(&window)
+                .set_title(format!("添加{}档案到本机", section.title()))
+                .add_filter("JSON 或 ZIP", &["json", "zip"])
+                .blocking_pick_file()
+            else {
+                return Ok(Value::Null);
+            };
+            let file = file.into_path().map_err(|_| invalid_archive())?;
+            let batch = input::read(&file, section, &account)?;
+            let coord = window.state::<Coordinator>();
+            let _slot = coord.0.lock().map_err(|_| invalid("请稍后再试"))?;
+            input::save_batch(&state, &account, section, batch)
+        }
+        "clear" => {
+            let coord = window.state::<Coordinator>();
+            let _slot = coord.0.lock().map_err(|_| invalid("请稍后再试"))?;
+            authorize(&state, &account)?;
+            let count = state.db.transaction(|tx| {
+                Ok(tx.execute(
+                    "DELETE FROM library_archive WHERE account_id=?1 AND section=?2",
+                    (&account, section.key()),
+                )?)
+            })?;
+            Ok(json!({"count":count}))
+        }
+        "export" => {
+            let Some(folder) = window
+                .dialog()
+                .file()
+                .set_parent(&window)
+                .set_title("选择导出目录")
+                .blocking_pick_folder()
+            else {
+                return Ok(Value::Null);
+            };
+            let folder = folder.into_path().map_err(|_| invalid_archive())?;
+            output::publish(
+                &state,
+                &account,
+                section,
+                &q,
+                &folder,
+                &window.state::<Coordinator>(),
+            )
+        }
+        _ => Err(invalid("未知的档案操作")),
+    }
+}

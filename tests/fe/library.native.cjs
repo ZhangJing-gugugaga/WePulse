@@ -26,6 +26,43 @@ async function main(){
     if(app&&app.exitCode===null&&app.signalCode===null){const ended=once(app,'exit');app.kill();await ended;}
     app=undefined;
   }
+  // 只对本次调试进程、指定标题的 Windows 系统选择框发送消息，不用全局键盘或剪贴板。
+  function pick(title,target){
+    execFileSync('python',['-B','-X','utf8','-c',`import sys,time,ctypes as c
+from ctypes import wintypes as w
+user=c.windll.user32
+pid,caption,value=int(sys.argv[1]),sys.argv[2],sys.argv[3]
+def collect(parent):
+ result=[]
+ @c.WINFUNCTYPE(w.BOOL,w.HWND,w.LPARAM)
+ def visit(h,_):
+  owner=w.DWORD()
+  user.GetWindowThreadProcessId(h,c.byref(owner))
+  if owner.value!=pid or not user.IsWindowVisible(h):return True
+  name=c.create_unicode_buffer(512)
+  user.GetClassNameW(h,name,512)
+  title=c.create_unicode_buffer(1024)
+  user.GetWindowTextW(h,title,1024)
+  result.append((h,name.value,title.value,user.GetDlgCtrlID(h),user.GetDlgCtrlID(user.GetParent(h))))
+  return True
+ if parent:user.EnumChildWindows(parent,visit,0)
+ else:user.EnumWindows(visit,0)
+ return result
+for attempt in range(130):
+ windows=[h for h,k,t,_,_ in collect(None) if k=='#32770' and t==caption]
+ if len(windows)==1:
+  items=collect(windows[0])
+  edits=[h for h,k,t,i,p in items if k=='Edit' and (i in (1148,1152) or p==1148)]
+  buttons=[h for h,k,t,i,p in items if k=='Button' and i==1]
+  if len(edits)==1 and len(buttons)==1:
+   time.sleep(.25)
+   assert user.SendMessageW(edits[0],12,0,c.c_wchar_p(value))
+   time.sleep(.15)
+   user.PostMessageW(buttons[0],245,0,0)
+   break
+ time.sleep(.1)
+else:raise RuntimeError('未匹配到本次进程的系统选择框')`,String(app.pid),title,target],{windowsHide:true,timeout:23000});
+  }
   async function start(){
     check();
     const loop=net.createServer();
@@ -110,6 +147,39 @@ d.commit()`);
     await capsule.click({timeout:5000});
     const p=await openLibrary(desk,second.win);
     const nav=name=>p.locator('.lb-rail').getByRole('button',{name,exact:true}).click();
+    await nav('切换皮肤');
+    const picker=p.getByRole('dialog',{name:'皮肤与明暗'});
+    const shared=async key=>{
+      const colors=[];
+      for(const page of [p,desk,island]){
+        await page.waitForFunction(key=>document.documentElement.dataset.skin===key,key);
+        colors.push(await page.evaluate(()=>{
+          const root=document.documentElement;
+          return [root.dataset.finish,root.dataset.ornament,root.dataset.pale,...['base','fg','accent','density','light','sun','offset','ribbon'].map(s=>root.style.getPropertyValue('--sk-'+s))];
+        }));
+      }
+      assert.deepEqual(colors[0],colors[1]);
+      assert.deepEqual(colors[0],colors[2]);
+    };
+    for(const key of ['paper','board','vinyl','ink','print','glass']){
+      await picker.locator('[data-sample='+key+']').click();
+      await shared(key);
+      const texture=await p.locator('.lb-material').evaluate(el=>getComputedStyle(el,'::before').backgroundImage);
+      assert.notEqual(texture,'none');
+    }
+    await p.keyboard.press('Escape');
+    await p.waitForTimeout(500);
+    const nativeGlass=await p.evaluate(()=>document.documentElement.dataset.libraryGlass==='true');
+    console.log('PASS native six skins, material and color sync for library, panel and island. Windows blur accepted='+nativeGlass);
+    await nav('待办清单');
+    const firstTask=p.locator('.lb-tasks .wp-row').filter({hasText:manual});
+    await firstTask.getByRole('button',{name:'标为完成'}).click();
+    await p.locator('.lb-undo').waitFor();
+    await firstTask.waitFor({state:'detached'});
+    await click(p,'撤销');
+    await firstTask.waitFor();
+    await p.waitForFunction(()=>!document.querySelector('[data-ritual-returning],#wp-ritual-stage .rt-return-stage'));
+    assert.equal(await firstTask.count(),1);
     await nav('全局搜索');
     const input=p.getByLabel('检索正文');
     const t=Date.now();
@@ -132,12 +202,51 @@ d.commit()`);
     await p.locator('.lb-task').filter({hasText:'核对合同日期'}).waitFor();
     await p.locator('.lb-task').filter({hasText:manual}).waitFor();
     await nav('聊天分析');await p.locator('.an-page').waitFor();
+    const inputZip=path.join(profile,'moments.zip');
+    const exported=path.join(profile,'archive-output');
+    fs.mkdirSync(exported);
+    python(`import sys,os,json,zipfile,base64
+with zipfile.ZipFile(os.path.join(os.path.dirname(sys.argv[1]),'moments.zip'),'w') as z:
+ z.writestr('timeline.json',json.dumps({'accountId':'sample-a','items':[
+  {'id':'sample-1','username':'example','nickname':'示例作者','timestamp':1797926300,'content':'合成图片记录','media':['images/demo.png'],'likes':['小雨'],'comments':['请整理至相册']},
+  {'id':'sample-2','username':'example','nickname':'示例作者','timestamp':1797426300,'content':'不在导出范围'}
+ ]},ensure_ascii=False))
+ z.writestr('images/demo.png',base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='))`);
+    await nav('朋友圈');
+    await click(p,'添加档案');await click(p,'选择文件并添加');
+    pick('添加朋友圈档案到本机',inputZip);
+    await p.locator('.arc-entry').filter({hasText:'合成图片记录'}).waitFor();
+    await p.getByLabel('检索档案').fill('请整理');
+    await p.waitForFunction(()=>document.querySelectorAll('.arc-entry').length===1);
+    await click(p,'查看图片');
+    await p.waitForFunction(()=>document.querySelector('.arc-wide img')?.naturalWidth===1);
+    await p.keyboard.press('Escape');
+    await click(p,'从档案添加待办');
+    await modal.getByLabel('待办标题').fill('整理周末相册');
+    await click(p,'加入待办');
+    await click(p,'导出 1 条');
+    await modal.getByLabel('文件格式').selectOption('json');
+    await click(p,'选择导出目录');
+    pick('选择导出目录',exported);
+    await modal.waitFor({state:'hidden'});
+    assert.equal(fs.readdirSync(exported).length,1);
+    python(`import sys,os,zipfile,json,pathlib
+file,=pathlib.Path(os.path.dirname(sys.argv[1]),'archive-output').glob('*.zip')
+with zipfile.ZipFile(file) as z:
+ data=json.loads(z.read(next(n for n in z.namelist() if n.endswith('.json'))))
+ row,=data['items']
+ assert row['text']=='合成图片记录' and row['likes']==['小雨'] and row['comments']==['请整理至相册']
+ assert z.read(row['media'][0])[1:4]==b'PNG'`);
+    await nav('待办清单');
+    await p.locator('.lb-task').filter({hasText:'整理周末相册'}).waitFor();
+    console.log('PASS native system picker, ZIP, image, comment search, task and filtered JSON with attachment');
     await nav('导出中心');await p.locator('.ex-page').waitFor();
     await nav('账号与消息通知');
     await p.locator('.lb-account:not(:disabled)').click();
     await p.getByText('仅第二个账号可见',{exact:true}).first().waitFor();
     await nav('收藏');
     await p.getByText('还没有收藏').waitFor();
+    await nav('朋友圈');await p.locator('.arc-blank').waitFor();
     await nav('账号与消息通知');
     await p.locator('.lb-account:not(:disabled)').click();
     await nav('收藏');
@@ -160,6 +269,20 @@ d.commit()`);
     await sleep(250);
     await assert.rejects(fetch(origin+'/health'));
     console.log('PASS native start, unauthenticated read denied, stop closes port');
+    await nav('切换皮肤');
+    await picker.locator('[data-sample=ink]').click();
+    await click(picker,'深色');
+    await p.keyboard.press('Escape');
+    const checkInk=async page=>{
+      await page.waitForFunction(()=>{
+        const d=document.documentElement.dataset;
+        return d.skin==='ink'&&d.scheme==='dark'&&d.pale==='false';
+      });
+      return page.evaluate(()=>document.documentElement.style.getPropertyValue('--sk-base'));
+    };
+    const savedInk=await checkInk(p);
+    assert(savedInk);
+    for(const page of [desk,island])assert.equal(await checkInk(page),savedInk);
     await nav('应用锁');
     const password=require('node:crypto').randomUUID();
     await p.getByLabel('设置应用密码').fill(password);
@@ -169,9 +292,9 @@ d.commit()`);
     await click(p,'立即锁定');
     await p.getByText('WePulse 已锁定').waitFor();
     const blocked=page=>page.evaluate(async()=>{
-      const commands=['cfg_get','library_page','todo_list','library_catalog','library_export','library_preferences'];
+      const commands=['cfg_get','library_page','todo_list','library_catalog','library_export','library_preferences','library_archive','library_media'];
       return Promise.all(commands.map(async cmd=>{
-        try{await window.__TAURI_INTERNALS__.invoke(cmd,cmd==='library_page'?{query:{}}:cmd==='library_export'?{request:{action:'status'}}:{});return false;}
+        try{await window.__TAURI_INTERNALS__.invoke(cmd,cmd==='library_archive'?{action:'list',section:'moments'}:cmd==='library_media'?{handle:'test'}:cmd==='library_page'?{query:{}}:cmd==='library_export'?{request:{action:'status'}}:{});return false;}
         catch(e){return e.userMessage==='请先解锁 WePulse';}
       }));
     });
@@ -184,17 +307,34 @@ d.commit()`);
     await lock.getByLabel('应用密码').fill(password);
     await click(lock,'解锁');
     await lock.locator('.lb-rail').waitFor({timeout:90000});
+    for(const page of [lock,await third.win('panel'),await third.win('island')])
+      assert.equal(await checkInk(page),savedInk);
+    console.log('PASS native dark ink palette restored after restart across three windows');
     await lock.locator('.lb-rail').getByRole('button',{name:'收藏',exact:true}).click();
     await lock.locator('.lb-message').filter({hasText:'核对合同日期'}).waitFor();
+    await lock.locator('.lb-rail').getByRole('button',{name:'朋友圈',exact:true}).click();
+    await lock.locator('.arc-entry').filter({hasText:'合成图片记录'}).waitFor();
     console.log('PASS native app lock, IPC guard, restart, unlock and persistence');
     assert.deepEqual(errors,[]);
   }finally{
     await stop();await server.close();
     // WebView2 会在宿主退出后继续刷新用户配置，等浏览器释放目录句柄。
-    await sleep(3000);
+    execFileSync('powershell.exe',['-NoProfile','-Command',`
+      $ErrorActionPreference='Stop'
+      $end=(Get-Date).AddSeconds(45)
+      do {
+        Start-Sleep -Milliseconds 800
+        $children=Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" |
+          Where-Object { $_.CommandLine -and $_.CommandLine.IndexOf($env:WE_TEST_WEBVIEW,[StringComparison]::OrdinalIgnoreCase) -ge 0 }
+        if(!$children){break}
+      } while ((Get-Date) -lt $end)
+      if($children){throw 'WebView2 未退出，保留本次隔离资料'}
+    `],{windowsHide:true,timeout:60000,env:{...process.env,WE_TEST_WEBVIEW:path.join(profile,'wv')}});
     const resolved=fs.realpathSync.native(profile);
     if(path.dirname(resolved).toLowerCase()===fs.realpathSync.native(os.tmpdir()).toLowerCase()&&/^wepulse-native-[a-zA-Z0-9]{6}$/.test(path.basename(resolved))){
-      fs.rmSync(resolved,{recursive:true,force:false,maxRetries:12,retryDelay:180});
+      await fs.promises.rm(resolved,{recursive:true,force:false,maxRetries:10,retryDelay:250});
+      assert(!fs.existsSync(resolved));
+      console.log('PASS native temporary profile released');
     }
   }
 }

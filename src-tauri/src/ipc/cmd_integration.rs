@@ -23,6 +23,7 @@ use tauri::{Manager, State, WebviewWindow};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use uuid::Uuid;
 
+mod archive;
 mod mcp;
 mod query;
 #[cfg(test)]
@@ -42,6 +43,7 @@ pub(crate) struct Service {
     account: String,
     port: u16,
     push: bool,
+    archives: bool,
     token: Mutex<String>,
     active: AtomicBool,
     serial: AtomicU64,
@@ -56,6 +58,7 @@ impl Service {
             account,
             port,
             push,
+            archives: false,
             token: Mutex::new(secret()),
             active: AtomicBool::new(true),
             serial: AtomicU64::new(0),
@@ -150,6 +153,9 @@ impl Service {
                 return Err((409, "HTTP_API_PUSH_DISABLED"));
             }
             return query::subscribe(self, state, stream, req.args);
+        }
+        if req.path.starts_with("/api/v1/media/") || req.path == "/api/v1/sns/export" {
+            return archive::download(state, self, stream, req);
         }
         let response = match req.path.as_str() {
             "/mcp" if req.method == "POST" => mcp::dispatch(state, self, req.args)?,
@@ -325,6 +331,7 @@ pub fn library_integration(
     action: String,
     port: Option<u16>,
     push: Option<bool>,
+    archives: Option<bool>,
 ) -> AppResult<Value> {
     if window.label() != "library" {
         return Err(invalid("请从主窗口管理本机接口"));
@@ -352,7 +359,9 @@ pub fn library_integration(
             if port < 1024 {
                 return Err(invalid("端口应在 1024 到 65535 之间"));
             }
-            let api = Arc::new(Service::new(state.account(), port, push.unwrap_or(false)));
+            let mut service = Service::new(state.account(), port, push.unwrap_or(false));
+            service.archives = archives.unwrap_or(false);
+            let api = Arc::new(service);
             if api.check(&state).is_err()
                 || group_repo::selected_for(&state.db, &api.account)?.is_empty()
             {
@@ -387,8 +396,8 @@ pub fn library_integration(
         _ => return Err(invalid("请先停止正在运行的服务")),
     }
     Ok(if let Some(a) = slot.as_ref() {
-        json!({"running":true,"port":a.port,"push":a.push,"connections":a.clients.lock().map(|m|m.len()).unwrap_or(0)})
+        json!({"running":true,"port":a.port,"push":a.push,"archives":a.archives,"connections":a.clients.lock().map(|m|m.len()).unwrap_or(0)})
     } else {
-        json!({"running":false,"port":5031,"push":false,"connections":0})
+        json!({"running":false,"port":5031,"push":false,"archives":false,"connections":0})
     })
 }

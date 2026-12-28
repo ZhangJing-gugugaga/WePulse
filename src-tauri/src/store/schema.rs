@@ -5,7 +5,7 @@
 use rusqlite::Connection;
 
 /// 当前迁移版本。
-pub const SCHEMA_VERSION: i64 = 4;
+pub const SCHEMA_VERSION: i64 = 5;
 
 /// 执行迁移（幂等）。
 pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
@@ -71,6 +71,17 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
          CREATE INDEX IF NOT EXISTS idx_msg_account_time ON msg(account_id, sent_at_utc DESC, id DESC);
          CREATE INDEX IF NOT EXISTS idx_msg_account_group_time ON msg(account_id, group_id, sent_at_utc DESC, id DESC);
 
+         CREATE TABLE IF NOT EXISTS library_archive (
+           account_id TEXT NOT NULL, section TEXT NOT NULL, entry_id TEXT NOT NULL,
+           stamp INTEGER NOT NULL, author TEXT NOT NULL, username TEXT NOT NULL,
+           search TEXT NOT NULL, record TEXT NOT NULL,
+           PRIMARY KEY(account_id,section,entry_id));
+         CREATE INDEX IF NOT EXISTS idx_archive_time ON library_archive(account_id,section,stamp DESC,entry_id);
+         CREATE TABLE IF NOT EXISTS library_media (
+           account_id TEXT NOT NULL, section TEXT NOT NULL, entry_id TEXT NOT NULL,
+           handle TEXT NOT NULL PRIMARY KEY, content BLOB NOT NULL,
+           FOREIGN KEY(account_id,section,entry_id) REFERENCES library_archive(account_id,section,entry_id) ON DELETE CASCADE);
+         CREATE INDEX IF NOT EXISTS idx_archive_media ON library_media(account_id,section,entry_id);
          CREATE TABLE IF NOT EXISTS library_star (
            account_id TEXT NOT NULL, msg_id INTEGER NOT NULL REFERENCES msg(id) ON DELETE CASCADE,
            created_at TEXT NOT NULL, PRIMARY KEY(account_id, msg_id));
@@ -228,9 +239,9 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     tx.commit()
 }
 
-/// 表数量（测试断言用：19 张业务表 + sqlite 内部表不计）。
+/// 表数量（测试断言用：21 张业务表 + sqlite 内部表不计）。
 pub fn business_table_count(conn: &Connection) -> rusqlite::Result<i64> {
-    const TABLES: [&str; 19] = [
+    const TABLES: [&str; 21] = [
         "meta",
         "setting",
         "account",
@@ -250,6 +261,8 @@ pub fn business_table_count(conn: &Connection) -> rusqlite::Result<i64> {
         "notify_log",
         "diag_snapshot",
         "library_star",
+        "library_archive",
+        "library_media",
     ];
     let mut count = 0;
     for table in TABLES {
@@ -272,7 +285,7 @@ mod tests {
         let conn = Connection::open_in_memory().expect("内存库");
         migrate(&conn).expect("第一次迁移");
         migrate(&conn).expect("第二次迁移（幂等）");
-        assert_eq!(business_table_count(&conn).expect("统计表数"), 19);
+        assert_eq!(business_table_count(&conn).expect("统计表数"), 21);
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .expect("读版本");

@@ -9,10 +9,11 @@ import {
   categories, columns, effectiveOptions, eligibleGroups, formats, initialOptions, periods,
   type ExportRequest, type ExportStatus, type Options, type Report, type Stats,
 } from './exportApi';
+import { Archive } from './Archive';
 import { Directory } from './Directory';
 import './export.css';
 
-const tabs = {edit:'聊天记录',tables:'通讯录与其他资料',history:'导出记录',plans:'定时导出'} as const;
+const tabs = {edit:'聊天记录',tables:'通讯录与其他资料',archive:'朋友圈与档案',history:'导出记录',plans:'定时导出'} as const;
 const ranges = {all:'全部时间','7':'最近 7 天','30':'最近 30 天','365':'最近一年',custom:'自定义日期'};
 const count=(v:number)=>v.toLocaleString('zh-CN');
 const time=(iso:string|number)=>new Date(iso).toLocaleString('zh-CN',{hour12:false});
@@ -197,6 +198,7 @@ export function ExportCenter({groups,initialGroup,revision,notify,locate}:{group
       <progress aria-label="已处理会话" value={active.processed||undefined} max={active.total}/>
       <small>取消会保留已完成的文件。</small>
     </section>}
+    {tab==='archive'&&<Archive section="moments" embedded notify={notify}/>}
     {tab==='tables'&&<Directory embedded groups={available} revision={revision} notify={notify} locate={locate}/>}
     {tab==='edit'&&<div className="ex-grid">
       <ConversationPicker groups={available} selected={options.groups} change={groups=>patch({groups})} stats={stats} loading={loading}/>

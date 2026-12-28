@@ -7,6 +7,7 @@ import { readableError } from './libraryModel';
 export function Integration({notify}:{notify:(s:string)=>void}){
   const [service,setService]=useState<CommandResult<'library_integration'>>();
   const [port,setPort]=useState('5031');
+  const [archives,allowArchives]=useState(false);
   const [push,setPush]=useState(false);
   const [error,fail]=useState('');
   const [busy,wait]=useState(false);
@@ -14,7 +15,7 @@ export function Integration({notify}:{notify:(s:string)=>void}){
   useEffect(()=>{
     let live=true;
     invokeCmd('library_integration',{action:'status'}).then(s=>{
-      if(live){setService(s);setPort(String(s.port));setPush(s.push);}
+      if(live){setService(s);setPort(String(s.port));setPush(s.push);allowArchives(s.archives);}
     }).catch(e=>{if(live)fail(readableError(e));});
     return ()=>{live=false;};
   },[]);
@@ -22,7 +23,7 @@ export function Integration({notify}:{notify:(s:string)=>void}){
     if(busy)return;
     wait(true);fail('');
     try{
-      const result=await invokeCmd('library_integration',{action,...(action==='start'?{port:Number(port),push}:{})});
+      const result=await invokeCmd('library_integration',{action,...(action==='start'?{port:Number(port),push,archives}:{})});
       setService(result);confirm(false);
       if(action==='copy')notify('访问令牌已复制，请保管好剪贴板内容');
       if(action==='rotate')notify('已更换令牌，旧客户端已断开');
@@ -35,6 +36,7 @@ export function Integration({notify}:{notify:(s:string)=>void}){
     <div className="lb-server">
       <h2><PlugZap size={19}/>{service?.running?'正在本机运行':'本机服务已关闭'}</h2>
       <p>只监听本机。锁定时暂停访问，退出、切换账号或更改会话授权后自动停止。再次启动会生成新的令牌。</p>
+      {service?.running&&service.archives&&<p>已授权读取当前账号的朋友圈和微信收藏档案，包含附件。</p>}
       {USE_MOCK?<p>演示模式不会开放本机端口。请在 Windows 正式窗口中操作。</p>:
         service?.running?<div className="lb-tabs">
           <button className="lib-btn primary" disabled={busy} onClick={()=>void act('copy')}><Clipboard/>复制访问令牌</button>
@@ -43,6 +45,7 @@ export function Integration({notify}:{notify:(s:string)=>void}){
         </div>:<form onSubmit={e=>{e.preventDefault();void act('start');}}>
           <label>本机端口<input aria-label="本机端口" type="number" min="1024" max="65535" required value={port} onChange={e=>setPort(e.target.value)}/></label>
           <label><input type="checkbox" checked={push} onChange={e=>setPush(e.target.checked)}/>允许订阅新消息和撤回事件</label>
+          <label><input type="checkbox" checked={archives} onChange={e=>allowArchives(e.target.checked)}/>允许读取本机朋友圈和微信收藏档案，包含附件</label>
           <button className="lib-btn primary" disabled={busy||!service}>启动本机服务</button>
         </form>}
       {error&&<p role="alert">{error}</p>}

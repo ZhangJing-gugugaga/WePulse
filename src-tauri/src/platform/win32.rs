@@ -138,6 +138,14 @@ fn sync_glass(hwnd: HWND, glass: HWND) {
 
 /// 无着色 BlurBehind 保留桌面色彩。系统不支持时保留 WebView 的可读底色。
 fn enable_blur(hwnd: HWND) -> Result<(), Win32Error> {
+    set_blur(hwnd, true)
+}
+
+pub fn library_glass(window: &WebviewWindow, enabled: bool) -> bool {
+    window.hwnd().is_ok_and(|hwnd| set_blur(hwnd, enabled).is_ok())
+}
+
+fn set_blur(hwnd: HWND, enabled: bool) -> Result<(), Win32Error> {
     use std::ffi::c_void;
     #[link(name = "kernel32")]
     extern "system" {
@@ -156,7 +164,7 @@ fn enable_blur(hwnd: HWND) -> Result<(), Win32Error> {
         let ptr = GetProcAddress(module, b"SetWindowCompositionAttribute\0".as_ptr());
         if ptr.is_null() { return Err(Win32Error::Glass); }
         let set: SetComposition = std::mem::transmute(ptr);
-        let accent = Accent { state: 3, flags: 0, animation: 0, color: 0 };
+        let accent = Accent { state: if enabled { 3 } else { 0 }, flags: 0, animation: 0, color: 0 };
         let attr = Attribute { kind: 19, data: &accent, size: std::mem::size_of::<Accent>() };
         if set(hwnd, &attr) != 0 { return Ok(()); }
     }

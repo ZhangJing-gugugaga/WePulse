@@ -45,7 +45,10 @@ export function readQuery(key: string): string | null {
 
 async function loadStyles(win: WinKind): Promise<void> {
   document.documentElement.dataset.win = win;
-  if (win === 'library') return;
+  if (win === 'library') {
+    await import('./skins/ritual.css');
+    return;
+  }
   if (win === 'island' || win === 'panel') {
     await import('./styles/island.css');
   } else {
@@ -66,7 +69,7 @@ function LiquidGlassRuntime(): null {
 
 export function AppRouter(): React.ReactElement | null {
   const [win] = useState<WinKind>(() => readWinKind());
-  usePaint(win === 'library' ? 'settings' : win);
+  usePaint(win);
   const [ready, setReady] = useState(false);
   const [profile,setProfile]=useState(0);
   useEffect(()=>listenEvent('wp://account-changed',()=>setProfile(n=>n+1)),[]);

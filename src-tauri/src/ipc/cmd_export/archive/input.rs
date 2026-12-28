@@ -1,0 +1,401 @@
+use super::*;
+use std::io::Cursor;
+use zip::ZipArchive;
+type Zip = ZipArchive<Cursor<Vec<u8>>>;
+const MB: usize = 1024 * 1024;
+
+fn bounded(reader: impl Read, limit: usize) -> AppResult<Vec<u8>> {
+    let mut data = vec![];
+    reader.take(limit as u64 + 1).read_to_end(&mut data)?;
+    if data.len() > limit {
+        return Err(invalid(
+            "档案过大，请按时间拆分。JSON 最多 16 MB，ZIP 最多 128 MB，单件媒体最多 32 MB。",
+        ));
+    }
+    Ok(data)
+}
+fn field(item: &Value, keys: &[&str]) -> String {
+    keys.iter()
+        .find_map(|&k| match &item[k] {
+            Value::String(s) if !s.trim().is_empty() => Some(s.trim().to_string()),
+            Value::Number(n) => Some(n.to_string()),
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+fn interactions(row: &Value, key: &str) -> Vec<String> {
+    row[key]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|value| {
+            let text = if let Some(s) = value.as_str() {
+                s.trim().to_string()
+            } else {
+                let name = field(
+                    value,
+                    &[
+                        "nickname",
+                        "nickName",
+                        "displayName",
+                        "name",
+                        "username",
+                        "userName",
+                        "author",
+                    ],
+                );
+                let body = field(value, &["content", "text", "comment"]);
+                let reply = field(value, &["replyTo", "replyNickname"]);
+                let by = if reply.is_empty() {
+                    name
+                } else {
+                    format!("{name} 回复 {reply}")
+                };
+                if body.is_empty() {
+                    by
+                } else {
+                    format!("{by}：{body}")
+                }
+            };
+            (!text.is_empty()).then_some(text)
+        })
+        .collect()
+}
+fn mime(data: &[u8]) -> Option<&'static str> {
+    Some(if data.starts_with(b"\x89PNG\r\n\x1a\n") {
+        "image/png"
+    } else if data.starts_with(&[255, 216, 255]) {
+        "image/jpeg"
+    } else if data.starts_with(b"GIF89a") || data.starts_with(b"GIF87a") {
+        "image/gif"
+    } else if data.starts_with(b"RIFF") && data.get(8..12) == Some(b"WEBP") {
+        "image/webp"
+    } else if data.starts_with(b"RIFF") && data.get(8..12) == Some(b"WAVE") {
+        "audio/wav"
+    } else if data.get(4..8) == Some(b"ftyp") {
+        if data.get(8..11) == Some(b"M4A") {
+            "audio/mp4"
+        } else {
+            "video/mp4"
+        }
+    } else if data.starts_with(b"ID3") || data.starts_with(&[255, 251]) {
+        "audio/mpeg"
+    } else if data.starts_with(b"OggS") {
+        "audio/ogg"
+    } else {
+        return None;
+    })
+}
+
+pub(super) struct Batch(Vec<(Entry, Vec<Vec<u8>>)>);
+pub(super) fn read(path: &Path, section: Section, account: &str) -> AppResult<Batch> {
+    files::check_folder(path.parent().ok_or_else(invalid_archive)?)?;
+    let info = std::fs::symlink_metadata(path)?;
+    if !info.is_file() || info.is_symlink() {
+        return Err(invalid_archive());
+    }
+    #[cfg(windows)]
+    if std::os::windows::fs::MetadataExt::file_attributes(&info) & 0x400 != 0 {
+        return Err(invalid_archive());
+    }
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+    let file = File::open(path)?;
+    let mut zip = None;
+    let raw = match ext.as_str() {
+        "json" => bounded(file, 16 * MB)?,
+        "zip" => {
+            let mut z = ZipArchive::new(Cursor::new(bounded(file, 128 * MB)?))
+                .map_err(|_| invalid_archive())?;
+            if z.len() > 25_000 {
+                return Err(invalid_archive());
+            }
+            let names: Vec<String> = z
+                .file_names()
+                .filter(|s| !s.contains(['/', '\\']) && s.to_lowercase().ends_with(".json"))
+                .map(str::to_owned)
+                .collect();
+            if names.len() != 1 {
+                return Err(invalid("ZIP 根目录需要且只能有一份 JSON 资料文件。"));
+            }
+            let json = bounded(
+                z.by_name(&names[0]).map_err(|_| invalid_archive())?,
+                16 * MB,
+            )?;
+            zip = Some(z);
+            json
+        }
+        _ => return Err(invalid_archive()),
+    };
+    let root: Value = serde_json::from_slice(raw.strip_prefix(&[239, 187, 191]).unwrap_or(&raw))
+        .map_err(|_| invalid_archive())?;
+    parse(root, section, account, zip)
+}
+
+fn parse(root: Value, section: Section, account: &str, mut zip: Option<Zip>) -> AppResult<Batch> {
+    let owner = field(&root, &["accountId", "account_id", "ownerId"]);
+    let other = field(&root["meta"], &["ownerId", "accountId"]);
+    if [owner, other].iter().any(|s| !s.is_empty() && s != account) {
+        return Err(invalid("档案账号与当前账号不一致，请先切换账号。"));
+    }
+    if root.get("section").is_some_and(|v| v != section.key()) {
+        return Err(invalid_archive());
+    }
+    let chatlab = root["chatlab"].is_object() && root["messages"].is_array();
+    if chatlab && section != Section::Media {
+        return Err(invalid("ChatLab 附件请从「图片与视频」打开。"));
+    }
+    let rows = root
+        .as_array()
+        .or_else(|| root[section.key()].as_array())
+        .or_else(|| root["items"].as_array())
+        .or_else(|| root["data"]["items"].as_array())
+        .or_else(|| root["data"].as_array())
+        .or_else(|| {
+            if chatlab {
+                root["messages"].as_array()
+            } else {
+                None
+            }
+        })
+        .ok_or_else(invalid_archive)?;
+    if rows.is_empty() || rows.len() > 20_000 {
+        return Err(invalid("请按时段选择包含 1 至 20000 条记录的文件。"));
+    }
+    let mut entries = vec![];
+    let mut ids = HashSet::new();
+    let mut budget = 128 * MB;
+    for row in rows {
+        let mut paths = vec![];
+        let list = row["media"]
+            .as_array()
+            .or_else(|| row["mediaList"].as_array())
+            .or_else(|| row["images"].as_array());
+        for m in list.into_iter().flatten() {
+            paths.push(
+                m.as_str()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| field(m, &["path", "localPath", "file", "src", "url"])),
+            );
+            let live = field(m, &["liveVideoPath", "livePhotoVideo", "videoPath"]);
+            if !live.is_empty() {
+                paths.push(live);
+            }
+        }
+        let path = field(row, &["mediaPath", "filePath", "localPath"]);
+        if !path.is_empty() {
+            paths.push(path);
+        }
+        if chatlab && paths.is_empty() {
+            continue;
+        }
+        if paths.len() > 32 {
+            return Err(invalid("单条记录最多包含 32 个媒体文件。"));
+        }
+        let mut text = field(
+            row,
+            &[
+                "text",
+                "content",
+                "description",
+                "title",
+                "note",
+                "contentDesc",
+            ],
+        );
+        if section == Section::Favorites {
+            let link = field(row, &["url", "link"]);
+            if (link.starts_with("https://") || link.starts_with("http://"))
+                && !text.contains(&link)
+            {
+                text.push('\n');
+                text += &link;
+            }
+        }
+        let transcript = field(row, &["transcription", "voiceText", "transcript"]);
+        if !transcript.is_empty() {
+            text += &format!("\n[语音转写] {transcript}");
+        }
+        let date = field(
+            row,
+            &[
+                "timestamp",
+                "createTime",
+                "create_time",
+                "createdAt",
+                "time",
+                "date",
+                "sentAt",
+            ],
+        );
+        let mut timestamp = date
+            .parse::<i64>()
+            .ok()
+            .or_else(|| {
+                DateTime::parse_from_rfc3339(&date)
+                    .ok()
+                    .map(|d| d.timestamp())
+            })
+            .or_else(|| {
+                chrono::NaiveDateTime::parse_from_str(&date, "%Y-%m-%d %H:%M:%S")
+                    .ok()?
+                    .and_local_timezone(Local)
+                    .earliest()
+                    .map(|d| d.timestamp())
+            })
+            .ok_or_else(invalid_archive)?;
+        if timestamp > 10_000_000_000 {
+            timestamp /= 1000;
+        }
+        let day = local_day(timestamp)?;
+        let mut username = field(
+            row,
+            &[
+                "username",
+                "userName",
+                "user_name",
+                "sender",
+                "senderId",
+                "authorId",
+            ],
+        );
+        let mut author = field(
+            row,
+            &[
+                "author",
+                "nickname",
+                "nickName",
+                "displayName",
+                "senderName",
+                "accountName",
+                "sourceName",
+                "name",
+            ],
+        );
+        if chatlab {
+            let chat = field(&root["meta"], &["name", "groupId"]);
+            if !chat.is_empty() {
+                text = format!("{author}  {text}");
+                author = chat;
+                username = field(&root["meta"], &["groupId", "name"]);
+            }
+        }
+        if author.is_empty() {
+            author = username.clone();
+        }
+        if author.is_empty() && section == Section::Favorites {
+            author = "我的收藏".into();
+        }
+        if username.is_empty() {
+            username = author.clone();
+        }
+        if username.is_empty()
+            || author.len() > 512
+            || username.len() > 512
+            || (text.is_empty() && paths.is_empty())
+        {
+            return Err(invalid_archive());
+        }
+        let mut id = field(
+            row,
+            &["id", "snsId", "sns_id", "favId", "platformMessageId"],
+        );
+        if id.is_empty() {
+            id = digest(serde_json::to_string(&(&username, timestamp, &text, &paths))?.as_bytes());
+        } else if chatlab {
+            id = digest(serde_json::to_string(&(&username, &id))?.as_bytes());
+        }
+        if id.len() > 512 {
+            return Err(invalid_archive());
+        }
+        if !ids.insert(id.clone()) {
+            continue;
+        }
+        let kind = field(row, &["kind", "typeName", "type"]);
+        let mut media = vec![];
+        let mut content = vec![];
+        for p in &paths {
+            // 只读压缩包中的条目，不解压到磁盘，不回退到文件系统。
+            let name = p.strip_prefix("./").unwrap_or(p);
+            if name.starts_with('/')
+                || name.contains([':', '\\'])
+                || name.split('/').any(|v| matches!(v, "" | ".." | "."))
+            {
+                continue;
+            }
+            let Some(file) = zip.as_mut().and_then(|z| z.by_name(name).ok()) else {
+                continue;
+            };
+            if !file.is_file() || file.enclosed_name().is_none() {
+                continue;
+            }
+            let data = bounded(file, budget.min(32 * MB))?;
+            budget -= data.len();
+            let Some(mime) = mime(&data) else { continue };
+            media.push(Media {
+                handle: Uuid::new_v4().to_string(),
+                mime: mime.to_owned(),
+                size: data.len(),
+            });
+            content.push(data);
+        }
+        let entry = Entry {
+            id,
+            username,
+            author,
+            timestamp,
+            day,
+            kind,
+            text,
+            likes: interactions(row, "likes"),
+            comments: interactions(row, "comments"),
+            missing: (paths.len() - media.len())
+                .saturating_add(row["missing"].as_u64().unwrap_or(0).min(32) as usize),
+            media,
+        };
+        if serde_json::to_vec(&entry)?.len() > 128 * 1024 {
+            return Err(invalid("单条资料超过 128 KB。"));
+        }
+        entries.push((entry, content));
+    }
+    if entries.is_empty() {
+        return Err(invalid("没有可读取的资料。媒体档案需要明确的附件字段。"));
+    }
+    Ok(Batch(entries))
+}
+pub(super) fn save_batch(
+    state: &AppState,
+    account: &str,
+    section: Section,
+    batch: Batch,
+) -> AppResult<Value> {
+    authorize(state, account)?;
+    let mut missing = 0;
+    let mut added = 0;
+    state.db.transaction(|tx|{
+        let mut insert=tx.prepare("INSERT INTO library_archive(account_id,section,entry_id,stamp,author,username,search,record)
+          VALUES(?1,?2,?3,?4,?5,?6,?7,?8) ON CONFLICT(account_id,section,entry_id) DO UPDATE SET
+          stamp=excluded.stamp,author=excluded.author,username=excluded.username,search=excluded.search,record=excluded.record")?;
+        for (e,content) in &batch.0{
+            if state.account()!=account||state.locked.load(Ordering::Acquire){return Err(invalid("账号或锁定状态已变化，导入已取消。"));}
+            let key=params![account,section.key(),e.id];
+            let existing:Option<String>=tx.query_row("SELECT MAX(username) FROM library_archive WHERE account_id=?1 AND section=?2 AND entry_id=?3",key,|r|r.get(0))?;
+            if existing.as_ref().is_some_and(|name|*name!=e.username){return Err(invalid("档案中的记录编号和已有作者冲突。"));}
+            added+=usize::from(existing.is_none());
+            let old:usize=tx.query_row("SELECT COUNT(*) FROM library_media WHERE account_id=?1 AND section=?2 AND entry_id=?3",key,|r|r.get(0))?;
+            if old>e.media.len(){return Err(invalid("此次档案缺少此前保存的附件，已保留原有资料。请选择含完整附件的 ZIP。"));}
+            tx.execute("DELETE FROM library_media WHERE account_id=?1 AND section=?2 AND entry_id=?3",key)?;
+            let search=format!("{}\n{}\n{}\n{}\n{}\n{}",e.author,e.username,e.kind,e.text,e.likes.join("\n"),e.comments.join("\n")).to_lowercase();
+            insert.execute(params![account,section.key(),e.id,e.timestamp,e.author,e.username,search,serde_json::to_string(e)?])?;
+            missing+=e.missing;
+            for (m,bytes) in e.media.iter().zip(content){
+                tx.execute("INSERT INTO library_media(account_id,section,entry_id,handle,content) VALUES(?1,?2,?3,?4,?5)",params![account,section.key(),e.id,m.handle,bytes])?;
+            }
+        }
+        Ok(())
+    })?;
+    Ok(json!({"count":batch.0.len(),"added":added,"missing":missing}))
+}

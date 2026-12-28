@@ -99,7 +99,8 @@ export function Chat({area,group,anchor,go,notify,catalog,groups,revision,busy,r
   };
   const copy=(text:string)=>void navigator.clipboard.writeText(text).then(()=>notify('已复制正文')).catch(()=>notify('剪贴板暂不可用，请选中文字复制'));
   const title=titles[area];
-  if(!catalog.length)return <section className="lb-empty"><MessageCircle size={32}/><h2>选择微信会话</h2><p>勾选群聊或私聊后，可在这里查看本机已读取的消息。</p><button className="lib-btn primary" onClick={settings}>连接微信与选择会话</button></section>;
+  const archives=area==='saved'?<button className="lib-btn" onClick={()=>go('favorites')}><Star/>微信收藏档案</button>:gallery?<button className="lib-btn" onClick={()=>go('files')}><Image/>本机媒体档案</button>:null;
+  if(!catalog.length)return <section className="lb-empty"><MessageCircle size={32}/><h2>选择微信会话</h2><p>勾选群聊或私聊后，可在这里查看本机已读取的消息。</p><button className="lib-btn primary" onClick={settings}>连接微信与选择会话</button>{archives}</section>;
   return <div className="lb-chat">
     {chat&&<aside className="lb-sessions">
       <header><h1>{title}</h1><button title="刷新本机记录" aria-label="刷新本机记录" className="lb-icon" onClick={refresh}><RefreshCw className={busy?'lb-spinning':''}/></button></header>
@@ -115,6 +116,7 @@ export function Chat({area,group,anchor,go,notify,catalog,groups,revision,busy,r
         {focus&&<button className="lb-icon" aria-label="返回最新" title="返回最新" onClick={()=>jump(resolved||catalog[0]!.id)}><ArrowLeft/></button>}
         <div><h1>{chat?current?.name||'定位原话':title}</h1>
         <small>{chat?(current?.kind==='private'?'私聊':current?.memberCount?current.memberCount+' 人':'群聊')+' · 本机记录':area==='saved'?'在 WePulse 中标星的消息':gallery?'本机已收录的图片和视频消息':'在已选会话中查找'}</small></div>
+        {archives}
         {chat&&current?.kind==='group'&&<button className="lb-icon" aria-label="发言成员" title="发言成员" onClick={()=>go('contacts',resolved)}><UsersRound/></button>}
         {chat&&<button className="lb-icon" data-on={showFilters} aria-label="会话内搜索" title="会话内搜索" onClick={()=>{if(focus)jump(resolved||catalog[0]!.id);if(filter)reset();else setFilter(true);}}><Search/></button>}
         <button className="lb-icon" aria-label="聊天分析" title="聊天分析" onClick={()=>go('analytics',resolved)}><ChartNoAxesCombined/></button>

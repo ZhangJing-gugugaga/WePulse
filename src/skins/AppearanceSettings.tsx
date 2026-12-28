@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check } from 'lucide-react';
-import { defaults, editLook, getLook, linkWindows, names, skins, windows, type Look, type Skin, type Surface } from './model';
+import { colorModes, type ColorMode, defaults, editLook, getLook, linkWindows, names, skins, windows, type Look, type Skin, type Surface } from './model';
 import { saveAppearance, useAppearance } from './appearance';
 import { updateGlassRowRay, useGlassRim } from './glassOptics';
 import { playPreviewRitual } from './ritualMotion';
@@ -141,7 +141,11 @@ export function AppearanceSettings({ reduce }: { reduce: boolean }) {
   };
 
   const list = linked || target === 'panel';
-  const update = (patch: Partial<Look>) => save(editLook(p, target, patch));
+  const update = (patch: Partial<Look>) => {
+    const next=editLook(p,target,patch);
+    // 手选色组或调色时立即显示本次编辑，保留另一个色组以便随时切回。
+    save(patch.tone!==undefined||patch.colors ? {...next,colorMode:'skin'} : next);
+  };
 
   function range(
     key: 'density' | 'pen' | 'gap' | 'sun' | 'offset' | 'height' | 'light' | 'size' | 'hold',
@@ -260,7 +264,7 @@ export function AppearanceSettings({ reduce }: { reduce: boolean }) {
               setTarget('panel');
             }}
           />
-          清单、灵动岛、便签和设置页统一用这套风格
+          主窗口、清单、灵动岛、便签和设置页统一用这套风格
         </label>
         {!linked && (
           <SkinSelect
@@ -275,6 +279,8 @@ export function AppearanceSettings({ reduce }: { reduce: boolean }) {
 
       <div className="wp-material-controls">
         <div>
+          <Choices label="明暗模式" values={Object.values(colorModes)} index={Object.keys(colorModes).indexOf(p.colorMode)}
+            choose={(i)=>save({...p,colorMode:Object.keys(colorModes)[i] as ColorMode})}/>
           <Choices label={spec.surface} values={spec.styles} index={o.style} choose={(style) => update({ style })} />
           {(linked || target !== 'settings' || skin !== 'glass') &&
             range('density', spec.density, 0, 100, '%')}
@@ -368,6 +374,7 @@ export function AppearanceSettings({ reduce }: { reduce: boolean }) {
           )}
         </div>
         <div>
+          {p.colorMode!=='skin'&&<small>手选配色或调色会切回「沿用皮肤」。</small>}
           <Choices label="配色" values={spec.tones} index={o.tone} choose={(tone) => update({ tone })} />
           <div className="wp-pigments">
             {pigment('base', '底色')}
@@ -414,6 +421,8 @@ export function AppearanceSettings({ reduce }: { reduce: boolean }) {
 
       <h3>清单怎么看、怎么完成</h3>
       <div className="wp-material-controls">
+        <Choices label="明暗模式" values={Object.values(colorModes)} index={Object.keys(colorModes).indexOf(p.colorMode)}
+          choose={(i)=>save({...p,colorMode:Object.keys(colorModes)[i] as ColorMode})}/>
         <div>
           <Choices
             label="默认视图"

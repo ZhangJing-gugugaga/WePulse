@@ -1,9 +1,10 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
-import { Activity, ArrowLeftToLine, ArrowRightFromLine, BookOpenText, ChartNoAxesCombined, CheckCheck, ContactRound, Download, EyeOff, FileClock, Images, ListChecks, LockKeyhole, MessageCircle, RefreshCw, Search, Settings2, Sparkles, Star } from 'lucide-react';
+import { Activity, ArrowLeftToLine, ArrowRightFromLine, BookOpenText, ChartNoAxesCombined, CheckCheck, ContactRound, Download, EyeOff, Aperture, FileClock, Images, ListChecks, LockKeyhole, MessageCircle, RefreshCw, Search, Settings2, Sparkles, Star } from 'lucide-react';
 import { invokeCmd, USE_MOCK } from '../ipc/client';
 import { listenAll } from '../ipc/events';
 import type { ConfigView, GroupView, LibraryConversation } from '../ipc/contract';
 import { readableError, type LibraryArea } from './libraryModel';
+import { SkinPicker, useLibraryMaterial } from './LibraryAppearance';
 import { Integration } from './Integration';
 import { Profiles } from './Profiles';
 import { Security } from './Security';
@@ -11,7 +12,9 @@ import { Directory } from './Directory';
 import { Chat } from './Chat';
 import { TaskList } from './TaskList';
 import './library.css';
+import './materials.css';
 
+const Archive=lazy(()=>import('./Archive').then(m=>({default:m.Archive})));
 const Analytics=lazy(()=>import('./Analytics').then(m=>({default:m.Analytics})));
 const Assistant=lazy(()=>import('./Assistant').then(m=>({default:m.Assistant})));
 const ExportCenter=lazy(()=>import('./ExportCenter').then(m=>({default:m.ExportCenter})));
@@ -19,7 +22,7 @@ const ExportCenter=lazy(()=>import('./ExportCenter').then(m=>({default:m.ExportC
 const areas = [
   ['tasks','待办清单', ListChecks], ['chats','聊天记录',MessageCircle], ['search','全局搜索',Search],
   ['contacts','通讯录',ContactRound], ['saved','收藏',Star], ['media','图片与视频',Images],
-  ['records','其他资料',FileClock], ['analytics','聊天分析',ChartNoAxesCombined],
+  ['moments','朋友圈',Aperture], ['records','其他资料',FileClock], ['analytics','聊天分析',ChartNoAxesCombined],
   ['report','年度报告',BookOpenText], ['assistant','AI 助手',Sparkles], ['export','导出中心',Download], ['security','应用锁',LockKeyhole],
 ] as const;
 
@@ -90,7 +93,11 @@ export default function Library(){
   const openPanel=()=>void invokeCmd('island_show_panel',{}).catch(e=>notify(readableError(e)));
   const groups=snapshot?.groups??[];
   const name=snapshot?.config.account?.maskedId;
-  return <div className="library-root" data-compact={slim}>
+  const still=snapshot?.config.display.reduceMotion===true;
+  const {root,rim,glass}=useLibraryMaterial(still,veil);
+  return <div ref={root} className="library-root" data-compact={slim} data-still={still}>
+    {!veil&&<div className="lb-material" aria-hidden="true"/>}
+    {glass&&!veil&&<canvas aria-hidden="true" className="lb-glint" ref={rim}/>}
     {veil?<section className="lb-empty"><EyeOff size={34}/><h2>已隐藏窗口内容</h2><button className="lib-btn primary" onClick={()=>setVeil(false)}>恢复显示</button><small>Ctrl + Shift + H</small></section>:<>
     <aside className="lb-rail">
       <button className="lb-brand" onClick={()=>setSlim(v=>!v)} aria-label={slim?'展开导航':'收起导航'} title={slim?'展开导航':'收起导航'}>
@@ -102,6 +109,7 @@ export default function Library(){
       <footer>
         <button aria-label="打开桌面清单" title="打开桌面清单" onClick={openPanel}><CheckCheck/><span>桌面清单</span></button>
         <button aria-label="隐私模式" title="隐私模式  Ctrl + Shift + H" onClick={()=>setVeil(true)}><EyeOff/><span>隐私模式</span></button>
+        <SkinPicker settings={()=>openSettings('display')}/>
         <button aria-label="设置" title="设置" onClick={()=>openSettings('display')}><Settings2/><span>设置</span></button>
         <button title="账号与消息通知" className="lb-identity" onClick={()=>go('profiles')} aria-label="账号与消息通知"><i>{USE_MOCK?'演':name?'微':'本'}</i><span>{USE_MOCK?'演示数据':name||'本机清单'}</span></button>
       </footer>
@@ -109,7 +117,8 @@ export default function Library(){
     <main className="lb-main" key={area + ':' +serial}>
       {error?<section className="lb-empty" role="alert"><h2>资料暂时不可用</h2><p>{error}</p><button className="lib-btn" onClick={()=>void reload()}>重试</button></section>:
       !snapshot?<Loading/>:<Suspense fallback={<Loading/>}>
-        {area==='tasks'?<TaskList onMessage={locate} notify={notify} revision={revision}/>:
+        {area==='moments'||area==='favorites'||area==='files'?<Archive section={area==='files'?'media':area} notify={notify} back={area==='favorites'?()=>go('saved'):area==='files'?()=>go('media'):undefined}/>:
+          area==='tasks'?<TaskList onMessage={locate} notify={notify} revision={revision}/>:
           area==='analytics'||area==='report'?<Analytics revision={revision} groups={groups} initialGroup={group} report={area==='report'} onMessage={locate}/>:
           area==='assistant'?<Assistant groups={groups} initialGroup={group} onMessage={locate}/>:
           area==='contacts'||area==='records'?<Directory revision={revision} initial={group} records={area==='records'} groups={groups} notify={notify} locate={(g,id)=>go('chats',g,id)}/>:

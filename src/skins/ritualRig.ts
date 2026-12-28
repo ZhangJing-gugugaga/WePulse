@@ -172,7 +172,7 @@ export function cloneRowNode(row: HTMLElement, w?: number, h?: number): HTMLElem
     listCtx.append(inner);
     inner = listCtx;
   }
-  const panelEl = row.closest<HTMLElement>('.wp-panel, .wp-live-card, .wp-settings-card, .wp-card');
+  const panelEl = row.closest<HTMLElement>('.wp-panel, .wp-live-card, .wp-settings-card, .wp-card, .library-root');
   const outer = document.createElement('div');
   outer.className = panelEl ? panelEl.className : 'wp-panel';
   outer.style.display = 'contents';

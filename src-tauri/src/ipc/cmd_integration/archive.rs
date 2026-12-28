@@ -1,0 +1,207 @@
+//! 独立的档案权限。只向已授权程序返回当前账号的本机内容，不代理外部 URL。
+use super::*;
+use crate::ipc::cmd_export;
+use query::{bounds, flag, integer, keyword, param, stamp};
+use rusqlite::params;
+
+fn authorize(state: &AppState, api: &Service, args: &Value) -> ResultApi<()> {
+    api.check(state)?;
+    if !api.archives
+        || param(args, &["account", "accountId", "account_id"])?.is_some_and(|a| a != api.account)
+    {
+        return Err(DENIED);
+    }
+    Ok(())
+}
+fn users(args: &Value) -> ResultApi<Vec<String>> {
+    let values = if let Some(list) = args["usernames"].as_array() {
+        if args.get("username").is_some() {
+            return Err(INVALID);
+        }
+        list.iter()
+            .map(|v| v.as_str().map(str::trim).map(str::to_owned).ok_or(INVALID))
+            .collect::<ResultApi<Vec<_>>>()?
+    } else {
+        param(args, &["usernames", "username"])?
+            .map(|s| s.split(',').map(|v| v.trim().to_string()).collect())
+            .unwrap_or_default()
+    };
+    if values.len() > 100 || values.iter().any(|v| v.is_empty() || v.len() > 512) {
+        return Err(INVALID);
+    }
+    Ok(values)
+}
+
+fn rows(state: &AppState, api: &Service, path: &str, args: &Value) -> ResultApi<Value> {
+    authorize(state, api, args)?;
+    let section = if path.ends_with("/favorites") {
+        "favorites"
+    } else {
+        "moments"
+    };
+    let people = users(args)?;
+    let start = stamp(args, "start", false)?;
+    let end = stamp(args, "end", true)?;
+    if matches!((start,end),(Some(a),Some(b)) if a>b) {
+        return Err(INVALID);
+    }
+    let term = keyword(args)?.unwrap_or("").to_lowercase();
+    let post = param(args, &["post_id"])?;
+    let export = path == "/api/v1/sns/export";
+    let (offset, limit) = if export {
+        (0, 100_000)
+    } else {
+        bounds(args, 200)?
+    };
+    let names = path.ends_with("/usernames");
+    let stats = path.ends_with("/stats");
+    let idx = if path.ends_with("/media-url") {
+        if post.is_none() {
+            return Err(INVALID);
+        }
+        Some(usize::try_from(integer(args, "idx")?.ok_or(INVALID)?).map_err(|_| INVALID)?)
+    } else {
+        None
+    };
+    let media = flag(args, "media")?.unwrap_or(false) || idx.is_some();
+    let data=state.db.with(|db|{
+        let scope="FROM library_archive WHERE account_id=?1 AND section=?2
+          AND (?3 IS NULL OR stamp>=?3) AND (?4 IS NULL OR stamp<=?4)
+          AND (?5='' OR instr(search,?5)>0)
+          AND (?6='[]' OR username IN (SELECT value FROM json_each(?6))) AND (?7 IS NULL OR entry_id=?7)";
+        let sql=if names{
+            format!("SELECT json_object('username',username,'nickname',author,'count',COUNT(*),'lastAt',MAX(stamp)) {scope}
+              GROUP BY username ORDER BY COUNT(*) DESC,username LIMIT ?8 OFFSET ?9")
+        }else if stats{
+            format!("SELECT json_object('total',COUNT(*),'mediaCount',COALESCE(SUM(json_array_length(record,'$.media')),0),
+            'userCount',COUNT(DISTINCT username),'firstAt',MIN(stamp),'lastAt',MAX(stamp)) {scope} LIMIT ?8 OFFSET ?9")
+        }else{
+            format!("SELECT record {scope} ORDER BY stamp DESC,entry_id LIMIT ?8 OFFSET ?9")
+        };
+        let mut st=db.prepare(&sql)?;
+        let mut cursor=st.query(params![api.account,section,start,end,term,serde_json::to_string(&people)?,post,limit+1,if stats{0}else{offset}])?;
+        let mut items=Vec::new();
+        let mut bytes=0usize;
+        while let Some(row)=cursor.next()?{
+            let raw:String=row.get(0)?;
+            bytes+=raw.len();
+            if bytes>16*1024*1024{return Err(invalid("请缩小查询范围"));}
+            let mut v:Value=serde_json::from_str(&raw)?;
+            if !export {
+                if let Some(files)=v["media"].as_array_mut(){
+                    for (i,f) in files.iter_mut().enumerate(){
+                        let id=f["handle"].as_str().unwrap_or_default().to_owned();
+                        *f=json!({"idx":i,"type":f["mime"],"size":f["size"]});
+                        if media{f["url"]=json!(format!("http://127.0.0.1:{}/api/v1/media/{id}",api.port));}
+                    }
+                }
+            }
+            items.push(v);
+        }
+        Ok(items)
+    }).map_err(|_|INVALID)?;
+    api.check(state)?;
+    let mut data = data;
+    if stats {
+        return data.pop().ok_or(INVALID);
+    }
+    if let Some(index) = idx {
+        return data
+            .first()
+            .and_then(|v| v["media"].get(index))
+            .cloned()
+            .ok_or(NOT_FOUND);
+    }
+    if export {
+        if data.len() > limit {
+            return Err(LARGE);
+        }
+        return Ok(Value::Array(data));
+    }
+    let more = data.len() > limit;
+    data.truncate(limit);
+    Ok(
+        json!({"items":data,"count":data.len(),"total":null,"hasMore":more,"nextOffset":more.then_some(offset+limit)}),
+    )
+}
+pub(super) fn list(state: &AppState, api: &Service, path: &str, args: &Value) -> ResultApi<Value> {
+    if path == "/api/v1/sns/export" {
+        return Err(METHOD);
+    }
+    rows(state, api, path, args)
+}
+fn attachment(state: &AppState, api: &Service, id: &str) -> ResultApi<(String, Vec<u8>)> {
+    if Uuid::parse_str(id).is_err() {
+        return Err(NOT_FOUND);
+    }
+    state.db.with(|db|{
+        Ok(db.query_row("SELECT json_extract(file.value,'$.mime'),m.content FROM library_media m
+            JOIN library_archive a USING(account_id,section,entry_id), json_each(a.record,'$.media') file
+            WHERE m.account_id=?1 AND m.handle=?2 AND m.section IN ('favorites','moments') AND json_extract(file.value,'$.handle')=?2",
+             (&api.account,id),|row|Ok((row.get(0)?,row.get(1)?)))?)
+    }).map_err(|_|NOT_FOUND)
+}
+pub(super) fn download(
+    state: &AppState,
+    api: &Service,
+    stream: &mut TcpStream,
+    req: Request,
+) -> ResultApi<()> {
+    authorize(state, api, &req.args)?;
+    let (mime, content) = if let Some(id) = req.path.strip_prefix("/api/v1/media/") {
+        if req.method != "GET" {
+            return Err(METHOD);
+        }
+        let (mime, data) = attachment(state, api, id)?;
+        if !matches!(
+            mime.as_str(),
+            "image/png"
+                | "image/jpeg"
+                | "image/webp"
+                | "image/gif"
+                | "audio/ogg"
+                | "audio/wav"
+                | "audio/mpeg"
+                | "audio/mp4"
+                | "video/mp4"
+        ) {
+            return Err(INVALID);
+        }
+        (mime, data)
+    } else {
+        if req.method != "POST" {
+            return Err(METHOD);
+        }
+        for key in [
+            "outputDir",
+            "output_dir",
+            "limit",
+            "offset",
+            "cursor",
+            "exportMedia",
+            "exportImages",
+            "exportLivePhotos",
+            "exportVideos",
+        ] {
+            if req.args.get(key).is_some() {
+                return Err(INVALID);
+            }
+        }
+        let format = param(&req.args, &["format"])?.unwrap_or("json");
+        let mime = match format {
+            "json" => "application/json",
+            "html" => "text/html",
+            "markdown" => "text/markdown",
+            "txt" => "text/plain",
+            _ => return Err(INVALID),
+        };
+        let data = rows(state, api, &req.path, &req.args)?;
+        let content = cmd_export::archive::document(data, format).map_err(|_| INVALID)?;
+        (format!("{mime}; charset=utf-8"), content)
+    };
+    if content.len() > 32 * 1024 * 1024 {
+        return Err(LARGE);
+    }
+    api.check(state)?;
+    write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nContent-Disposition: attachment\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",content.len()).and_then(|_|stream.write_all(&content)).map_err(|_|INVALID)
+}

@@ -147,10 +147,52 @@ const TOOLS: &[Tool] = &[
         "id"
     ),
     tool!(
-        "wechat.favorites.list_items",
+        "wepulse.list_stars",
         "搜索在 WePulse 标星的消息",
         "favorites",
         "keyword offset limit",
+        ""
+    ),
+    tool!(
+        "wechat.favorites.list_items",
+        "本机微信收藏档案",
+        "archive/favorites",
+        "keyword offset limit",
+        ""
+    ),
+    tool!(
+        "wechat.moments.list_timeline",
+        "本机朋友圈时间线",
+        "sns/timeline",
+        "usernames keyword start end offset limit",
+        ""
+    ),
+    tool!(
+        "wechat.moments.search_moments",
+        "按发布者或正文查找动态",
+        "sns/timeline",
+        "usernames query start end offset limit",
+        ""
+    ),
+    tool!(
+        "wechat.moments.list_users",
+        "查看发布者与动态数",
+        "sns/usernames",
+        "keyword limit offset",
+        ""
+    ),
+    tool!(
+        "wechat.moments.get_media_url",
+        "本机动态附件的访问地址，下载需要令牌",
+        "sns/media-url",
+        "post_id idx",
+        "post_id idx"
+    ),
+    tool!(
+        "wechat.mobile.search_moments",
+        "查找本机朋友圈动态",
+        "sns/timeline",
+        "usernames query start end offset limit",
         ""
     ),
     tool!(
@@ -203,11 +245,16 @@ const TOOLS: &[Tool] = &[
         ""
     ),
 ];
+fn available(api: &Service) -> impl Iterator<Item = &'static Tool> + '_ {
+    TOOLS
+        .iter()
+        .filter(|t| api.archives || !(t.path.starts_with("sns/") || t.path.starts_with("archive/")))
+}
 fn schema(tool: &Tool) -> Value {
     let mut fields = json!({"account":{"type":"string"}});
     for key in tool.fields.split_whitespace() {
         let t = match key {
-            "limit" | "offset" => "integer",
+            "limit" | "offset" | "idx" => "integer",
             "include_friends"
             | "include_groups"
             | "include_officials"
@@ -222,7 +269,7 @@ fn schema(tool: &Tool) -> Value {
 }
 fn call(state: &AppState, api: &Service, params: &Value) -> ResultApi<Value> {
     let name = params["name"].as_str().ok_or(INVALID)?;
-    let tool = TOOLS.iter().find(|t| t.name == name).ok_or(NOT_FOUND)?;
+    let tool = available(api).find(|t| t.name == name).ok_or(NOT_FOUND)?;
     let empty = json!({});
     let args = params.get("arguments").unwrap_or(&empty);
     let fields = args.as_object().ok_or(INVALID)?;
@@ -243,14 +290,22 @@ fn call(state: &AppState, api: &Service, params: &Value) -> ResultApi<Value> {
         return Err(DENIED);
     }
     match tool.path {
-        "status" => Ok(json!({"ready":true,"toolCount":TOOLS.len(),"readOnly":true})),
+        "status" => Ok(json!({"ready":true,"toolCount":available(api).count(),"readOnly":true})),
         "tools" => {
             let prefix = args["package"].as_str().unwrap_or("");
             Ok(
-                json!({"tools":TOOLS.iter().filter(|t|t.name.starts_with(prefix)).map(schema).collect::<Vec<_>>() }),
+                json!({"tools":available(api).filter(|t|t.name.starts_with(prefix)).map(schema).collect::<Vec<_>>() }),
             )
         }
-        _ => query::dispatch(state, api, &format!("/api/v1/{}", tool.path), "GET", args),
+        _ => {
+            let mut args = args.clone();
+            if tool.fields.split_whitespace().any(|key| key == "limit")
+                && args.get("limit").is_none()
+            {
+                args["limit"] = json!(20);
+            }
+            query::dispatch(state, api, &format!("/api/v1/{}", tool.path), "GET", &args)
+        }
     }
 }
 pub(super) fn dispatch(state: &AppState, api: &Service, req: Value) -> ResultApi<Value> {
@@ -273,7 +328,7 @@ pub(super) fn dispatch(state: &AppState, api: &Service, req: Value) -> ResultApi
         }
         Some("notifications/initialized" | "notifications/cancelled") => return Ok(Value::Null),
         Some("ping") => json!({}),
-        Some("tools/list") => json!({"tools":TOOLS.iter().map(schema).collect::<Vec<_>>() }),
+        Some("tools/list") => json!({"tools":available(api).map(schema).collect::<Vec<_>>() }),
         Some("tools/call") => match call(state, api, &req["params"]) {
             Ok(data) => {
                 json!({"structuredContent":data,"content":[{"type":"text","text":data.to_string()}],"isError":false})

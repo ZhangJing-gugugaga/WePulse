@@ -43,6 +43,9 @@ async function run(){
     await task.waitFor();
     await task.getByLabel('标为完成').click();
     await click('撤销');
+    await p.locator('.lb-tasks [data-ritual-returning="1"]').waitFor({state:'attached'});
+    await p.locator('#wp-ritual-stage .rt-return-stage').waitFor({state:'detached'});
+    assert.equal(await task.count(),1);
     await task.getByText('原话').click();
     await msg.waitFor();
     await nav('待办清单');
@@ -59,6 +62,18 @@ async function run(){
     assert.equal(await p.locator('.lb-task').count(),0);
     await click('恢复显示');
     await nav('账号与消息通知');
+    await click('切换皮肤');
+    await click('浅色');
+    await p.locator('html[data-pale=true]').waitFor();
+    await click('深色');
+    await p.locator('html[data-pale=false]').waitFor();
+    await click('跟随系统');
+    for(const colorScheme of ['light','dark']){
+      await p.emulateMedia({colorScheme});
+      await p.locator('html[data-pale='+(colorScheme==='light')+']').waitFor();
+    }
+    await click('沿用皮肤');
+    await p.keyboard.press('Escape');
     await p.getByLabel('接收新消息通知',{exact:true}).check();
     await click('仅接收以下会话');
     await p.getByLabel('开发群',{exact:true}).check();
@@ -71,6 +86,26 @@ async function run(){
     await p.locator('.lb-data tbody').getByText('开发群',{exact:true}).click();
     await click('发言成员');
     await p.locator('.lb-data tbody').getByText('小林',{exact:true}).first().waitFor();
+    await nav('朋友圈');
+    await p.getByLabel('检索档案').fill('样书');
+    await p.locator('.arc-entry').filter({hasText:'松石绿'}).waitFor();
+    await p.waitForFunction(()=>document.querySelectorAll('.arc-entry').length===1);
+    await click('重置');
+    await p.locator('.arc-calendar button[title^="2026-12-22"]').click();
+    await p.locator('.arc-entry').filter({hasText:'合影'}).waitFor();
+    await click('从档案添加待办');
+    await dlg.getByLabel('待办标题').fill('整理冬日相册');
+    await click('加入待办');
+    await nav('待办清单');
+    await p.locator('.lb-task').filter({hasText:'整理冬日相册'}).waitFor();
+    await nav('图片与视频');await click('本机媒体档案');
+    await p.locator('.arc-entry').first().waitFor();
+    await nav('收藏');await click('微信收藏档案');
+    await p.locator('.arc-entry').first().waitFor();
+    await nav('导出中心');await click('朋友圈与档案');
+    await p.locator('.arc-head').getByRole('button',{name:/导出/}).click();
+    await dlg.getByLabel('文件格式').selectOption('json');
+    await p.keyboard.press('Escape');
     await nav('应用锁');
     const demo='example-'+Date.now();
     await p.getByLabel('设置应用密码').fill(demo);
@@ -90,7 +125,7 @@ async function run(){
     await p.getByText('启用应用锁').waitFor();
     for(const [width,height] of [[760,520],[1180,768]]){
       await p.setViewportSize({width,height});
-      for(const name of ['聊天记录','全局搜索','通讯录','收藏','图片与视频','其他资料','聊天分析','年度报告','AI 助手','导出中心','应用锁','待办清单']){
+      for(const name of ['聊天记录','全局搜索','通讯录','收藏','图片与视频','朋友圈','其他资料','聊天分析','年度报告','AI 助手','导出中心','应用锁','待办清单']){
         await nav(name);
         await p.waitForFunction(()=>document.querySelector('.lb-main')?.innerText.length>2&&!document.querySelector('.lb-spinning'));
         await p.waitForTimeout(100);

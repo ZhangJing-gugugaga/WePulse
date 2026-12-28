@@ -9,7 +9,7 @@ use chrono::{DateTime, Local, NaiveDate, TimeZone, Utc};
 use rusqlite::{params, types::Value as Sql};
 use serde_json::json;
 
-fn param<'a>(args: &'a Value, names: &[&str]) -> ResultApi<Option<&'a str>> {
+pub(super) fn param<'a>(args: &'a Value, names: &[&str]) -> ResultApi<Option<&'a str>> {
     let mut found = None;
     for &k in names {
         if let Some(value) = args.get(k) {
@@ -25,7 +25,7 @@ fn param<'a>(args: &'a Value, names: &[&str]) -> ResultApi<Option<&'a str>> {
     }
     Ok(found)
 }
-fn integer(args: &Value, key: &str) -> ResultApi<Option<i64>> {
+pub(super) fn integer(args: &Value, key: &str) -> ResultApi<Option<i64>> {
     args.get(key)
         .map(|v| {
             v.as_i64()
@@ -34,7 +34,7 @@ fn integer(args: &Value, key: &str) -> ResultApi<Option<i64>> {
         })
         .transpose()
 }
-fn stamp(args: &Value, key: &str, end: bool) -> ResultApi<Option<i64>> {
+pub(super) fn stamp(args: &Value, key: &str, end: bool) -> ResultApi<Option<i64>> {
     integer(args, key)?
         .map(|n| {
             if (10_000_000..=99_999_999).contains(&n) {
@@ -59,7 +59,7 @@ fn iso(sec: i64) -> String {
         .map(|v| v.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
         .unwrap_or_default()
 }
-fn bounds(args: &Value, cap: usize) -> ResultApi<(usize, usize)> {
+pub(super) fn bounds(args: &Value, cap: usize) -> ResultApi<(usize, usize)> {
     let limit = integer(args, "limit")?.unwrap_or(100.min(cap) as i64);
     let a = integer(args, "offset")?;
     let b = integer(args, "cursor")?;
@@ -85,10 +85,10 @@ fn group(args: &Value) -> ResultApi<Option<&str>> {
         ],
     )
 }
-fn keyword(args: &Value) -> ResultApi<Option<&str>> {
+pub(super) fn keyword(args: &Value) -> ResultApi<Option<&str>> {
     param(args, &["query", "keyword"])
 }
-fn flag(args: &Value, key: &str) -> ResultApi<Option<bool>> {
+pub(super) fn flag(args: &Value, key: &str) -> ResultApi<Option<bool>> {
     match args.get(key) {
         None => Ok(None),
         Some(Value::Bool(b)) => Ok(Some(*b)),
@@ -306,6 +306,11 @@ pub(super) fn dispatch(
         "/api/v1/accounts" => Ok(
             json!({"accounts":[{"id":api.account,"accountId":api.account,"selected":true}],"current":api.account}),
         ),
+        "/api/v1/sns/timeline"
+        | "/api/v1/sns/usernames"
+        | "/api/v1/sns/export/stats"
+        | "/api/v1/sns/media-url"
+        | "/api/v1/archive/favorites" => archive::list(state, api, path, args),
         "/api/v1/sessions" => session_values(state, api, args, false),
         "/api/v1/contacts" => session_values(state, api, args, true),
         "/api/v1/group-members" => records(state, api, args, "members"),

@@ -23,6 +23,7 @@ use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::DialogExt;
 use uuid::Uuid;
 
+pub(crate) mod archive;
 mod bridge;
 mod data;
 mod tables;

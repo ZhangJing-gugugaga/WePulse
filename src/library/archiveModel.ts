@@ -1,0 +1,23 @@
+export const archiveTitles={moments:'朋友圈',favorites:'微信收藏',media:'聊天媒体'};
+export type ArchiveSection=keyof typeof archiveTitles;
+export type ArchiveMedia={mime:string;size:number;handle:string};
+export type ArchiveEntry={
+  id:string;username:string;author:string;day:string;timestamp:number;text:string;kind:string;likes:string[];comments:string[];
+  media:ArchiveMedia[];missing:number;
+};
+export type ArchiveQuery={keyword?:string;username?:string;from?:string;to?:string;offset?:number;format?:string;includeMedia?:boolean};
+export type ArchiveRequest={action:'import'|'list'|'export'|'clear';section:ArchiveSection;query?:ArchiveQuery};
+export type Feed={authors:Record<string,string>;days:Record<string,number>;total:number;count:number;items:ArchiveEntry[]};
+export type ArchiveResult=Feed|{count:number;name?:string;added?:number;missing?:number}|null;
+
+export function monthDays(month:string){
+  const [year,m]=month.split('-').map(Number) as [number,number];
+  const count=new Date(year,m,0).getDate();
+  const skip=(new Date(year,m-1,1).getDay()+6)%7;
+  return Array.from({length:skip+count},(_,i)=>i<skip?'':month+'-'+String(i-skip+1).padStart(2,'0'));
+}
+export function shiftMonth(month:string,by:number){
+  const [year,m]=month.split('-').map(Number) as [number,number];
+  const date=new Date(year,m+by-1,1);
+  return date.getFullYear()+'-'+String(date.getMonth()+1).padStart(2,'0');
+}

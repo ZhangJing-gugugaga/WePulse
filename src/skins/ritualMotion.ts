@@ -57,7 +57,7 @@ export interface RitualRecord {
 }
 
 const archive = new Map<string, RitualRecord>();
-const activeExits = new Map<string, () => void>();
+const activeExits = new Map<string, (commit?:boolean) => void>();
 const activeReturns = new Map<string, () => void>();
 
 function saveRecord(rec: RitualRecord): void {
@@ -74,6 +74,10 @@ export function getRitualRecord(todoId: string): RitualRecord | undefined {
 
 export function clearRitualArchive(): void {
   archive.clear();
+  titleCache.clear();
+  for(const stop of activeReturns.values())stop();
+  for(const stop of activeExits.values())stop(true);
+  document.getElementById('wp-ritual-stage')?.replaceChildren();
 }
 
 function themeColors(): { base: string; accent: string; fg: string } {
@@ -401,9 +405,11 @@ export async function playExit(input: ExitInput): Promise<void> {
     },
   };
 
-  const abortFn = () => {
+  const abortFn = (commit=false) => {
     if (aborted) return;
     aborted = true;
+    // 切页清理动效时，保留用户已经触发的完成动作。
+    if(commit)fireClose();
     // 同步清空本离场挂在舞台上的全部节点（碎片平面、纸屑、网点方块），不等下一帧 rAF，绝不与新归来叠屏
     owned.forEach((n) => n.remove());
     owned.clear();

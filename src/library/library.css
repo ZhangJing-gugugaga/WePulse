@@ -44,9 +44,9 @@ html[data-pale=false] .library-root{--lib-soft:color-mix(in oklab,var(--lib-bg) 
 .lb-rail .lb-identity i{color:var(--lib-accent);background:var(--lb-tint)}
 .lb-rail .lb-brand .lb-collapse{width:15px;margin-left:auto;color:var(--lib-muted)}
 .lb-rail nav,.lb-rail footer{display:grid;gap:3px}
-.lb-rail button{width:100%;justify-content:flex-start;gap:12px;border-radius:10px;padding:0 13px;height:clamp(30px,calc((100vh - 220px) / 15),43px);white-space:nowrap;color:var(--lib-muted);overflow:hidden}
+.lb-rail :is(nav,footer)>button,.lb-rail>.lb-brand{width:100%;justify-content:flex-start;gap:12px;border-radius:10px;padding:0 13px;height:clamp(30px,calc((100vh - 220px) / 17),43px);white-space:nowrap;color:var(--lib-muted);overflow:hidden}
 .lb-rail button span{overflow:hidden;text-overflow:ellipsis}
-.lb-rail button svg{width:18px;height:18px}
+.lb-rail :is(nav,footer)>button svg{width:18px;height:18px}
 .lb-rail .lb-brand,.lb-rail .lb-identity{color:var(--lib-ink)}
 .lb-rail .lb-identity{padding-left:7px;height:45px;margin-top:6px;font-size:13px;gap:9px}
 .lb-rail nav button[aria-current=page]{color:var(--lib-accent);background:var(--lib-surface);font-weight:650;box-shadow:0 3px 14px #102c3a06}
@@ -162,7 +162,13 @@ html[data-pale=false] .library-root{--lib-soft:color-mix(in oklab,var(--lib-bg) 
 .lb-task-title{display:block;flex:1;text-align:start;overflow-wrap:anywhere;font-size:15px}
 .lb-task-title small{display:block;margin-top:3px}
 .lb-task-title em{font-style:normal;color:var(--sk-danger);margin-left:8px}
-.lb-undo{justify-content:space-between;padding:8px 15px;border-radius:10px;background:var(--lb-tint);overflow-wrap:anywhere}
+.lb-tasks{position:relative}
+.lb-tasks .wp-row-slot{display:flow-root}
+.lb-task .wp-check-box{touch-action:none}
+[data-method=swipe] .lb-task-title{touch-action:pan-y}
+.lb-task .wp-check-box:hover{color:var(--lib-accent)}
+.lb-tasks .lb-undo{position:fixed;z-index:5;bottom:25px;left:50%;transform:translateX(-50%);padding:9px 15px;border-radius:14px;background:var(--sk-base);box-shadow:0 8px 34px #0003;max-width:72%;white-space:nowrap}
+.lb-undo span{overflow:hidden;text-overflow:ellipsis}
 .lb-undo button{flex:none}
 .lb-profiles p{color:var(--lib-muted);margin:8px 0 18px;max-width:670px}
 .lb-profiles h2,.lb-profiles label,.lb-account{display:flex;align-items:center;gap:9px}
@@ -205,7 +211,7 @@ html[data-pale=false] .library-root{--lib-soft:color-mix(in oklab,var(--lib-bg) 
 @media(max-height:715px){
  .lb-rail{padding-block:5px;scrollbar-width:none}
  .lb-rail nav,.lb-rail footer{gap:1px}
- .lb-rail button{height:max(25px,calc((100vh - 120px) / 15))}
+ .lb-rail :is(nav,footer)>button{height:max(23px,calc((100vh - 120px) / 17))}
  .lb-rail .lb-identity,.lb-rail .lb-brand{margin-block:2px;height:38px}
 }
 @media(prefers-reduced-motion:reduce){.library-root *{animation:none!important;transition:none!important;scroll-behavior:auto!important}}

@@ -880,8 +880,11 @@ export interface CommandMap {
 
   // 消息
   library_preferences: {args:{selected?:string;alerts?:MessageAlerts;current?:string};result:ProfileState};
-  library_integration: {args:{action:'status'|'start'|'stop'|'copy'|'rotate';port?:number;push?:boolean};result:{running:boolean;port:number;push:boolean;connections:number}};
+  library_integration: {args:{action:'status'|'start'|'stop'|'copy'|'rotate';port?:number;push?:boolean;archives?:boolean};result:{running:boolean;port:number;push:boolean;archives:boolean;connections:number}};
   app_lock: { args: LockRequest; result: LockState };
+  library_archive: {args:import('../library/archiveModel').ArchiveRequest;result:import('../library/archiveModel').ArchiveResult};
+  library_media: {args:{handle:string};result:ArrayBuffer};
+  library_glass: {args:{enabled:boolean};result:boolean};
   library_open: { args: Record<string, never>; result: void };
   library_catalog: { args: Record<string, never>; result: LibraryConversation[] };
   library_page: { args: {query: LibraryQuery}; result: LibraryPage };
@@ -983,6 +986,9 @@ export const CMD = {
   libraryPreferences: 'library_preferences',
   libraryIntegration: 'library_integration',
   appLock: 'app_lock',
+  libraryArchive: 'library_archive',
+  libraryMedia: 'library_media',
+  libraryGlass: 'library_glass',
   libraryOpen: 'library_open',
   libraryCatalog: 'library_catalog',
   libraryPage: 'library_page',

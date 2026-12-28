@@ -1,5 +1,5 @@
 import { useLayoutEffect, useSyncExternalStore } from 'react';
-import { getLook, initial, luminance, readable, readPrefs, skins, type Preferences, type Surface } from './model';
+import { getLook, skinPalette, initial, luminance, readable, readPrefs, skins, type Preferences, type Surface } from './model';
 import { scenery, sceneryDark, texture } from './art';
 import { buildBridgeVars } from './palette';
 
@@ -30,19 +30,26 @@ export function saveAppearance(value:Preferences) {
 }
 export const useAppearance=()=>useSyncExternalStore(subscribe,()=>current);
 
-export function usePaint(windowName:Surface|'history') {
+const systemTone=window.matchMedia('(prefers-color-scheme: dark)');
+function watchTone(update:()=>void){
+  systemTone.addEventListener('change',update);
+  return ()=>systemTone.removeEventListener('change',update);
+}
+export function usePaint(windowName:Surface|'history'|'library') {
   const p=useAppearance();
+  const dark=useSyncExternalStore(watchTone,()=>p.colorMode==='system'&&systemTone.matches);
   useLayoutEffect(()=>{
     const root=document.documentElement;
-    const target=windowName==='history'?'settings':windowName;
+    const target=windowName==='history'?'settings':windowName==='library'?'panel':windowName;
     const o=getLook(p,target), skin=p.skin;
-    const {base,accent}=o.colors[o.tone] ?? o.colors[0]!;
+    const {base,accent}=skinPalette(skin,o,p.colorMode,dark);
     const paint=[1,3,5].map(i=>parseInt(base.slice(i,i+2),16)).join(' ');
     const light=luminance(base)>(skin==='glass'?.36:.179);
     const fg=readable(base,light?(skin==='glass'?'#0a2231':'#1c2b30'):(skin==='glass'?'#fafdff':'#faf8f0'));
     const a=readable(base,accent);
     Object.assign(root.dataset,{
       skin,
+      scheme:p.colorMode,
       finish:o.style,
       pale:String(light),
       guard:String(o.guard),
@@ -76,5 +83,5 @@ export function usePaint(windowName:Surface|'history') {
       root.style.setProperty('--sk-mountains',scenery());
       root.style.setProperty('--sk-mountains-dark',sceneryDark());
     }
-  },[p,windowName]);
+  },[p,windowName,dark]);
 }

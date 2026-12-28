@@ -131,3 +131,75 @@ fn loopback_denies_missing_auth_cross_origin_and_untrusted_host() {
     assert_eq!(check("example.com", true, false).unwrap_err().0, 403);
     assert!(check("127.0.0.1", true, false).is_ok());
 }
+
+#[test]
+fn archived_moments_require_explicit_scope_and_filter_by_author_time_and_content() {
+    let (state, mut api) = sample();
+    let path = "/api/v1/sns/timeline";
+    let request = json!({"usernames":"alice","start":1700000000,"end":1700000000,"keyword":"样书","media":true});
+    assert_eq!(
+        query::dispatch(&state, &api, path, "GET", &request),
+        Err(DENIED)
+    );
+    let id = Uuid::new_v4().to_string();
+    state.db.with(|db|{
+        for (owner,author) in [("acct","alice"),("acct","bob"),("other","alice")]{
+            let record=json!({"id":author,"username":author,"author":author,"timestamp":1700000000,"day":"2023-11-15","text":"样书","kind":"text","comments":[],"likes":[],"missing":0,
+              "media":[{"handle":id,"size":3,"mime":"image/png"}]});
+            db.execute("INSERT INTO library_archive(account_id,section,entry_id,stamp,author,username,search,record) VALUES(?1,'moments',?2,1700000000,?2,?2,'样书',?3)",rusqlite::params![owner,author,record.to_string()])?;
+        }
+        db.execute("INSERT INTO library_media VALUES('acct','moments','alice',?1,X'010203')",[&id])?;
+        Ok(())
+    }).unwrap();
+    api.archives = true;
+    let data = query::dispatch(&state, &api, path, "GET", &request).unwrap();
+    assert_eq!(data["count"], 1);
+    assert_eq!(data["items"][0]["author"], "alice");
+    let file = &data["items"][0]["media"][0];
+    assert!(file["url"].as_str().unwrap().ends_with(&id));
+    assert!(file.get("handle").is_none());
+    assert_eq!(
+        query::dispatch(&state, &api, "/api/v1/sns/export/stats", "GET", &json!({})).unwrap()
+            ["total"],
+        2
+    );
+    assert_eq!(
+        query::dispatch(&state, &api, path, "GET", &json!({"account":"other"})),
+        Err(DENIED)
+    );
+    let output=mcp::dispatch(&state,&api,json!({"id":3,"jsonrpc":"2.0","method":"tools/call","params":{"name":"wechat.moments.list_timeline","arguments":{"usernames":"alice"}}})).unwrap();
+    assert_eq!(output["result"]["structuredContent"]["count"], 1);
+    assert!(!output.to_string().contains(&id));
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    for (url, method, body) in [
+        (format!("/api/v1/media/{id}"), "GET", json!({})),
+        (
+            "/api/v1/sns/export".into(),
+            "POST",
+            json!({"format":"json","username":"alice"}),
+        ),
+    ] {
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (mut server, _) = listener.accept().unwrap();
+        archive::download(
+            &state,
+            &api,
+            &mut server,
+            Request {
+                method: method.into(),
+                path: url,
+                args: body,
+            },
+        )
+        .unwrap();
+        drop(server);
+        let mut bytes = vec![];
+        client.read_to_end(&mut bytes).unwrap();
+        if method == "GET" {
+            assert!(bytes.ends_with(&[1, 2, 3]));
+        } else {
+            let data = String::from_utf8(bytes).unwrap();
+            assert!(data.contains("样书") && !data.contains("bob") && !data.contains(&id));
+        }
+    }
+}

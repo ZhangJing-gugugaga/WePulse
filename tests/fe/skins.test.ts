@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import { contrastRatio, defaults, editLook, getLook, initial, linkWindows, luminance, names, readPrefs, readable, skins, windows } from '../../src/skins/model.ts';
+import { skinPalette, contrastRatio, defaults, editLook, getLook, initial, linkWindows, luminance, names, readPrefs, readable, skins, windows } from '../../src/skins/model.ts';
 
 test('六套材质切换保持独立的参数和共享字号',()=>{
   let p={...initial,size:2};
@@ -41,5 +41,22 @@ test('12 套底色上的主要文字、强调色以及自定义低对比色均�
     }
     const secondary=readable(base,luminance(base)>.179?'#334150':'#dce2e4',5.5);
     assert.ok(contrastRatio(base,secondary)>=5.5);
+  }
+});
+
+test('主窗口明暗模式与全部皮肤联动，保留原色组和自定义材质',()=>{
+  assert.equal(readPrefs('{"skin":"paper","colorMode":"constructor"}').colorMode,'skin');
+  assert.equal(readPrefs('{"skin":"glass"}').colorMode,'skin');
+  for(const skin of names){
+    const look=defaults(skin);
+    assert.equal(skinPalette(skin,look,'skin',false),look.colors[0]);
+    for(const dark of [true,false]){
+      const p=readPrefs(JSON.stringify({...initial,skin,colorMode:'system'}));
+      const palette=skinPalette(skin,look,p.colorMode,dark);
+      assert.deepEqual(palette,skinPalette(skin,look,dark?'dark':'light',!dark));
+      assert.equal(luminance(palette.base)<.179,dark);
+      assert(contrastRatio(palette.base,readable(palette.base,palette.accent))>=4.5);
+      assert.deepEqual(getLook(p,'panel'),look);
+    }
   }
 });

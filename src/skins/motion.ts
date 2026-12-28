@@ -96,7 +96,7 @@ export function fractureMesh(
 }
 
 export function motionOff() {
-  return matchMedia('(prefers-reduced-motion: reduce)').matches || !!document.querySelector('.wp-island--still');
+  return matchMedia('(prefers-reduced-motion: reduce)').matches || !!document.querySelector('.wp-island--still, .library-root[data-still=true]');
 }
 
 function buildCrackSvg(w: number, h: number, mesh: number[][][], slash: boolean, slope: number): SVGSVGElement {

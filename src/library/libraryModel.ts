@@ -6,7 +6,7 @@ export const categories = {
   payment: '转账与红包', call: '通话', withdrawn: '撤回记录',
 };
 
-export type LibraryArea = 'chats'|'search'|'tasks'|'contacts'|'saved'|'media'|'records'|'analytics'|'report'|'assistant'|'export'|'security'|'profiles'|'integration';
+export type LibraryArea = 'chats'|'search'|'tasks'|'contacts'|'saved'|'media'|'records'|'analytics'|'report'|'assistant'|'export'|'security'|'profiles'|'integration'|'moments'|'favorites'|'files';
 
 export function mergeMessages(prev: LibraryPage, next: LibraryPage, side: 'before'|'after'): LibraryPage {
   const ids = new Set(next.items.map(m=>m.id));
