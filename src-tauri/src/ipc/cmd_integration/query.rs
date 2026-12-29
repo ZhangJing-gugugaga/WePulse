@@ -229,6 +229,15 @@ fn lookup(state: &AppState, api: &Service, args: &Value, kind: &str) -> ResultAp
     }
     let mut filter = HISTORY_SCOPE.to_owned();
     filter.push_str(" AND withdraw_at IS NULL");
+    if kind == "payment-notices" {
+        filter.push_str(" AND substr(group_id,1,3)='gh_' AND EXISTS (
+            SELECT 1 FROM chat_group g WHERE g.account_id=msg.account_id
+              AND g.id=msg.group_id AND g.name='微信支付')
+            AND text_decoded=1 AND is_system=0
+            AND (type_full >> 32 IN (2000,2001,2003) OR instr(body,'转账')
+              OR instr(body,'收款') OR instr(body,'付款') OR instr(body,'支付凭证')
+              OR instr(body,'退款') OR instr(body,'到账'))");
+    }
     let mut values: Vec<Sql> = vec![api.account.clone().into()];
     for (field, v) in [
         ("group_id=?", id),
@@ -245,6 +254,9 @@ fn lookup(state: &AppState, api: &Service, args: &Value, kind: &str) -> ResultAp
     }
     if kind == "single" {
         let server = param(args, &["server_id"])?;
+        if args.get("id").is_some() && args.get("message_id").is_some() {
+            return Err(INVALID);
+        }
         let mid = integer(args, "id")?.or(integer(args, "message_id")?);
         match (mid, server) {
             (Some(mid), None) => {
@@ -293,10 +305,20 @@ fn lookup(state: &AppState, api: &Service, args: &Value, kind: &str) -> ResultAp
             let mine=is_account_sender(&api.account,m.sender_id.as_deref().unwrap_or(""));
             size+=m.text.len();
             if size>12*1024*1024{return Err(invalid("结果过大"));}
+            // 旧库可能把整段 XML 标成已解码。文本消息允许用户原样讨论标签。
+            let decoded=m.text_decoded && (m.type_code==1 || !m.text.trim_start().starts_with('<'));
             let mut item=json!({"id":m.id.to_string(),"conversation_id":m.group_id,"time":to_local_string(&m.sent_at),
-                "sent_at_unix_ms":timestamp,"sender_id":m.sender_id,"sender":if mine{Some("我".into())}else{m.sender_name},
-                "from_me":mine,"text":if m.text_decoded{m.text}else{String::new()},"source_type":m.type_code,"type":m.type_code});
+                "sent_at_unix_ms":timestamp,"sender_id":m.sender_id,"sender":if mine{Some("我")}else{m.sender_name.as_deref()},
+                "from_me":mine,"text":if decoded{m.text.as_str()}else{""},"source_type":m.type_code,"type":m.type_code});
             if let Some(server)=r.get::<_,Option<String>>(17)? {item["server_id"]=json!(server);}
+            if kind=="single" {
+                item["source"]=json!(m.source);
+                item["type_full"]=json!(m.type_full.map(|v|v.to_string()));
+                item["subtype"]=json!(m.type_full.map(|v|v>>32));
+                item["text_decoded"]=json!(decoded);
+                item["is_system"]=json!(m.is_system);
+                if let Some(card)=cmd_library::cards::decode(&m){item["card"]=json!(card);}
+            }
             if collapsed{item["match_count"]=json!(r.get::<_,i64>(18)?);}
             if include_media && matches!(m.type_code,3|34|43|47|62) {
                 let files=cmd_export::archive::links::api_files(conn,&api.account,m.id,api.port)?;
@@ -414,6 +436,7 @@ pub(super) fn dispatch(
         "/api/v1/senders" => lookup(state, api, args, "senders"),
         "/api/v1/days" => lookup(state, api, args, "days"),
         "/api/v1/item" => lookup(state, api, args, "single"),
+        "/api/v1/biz/payment-notices" => lookup(state,api,args,"payment-notices"),
         "/api/v1/favorites" => lookup(state, api, args, "favorites"),
         "/api/v1/records" => {
             let dataset = param(args, &["dataset", "kind"])?.unwrap_or("payments");

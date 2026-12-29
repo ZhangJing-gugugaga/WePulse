@@ -140,6 +140,8 @@ d.executemany("INSERT INTO library_directory(account_id,room,username,display_na
 sql="INSERT INTO msg(account_id,group_id,source,dedupe_key,sent_at,sent_at_utc,sender_id,sender_name,type_code,text,inserted_at) VALUES(?,?,'builtin',?,?,?,?,?,1,?,?)"
 d.executemany(sql,(('sample-a','trial@chatroom','candidate-'+str(i),time(i-12000),time(i-12000),'sample-a' if i%2 else 'peer','我' if i%2 else '项目组','演示归档 '+str(i),time(-2)) for i in range(12000)))
 d.execute("UPDATE msg SET server_id='70111',type_code=3,text='[图片]' WHERE dedupe_key='candidate-11990'")
+for i,(sub,body) in enumerate([(19,'[聊天记录] 小陈：样书发去校对了\\n小周：明天反馈'),(6,'[文件] 样书终版.pdf (256 B)'),(5,'[文章] 样书阅读 — 出版社 https://example.org/book'),(33,'样书预约')]):
+ d.execute("UPDATE msg SET server_id=?,type_code=49,type_full=?,text=? WHERE dedupe_key=?",(str(86000+i),(sub<<32)+49,body,'candidate-'+str(11980+i)))
 for a,g,key,content in [('sample-a','trial@chatroom','work','下周请核对合同日期'),('sample-a','trial-peer','design','下周二交付设计图'),('sample-b','trial@chatroom','work','仅第二个账号可见'),('sample-a','other','secret','未选中的测试原话')]:
  d.execute(sql,(a,g,key,time(0),time(0),'peer','项目组',content,time(0)))
 d.commit()`);
@@ -266,6 +268,19 @@ d.commit()`);
     assert.equal(await firstTask.count(),1);
     await nav('全局搜索');
     const input=p.getByLabel('检索正文');
+    await input.fill('样书');
+    const cards=p.locator('.lb-share');
+    await p.waitForFunction(()=>document.querySelectorAll('.lb-share').length===4);
+    assert.equal(await cards.locator('mark').count(),4);
+    await cards.getByText('小周：明天反馈',{exact:true}).waitFor();
+    await cards.getByText('合并转发的聊天记录').click();
+    await cards.getByText('小周：明天反馈',{exact:true}).waitFor({state:'hidden'});
+    await cards.getByText(/文件 · 256 字节/).waitFor();
+    await cards.getByText('小程序',{exact:true}).waitFor();
+    await cards.locator('summary').filter({hasText:'样书阅读'}).click();
+    await cards.getByText('https://example.org/book',{exact:true}).waitFor();
+    await cards.getByRole('button',{name:'复制链接'}).waitFor();
+    console.log('PASS native matched cards, history preview, applet, link and file details');
     const t=Date.now();
     await input.fill('核对合同');
     const hit=p.locator('.lb-message').filter({hasText:'核对合同日期'});

@@ -123,6 +123,11 @@ pub(super) fn bundle(
             }
             get("messages", &q)
         }
+        "biz/payment-notices" => {
+            let mut data = get("biz/payment-notices", &q)?;
+            data["source"] = json!("notification");
+            Ok(data)
+        }
         "mobile/home" => {
             let sessions = get("sessions", &q)?;
             let contacts = get("contacts", &q)?;

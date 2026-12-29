@@ -68,6 +68,7 @@ pub fn decode_content(raw: &str, msg_type: i64) -> (String, bool) {
             match sub {
                 2000 => "[转账]".into(),
                 2001 => "[红包]".into(),
+                33 | 36 | 44 => format!("[小程序] {title}"),
                 6 => {
                     let ext = tag("fileext");
                     let suffix = if !ext.is_empty() && !title.ends_with(&format!(".{ext}")) {
@@ -99,7 +100,7 @@ pub fn decode_content(raw: &str, msg_type: i64) -> (String, bool) {
                     Some(q) => format!("{title}\n[引用] {}", q.chars().take(160).collect::<String>()),
                     None => title,
                 },
-                _ if sub == 5 || url.starts_with("https://mp.weixin.qq.com/") => {
+                _ if matches!(sub, 4 | 5) || url.starts_with("https://mp.weixin.qq.com/") => {
                     format!("[文章] {title} — {} {url}", tag("sourcedisplayname"))
                 }
                 _ if !title.is_empty() => title,

@@ -60,6 +60,22 @@ fn run(state: &AppState, spec: &Spec) -> Report {
 }
 
 #[test]
+fn applet_and_forward_preview_keep_their_export_types_with_legacy_type_codes() {
+    let (state, _home, spec) = fixture();
+    state.db.with(|db| {
+        db.execute_batch("UPDATE msg SET type_code=49,type_full=49,
+            text=CASE dedupe_key WHEN 's:1' THEN '[小程序] 选座'
+                WHEN 's:2' THEN '[聊天记录] 小周：你好' ELSE '已分享' END
+            WHERE account_id='me' AND group_id='peer';
+            UPDATE msg SET type_full=(44 << 32)+49 WHERE dedupe_key='s:4';")?;
+        Ok(())
+    }).unwrap();
+    let counts = serde_json::to_value(data::stats(&state.db, "me", &spec.options).unwrap()).unwrap();
+    assert_eq!(counts["peer"]["categories"]["24"], 2);
+    assert_eq!(counts["peer"]["categories"]["26"], 1);
+}
+
+#[test]
 fn nine_formats_roundtrip_private_and_never_export_withdrawn_or_other_accounts() {
     let (state, _root, mut spec) = fixture();
     for kind in [

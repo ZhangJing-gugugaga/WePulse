@@ -19,8 +19,9 @@ const KIND: &str = "CASE
  WHEN type_code=42 THEN 27 WHEN type_code IN (50,53) THEN 23
  WHEN type_code=49 THEN CASE (type_full >> 32)
    WHEN 2000 THEN 21 WHEN 2001 THEN 20 WHEN 6 THEN 4 WHEN 19 THEN 26
-   WHEN 57 THEN 25 WHEN 33 THEN 24 WHEN 36 THEN 24
+   WHEN 57 THEN 25 WHEN 33 THEN 24 WHEN 36 THEN 24 WHEN 44 THEN 24
    ELSE CASE WHEN quote_msg_key IS NOT NULL THEN 25
+             WHEN text LIKE '[小程序]%' THEN 24 WHEN text LIKE '[聊天记录]%' THEN 26
              WHEN text LIKE '[文件]%' THEN 4 WHEN text LIKE '[转账]%' THEN 21
              WHEN text LIKE '[红包]%' THEN 20 ELSE 7 END END
  ELSE 99 END";

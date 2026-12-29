@@ -1,5 +1,5 @@
 use super::*;
-use crate::{config::Preset, store::Db};
+use crate::{config::Preset, ipc::cmd_library, store::Db};
 
 fn sample() -> (AppState, Service) {
     let s = AppState::new(
@@ -84,6 +84,136 @@ fn mcp_has_no_writes_and_rejects_undeclared_arguments() {
         call("wechat.chat.send_text", json!({}))["result"]["isError"],
         true
     );
+}
+
+#[test]
+fn app_cards_and_raw_message_obey_visibility_and_preserve_display_fields() {
+    let (state, api) = sample();
+    let call = |name: &str, args: Value| {
+        mcp::dispatch(&state,&api,json!({"id":1,"jsonrpc":"2.0","method":"tools/call","params":{"name":name,"arguments":args}})).unwrap()["result"].clone()
+    };
+    let set_card = |sub: i64, text: &str| {
+        state.db.with(|db|{
+        db.execute("UPDATE msg SET type_code=49,type_full=?1,server_id='9007199254740993',text=?2 WHERE id=1",
+            rusqlite::params![(sub<<32)+49,text])?;
+        Ok(())
+    }).unwrap()
+    };
+    let args = json!({"session_id":"a@chatroom","server_id":"9007199254740993"});
+    let card = "wechat.chat.resolve_app_message";
+    let history = "wechat.chat.resolve_chat_history";
+    let raw = "wechat.chat.get_message_raw";
+    set_card(19, "[聊天记录] 小叶：校对样书\n小宋：已收到");
+    let result = call(history, args.clone());
+    assert_eq!(
+        result["structuredContent"]["lines"],
+        json!(["小叶：校对样书", "小宋：已收到"])
+    );
+    assert_eq!(result["structuredContent"]["preview"], true);
+    let item = call(raw, json!({"username":"a@chatroom","message_id":"1"}));
+    assert_eq!(item["structuredContent"]["server_id"], "9007199254740993");
+    assert_eq!(item["structuredContent"]["subtype"], 19);
+    assert_eq!(
+        call(raw, json!({"username":"a@chatroom","id":1,"message_id":2}))["isError"],
+        true
+    );
+    for id in [4, 5, 6] {
+        assert_eq!(
+            call(
+                raw,
+                json!({"username":if id==5{"b"}else{"a@chatroom"},"id":id})
+            )["isError"],
+            true
+        );
+    }
+    set_card(6, "[文件] 归档 (第二版).pdf (256 B)");
+    assert_eq!(call(history, args.clone())["isError"], true);
+    let file = call(card, args.clone());
+    assert_eq!(file["structuredContent"]["bytes"], 256);
+    assert_eq!(file["structuredContent"]["title"], "归档 (第二版).pdf");
+    set_card(5, "[文章] 样书 — 出版社 https://example.org/book");
+    assert_eq!(
+        call(card, args.clone())["structuredContent"]["url"],
+        "https://example.org/book"
+    );
+    set_card(5, "[文章] 异常目标 javascript:alert(1)");
+    assert!(call(card, args.clone())["structuredContent"]
+        .get("url")
+        .is_none());
+    set_card(33, "选择到店日期");
+    assert_eq!(
+        call(card, args.clone())["structuredContent"]["kind"],
+        "applet"
+    );
+    set_card(5, "  <msg><appmsg><title>内部字段</title></appmsg></msg>");
+    let unparsed = call(raw, args.clone());
+    assert_eq!(unparsed["structuredContent"]["text_decoded"], false);
+    assert!(!unparsed.to_string().contains("内部字段"));
+    assert_eq!(call(card, args.clone())["isError"], true);
+    let (applet, _) = crate::datasource::wechat::text::decode_content(
+        "<appmsg><type>36</type><title>选择到店日期</title></appmsg>", 49,
+    );
+    set_card(0, &applet);
+    let parsed = call(card, args.clone());
+    assert_eq!(parsed["structuredContent"]["kind"], "applet");
+    assert_eq!(parsed["structuredContent"]["title"], "选择到店日期");
+    let page = cmd_library::page(&state.db, "acct", &cmd_library::PageQuery {
+        category: Some("applet".into()), ..Default::default()
+    }).unwrap();
+    assert_eq!(page.items.len(), 1);
+    assert!(page.items[0].card.is_some());
+    state
+        .db
+        .with(|db| {
+            db.execute("UPDATE msg SET withdraw_at='now' WHERE id=1", [])?;
+            Ok(())
+        })
+        .unwrap();
+    for name in [raw, card, history] {
+        let result = call(name, args.clone());
+        assert_eq!(result["isError"], true);
+        assert!(!result.to_string().contains("到店日期"));
+    }
+}
+
+#[test]
+fn payment_notices_only_include_visible_payment_account_messages() {
+    let (state, api) = sample();
+    state
+        .db
+        .with(|db| {
+            db.execute_batch(
+                "INSERT INTO chat_group(account_id,id,name,selected,first_seen_at,updated_at)
+          VALUES ('acct','gh_pay','微信支付',1,'',''),('acct','gh_shop','商店',1,'','');
+          UPDATE msg SET text='收款提示', group_id=CASE id WHEN 3 THEN 'gh_shop' ELSE 'gh_pay' END;
+          UPDATE msg SET text='服务条款更新' WHERE id=2;
+          UPDATE msg SET group_id='a@chatroom' WHERE id=5;",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let call = || {
+        mcp::dispatch(
+            &state,
+            &api,
+            json!({"jsonrpc":"2.0","method":"tools/call","id":1,
+        "params":{"name":"wechat.biz.get_pay_records","arguments":{}}}),
+        )
+        .unwrap()["result"]["structuredContent"]
+            .clone()
+    };
+    let notices = call();
+    assert_eq!(notices["source"], "notification");
+    assert_eq!(notices["count"], 1);
+    assert_eq!(notices["items"][0]["id"], "1");
+    state
+        .db
+        .with(|db| {
+            db.execute("UPDATE chat_group SET paused=1 WHERE id='gh_pay'", [])?;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(call()["count"], 0);
 }
 
 #[test]
@@ -354,6 +484,18 @@ fn media_permissions_and_message_recheck_cover_http_and_mcp() {
     };
     let params = json!({"username":"a@chatroom","server_id":"71001"});
     let tool = "wechat.media.get_chat_image_url";
+    let links = get("wechat.mobile.get_media_links", params.clone());
+    assert!(links["structuredContent"]["media"][0]["url"]
+        .as_str()
+        .unwrap()
+        .ends_with(&path));
+    assert_eq!(
+        get(
+            "wechat.mobile.get_media_links",
+            json!({"post_id":"another"})
+        )["isError"],
+        true
+    );
     assert!(get(tool, params.clone())["structuredContent"]["url"]
         .as_str()
         .unwrap()
@@ -366,6 +508,18 @@ fn media_permissions_and_message_recheck_cover_http_and_mcp() {
         get(tool, json!({"username":"b","message_id":"1"}))["isError"],
         true
     );
+    let thumb = "wechat.media.get_chat_video_thumb_url";
+    assert_eq!(get(thumb, params.clone())["isError"], true);
+    state.db.with(|db|{
+        db.execute("UPDATE msg SET type_code=43 WHERE id=1",[])?;
+        db.execute("UPDATE library_archive SET record=json_insert(record,'$.media[#]',json_object('handle',?1,'mime','video/mp4','size',4)) WHERE entry_id='photo'",[Uuid::new_v4().to_string()])?;
+        Ok(())
+    }).unwrap();
+    assert!(get(thumb, params.clone())["structuredContent"]["url"]
+        .as_str()
+        .unwrap()
+        .ends_with(&path));
+    assert_eq!(get(tool, params.clone())["isError"], true);
     state
         .db
         .with(|db| {
@@ -375,6 +529,14 @@ fn media_permissions_and_message_recheck_cover_http_and_mcp() {
         .unwrap();
     assert_eq!(download(&api, &path), Err(NOT_FOUND));
     assert!(!load(&api).unwrap().to_string().contains(&path));
+    assert_eq!(get(thumb, params.clone())["isError"], true);
+    state
+        .db
+        .with(|db| {
+            db.execute("UPDATE msg SET type_code=3 WHERE id=1", [])?;
+            Ok(())
+        })
+        .unwrap();
     assert_eq!(get(tool, params)["isError"], true);
 }
 
@@ -416,6 +578,53 @@ fn archived_moments_require_explicit_scope_and_filter_by_author_time_and_content
     let output=mcp::dispatch(&state,&api,json!({"id":3,"jsonrpc":"2.0","method":"tools/call","params":{"name":"wechat.moments.list_timeline","arguments":{"usernames":"alice"}}})).unwrap();
     assert_eq!(output["result"]["structuredContent"]["count"], 1);
     assert!(!output.to_string().contains(&id));
+    let resolve = |name: &str, args: Value| {
+        mcp::dispatch(&state,&api,json!({"id":1,"jsonrpc":"2.0","method":"tools/call","params":{"name":name,"arguments":args}})).unwrap()["result"].clone()
+    };
+    let links = "wechat.mobile.get_media_links";
+    let video = "wechat.moments.get_local_video_url";
+    let owner = "wechat.moments.get_self_info";
+    let thumb = "wechat.moments.get_article_thumb_url";
+    assert_eq!(resolve(thumb, json!({"post_id":"alice"}))["isError"], true);
+    state.db.with(|db|{
+        db.execute("UPDATE library_archive SET record=json_set(record,'$.kind','article') WHERE account_id='acct' AND entry_id='alice'",[])?;
+        Ok(())
+    }).unwrap();
+    assert_eq!(
+        resolve(thumb, json!({"post_id":"alice"}))["structuredContent"]["type"],
+        "image/png"
+    );
+    assert_eq!(
+        resolve(thumb, json!({"post_id":"alice","idx":2}))["isError"],
+        true
+    );
+    assert!(resolve(owner, json!({}))["structuredContent"]["profile"].is_null());
+    assert!(
+        resolve(links, json!({"post_id":"alice"}))["structuredContent"]["media"][0]["url"]
+            .as_str()
+            .unwrap()
+            .ends_with(&id)
+    );
+    assert_eq!(
+        resolve(video, json!({"post_id":"alice","idx":0}))["isError"],
+        true
+    );
+    assert_eq!(
+        resolve(links, json!({"post_id":"alice","message_id":"1"}))["isError"],
+        true
+    );
+    state.db.with(|db|{
+        db.execute("UPDATE library_archive SET username='acct',record=json_set(record,'$.media[0].mime','video/mp4','$.username','acct') WHERE account_id='acct' AND entry_id='bob'",[])?;
+        Ok(())
+    }).unwrap();
+    assert_eq!(
+        resolve(owner, json!({}))["structuredContent"]["profile"]["nickname"],
+        "bob"
+    );
+    assert_eq!(
+        resolve(video, json!({"post_id":"bob","idx":0}))["structuredContent"]["type"],
+        "video/mp4"
+    );
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     for (url, method, body) in [
         (format!("/api/v1/media/{id}"), "GET", json!({})),

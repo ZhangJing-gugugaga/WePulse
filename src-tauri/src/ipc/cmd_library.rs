@@ -10,6 +10,8 @@ use rusqlite::{params_from_iter, types::Value};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
 
+pub(super) mod cards;
+
 pub(super) fn ensure_access(state: &AppState) -> AppResult<()> {
     ensure_unlocked(state)?;
     if !settings_repo::get_bool_or(&state.db, crate::config::keys::NOTICE_WX, false)? {
@@ -76,6 +78,8 @@ pub struct Entry {
     pub mine: bool,
     pub type_code: i64,
     pub subtype: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub card: Option<cards::MessageCard>,
     pub quoted_id: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quote: Option<super::dto::MsgQuote>,
@@ -254,8 +258,8 @@ pub(super) fn page(db: &Db, account: &str, q: &PageQuery) -> AppResult<Page> {
             "place" => "type_code IN (42,48)",
             "payment" => "type_code=49 AND type_full >> 32 IN (2000,2001,2003)",
             "call" => "type_code IN (50,53)",
-            "applet" => "type_code=49 AND type_full >> 32 IN (33,36,44)",
-            "forward" => "type_code=49 AND type_full >> 32=19",
+            "applet" => "type_code=49 AND (type_full >> 32 IN (33,36,44) OR body LIKE '[小程序]%')",
+            "forward" => "type_code=49 AND (type_full >> 32=19 OR body LIKE '[聊天记录]%')",
             "withdrawn" => {conditions.push_str(" AND withdraw_at IS NOT NULL"); ""},
             _ => return Err(invalid()),
         };
@@ -290,6 +294,7 @@ pub(super) fn page(db: &Db, account: &str, q: &PageQuery) -> AppResult<Page> {
                 let sender_name = r.get(19)?;
                 Ok(Entry {
                     item:super::cmd_message::to_item(&m,r.get(16)?),
+                    card:cards::decode(&m),
                     sender_id:m.sender_id, mine, type_code:m.type_code, subtype:m.type_full.map(|t|t>>32),
                     quoted_id:r.get(18)?,
                     quote:r.get::<_,Option<String>>(20)?.map(|text| super::dto::MsgQuote{sender_name,text}),

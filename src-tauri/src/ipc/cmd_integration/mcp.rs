@@ -135,6 +135,27 @@ const TOOLS: &[Tool] = &[
         "username"
     ),
     tool!(
+        "wechat.chat.get_message_raw",
+        "按本地消息编号或服务端编号读取本机保存的消息字段，不含 XML 和本机路径",
+        "item/raw",
+        "username id message_id server_id",
+        "username"
+    ),
+    tool!(
+        "wechat.chat.resolve_chat_history",
+        "按会话和服务端编号展开已读取的合并转发预览，保留行序",
+        "item/history",
+        "username server_id",
+        "username server_id"
+    ),
+    tool!(
+        "wechat.chat.resolve_app_message",
+        "按会话和服务端编号解析已读取的文件、链接、小程序或合并转发",
+        "item/card",
+        "username server_id",
+        "username server_id"
+    ),
+    tool!(
         "alpha.messages.search_page",
         "按关键词搜索，支持游标翻页",
         "search",
@@ -182,6 +203,27 @@ const TOOLS: &[Tool] = &[
         "sns/usernames",
         "keyword limit offset",
         ""
+    ),
+    tool!(
+        "wechat.moments.get_self_info",
+        "当前账号及本机朋友圈档案中匹配的本人资料",
+        "sns/self",
+        "",
+        ""
+    ),
+    tool!(
+        "wechat.moments.get_article_thumb_url",
+        "本机朋友圈文章或链接所附的缩略图，不请求原网站",
+        "sns/article-thumb",
+        "post_id idx",
+        "post_id"
+    ),
+    tool!(
+        "wechat.moments.get_local_video_url",
+        "按动态编号和附件序号取得本机视频链接",
+        "sns/video",
+        "post_id idx",
+        "post_id idx"
     ),
     tool!(
         "wechat.moments.get_media_url",
@@ -233,6 +275,13 @@ const TOOLS: &[Tool] = &[
         ""
     ),
     tool!(
+        "wechat.biz.get_pay_records",
+        "从已选微信支付公众号查找转账和收付款通知原文，不代表银行流水",
+        "biz/payment-notices",
+        "username start end keyword limit offset order",
+        ""
+    ),
+    tool!(
         "wechat.biz.get_messages",
         "查询已选公众号的消息",
         "biz/messages",
@@ -275,6 +324,13 @@ const TOOLS: &[Tool] = &[
         "username"
     ),
     tool!(
+        "wechat.media.get_chat_video_thumb_url",
+        "查询与聊天视频随附的本机预览图",
+        "chat-media/video-thumb",
+        "username message_id server_id",
+        "username"
+    ),
+    tool!(
         "wechat.media.get_chat_video_url",
         "查找与原话匹配的本机视频",
         "chat-media/video",
@@ -287,6 +343,13 @@ const TOOLS: &[Tool] = &[
         "chat-media/audio",
         "username message_id server_id",
         "username"
+    ),
+    tool!(
+        "wechat.mobile.get_media_links",
+        "按会话消息或动态编号列出已授权的本机媒体链接",
+        "media-links",
+        "username message_id server_id post_id",
+        ""
     ),
     tool!(
         "wechat.mobile.get_message_media_bundle",
@@ -335,6 +398,7 @@ fn available(api: &Service) -> impl Iterator<Item = &'static Tool> + '_ {
     TOOLS
         .iter()
         .filter(|t| api.chat_media || !t.path.starts_with("chat-media/"))
+        .filter(|t| api.chat_media || api.archives || t.path != "media-links")
         .filter(|t| api.archives || !(t.path.starts_with("sns/") || t.path.starts_with("archive/")))
 }
 fn schema(tool: &Tool) -> Value {
@@ -412,7 +476,75 @@ fn call(state: &AppState, api: &Service, params: &Value) -> ResultApi<Value> {
     {
         return Err(DENIED);
     }
-    match tool.path {
+    let path = match tool.path {
+        "media-links" if args.get("post_id").is_some() => {
+            if !api.archives
+                || fields
+                    .keys()
+                    .any(|key| !matches!(key.as_str(), "post_id" | "account"))
+            {
+                return Err(INVALID);
+            }
+            let post = archive::post_with_media(state, api, args)?;
+            return Ok(json!({"post_id":post["id"],"media":post["media"]}));
+        }
+        "media-links" if api.chat_media && query::group(args)?.is_some() => "chat-media/all",
+        "media-links" => return Err(INVALID),
+        path => path,
+    };
+    match path {
+        "sns/self" => archive::self_info(state, api),
+        "sns/article-thumb" => {
+            let post = archive::post_with_media(state, api, args)?;
+            if !matches!(
+                post["kind"].as_str(),
+                Some("article" | "link" | "文章" | "链接")
+            ) {
+                return Err(NOT_FOUND);
+            }
+            let files = post["media"].as_array().ok_or(NOT_FOUND)?;
+            let index = query::integer(args, "idx")?;
+            Ok(files
+                .iter()
+                .find(|file| {
+                    index.is_none_or(|i| file["idx"] == i)
+                        && file["type"]
+                            .as_str()
+                            .is_some_and(|mime| mime.starts_with("image/"))
+                })
+                .ok_or(NOT_FOUND)?
+                .clone())
+        }
+        "sns/video" => {
+            let file = query::dispatch(state, api, "/api/v1/sns/media-url", "GET", args)?;
+            if !file["type"]
+                .as_str()
+                .is_some_and(|mime| mime.starts_with("video/"))
+            {
+                return Err(NOT_FOUND);
+            }
+            Ok(file)
+        }
+        "item/raw" | "item/history" | "item/card" => {
+            let data = query::dispatch(state, api, "/api/v1/item", "GET", args)?;
+            let items = data["items"].as_array().ok_or(NOT_FOUND)?;
+            let [message] = items.as_slice() else {
+                return Err(NOT_FOUND);
+            };
+            if path == "item/raw" {
+                return Ok(message.clone());
+            }
+            let mut card = message.get("card").cloned().ok_or(NOT_FOUND)?;
+            if path == "item/history" && card["kind"] != "history" {
+                return Err(NOT_FOUND);
+            }
+            card["id"] = message["id"].clone();
+            card["server_id"] = message["server_id"].clone();
+            if card["kind"] == "history" {
+                card["preview"] = json!(true);
+            }
+            Ok(card)
+        }
         path if path.starts_with("wrapped/") => reports::wrapped(state, api, path, args),
         path if path.starts_with("mobile/") || path.starts_with("biz/") => {
             reports::bundle(state, api, path, args)
@@ -430,6 +562,7 @@ fn call(state: &AppState, api: &Service, params: &Value) -> ResultApi<Value> {
             let mime = match (path.strip_prefix("chat-media/"), code) {
                 (Some("image"), 3) | (Some("emoji"), 47) => "image/",
                 (Some("video"), 43 | 62) => "video/",
+                (Some("video-thumb"), 43 | 62) => "image/",
                 (Some("audio"), 34) => "audio/",
                 (Some("all"), _) => {
                     return Ok(

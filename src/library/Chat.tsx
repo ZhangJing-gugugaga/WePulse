@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowLeft, BookmarkPlus, CalendarDays, ChartNoAxesCombined, ChevronRight, CircleUserRound, Copy, Download, FileText, History, Image, ListChecks, ListPlus, LocateFixed, MessageCircle, RefreshCw, Search, SlidersHorizontal, Sparkles, Star, UsersRound, X } from 'lucide-react';
+import { AppWindow, ArrowDown, ArrowLeft, BookmarkPlus, CalendarDays, ChartNoAxesCombined, ChevronRight, CircleUserRound, Copy, Download, FileText, History, Image, Link2, ListChecks, ListPlus, LocateFixed, MessageCircle, MessagesSquare, RefreshCw, Search, SlidersHorizontal, Sparkles, Star, UsersRound, X } from 'lucide-react';
 import { invokeCmd } from '../ipc/client';
 import type { GroupView, LibraryConversation, LibraryMessage, LibraryPage, LibraryQuery } from '../ipc/contract';
 import { categories, filterRange, localStamp, mergeMessages, messageTitle, readableError, type LibraryArea } from './libraryModel';
@@ -25,6 +25,22 @@ function Avatar({name,group}:{name:string;group?:boolean}){
 function Match({text,query}:{text:string;query:string}){
   const i=query?text.toLowerCase().indexOf(query.toLowerCase()):-1;
   return i<0?<>{text}</>:<>{text.slice(0,i)}<mark>{text.slice(i,i+query.length)}</mark>{text.slice(i+query.length)}</>;
+}
+const cards={file:['文件',FileText],applet:['小程序',AppWindow],history:['聊天记录',MessagesSquare],link:['链接',Link2]} as const;
+function ChatCard({card,query,copy}:{card:NonNullable<LibraryMessage['card']>;query:string;copy:(text:string)=>void}){
+  const [name,Icon]=cards[card.kind];
+  const title=<strong><Match text={card.title} query={query}/></strong>;
+  const preview=card.lines?.length?card.lines:card.url?[card.url]:[];
+  const match=query&&preview.some(line=>line.toLowerCase().includes(query.toLowerCase()));
+  return <div className="lb-text lb-share">
+    <small><Icon size={15}/>{name}{card.bytes!=null&&' · '+card.bytes.toLocaleString('zh-CN')+' 字节'}</small>
+    {preview.length?<details open={!!match}>
+      <summary>{title}<ChevronRight size={15}/></summary>
+      {card.lines&&<small>本机已读取的转发内容，可能不完整</small>}
+      {preview.map((line,i)=><p key={i}><Match text={line} query={query}/></p>)}
+      {card.url&&<button className="lb-link" onClick={()=>copy(card.url!)}><Copy size={14}/>复制链接</button>}
+    </details>:title}
+  </div>;
 }
 export function Chat({area,group,anchor,go,notify,catalog,groups,revision,busy,refresh,settings,initialKeyword,history,media}:Props) {
   const {quoteAbove}=useAppearance();
@@ -110,7 +126,7 @@ export function Chat({area,group,anchor,go,notify,catalog,groups,revision,busy,r
       notify(m.starred?'已取消收藏':'已加入本机收藏');
     }catch(e){notify(readableError(e));}
   };
-  const copy=(text:string)=>void navigator.clipboard.writeText(text).then(()=>notify('已复制正文')).catch(()=>notify('剪贴板暂不可用，请选中文字复制'));
+  const copy=(text:string,label='正文')=>void navigator.clipboard.writeText(text).then(()=>notify('已复制'+label)).catch(()=>notify('剪贴板暂不可用，请选中文字复制'));
   const title=titles[area];
   const archives=area==='saved'?<button className="lib-btn" onClick={()=>go('favorites')}><Star/>微信收藏档案</button>:gallery?<button className="lib-btn" onClick={()=>go('files')}><Image/>本机媒体档案</button>:null;
   if(!catalog.length)return <section className="lb-empty"><MessageCircle size={32}/><h2>选择微信会话</h2><p>勾选群聊或私聊后，可在这里查看本机已读取的消息。</p><button className="lib-btn primary" onClick={settings}>连接微信与选择会话</button>{archives}</section>;
@@ -180,7 +196,8 @@ export function Chat({area,group,anchor,go,notify,catalog,groups,revision,busy,r
               {m.attachment.files.map(file=>file.transcript&&<p key={file.handle}>{file.transcript}</p>)}
               <button className="lb-link" onClick={()=>media(m.attachment!.entryId)}>查看媒体档案 <ChevronRight size={13}/></button>
             </div>}
-            {(!m.attachment||m.withdrawn||m.textDecoded&&m.text.trim()&&!/^\[(图片|视频|语音|表情)\]$/.test(m.text))&&<div className="lb-text" data-withdrawn={m.withdrawn}>
+            {!m.withdrawn&&m.textDecoded&&m.card?<ChatCard card={m.card} query={keyword.trim()} copy={text=>copy(text,'链接')}/>:
+            (!m.attachment||m.withdrawn||m.textDecoded&&m.text.trim()&&!/^\[(图片|视频|语音|表情)\]$/.test(m.text))&&<div className="lb-text" data-withdrawn={m.withdrawn}>
               {gallery&&!m.attachment&&(m.typeCode===3?<Image/>:<FileText/>)}
               <Match text={title} query={keyword.trim()}/>
             </div>}

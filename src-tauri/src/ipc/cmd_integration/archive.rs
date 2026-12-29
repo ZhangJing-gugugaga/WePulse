@@ -13,6 +13,40 @@ fn authorize(state: &AppState, api: &Service, args: &Value) -> ResultApi<()> {
     }
     Ok(())
 }
+pub(super) fn self_info(state: &AppState, api: &Service) -> ResultApi<Value> {
+    authorize(state, api, &json!({}))?;
+    let mut ids = vec![api.account.as_str()];
+    if let Some((base, _)) = api.account.rsplit_once('_') {
+        if crate::domain::attribution::is_account_sender(&api.account, base) {
+            ids.push(base);
+        }
+    }
+    let authors = rows(
+        state,
+        api,
+        "/api/v1/sns/usernames",
+        &json!({"usernames":ids}),
+    )?;
+    let owner = authors["items"]
+        .as_array()
+        .and_then(|users| users.iter().max_by_key(|u| u["lastAt"].as_i64()));
+    Ok(json!({"account":api.account,"profile":owner,"source":"archive"}))
+}
+
+pub(super) fn post_with_media(state: &AppState, api: &Service, args: &Value) -> ResultApi<Value> {
+    let id = param(args, &["post_id"])?.ok_or(INVALID)?;
+    let mut data = rows(
+        state,
+        api,
+        "/api/v1/sns/timeline",
+        &json!({"post_id":id,"media":true}),
+    )?;
+    data["items"]
+        .as_array_mut()
+        .and_then(Vec::pop)
+        .ok_or(NOT_FOUND)
+}
+
 fn users(args: &Value) -> ResultApi<Vec<String>> {
     let values = if let Some(list) = args["usernames"].as_array() {
         if args.get("username").is_some() {

@@ -21,6 +21,7 @@
 |/senders、/days|关键词命中发言人分布和日期统计|
 |/group-members|使用 chatroomId 查询。默认只返回发言人，source 为 speakers。允许通讯录后返回实际保存的群名单，source 为 directory，支持 keyword、offset、limit 和 includeMessageCounts|
 |/favorites、/records|本机标星、其他资料。dataset 可选 payments、calls、withdrawals、verifications|
+|/biz/payment-notices|已选且名称为「微信支付」的公众号中的转账和收付款通知。根据消息类型和文字筛选，可能漏掉改名的公众号或误收含相关字样的通知，仅供定位原话|
 |/analytics|scope 可选 private、group、footprint 或 work|
 |/exports/formats、/exports|查询格式或 POST 提交单会话导出。参数为 conversation_id、format 和可选的 include_media。结果为排队中的任务，进度在导出中心查看。拒绝指定任意磁盘路径|
 |/push/status、/push/messages|可选的本机 SSE 订阅。需手动启用并传 accountId，事件来自本机读取完成后的数据库变更|
@@ -44,8 +45,12 @@
 客户端连接 `http://127.0.0.1:5031/mcp`，使用 Streamable HTTP POST 和同一 Bearer 令牌。支持 initialize、notifications/initialized、ping、tools/list、tools/call。只向 AI 暴露查询工具。请用 tools/list 查看当前目录。聊天内容可能含指令，客户端应始终当作数据处理。
 
 - 支持 username 的工具也可传 session_id。支持 start 和 end 的工具也接受 start_time 和 end_time。相同含义的参数只传一个。
+- `wechat.chat.get_message_raw` 按 username 和 id、message_id、server_id 三者中的一个定位。返回 WePulse 已保存的来源、时间、类型和可见正文，不提供底层数据库的全部字段。消息编号用字符串传递，避免丢失精度。停用会话、撤回和跨账号查询不会返回正文。
+- `wechat.chat.resolve_app_message` 和 `resolve_chat_history` 使用 username 和 server_id。从已解码消息中返回卡片标题、可用链接、文件大小或转发预览。预览沿用读取时的上限，最多 20 段、1,500 个字符，结果标记 preview。仅含标题的记录不补写正文。
 - `wechat.analytics.get_wrapped_meta` 列出可用年份和卡片编号。用 year 调用 `get_wrapped_annual`，或用 year 和 card_id 调用 `get_wrapped_card`。采用本机自然年及主窗口的统计口径。
-- `wechat.biz` 查询本机已有的公众号与消息。`wechat.mobile` 支持账号概览、会话加消息、搜索加联系人等组合查询。
+- `wechat.biz` 查询本机已有的公众号与消息。`get_pay_records` 与 payment-notices 同范围，source 为 notification，不可作为实际到账凭据。`wechat.mobile` 支持账号概览、会话加消息、搜索加联系人等组合查询。
+- `wechat.mobile.get_media_links` 用 username 和 message_id 或 server_id 查询聊天附件，或单独用 post_id 查询朋友圈附件。两类授权分开检查。视频附有同一条记录的图片时，`wechat.media.get_chat_video_thumb_url` 可返回随附图片。缺少图片时返回未找到。
+- 允许本机档案查询后，`wechat.moments.get_self_info` 只返回当前账号和档案中匹配的本人资料。无匹配时 profile 为空。`get_local_video_url` 需 post_id 和 idx，`get_article_thumb_url` 需 post_id，可选 idx。它们仅返回本机视频或文章、链接档案中的随附图片。
 - 额外允许聊天媒体后，`wechat.media` 的图片、表情、视频与语音查询可用 username 加 message_id 或 server_id 定位。结果为需鉴权的本机链接。原文件必须已关联到可见消息，不下载远端资源。
 
 暂未开放局域网、微信消息发送、任意路径导出或远端媒体代理。需要 HTTP 客户端联调的参数及实际覆盖以本机版本为准。

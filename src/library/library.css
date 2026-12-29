@@ -121,6 +121,14 @@ html[data-pale=false] .library-root{--lib-soft:color-mix(in oklab,var(--lib-bg) 
 .lb-text,.lb-origin,.lb-quote{white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;line-height:1.75}
 .lb-text mark{background:#fbe296;color:#452e09;border-radius:3px}
 .lb-text[data-withdrawn=true]{color:var(--lib-muted);font-style:italic}
+.lb-body .lb-share{max-width:100%;white-space:normal;min-width:min(220px,100%)}
+.lb-share>small,.lb-share summary{display:flex;align-items:center;gap:7px}
+.lb-share>small{color:var(--lib-accent);margin-bottom:3px}
+.lb-share summary{justify-content:space-between;cursor:pointer;list-style:none}
+.lb-share summary svg{flex-shrink:0;color:var(--lib-muted)}
+.lb-share details[open] summary svg{transform:rotate(90deg)}
+.lb-share details p{margin-block:5px;white-space:pre-wrap}
+.lb-share .lb-link{padding-inline:0}
 .lb-actions{gap:1px;flex-shrink:0}
 .lb-actions .lb-icon{width:29px;height:29px}
 .lb-actions .lb-icon svg{width:15px;height:15px}
