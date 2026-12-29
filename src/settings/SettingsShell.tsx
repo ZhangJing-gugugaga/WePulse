@@ -213,7 +213,7 @@ export function SettingsShell({ initialSection }: SettingsShellProps): React.Rea
               onBack={() => void setStep(0)}
             />
           ) : null}
-          {step === 2 ? <StepKey key={JSON.stringify([cfg.advanced.baseUrl, cfg.advanced.model])} cfg={cfg} onChanged={loadCfg} keySource={cfg.advanced.keySource ?? 'none'} onNext={() => {
+          {step === 2 ? <StepKey key={JSON.stringify([cfg.advanced.baseUrl, cfg.advanced.model, cfg.advanced.protocol])} cfg={cfg} onChanged={loadCfg} keySource={cfg.advanced.keySource ?? 'none'} onNext={() => {
             void invokeCmd('cfg_patch', {patch: {privacy: {modelNoticeAccepted: true}, onboardStep: 3}})
               .then(setCfg).catch(e => setError(toAppError(e).userMessage));
           }} onBack={() => void setStep(1)} /> : null}
@@ -305,7 +305,7 @@ export function SettingsShell({ initialSection }: SettingsShellProps): React.Rea
         {section === 'wechat' ? <WeChatRead cfg={cfg} onChanged={loadCfg}
           onAuthorize={() => cfg.onboardDone ? setSection('privacy') : setMode('onboard')}
           onUsage={() => setSection('key')} /> : null}
-        {section === 'key' ? <KeyUsage key={JSON.stringify([cfg.advanced.baseUrl, cfg.advanced.model])} cfg={cfg} onChanged={loadCfg} /> : null}
+        {section === 'key' ? <KeyUsage key={JSON.stringify([cfg.advanced.baseUrl, cfg.advanced.model, cfg.advanced.protocol])} cfg={cfg} onChanged={loadCfg} onPrivacy={() => setSection('privacy')} /> : null}
         {section === 'identity' ? <IdentityRules cfg={cfg} onChanged={loadCfg} /> : null}
         {section === 'reminders' ? <Reminders cfg={cfg} onChanged={loadCfg} /> : null}
         {section === 'display' ? <DesktopDisplay cfg={cfg} onChanged={loadCfg} /> : null}

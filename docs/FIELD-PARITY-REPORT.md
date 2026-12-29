@@ -41,7 +41,7 @@
 | --- | --- | --- | --- |
 | `wx_detect` | `{}` | `WxDetectView{available,wxVersion?,accountMasked?,storageRoot?,hasLocalRecord,lastOkReadAt?,reason?}` | 一致 |
 | `key_status` | `{}` | `KeyStatusView{present,lastResult?}` | 一致（**无任何密钥字段**，`cmd_wechat` 单测 `密钥状态结构不含密钥字段` 断言） |
-| `key_test_and_save` | `{secret}` | `TestResult{ok,kind,message,nextAction,latencyMs?,model?}` | 一致（`kind` 枚举 `rename_all=camelCase` → `badModel` 与 TS 字面量相同） |
+| `key_test_and_save` | `{secret,baseUrl,model,protocol}` | `TestResult{ok,kind,message,nextAction,latencyMs?,model?}` | 一致（`kind` 枚举 `rename_all=camelCase` → `badModel` 与 TS 字面量相同） |
 | `key_clear` | `{}` | `void` | 一致 |
 
 ### 2.3 群与选群（5/5 一致）

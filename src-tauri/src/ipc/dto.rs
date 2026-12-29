@@ -443,6 +443,7 @@ pub struct UsageSettingsView {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AdvancedSettingsView {
+    pub protocol: crate::pipeline::model_client::Protocol,
     pub model: String,
     pub base_url: String,
     /// `env` / `dpapi` / `none` —— **只报来源，绝不回显密钥任何字符**。
@@ -529,6 +530,7 @@ pub struct PrivacySettingsPatch {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AdvancedSettingsPatch {
+    pub protocol: Option<crate::pipeline::model_client::Protocol>,
     pub model: Option<String>,
     pub base_url: Option<String>,
     /// 空串表示恢复默认预置地址。

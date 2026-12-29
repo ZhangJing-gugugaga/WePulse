@@ -30,6 +30,7 @@ pub(super) struct History {
 }
 
 pub(super) struct Ticket {
+    pub protocol: model_client::Protocol,
     pub id: String,
     pub model: String,
     pub endpoint: String,
@@ -71,6 +72,7 @@ fn guarded<T>(
     let generation = state.key_test_generation.lock().map_err(|_| changed())?;
     let model = state.model_name();
     let endpoint = state.base_url();
+    let protocol = model_client::Protocol::from_db(&state.db)?;
     state.db.transaction(|conn| {
         init(conn)?;
         let n: usize = conn.query_row(ACTIVE, [account, &key], |r| r.get(0))?;
@@ -95,11 +97,13 @@ fn guarded<T>(
             &key,
             &model,
             &endpoint,
+            protocol,
             *generation,
             authorized,
             revision,
         ))?;
         let ticket = Ticket {
+            protocol,
             id: format!("{:x}", Sha256::digest(stamp)),
             model,
             endpoint,

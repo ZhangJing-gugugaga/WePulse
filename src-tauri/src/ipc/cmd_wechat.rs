@@ -18,7 +18,7 @@ use crate::ipc::{set_conn, events};
 use crate::pipeline::ModelClient;
 use crate::pipeline::model_client::{
     clear_credential, save_credential, Credential, KeySource, OpenAiCompatClient, TestKind,
-    TestResult,
+    Protocol, TestResult,
 };
 use crate::state::AppState;
 use crate::store::{account_repo, coverage_repo, settings_repo};
@@ -42,6 +42,12 @@ pub fn saved_storage_root_of(db: &crate::store::db::Db) -> Option<PathBuf> {
 ///
 /// 阻塞活（扫盘 + 读配置），调用方负责放到独立线程。
 pub fn probe_of(state: &AppState) -> probe::WeChatProbe {
+    // 内存回放只允许检查夹具指定的目录，不应尝试连接这台电脑上的微信账号。
+    if state.db.path() == std::path::Path::new(":memory:") {
+        return saved_storage_root(state)
+            .map(|root| probe::detect_ex(Some(&root), None, false))
+            .unwrap_or_default();
+    }
     let mut probe = probe_raw(state);
     let _ = memkeys::prepare_session(&mut probe, &state.work_dir);
     probe
@@ -157,24 +163,32 @@ fn check_result_generation(state: &AppState, started: u64) -> AppResult<std::syn
 /// 同步命令跑在主线程，网络不通时会把设置窗与托盘冻住最多 20 秒，
 /// 恰好掩盖产品要展示的「网络不通 + 唯一下一步」。
 #[tauri::command(async)]
-pub fn key_test_and_save(state: State<'_, AppState>, secret: String) -> Result<TestResult, AppError> {
+pub fn key_test_and_save(
+    state: State<'_, AppState>, secret: String, base_url: String, model: String, protocol: Protocol,
+) -> Result<TestResult, AppError> {
     let state = state.inner();
     let trimmed = secret.trim().to_string();
     let credential = Credential::new(trimmed.clone(), KeySource::Dpapi)
         .ok_or_else(|| AppError::new(ErrCode::ModelNoKey).detail("密钥太短（至少 8 位）"))?;
 
-    let (generation, endpoint, model) = {
+    credential.check_environment()?;
+    let generation = {
         let mut current = state.key_test_generation.lock().map_err(|_| AppError::new(ErrCode::Unknown))?;
+        if base_url != state.base_url() || model != state.model_name() || protocol != Protocol::from_db(&state.db)? {
+            let mut error = AppError::new(ErrCode::Cancelled);
+            error.user_message = "模型配置已变更，请刷新并核对服务后再测试。".into();
+            return Err(error);
+        }
         *current += 1;
-        (*current, state.base_url(), state.model_name())
+        *current
     };
-    // 用「待保存的密钥」构造一次性客户端做连通性测试（max_tokens:1、stream:false）
+    // 只测试用户看到的地址与协议，不携带会话内容。
     let client = OpenAiCompatClient::new(
-        endpoint,
+        base_url,
         model,
         state.preset.timeout_ms,
         Some(credential),
-    );
+    ).with_protocol(protocol);
     tracing::info!(
         thread = std::thread::current().name().unwrap_or("unnamed"),
         timeout_ms = state.preset.timeout_ms,
@@ -192,9 +206,11 @@ pub fn key_test_and_save(state: State<'_, AppState>, secret: String) -> Result<T
     // 服务切换、清除密钥或另一次测试会使旧响应作废。未保存的密钥不得记录为通过。
     let _guard = check_result_generation(state, generation)?;
     let saved = if result.ok { Some(save_credential(&trimmed)?) } else { None };
-    if let Ok(value) = serde_json::to_value(&result) {
-        settings_repo::set_json(&state.db, keys::KEY_LAST_TEST, &value)?;
+    let mut changes = vec![(keys::KEY_LAST_TEST, serde_json::to_string(&result)?)];
+    if let Some(source) = saved {
+        changes.push((keys::KEY_VERIFIED_SOURCE, source.as_str().into()));
     }
+    settings_repo::set_many(&state.db, &changes)?;
 
     if let Some(source) = saved {
         state.refresh_credential();

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chatCompletionsUrl, matchPreset, SERVICE_PRESETS, hostOf } from '../../src/settings/sections/servicePresets.ts';
-import { validServiceAddress } from '../../src/settings/sections/serviceSettings.ts';
+import { chatCompletionsUrl, matchPreset, requestUrl, SERVICE_PRESETS, hostOf } from '../../src/settings/sections/servicePresets.ts';
+import { serviceChanges, validServiceAddress, verificationRequest } from '../../src/settings/sections/serviceSettings.ts';
 import { activeCount, pickFocusItems } from '../../src/lib/focusPick.ts';
 import { buildBridgeVars } from '../../src/skins/palette.ts';
 import { contrastRatio, defaults, luminance, names, readable } from '../../src/skins/model.ts';
@@ -43,6 +43,23 @@ test('密钥接口协议拼接与后端 chat/completions 规则一致，预设�
     assert.ok(validServiceAddress(p.baseUrl), p.id + ' 的地址不合法');
     assert.ok(p.model.length > 0 && /(密钥|key)/i.test(p.keyHint), p.id + ' keyHint 需说明密钥');
     if (p.consoleUrl) assert.ok(p.consoleUrl.startsWith('https://'), p.id + ' 领密钥链接必须 https');
+  }
+});
+
+test('协议选择决定实际地址、验证参数和旧服务授权，回环支持本机 HTTP', () => {
+  const url = 'https://api.openai.com/v1';
+  const saved = { baseUrl: url, model: 'same' };
+  const next = serviceChanges(saved, url, 'same', 'responses');
+  assert.ok(next.dirty);
+  assert.deepEqual(next.patch.privacy, { modelNoticeAccepted: false });
+  assert.equal(matchPreset(url, 'same', 'responses')?.id, 'openai-responses');
+  assert.equal(requestUrl(next.patch.advanced), url + '/responses');
+  assert.equal(requestUrl({...saved, protocol:'anthropic'}), url + '/messages');
+  assert.equal(requestUrl({...saved, protocol:'gemini', model:'models/sample'}), url + '/models/sample:generateContent');
+  assert.equal(verificationRequest(next.patch.advanced, '').protocol, 'responses');
+  assert.ok(validServiceAddress('http://[::1]:10000/v1'));
+  for (const invalid of ['http://example.invalid/v1','http://localhost.invalid',url+'/messages',url+'/responses/',url+'/chat/completions']) {
+    assert.ok(!validServiceAddress(invalid));
   }
 });
 

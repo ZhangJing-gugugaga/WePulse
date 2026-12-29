@@ -11,7 +11,7 @@ use crate::store::Db;
 /// 诊断输入（都是计数与错误码，没有内容）。
 pub struct DiagInput<'a> {
     pub app_version: &'a str,
-    pub wx_available: bool,
+    pub last_ok_read_at: Option<&'a str>,
     pub wx_version: Option<&'a str>,
     pub account_masked: Option<&'a str>,
     pub key_source: KeySource,
@@ -41,7 +41,7 @@ pub fn build(db: &Db, account: &str, input: &DiagInput<'_>) -> AppResult<String>
             "osVersion": windows_version(),
         },
         "wechat": {
-            "available": input.wx_available,
+            "lastOkReadAt": input.last_ok_read_at,
             "version": input.wx_version.unwrap_or("[未探测]"),
             "accountMasked": input.account_masked.unwrap_or("[无]"),
             "keySource": input.key_source.as_str(),
@@ -100,7 +100,7 @@ mod tests {
 
         let input = DiagInput {
             app_version: "0.1.0",
-            wx_available: false,
+            last_ok_read_at: None,
             wx_version: None,
             account_masked: Some("wxi***45"),
             key_source: KeySource::Env,

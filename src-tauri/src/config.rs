@@ -179,6 +179,8 @@ pub mod keys {
     pub const NOTICE_WX: &str = "privacy.wxRiskAccepted";
     pub const MODEL: &str = "advanced.model";
     pub const BASE_URL: &str = "advanced.baseUrl";
+    pub const PROTOCOL: &str = "advanced.protocol";
+    pub const KEY_VERIFIED_SOURCE: &str = "key.verifiedSource";
     pub const UPDATE_URL: &str = "advanced.updateUrl";
     pub const UPDATE_IGNORED_VERSION: &str = "update.ignoredVersion";
     pub const CAP_DAILY: &str = "usage.capDailyCalls";

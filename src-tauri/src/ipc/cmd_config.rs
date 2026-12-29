@@ -109,6 +109,7 @@ pub fn build_config_view(state: &AppState) -> AppResult<ConfigView> {
     };
 
     let advanced = AdvancedSettingsView {
+        protocol: crate::pipeline::model_client::Protocol::from_db(db)?,
         model: state.model_name(),
         base_url: state.base_url(),
         key_source: state.key_source().as_str().to_string(),
@@ -283,27 +284,30 @@ pub fn apply_patch(state: &AppState, patch: &ConfigPatch) -> AppResult<()> {
 
     let mut test_generation = None;
     let mut service_changed = false;
+    let mut destination_changed = false;
     if let Some(advanced) = patch.advanced.as_ref() {
         test_generation = Some(
             state.key_test_generation.lock().map_err(|_| AppError::new(ErrCode::Unknown))?
         );
-        if let Some(model) = advanced.model.as_deref() {
-            let model = model.trim();
+        if advanced.model.is_some() || advanced.base_url.is_some() || advanced.protocol.is_some() {
+            let saved_model = state.model_name();
+            let saved_base = state.base_url();
+            let saved_protocol = crate::pipeline::model_client::Protocol::from_db(db)?;
+            let model = advanced.model.as_deref().unwrap_or(&saved_model).trim();
             if model.is_empty() {
                 return Err(AppError::new(ErrCode::InvalidArg).detail("模型名不能为空"));
             }
-            service_changed = model != state.model_name();
-            pairs.push((keys::MODEL, model.to_string()));
-        }
-        if let Some(base_url) = advanced.base_url.as_deref() {
-            let base_url = base_url.trim().trim_end_matches('/');
-            if !(base_url.starts_with("https://") || base_url.starts_with("http://")) {
-                return Err(AppError::new(ErrCode::InvalidArg).detail("接口地址需以 http(s):// 开头"));
-            }
-            if base_url != state.base_url().trim_end_matches('/') {
-                service_changed = true;
+            let base_url = advanced.base_url.as_deref().unwrap_or(&saved_base).trim().trim_end_matches('/');
+            let protocol = advanced.protocol.unwrap_or(saved_protocol);
+            protocol.endpoint(base_url, model)?;
+            destination_changed = protocol != saved_protocol || base_url != saved_base.trim_end_matches('/');
+            service_changed = destination_changed || model != saved_model;
+            if destination_changed {
                 pairs.push((keys::NOTICE_MODEL, bool_text(false)));
+                pairs.push((keys::KEY_VERIFIED_SOURCE, "none".into()));
             }
+            pairs.push((keys::PROTOCOL, serde_json::to_string(&protocol)?));
+            pairs.push((keys::MODEL, model.to_string()));
             pairs.push((keys::BASE_URL, base_url.to_string()));
         }
         if let Some(update_url) = advanced.update_url.as_deref() {
@@ -363,12 +367,10 @@ pub fn apply_patch(state: &AppState, patch: &ConfigPatch) -> AppResult<()> {
         **generation += 1;
     }
 
-    // 高级设置改了 baseUrl/模型名 → 重建客户端（密钥从内存凭据复用，不重新读盘）。
-    if patch
-        .advanced
-        .as_ref()
-        .is_some_and(|adv| adv.model.is_some() || adv.base_url.is_some())
-    {
+    if destination_changed {
+        state.refresh_credential();
+        crate::ipc::set_conn(state, "noKey");
+    } else if service_changed {
         state.rebuild_model();
     }
     Ok(())
@@ -506,6 +508,33 @@ mod tests {
         assert_eq!(settings_repo::get_json(&state.db, keys::KEY_LAST_TEST).unwrap(), Some(serde_json::Value::Null));
         assert!(!build_config_view(&state).unwrap().privacy.model_notice_accepted);
         assert_eq!(generation(), 2);
+    }
+
+    #[test]
+    fn 切换协议时废弃旧凭据与授权并拒绝非法目的地() {
+        use crate::pipeline::model_client::{Protocol, Credential, KeySource};
+        let state = state();
+        *state.credential.lock().unwrap() = Credential::new(uuid::Uuid::new_v4().to_string(), KeySource::Dpapi);
+        settings_repo::set_bool(&state.db, keys::NOTICE_MODEL, true).unwrap();
+        let change = |model: &str| ConfigPatch {
+            advanced: Some(AdvancedSettingsPatch {
+                model: Some(model.into()),
+                protocol: Some(Protocol::Gemini),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert!(apply_patch(&state, &change("test?invalid")).is_err());
+        assert_eq!(state.key_source(), KeySource::Dpapi);
+        assert_eq!(build_config_view(&state).unwrap().advanced.protocol, Protocol::Chat);
+        apply_patch(&state, &change("test-1")).unwrap();
+        let view = build_config_view(&state).unwrap();
+        assert_eq!(view.advanced.protocol, Protocol::Gemini);
+        assert!(!view.privacy.model_notice_accepted);
+        assert_eq!(state.key_source(), KeySource::None);
+        assert_eq!(settings_repo::get(&state.db, keys::KEY_VERIFIED_SOURCE).unwrap().as_deref(), Some("none"));
+        assert_eq!(*state.key_test_generation.lock().unwrap(), 1);
+        assert!(!state.model().test().ok);
     }
 
     #[test]

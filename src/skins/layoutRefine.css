@@ -282,7 +282,7 @@
   padding: 12px 14px;
   border-radius: var(--wp-radius-sm);
   background: var(--wp-quote-bg);
-  border: 1px solid var(--wp-hairline);
+  border: 0;
   display: grid;
   gap: 7px;
   font-size: 12.5px;
@@ -302,7 +302,9 @@
   word-break: break-all;
   overflow-wrap: anywhere;
 }
-:root[data-skin] .wp-protocol-model { font-weight: 600; }
+:root[data-skin] .wp-protocol-model { font-weight: 600; overflow-wrap: anywhere; }
+:root[data-skin] .wp-service-card select.wp-input { min-height: 36px; padding-block: 4px; }
+:root[data-skin] .wp-field-hint code { overflow-wrap: anywhere; }
 :root[data-skin] .wp-key-source-guide {
   display: flex;
   flex-wrap: wrap;

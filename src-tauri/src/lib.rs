@@ -308,7 +308,7 @@ fn bootstrap_state(app: &AppHandle) -> error::AppResult<AppState> {
     }
     // 进程启动时恢复连接态：已保存的凭据只在测试通过后落盘，环境变量凭据由下一次读取校验。
     // 否则首次调度前岛会误报「读取未连接」，即使凭据和读取授权都已配置。
-    let startup_conn = if crate::pipeline::model_client::resolve_credential().is_some() { "ok" } else { "noKey" };
+    let startup_conn = if state.key_source() != crate::pipeline::model_client::KeySource::None { "ok" } else { "noKey" };
     if let Ok(mut slot) = state.island.lock() {
         slot.conn = startup_conn.to_string();
     }

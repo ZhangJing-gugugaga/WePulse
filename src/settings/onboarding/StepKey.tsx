@@ -1,5 +1,5 @@
 import { ServiceConfigCard } from '../sections/ServiceConfigCard';
-import { canTestService } from '../sections/serviceSettings';
+import { canTestService, verificationRequest } from '../sections/serviceSettings';
 /**
  * 引导第 3 步：一屏讲清读取与外发范围 + 区分「公司已预配」与「自行配置」。
  */
@@ -33,6 +33,12 @@ export function StepKey({
   const [error, setError] = useState('');
 
   useEffect(() => {
+    setKeySource(initialSource);
+    setSecret('');
+    setError('');
+    setDirty(false);
+    setResult(null);
+    setBusy(initialSource === 'dpapi');
     if (initialSource !== 'dpapi') return;
     let active = true;
     void invokeCmd('key_status', {})
@@ -48,7 +54,7 @@ export function StepKey({
     return () => {
       active = false;
     };
-  }, [initialSource]);
+  }, [initialSource, cfg.advanced.baseUrl, cfg.advanced.model, cfg.advanced.protocol]);
 
   const test = async (): Promise<void> => {
     if (!canTestService(dirty, busy, secret)) return;
@@ -56,11 +62,12 @@ export function StepKey({
     setResult(null);
     setError('');
     try {
-      const res = await invokeCmd('key_test_and_save', { secret: secret.trim() }, 25_000);
+      const res = await invokeCmd('key_test_and_save', verificationRequest(cfg.advanced, secret), 25_000);
       setResult(res);
       if (res.ok) {
         setSecret('');
         setKeySource(keySource === 'env' ? 'env' : 'dpapi');
+        await onChanged();
       }
     } catch (e) {
       setError(toAppError(e).userMessage);
@@ -79,7 +86,7 @@ export function StepKey({
     <div className="wp-step">
       <h2 className="wp-step-title">设置 AI 密钥，让 AI 帮你挑待办</h2>
       <p className="wp-step-desc">
-        连接方式是 <strong>OpenAI 兼容接口（Chat Completions）</strong>。选好服务商、粘贴后台领到的密钥即可；不想用 AI 可点左下角「先手动记待办」。
+        选好服务商，保存接口配置后粘贴密钥。测试不会携带聊天消息。也可以点左下角「先手动记待办」。
       </p>
 
       <dl className="wp-scope-summary">
@@ -121,7 +128,7 @@ export function StepKey({
             <div className="wp-card-note">
               {keySource === 'dpapi'
                 ? '本机已保存过密钥，状态：' + sourceText.status + '。重新粘贴可替换。'
-                : sourceText.status + '。密钥一般在服务商后台「API Keys」页面生成，是一串以 sk- 开头的字符。'}
+                : sourceText.status + '。密钥通常在服务商后台的「API Keys」页面生成。'}
             </div>
             <label className="wp-field">
               <span className="wp-field-label">API 密钥</span>
@@ -129,8 +136,8 @@ export function StepKey({
                 className="wp-input"
                 type="password"
                 value={secret}
-                placeholder={keySource === 'dpapi' ? '已保存，重新粘贴可覆盖' : '粘贴密钥（形如 sk-...）'}
-                disabled={busy}
+                placeholder={keySource === 'dpapi' ? '已保存，重新粘贴可覆盖' : '粘贴 API 密钥'}
+                disabled={busy || dirty}
                 onChange={(e) => {
                   setSecret(e.target.value);
                   setResult(null);

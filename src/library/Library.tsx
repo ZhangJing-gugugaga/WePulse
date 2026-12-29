@@ -71,8 +71,8 @@ export default function Library(){
     const dispose=listenAll({
       'wp://read-finished':()=>void reload(),
       'wp://todos-changed':({reason})=>['scope','groupRemoved','account'].includes(reason)?void reload(true):setRevision(v=>v+1),
-      'wp://settings-changed':()=>void reload(true),
-      'wp://conn-changed':()=>void reload(true),
+      'wp://settings-changed':()=>void reload(),
+      'wp://conn-changed':()=>void reload(),
     });
     return ()=>{dispose();request.current++;window.clearTimeout(timer.current);};
   },[reload]);
@@ -123,7 +123,9 @@ export default function Library(){
         {area==='moments'||area==='favorites'||area==='files'?<Archive section={area==='files'?'media':area} entryId={destination.entryId} locate={locate} notify={notify} back={area==='favorites'?()=>go('saved'):area==='files'?()=>go('media'):undefined}/>:
           area==='tasks'?<TaskList onMessage={locate} notify={notify} revision={revision}/>:
           area==='analytics'||area==='report'?<Analytics revision={revision} groups={groups} initialGroup={group} report={area==='report'} onMessage={locate}/>:
-          area==='assistant'?<Assistant groups={groups} initialGroup={group} onMessage={locate}/>:
+          area==='assistant'?<Assistant key={JSON.stringify([snapshot.config.advanced, snapshot.config.privacy,
+            snapshot.config.usage.capDailyCalls, snapshot.config.usage.capMonthlyCalls])}
+            groups={groups} initialGroup={group} onMessage={locate}/>:
           area==='contacts'||area==='records'?<Directory revision={revision} initial={group} records={area==='records'} searches={destination.searches} openRecord={openRecord} groups={groups} notify={notify} locate={(g,id)=>go('chats',g,id)}/>:
           area==='integration'?<Integration notify={notify}/>:
           area==='profiles'?<Profiles integration={()=>go('integration')} groups={groups} notify={notify} settings={()=>openSettings('wechat')}/>:

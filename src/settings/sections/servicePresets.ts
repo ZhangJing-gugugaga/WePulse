@@ -1,13 +1,14 @@
-/**
- * AI 识别服务商预设。
- *
- * 协议事实（与 `src-tauri/src/pipeline/model_client.rs` 保持一致）：
- * - OpenAI 兼容 Chat Completions：`POST {baseUrl}/chat/completions`（baseUrl 去掉末尾 `/` 后拼接）。
- * - 鉴权：`Authorization: Bearer <密钥>`；请求 `stream: true`（服务端忽略 stream 返回整包 JSON 也兼容）。
- * - 各预设地址与官方文档/控制台入口均经核实，不猜造内部路由。
- */
+import type { ModelProtocol } from '../../ipc/contract';
+
+export const PROTOCOLS = {
+  chat: { label: 'Chat Completions', auth: 'Bearer' },
+  responses: { label: 'OpenAI Responses', auth: 'Bearer' },
+  anthropic: { label: 'Anthropic Messages', auth: 'x-api-key' },
+  gemini: { label: 'Gemini generateContent', auth: 'x-goog-api-key' },
+} satisfies Record<ModelProtocol, { label: string; auth: string }>;
 
 export interface ServicePreset {
+  protocol?: ModelProtocol;
   id: string;
   name: string;
   shortName: string;
@@ -71,16 +72,47 @@ export const SERVICE_PRESETS: readonly ServicePreset[] = [
     consoleTip: '登录 OpenAI 开放平台 →「API keys」→「Create new secret key」，创建后完整复制 sk- 开头的字符串。',
     keyHint: '粘贴 sk- 开头的 OpenAI 密钥',
   },
+  {
+    id: 'openai-responses', name: 'OpenAI Responses', shortName: 'Responses', protocol: 'responses',
+    baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini',
+    consoleUrl: 'https://platform.openai.com/api-keys',
+    consoleTip: '使用 OpenAI 平台的 API 密钥。请求会关闭 Responses 的存储选项。',
+    keyHint: '粘贴 OpenAI API 密钥',
+  },
+  {
+    id: 'claude', name: 'Anthropic Claude', shortName: 'Claude', protocol: 'anthropic',
+    baseUrl: 'https://api.anthropic.com/v1', model: 'claude-haiku-4-5',
+    consoleUrl: 'https://platform.claude.com/settings/keys',
+    consoleTip: '在 Claude Console 的 API Keys 页面创建密钥。可在下方修改模型。',
+    keyHint: '粘贴 Anthropic API 密钥',
+  },
+  {
+    id: 'gemini', name: 'Google Gemini', shortName: 'Gemini', protocol: 'gemini',
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta', model: 'gemini-3.1-flash-lite',
+    consoleUrl: 'https://aistudio.google.com/apikey',
+    consoleTip: '在 Google AI Studio 中选择项目并创建 API 密钥。',
+    keyHint: '粘贴 Google AI Studio 的密钥',
+  },
 ];
 
 export function chatCompletionsUrl(baseUrl: string): string {
   return `${baseUrl.trim().replace(/\/+$/, '')}/chat/completions`;
 }
 
-/** 只按接口地址识别服务商，模型名允许用户自行修改后仍显示所属平台。 */
-export function matchPreset(baseUrl: string, model?: string): ServicePreset | undefined {
+export function requestUrl({ baseUrl, model, protocol = 'chat' }: { baseUrl: string; model: string; protocol?: ModelProtocol }): string {
+  const base = baseUrl.trim().replace(/\/+$/, '');
+  switch (protocol) {
+    case 'chat': return chatCompletionsUrl(base);
+    case 'responses': return base + '/responses';
+    case 'anthropic': return base + '/messages';
+    case 'gemini': return base + '/models/' + model.trim().replace(/^models\//, '') + ':generateContent';
+  }
+}
+
+/** 同一地址可使用不同的协议，改模型名仍保留平台指引。 */
+export function matchPreset(baseUrl: string, model?: string, protocol: ModelProtocol = 'chat'): ServicePreset | undefined {
   const normalized = baseUrl.trim().replace(/\/+$/, '');
-  const byUrl = SERVICE_PRESETS.filter((p) => p.baseUrl.replace(/\/+$/, '') === normalized);
+  const byUrl = SERVICE_PRESETS.filter((p) => p.baseUrl === normalized && (p.protocol ?? 'chat') === protocol);
   if (!byUrl.length) return undefined;
   return byUrl.find((p) => p.model === model) ?? byUrl[0];
 }

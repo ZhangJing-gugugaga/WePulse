@@ -294,8 +294,10 @@ export interface UsageSettings {
  * - `none`：当前没有密钥。
  */
 export type KeySource = 'env' | 'dpapi' | 'none';
+export type ModelProtocol = 'chat' | 'responses' | 'anthropic' | 'gemini';
 
 export interface AdvancedSettings {
+  protocol?: ModelProtocol;
   model: string;
   baseUrl: string;
   /** 密钥来源；后端未提供时按「未填写」处理 */
@@ -334,7 +336,7 @@ export interface ConfigPatch {
   display?: Partial<DisplaySettings>;
   privacy?: Partial<PrivacySettings>;
   /** 只允许改服务地址、更新地址与默认设置；`keySource` 由后端报告，前端不可写 */
-  advanced?: Partial<Pick<AdvancedSettings, 'model' | 'baseUrl' | 'updateUrl' | 'updateIgnoredVersion'>>;
+  advanced?: Partial<Pick<AdvancedSettings, 'protocol' | 'model' | 'baseUrl' | 'updateUrl' | 'updateIgnoredVersion'>>;
   /** 用量上限可调（真实余额以服务商返回为准，这里只是本机估算上限） */
   usage?: Partial<Pick<UsageSettings, 'capDailyCalls' | 'capMonthlyCalls'>>;
 }
@@ -801,7 +803,7 @@ export interface CommandMap {
    */
   wx_set_storage_root: { args: { path: string }; result: void };
   key_status: { args: Record<string, never>; result: KeyStatus };
-  key_test_and_save: { args: { secret: string }; result: TestResult };
+  key_test_and_save: { args: { secret: string; baseUrl: string; model: string; protocol: ModelProtocol }; result: TestResult };
   key_clear: { args: Record<string, never>; result: void };
 
   // 群与选群

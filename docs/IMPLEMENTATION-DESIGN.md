@@ -343,9 +343,9 @@
 - 解析结果必须 `<= now` 时仍保留（进入过期置顶），不改写。
 - 模型返回的 `dueDate/dueTime` 与本地解析冲突时，**以本地解析为准**，并把 `dueRaw` 一起存下便于用户核对。
 
-### 3.8 识别服务调用契约（**已于 2026-12-11 实测验证**）
+### 3.8 识别服务调用契约
 
-端点与模型来自 `preset.json`，不在代码里硬编码：
+默认服务来自 `preset.json`，用户配置覆盖预置。Chat Completions 保留流式请求。其他三种协议使用完整 JSON 响应，统一拒绝截断、拒答、空正文和工具调用。Responses 使用 `/responses` 且关闭存储，Anthropic 使用 `/messages`，Gemini 使用 `/models/{model}:generateContent`。实际路径、鉴权及响应字段由 `pipeline/model_client/protocol.rs` 统一处理。
 
 ```
 POST {baseUrl}/chat/completions          // baseUrl = https://aiping.cn/api/v1
@@ -356,7 +356,7 @@ Accept: text/event-stream
 { "model": "Hy4-Flash", "stream": true, "temperature": 0,
   "messages": [ {"role":"system","content":"<固定提示词，要求只输出 JSON>"},
                 {"role":"user","content":"<最小上下文 JSON>"} ],
-  "max_tokens": 1200 }
+  "max_tokens": 8192 }
 ```
 
 **SSE 解析契约（`OpenAiCompatClient`）**
@@ -367,7 +367,7 @@ Accept: text/event-stream
 - 非 SSE（服务端忽略 `stream`）时 `content-type` 为 `application/json`：整包解析 `choices[0].message.content` 再转 `ModelOutput`。两条路径都要实现，同一解析出口。
 - HTTP 状态映射：`401/403 → MODEL_AUTH`；`402/429 → MODEL_BALANCE / MODEL_RATE_LIMIT`（按服务端 message 关键词区分，无法区分时按 `MODEL_RATE_LIMIT` 计可重试）；`5xx/连接失败 → MODEL_TIMEOUT`（可重试）；`200` 但内容为空或解析失败 → `MODEL_BAD_OUTPUT`（进「待分析」）。
 - **密钥绝不写入日志**：请求头在 `tracing` 中只打印 `Authorization: Bearer [REDACTED_KEY]`。
-- `key_test_and_save` 复用同一客户端，发一条最小请求（`max_tokens: 1`，`stream: false`）只判可用性，**不消耗业务上下文**。
+- `key_test_and_save` 先核对当前服务地址、协议与模型，再用界面输入的密钥发送不含业务上下文的验证请求。更换地址或协议使旧验证、凭据来源与模型授权失效。旧请求即使成功也不能写回。重新测试成功后只允许该次验证的来源生效。
 
 ---
 
@@ -660,7 +660,7 @@ interface ConfigPatch {
 | `wx_set_storage_root` | `{ path: string }` | `void` | 路径不可用时提示重新选择 |
 | `wx_detect` | `{}` | `WxDetect` | 不抛错，`available:false` + `reason` |
 | `key_status` | `{}` | `{ present: boolean; lastResult?: TestResult }` | `DB_ERROR` |
-| `key_test_and_save` | `{ secret: string }` | `TestResult` | 不抛错，结果在 `kind` |
+| `key_test_and_save` | `{ secret, baseUrl, model, protocol }` | `TestResult` | 服务结果看 `kind`，配置变化时拒绝过期验证 |
 | `key_clear` | `{}` | `void` | `DB_ERROR` |
 
 ```ts
@@ -1003,7 +1003,7 @@ sequenceDiagram
     U->>ST: 确认账号风险提示
     ST->>IPC: cfg_patch({privacy:{wxRiskAccepted:true}})
     U->>ST: Step3 粘贴密钥 → 测试
-    ST->>IPC: key_test_and_save({secret})
+    ST->>IPC: key_test_and_save({secret,baseUrl,model,protocol})
     IPC-->>ST: TestResult{kind: ok|auth|balance|network}
     U->>ST: Step4 选群 + 确认本人昵称 + 首读范围(3天)
     ST->>IPC: groups_discover() → groups_apply(selections)

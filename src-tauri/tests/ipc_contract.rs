@@ -129,6 +129,7 @@ fn sample_view(key_source: &str) -> ConfigView {
             cap_monthly_calls: Some(3000),
         },
         advanced: AdvancedSettingsView {
+            protocol: Default::default(),
             model: "Hy4-Flash".to_string(),
             base_url: "https://aiping.cn/api/v1".to_string(),
             key_source: key_source.to_string(),

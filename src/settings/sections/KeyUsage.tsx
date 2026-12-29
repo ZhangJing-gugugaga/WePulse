@@ -2,7 +2,7 @@ import { ServiceConfigCard } from './ServiceConfigCard';
 /**
  * 设置 · AI 与密钥：选服务商 → 粘贴密钥测试 → 用量保护。
  *
- * - 明确告诉用户协议（OpenAI Chat Completions）、完整请求地址、密钥长什么样、去哪领。
+ * - 明确告诉用户协议、完整请求地址和领密钥的方式。
  * - 只展示本机估算消耗，不冒充服务商真实余额。
  * - 密钥值只在输入框里存在：不回显、不写本地存储、不进地址栏。
  */
@@ -13,21 +13,22 @@ import type { ConfigView, KeySource, TestResult } from '../../ipc/contract';
 import { invokeCmd } from '../../ipc/client';
 import { KEY_SOURCE_TEXT, KEY_TEST_TEXT, toAppError } from '../../lib/labels';
 import { DiagnosticCopy } from '../../components/DiagnosticCopy';
-import { callLimit, usageWarning, canTestService } from './serviceSettings';
-import { chatCompletionsUrl, matchPreset } from './servicePresets';
+import { callLimit, usageWarning, canTestService, verificationRequest } from './serviceSettings';
+import { requestUrl, matchPreset, PROTOCOLS } from './servicePresets';
 import { EVT } from '../../ipc/contract';
 import { listenEvent } from '../../ipc/events';
 
 export interface KeyUsageProps {
   cfg: ConfigView;
   onChanged: () => Promise<void>;
+  onPrivacy: () => void;
 }
 
 function yuan(micro: number): string {
   return (micro / 1_000_000).toFixed(2);
 }
 
-export function KeyUsage({ cfg, onChanged }: KeyUsageProps): React.ReactElement {
+export function KeyUsage({ cfg, onChanged, onPrivacy }: KeyUsageProps): React.ReactElement {
   const [secret, setSecret] = useState('');
   const [result, setResult] = useState<TestResult | null>(null);
   const [busy, setBusy] = useState(false);
@@ -40,10 +41,15 @@ export function KeyUsage({ cfg, onChanged }: KeyUsageProps): React.ReactElement 
   const keySource: KeySource = cfg.advanced.keySource ?? 'none';
   const fromEnv = keySource === 'env';
   const sourceText = KEY_SOURCE_TEXT[keySource];
-  const preset = matchPreset(cfg.advanced.baseUrl, cfg.advanced.model);
+  const preset = matchPreset(cfg.advanced.baseUrl, cfg.advanced.model, cfg.advanced.protocol);
 
   useEffect(() => {
     const id = ++version.current;
+    setSecret('');
+    setError('');
+    setResult(null);
+    setConfirmClear(false);
+    setDirty(false);
     void invokeCmd('key_status', {})
       .then((s) => {
         if (id === version.current && s.present && s.lastResult) setResult(s.lastResult);
@@ -52,7 +58,7 @@ export function KeyUsage({ cfg, onChanged }: KeyUsageProps): React.ReactElement 
         if (id === version.current) setError('暂时没能核实上一次的测试结果，请重新测试一次。');
       });
     return () => { version.current++; };
-  }, [cfg.advanced.baseUrl, cfg.advanced.model]);
+  }, [cfg.advanced.baseUrl, cfg.advanced.model, cfg.advanced.protocol]);
 
   useEffect(() => listenEvent(EVT.usageChanged, () => void onChanged()), [onChanged]);
 
@@ -81,7 +87,7 @@ export function KeyUsage({ cfg, onChanged }: KeyUsageProps): React.ReactElement 
     setBusy(true);
     setError('');
     try {
-      const res = await invokeCmd('key_test_and_save', { secret: secret.trim() }, 25_000);
+      const res = await invokeCmd('key_test_and_save', verificationRequest(cfg.advanced, secret), 25_000);
       setResult(res);
       if (res.ok) setSecret('');
       await onChanged();
@@ -120,7 +126,7 @@ export function KeyUsage({ cfg, onChanged }: KeyUsageProps): React.ReactElement 
       <div className="wp-card">
         <div className="wp-card-title">2. 粘贴你的密钥（API Key）</div>
         <p className="wp-card-note">
-          密钥就是你在上面服务商后台创建的那串密码（通常以 <code>sk-</code> 开头）。
+          使用服务商提供的 API 密钥。
           {preset ? `「${preset.shortName}」的密钥请在上方「去领密钥」打开的页面里创建后复制。` : '如果使用自己的接口，请向你购买服务的平台索取密钥。'}
         </p>
         <div className={`wp-key-status ${keySource !== 'none' ? 'is-ready' : ''}`}>
@@ -132,7 +138,7 @@ export function KeyUsage({ cfg, onChanged }: KeyUsageProps): React.ReactElement 
                 ? '这台电脑已通过环境变量提供密钥，无需重复填写。'
                 : keySource === 'dpapi'
                   ? '密钥已加密保存在本机。换密钥时重新粘贴即可。'
-                  : preset?.keyHint ?? '粘贴密钥（形如 sk-...），下面点「测试并保存」'}
+                  : preset?.keyHint ?? '粘贴密钥后点「测试并保存」'}
             </span>
           </div>
         </div>
@@ -144,18 +150,19 @@ export function KeyUsage({ cfg, onChanged }: KeyUsageProps): React.ReactElement 
               <input
                 className="wp-input"
                 type="password"
+                aria-label="API 密钥"
+                aria-describedby="service-test-destination"
                 value={secret}
-                placeholder={keySource === 'dpapi' ? '已保存（输入新密钥可替换）' : preset?.keyHint ?? '粘贴 sk- 开头的密钥'}
-                disabled={busy}
+                placeholder={keySource === 'dpapi' ? '已保存（输入新密钥可替换）' : preset?.keyHint ?? '粘贴服务商提供的密钥'}
+                disabled={busy || dirty}
                 onChange={(e) => { version.current++; setSecret(e.target.value); setResult(null); setError(''); setConfirmClear(false); }}
                 autoComplete="off"
                 spellCheck={false}
               />
-              <span className="wp-field-hint">
-                点测试只会向 <code>{chatCompletionsUrl(cfg.advanced.baseUrl)}</code> 发一条验证请求（带上 <code>Bearer</code> 密钥，不带任何聊天消息），确认能用后加密保存在这台电脑上。
+              <span id="service-test-destination" className="wp-field-hint">
+                {dirty ? '请先保存或取消上方更改。' : <>测试只向 <code>{requestUrl(cfg.advanced)}</code> 发送验证请求，使用 <code>{PROTOCOLS[cfg.advanced.protocol ?? 'chat'].auth}</code> 鉴权，不带聊天消息。通过后在本机加密保存。</>}
               </span>
             </label>
-            {dirty && <p role="status" className="wp-card-note">上方接口地址改过还没保存，请先保存接口配置再测试。</p>}
             <div className="wp-card-actions">
               <button
                 type="button"
@@ -186,7 +193,11 @@ export function KeyUsage({ cfg, onChanged }: KeyUsageProps): React.ReactElement 
         {result && text ? (
           <div className={result.ok ? 'wp-test-result wp-test-result--ok' : 'wp-test-result wp-test-result--warn'} role="status">
             <div className="wp-card-title">{text.message}</div>
-            <div className="wp-card-note">{result.ok ? '已可用，去「微信与群聊」开启自动整理即可。' : text.nextAction}</div>
+            <div className="wp-card-note">{result.ok
+              ? cfg.privacy.modelNoticeAccepted ? '已允许使用此服务整理选中的聊天。' : '尚未允许发送聊天文字。'
+              : text.nextAction}</div>
+            {result.ok && !cfg.privacy.modelNoticeAccepted &&
+              <button type="button" className="wp-btn wp-btn--ghost" onClick={onPrivacy}>查看 AI 整理授权</button>}
             {!result.ok && (result.kind === 'badModel' || result.kind === 'unknown') ? <DiagnosticCopy /> : null}
           </div>
         ) : null}

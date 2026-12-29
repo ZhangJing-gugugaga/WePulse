@@ -152,7 +152,7 @@ sequenceDiagram
     U->>ST: 确认账号风险提示
     ST->>IPC: cfg_patch({privacy:{wxRiskAccepted:true}})
     U->>ST: Step3 粘贴密钥 → 测试
-    ST->>IPC: key_test_and_save({secret})
+    ST->>IPC: key_test_and_save({secret,baseUrl,model,protocol})
     IPC-->>ST: TestResult{ok|auth|balance|network}
     U->>ST: Step4 选群 + 本人昵称 + 首读范围(3天)
     ST->>IPC: groups_discover() → groups_apply(selections)

@@ -249,7 +249,7 @@ fn ask(state: &AppState, request: &AssistantRequest) -> AppResult<AssistantState
             &ticket.model,
             state.preset.timeout_ms,
             Some(credential),
-        );
+        ).with_protocol(ticket.protocol);
         verify()?;
         let result = client.assistant_json(context::SYSTEM, &batch.payload);
         let input = ModelResult::estimate_tokens(

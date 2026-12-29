@@ -103,12 +103,7 @@ pub struct AppState {
 impl AppState {
     /// 构造：打开数据库、解析凭据、按需装配客户端。
     pub fn new(db: Db, preset: Preset, work_dir: PathBuf) -> Self {
-        // 回放和内存数据库不继承桌面用户凭据，也不向其配置的服务发送测试数据。
-        let credential = if db.path() == std::path::Path::new(":memory:") {
-            None
-        } else {
-            model_client::resolve_credential()
-        };
+        let credential = verified_credential(&db);
         let model = build_model(&preset, &db, &credential);
         Self {
             integration: Mutex::default(),
@@ -183,7 +178,7 @@ impl AppState {
 
     /// 重新解析凭据并重建客户端（`key_test_and_save` / `key_clear` 后调用）。
     pub fn refresh_credential(&self) {
-        let credential = model_client::resolve_credential();
+        let credential = verified_credential(&self.db);
         let model = build_model(&self.preset, &self.db, &credential);
         if let Ok(mut slot) = self.model.lock() {
             *slot = model;
@@ -386,6 +381,20 @@ impl NotifyState {
     }
 }
 
+// 回放不继承桌面用户凭据。切换目的地后只允许该服务验证过的来源，
+// 即使下次启动环境变量消失，也不能回退到旧服务保存在磁盘上的密钥。
+fn verified_credential(db: &Db) -> Option<Credential> {
+    if db.path() == std::path::Path::new(":memory:") {
+        return None;
+    }
+    let source = settings_repo::get(db, crate::config::keys::KEY_VERIFIED_SOURCE).ok()?;
+    if source.as_deref() == Some("none") {
+        return None;
+    }
+    let credential = model_client::resolve_credential()?;
+    source.as_deref().is_none_or(|s| s == credential.source.as_str()).then_some(credential)
+}
+
 /// 按凭据装配客户端：无密钥时也不构造网络客户端，返回一个永远报 `MODEL_NO_KEY` 的空实现。
 fn build_model(
     preset: &Preset,
@@ -396,16 +405,17 @@ fn build_model(
         // 无密钥时也**不构造**网络客户端，避免任何「误发请求」的可能
         return Arc::new(MissingKeyModel);
     };
-    let base_url =
-        settings_repo::get_or(db, crate::config::keys::BASE_URL, &preset.base_url).unwrap_or_else(|_| preset.base_url.clone());
-    let model =
-        settings_repo::get_or(db, crate::config::keys::MODEL, &preset.model).unwrap_or_else(|_| preset.model.clone());
+    let (Ok(base_url), Ok(model), Ok(protocol)) = (
+        settings_repo::get_or(db, crate::config::keys::BASE_URL, &preset.base_url),
+        settings_repo::get_or(db, crate::config::keys::MODEL, &preset.model),
+        model_client::Protocol::from_db(db),
+    ) else { return Arc::new(MissingKeyModel); };
     Arc::new(OpenAiCompatClient::new(
         &base_url,
         &model,
         preset.timeout_ms,
         Some(credential.clone()),
-    ))
+    ).with_protocol(protocol))
 }
 
 /// 无密钥占位客户端：任何调用都返回 `MODEL_NO_KEY`（不去请求网络）。

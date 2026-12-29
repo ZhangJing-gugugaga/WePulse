@@ -473,6 +473,7 @@ with zipfile.ZipFile(file) as z:
     await sleep(250);
     await assert.rejects(fetch(origin+'/health'));
     console.log('PASS native start, unauthenticated read denied, stop closes port');
+    await require('./model.native.cjs')({p,nav,click,win:second.win});
     await nav('切换皮肤');
     await picker.locator('[data-sample=ink]').click();
     await click(picker,'深色');
@@ -514,6 +515,12 @@ with zipfile.ZipFile(file) as z:
     for(const page of [lock,await third.win('panel'),await third.win('island')])
       assert.equal(await checkInk(page),savedInk);
     console.log('PASS native dark ink palette restored after restart across three windows');
+    const modelSettings=await lock.evaluate(async()=>{
+      const cfg=await window.__TAURI_INTERNALS__.invoke('cfg_get');
+      return [cfg.advanced.protocol,cfg.advanced.keySource,cfg.privacy.modelNoticeAccepted];
+    });
+    assert.deepEqual(modelSettings,['gemini','none',false]);
+    console.log('PASS native restart keeps prior service credential inactive');
     await lock.locator('.lb-rail').getByRole('button',{name:'其他资料',exact:true}).click();
     await click(lock,'搜索记录');
     await lock.locator('.lb-data tbody').getByText('核对合同',{exact:true}).waitFor();

@@ -1546,9 +1546,13 @@ const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K>
     if (patch.advanced) {
       const baseUrl = (patch.advanced.baseUrl ?? cfg.advanced.baseUrl).trim().replace(/\/+$/, '');
       const model = (patch.advanced.model ?? cfg.advanced.model).trim();
-      const changed = baseUrl !== cfg.advanced.baseUrl.replace(/\/+$/, '');
+      const protocol = patch.advanced.protocol ?? cfg.advanced.protocol ?? 'chat';
+      const changed = baseUrl !== cfg.advanced.baseUrl.replace(/\/+$/, '') || protocol !== (cfg.advanced.protocol ?? 'chat');
       if (changed || model !== cfg.advanced.model) lastTestResult = undefined;
-      if (changed) cfg.privacy = { ...cfg.privacy, modelNoticeAccepted: false };
+      if (changed) {
+        cfg.privacy = { ...cfg.privacy, modelNoticeAccepted: false };
+        keyPresent = false;
+      }
       const defaultUpdateUrl = cfg.advanced.defaultUpdateUrl ?? 'https://moonzj.com/wepulse/latest.json';
       const nextUpdateUrl = patch.advanced.updateUrl !== undefined
         ? (patch.advanced.updateUrl.trim() || defaultUpdateUrl)
@@ -1558,6 +1562,7 @@ const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K>
         : cfg.advanced.updateIgnoredVersion;
       cfg.advanced = {
         ...cfg.advanced,
+        protocol,
         baseUrl,
         model,
         updateUrl: nextUpdateUrl,
@@ -1711,6 +1716,9 @@ const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K>
   key_status: () => ({ present: keyPresent, lastResult: lastTestResult }),
 
   key_test_and_save: (args) => {
+    if (args.baseUrl !== cfg.advanced.baseUrl || args.model !== cfg.advanced.model || args.protocol !== (cfg.advanced.protocol ?? 'chat')) {
+      throw makeAppError('CANCELLED', '模型配置已变更，请重新核对服务。');
+    }
     const secret = (args.secret ?? '').trim();
     let result: TestResult;
     if (secret.length === 0) {

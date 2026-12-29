@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import { ExternalLink } from 'lucide-react';
-import type { ConfigView } from '../../ipc/contract';
+import type { ConfigView, ModelProtocol } from '../../ipc/contract';
 import { invokeCmd } from '../../ipc/client';
 import { toAppError } from '../../lib/labels';
 import { serviceChanges, validServiceAddress } from './serviceSettings';
-import { SERVICE_PRESETS, chatCompletionsUrl, matchPreset } from './servicePresets';
+import { SERVICE_PRESETS, PROTOCOLS, requestUrl, matchPreset } from './servicePresets';
 
 interface Props {
   cfg: ConfigView;
@@ -13,61 +13,52 @@ interface Props {
   onDirty: (dirty: boolean) => void;
 }
 
-/**
- * AI 服务商与接口配置：
- * - 默认只需选服务商（自动填好接口地址与模型名），手填地址/模型收进折叠区。
- * - 明确展示协议（OpenAI 兼容 Chat Completions）、完整请求 URL 与 Bearer 鉴权方式。
- */
 export function ServiceConfigCard({ cfg, busy, onChanged, onDirty }: Props) {
   const [baseUrl, setAddress] = useState(cfg.advanced.baseUrl);
   const [modelName, setName] = useState(cfg.advanced.model);
+  const [protocol, setProtocol] = useState<ModelProtocol>(cfg.advanced.protocol ?? 'chat');
   const [svcBusy, setSvcBusy] = useState(false);
   const [svcMsg, setSvcMsg] = useState('');
   const [error, setError] = useState('');
   const [manualOpen, setManualOpen] = useState(false);
-  const { dirty, patch } = serviceChanges(cfg.advanced, baseUrl, modelName);
-  const activePreset = matchPreset(cfg.advanced.baseUrl, cfg.advanced.model);
-  const effectiveAddress = dirty ? baseUrl : cfg.advanced.baseUrl;
+  const { dirty, patch } = serviceChanges(cfg.advanced, baseUrl, modelName, protocol);
+  const activePreset = matchPreset(baseUrl, modelName, protocol);
+  const valid = validServiceAddress(baseUrl);
+  const validModel = !!modelName.trim() && (protocol !== 'gemini' || /^(models\/)?[a-z0-9._-]+$/i.test(modelName.trim()));
 
-  async function choosePreset(id: string) {
+  function edit(address: string, name: string, next: ModelProtocol = 'chat') {
+    setAddress(address);
+    setName(name);
+    setProtocol(next);
+    onDirty(serviceChanges(cfg.advanced, address, name, next).dirty);
     setError('');
     setSvcMsg('');
+  }
+
+  function choosePreset(id: string) {
     if (id === 'custom') {
       setManualOpen(true);
       return;
     }
     const preset = SERVICE_PRESETS.find((p) => p.id === id);
     if (!preset || svcBusy || busy) return;
-    setSvcBusy(true);
-    try {
-      if (cfg.advanced.baseUrl !== preset.baseUrl || cfg.advanced.model !== preset.model) {
-        await invokeCmd('cfg_patch', { patch: serviceChanges(cfg.advanced, preset.baseUrl, preset.model).patch });
-      }
-      setAddress(preset.baseUrl);
-      setName(preset.model);
-      onDirty(false);
-      await onChanged();
-      setSvcMsg(`已填好${preset.shortName}的接口地址和模型名。`);
-    } catch (e) {
-      setError(toAppError(e).userMessage);
-    } finally {
-      setSvcBusy(false);
-    }
+    edit(preset.baseUrl, preset.model, preset.protocol);
+    setManualOpen(false);
   }
 
   async function saveService() {
-    if (!validServiceAddress(baseUrl)) {
-      setError('请填写完整的服务地址（以 https:// 开头，到 /v1 这一层即可，不要填 /chat/completions 或账号密码）。');
+    if (!valid) {
+      setError('请填 HTTPS 根地址，去掉具体请求路径、账号和查询参数。本机回环地址可用 HTTP。');
       return;
     }
-    if (!modelName.trim()) return setError('请填写模型名称，例如 deepseek-chat 或 qwen-plus。');
+    if (!validModel) return setError('请核对模型名称。Gemini 模型名仅支持字母、数字、点、横线和下划线。');
     setSvcBusy(true);
     setError('');
     try {
       await invokeCmd('cfg_patch', { patch });
       await onChanged();
       onDirty(false);
-      setSvcMsg('接口配置已保存');
+      setSvcMsg(patch.privacy ? '已切换服务，请重新填写密钥并测试。' : '接口配置已保存');
     } catch (e) {
       setError(toAppError(e).userMessage);
     } finally {
@@ -79,7 +70,7 @@ export function ServiceConfigCard({ cfg, busy, onChanged, onDirty }: Props) {
     <div className="wp-card wp-service-card">
       <div className="wp-card-title">1. 选择 AI 服务商</div>
       <p className="wp-card-note">
-        连接方式是 <strong>OpenAI 兼容接口（Chat Completions）</strong>，密钥在服务商后台领取后粘贴到下面即可。
+        选择预设或自定义接口。待办识别、文章摘要和聊天助手共用这项设置。
       </p>
 
       <div className="wp-preset-grid" role="group" aria-label="选择 AI 服务商">
@@ -88,7 +79,7 @@ export function ServiceConfigCard({ cfg, busy, onChanged, onDirty }: Props) {
             key={preset.id}
             type="button"
             className="wp-preset-chip"
-            aria-pressed={activePreset?.id === preset.id}
+            aria-pressed={!manualOpen && activePreset?.id === preset.id}
             disabled={svcBusy || busy}
             onClick={() => void choosePreset(preset.id)}
           >
@@ -109,15 +100,15 @@ export function ServiceConfigCard({ cfg, busy, onChanged, onDirty }: Props) {
       <div className="wp-service-protocol" aria-label="接口协议与请求地址">
         <div className="wp-protocol-row">
           <span className="wp-protocol-label">接口协议</span>
-          <span>OpenAI Chat Completions（HTTPS POST · Bearer 密钥鉴权）</span>
+          <span>{PROTOCOLS[protocol].label} · {PROTOCOLS[protocol].auth}</span>
         </div>
         <div className="wp-protocol-row">
           <span className="wp-protocol-label">请求地址</span>
-          <code className="wp-protocol-url">{chatCompletionsUrl(effectiveAddress) || 'https://你的接口地址/v1/chat/completions'}</code>
+          <code className="wp-protocol-url">{valid && validModel ? requestUrl(patch.advanced) : '请核对接口地址和模型名称'}</code>
         </div>
         <div className="wp-protocol-row">
-          <span className="wp-protocol-label">当前模型</span>
-          <span className="wp-protocol-model">{dirty ? modelName : cfg.advanced.model || '未填写'}</span>
+          <span className="wp-protocol-label">{dirty ? '待保存模型' : '当前模型'}</span>
+          <span className="wp-protocol-model">{modelName || '未填写'}</span>
         </div>
       </div>
 
@@ -138,20 +129,22 @@ export function ServiceConfigCard({ cfg, busy, onChanged, onDirty }: Props) {
         </div>
       ) : null}
 
-      {error && <p role="alert" className="wp-error">{error}</p>}
-      <div className="wp-card-actions wp-service-msg-row">
-        {svcMsg ? <span className="wp-card-note" role="status">{svcMsg}</span> : null}
-      </div>
-
       <details
         className="wp-service-advanced"
         open={manualOpen}
         onToggle={(e) => setManualOpen(e.currentTarget.open)}
       >
-        <summary>手动修改接口地址与模型名（一般不用改）</summary>
+        <summary>自定义协议、接口地址和模型</summary>
         <p className="wp-card-note">
-          填到 <code>/v1</code>（或平台指定的 Base URL）即可，程序会自动请求 <code>/chat/completions</code>，不要重复带上。更换服务商地址后需重新确认「AI 自动整理」开关。
+          填写服务商提供的根地址，保留版本号。上方会自动补全请求路径。本机服务可用 http://127.0.0.1 加端口。
         </p>
+        <label className="wp-field">
+          <span className="wp-field-label">请求协议</span>
+          <select className="wp-input" value={protocol} disabled={svcBusy || busy}
+            onChange={(e) => edit(baseUrl, modelName, e.target.value as ModelProtocol)}>
+            {Object.entries(PROTOCOLS).map(([value, info]) => <option value={value} key={value}>{info.label}</option>)}
+          </select>
+        </label>
         <label className="wp-field">
           <span className="wp-field-label">接口地址（Base URL）</span>
           <input
@@ -161,12 +154,7 @@ export function ServiceConfigCard({ cfg, busy, onChanged, onDirty }: Props) {
             autoComplete="off"
             spellCheck={false}
             placeholder="https://api.deepseek.com/v1"
-            onChange={(e) => {
-              setSvcMsg('');
-              setError('');
-              setAddress(e.target.value);
-              onDirty(serviceChanges(cfg.advanced, e.target.value, modelName).dirty);
-            }}
+            onChange={(e) => edit(e.target.value, modelName, protocol)}
           />
         </label>
         <label className="wp-field">
@@ -177,15 +165,17 @@ export function ServiceConfigCard({ cfg, busy, onChanged, onDirty }: Props) {
             disabled={svcBusy || busy}
             spellCheck={false}
             placeholder="deepseek-chat"
-            onChange={(e) => {
-              setSvcMsg('');
-              setError('');
-              setName(e.target.value);
-              onDirty(serviceChanges(cfg.advanced, baseUrl, e.target.value).dirty);
-            }}
+            onChange={(e) => edit(baseUrl, e.target.value, protocol)}
           />
         </label>
+      </details>
+      {error && <p role="alert" className="wp-error">{error}</p>}
+      {svcMsg && <p className="wp-card-note" role="status">{svcMsg}</p>}
+      {dirty && <>
+        {patch.privacy && <p className="wp-card-note" role="status">保存后将停用旧密钥，需重新测试并确认 AI 自动整理。已有待办不受影响。</p>}
         <div className="wp-card-actions">
+          <button type="button" className="wp-btn wp-btn--ghost" disabled={svcBusy || busy}
+            onClick={() => edit(cfg.advanced.baseUrl, cfg.advanced.model, cfg.advanced.protocol)}>取消更改</button>
           <button
             type="button"
             className="wp-btn wp-btn--primary"
@@ -195,7 +185,7 @@ export function ServiceConfigCard({ cfg, busy, onChanged, onDirty }: Props) {
             {svcBusy ? '正在保存…' : '保存接口配置'}
           </button>
         </div>
-      </details>
+      </>}
     </div>
   );
 }
