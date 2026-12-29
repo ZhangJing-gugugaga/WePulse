@@ -26,8 +26,11 @@ async function onboarding(page) {
   await selected.first().click();
   assert.equal((await cfg(page)).groups.filter(group => group.selected).length, before);
   await page.locator('.wp-group-alias').first().fill('例子昵称，校对人');
-  await page.locator('.wp-step select').selectOption('7');
-  await page.getByRole('button', { name: /下一步，去选群/ }).click();
+  const range = page.getByRole('combobox', { name: '首次读取范围' });
+  await range.click();
+  await page.getByRole('option', { name: '最近 7 天', exact: true }).click();
+  assert.equal((await range.innerText()).trim(), '最近 7 天');
+  await page.getByRole('button', { name: /确认范围（\d+ 个会话）/ }).click();
   const start = page.getByRole('button', { name: '开始读取', exact: true });
   await start.waitFor();
   const saved = await cfg(page);
@@ -35,14 +38,19 @@ async function onboarding(page) {
   assert.equal(saved.groups.filter(group => group.selected).length, before - 1);
   assert.ok(saved.groups.some(group => group.myAliases.includes('校对人')));
   await start.click();
-  await page.locator('.wp-cov-list').waitFor();
+  // 模拟读取按会话串行运行，每个会话有六个 260 ms 的阶段。
+  await page.locator('.wp-cov-list').waitFor({ timeout: 5000 + before * 6 * 260 });
   const state = await page.evaluate(() => window.__wepulseMock.invoke('read_state', {}));
   assert.equal(state.trigger, 'initial');
+  assert.equal(state.running, false);
+  assert.equal(state.doneGroups, state.totalGroups);
+  assert.equal(await page.locator('.wp-cov-item').count(), state.totalGroups);
   await click(page, '打开待办清单');
   await page.waitForURL(/win=panel/);
-  await page.goto(page.url().replace('win=panel', 'win=settings').replace(/(&|\?)bucket=[^&]+/, ''));
-  await page.locator('details.wp-collapsible-card > summary').click();
-  await page.locator('details.wp-collapsible-card').evaluate(el => { el.open = true; });
+  await page.getByRole('button', { name: '更多工具与视图' }).waitFor();
+  // 模拟页面重新导航会重置内存配置，日常操作用已完成引导的样本。
+  await page.goto('/?win=settings&section=wechat&mock=panel');
+  await page.getByText('最近整理情况与漏读补查', { exact: true }).click();
   await click(page, '选最近 3 天');
   assert.ok(await page.locator('fieldset input:checked').count() >= 1);
   await click(page, '开始补读');
@@ -89,8 +97,7 @@ async function settings(page) {
     const over = await page.locator('main').evaluate(el => el.scrollWidth - el.clientWidth);
     assert.ok(over <= 1, title + ' 页面发生横向溢出');
     if (title === 'AI 与密钥') {
-      await page.locator('.wp-service-advanced > summary').nth(1).click().catch(() => {});
-      await page.locator('[name=daily]').first().evaluate(el => { el.closest('details').open = true; });
+      await page.getByText('设置每天 / 每月最多花多少（可选）', { exact: true }).click();
       const daily = page.locator('[name=daily]');
       const previous = (await cfg(page)).usage.capDailyCalls;
       await daily.fill('');
@@ -164,7 +171,7 @@ async function reminderScope(page) {
   await send('todos-changed', { reason: 'groupRemoved', changedIds: [] }, { groups: [] });
   await page.waitForTimeout(300);
   assert.equal(await card.textContent(), '个人手记');
-  await click(page, '忽略本次');
+  await click(page.getByRole('alertdialog'), '忽略');
   await cleared();
 }
 
@@ -178,7 +185,7 @@ async function main() {
     browser = await chromium.launch({ channel: 'msedge', headless: true });
     const open = async (scenario, daily = false, colorScheme = 'light') => {
       const viewport = colorScheme === 'light' ? { width: 720, height: 560 } : { width: 880, height: 720 };
-      const page = await browser.newPage({ viewport, colorScheme });
+      const page = await browser.newPage({ viewport, colorScheme, baseURL: server.resolvedUrls.local[0] });
       page.on('pageerror', error => errors.push(error.message));
       page.setDefaultTimeout(15000);
       await page.goto('http://127.0.0.1:53821/?win=settings&mock=' + scenario + (daily ? '&section=wechat' : ''));
