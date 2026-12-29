@@ -463,11 +463,9 @@
 :root[data-skin="glass"][data-pale="true"] .wp-settings-nav {
   background: transparent !important;
 }
-:root[data-skin="glass"] .wp-settings-brand,
 :root[data-skin="glass"] .wp-settings h2,
 :root[data-skin="glass"] .wp-settings h3,
 :root[data-skin="glass"] .wp-card-title { color: var(--m-ink); }
-:root[data-skin="glass"] .wp-settings-brand svg { color: var(--sk-accent) !important; }
 
 /* 凸起玻璃卡：更亮一层玻璃 + 静态内高光，不叠嵌套毛玻璃（保 60fps 与纯净度） */
 :root[data-skin="glass"] .wp-settings .wp-card:not(.wp-card--warn, .wp-card--ok) {

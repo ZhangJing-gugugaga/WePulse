@@ -472,11 +472,7 @@ pub fn dpapi_unprotect(cipher: &[u8]) -> Result<Vec<u8>, String> {
     }
 }
 
-/// 带原生标题栏的设置窗口专用：直接在主 HWND 上启用 Acrylic 模糊 + 淡玻璃色温。
-///
-/// 与无边框的 `apply_glass` 不同：不走子类回调、不拦截 `WM_NCPAINT`、不改 `SetWindowRgn`，
-/// 因此系统标题栏、最大化/最小化与 DWM 圆角全部照常工作；非玻璃皮肤的实色 `--wp-canvas`
-/// 会完整盖住原生模糊层，不受影响。失败时回退为无着色 BlurBehind。
+/// 设置窗口与自绘标题栏共享 Acrylic 底层。实色皮肤由 WebView 覆盖，失败时回退为 BlurBehind。
 pub fn apply_settings_acrylic(window: &WebviewWindow) -> tauri::Result<()> {
     use std::ffi::c_void;
     #[link(name = "kernel32")]

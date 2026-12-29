@@ -127,14 +127,6 @@
   background: var(--sk-paper-grid), var(--sk-base) !important;
   color: var(--sk-fg);
 }
-:root[data-skin="paper"] .wp-settings-brand {
-  font-family: var(--p-hand) !important;
-  font-size: 24px !important;
-  font-weight: 400 !important;
-  color: var(--sk-ribbon, var(--sk-accent)) !important;
-  letter-spacing: .08em;
-}
-:root[data-skin="paper"] .wp-settings-brand svg { color: var(--sk-ribbon) !important; }
 :root[data-skin="paper"] .wp-open-list-btn {
   background: var(--sk-ribbon, #a83a24) !important;
   border-radius: 3px !important;
@@ -356,11 +348,6 @@
   border-right: 2px solid rgba(0,0,0,0.4) !important;
   box-shadow: inset -1px 0 0 rgba(255,255,255,0.06) !important;
 }
-:root[data-skin="board"] .wp-settings-brand {
-  font-family: var(--wp-font-mono) !important;
-  letter-spacing: .1em;
-  color: var(--sk-accent) !important;
-}
 :root[data-skin="board"] .wp-nav-item {
   font-family: var(--wp-font-mono) !important;
   border-radius: 4px !important;
@@ -445,8 +432,7 @@
 :root[data-skin="vinyl"] .wp-list-heading,
 :root[data-skin="vinyl"] .wp-row-title,
 :root[data-skin="vinyl"] .wp-section-title,
-:root[data-skin="vinyl"] .wp-card-title,
-:root[data-skin="vinyl"] .wp-settings-brand {
+:root[data-skin="vinyl"] .wp-card-title {
   font-family: Georgia, 'Songti SC', 'STSong', 'SimSun', serif !important;
 }
 :root[data-skin="vinyl"] .wp-title-label { font-size: 18px !important; font-weight: 700; letter-spacing: .03em; }
@@ -511,11 +497,6 @@
   box-shadow: none !important;
   position: relative;
   overflow: hidden;
-}
-:root[data-skin="vinyl"] .wp-settings-brand {
-  color: var(--v-ink) !important;
-  font-size: 20px !important;
-  letter-spacing: .03em;
 }
 :root[data-skin="vinyl"] .wp-nav-item {
   border-radius: 999px !important;
@@ -601,8 +582,7 @@
 :root[data-skin="ink"] .wp-list-heading,
 :root[data-skin="ink"] .wp-list-heading--danger,
 :root[data-skin="ink"] .wp-section-title,
-:root[data-skin="ink"] .wp-card-title,
-:root[data-skin="ink"] .wp-settings-brand {
+:root[data-skin="ink"] .wp-card-title {
   font-family: 'KaiTi', 'STKaiti', 'Kaiti SC', serif !important;
 }
 :root[data-skin="ink"] .wp-title-label { font-size: 20px !important; font-weight: 400 !important; letter-spacing: .14em; }
@@ -679,13 +659,6 @@
   box-shadow: none !important;
 }
 :root[data-skin="ink"][data-pale="false"] .wp-settings-nav { background: rgba(255,255,255,0.03) !important; }
-:root[data-skin="ink"] .wp-settings-brand {
-  font-size: 25px !important;
-  font-weight: 400 !important;
-  letter-spacing: .16em;
-  color: var(--sk-fg) !important;
-}
-:root[data-skin="ink"] .wp-settings-brand svg { color: var(--sk-accent) !important; }
 :root[data-skin="ink"] .wp-nav-item {
   font-family: 'KaiTi', 'STKaiti', serif !important;
   font-size: 17px !important;
@@ -831,13 +804,6 @@
   border-right: 2px solid var(--sk-fg) !important;
   box-shadow: none !important;
 }
-:root[data-skin="print"] .wp-settings-brand {
-  font-size: 21px !important;
-  font-weight: 900 !important;
-  letter-spacing: -.02em;
-  color: var(--sk-accent) !important;
-}
-:root[data-skin="print"][data-pale="false"] .wp-settings-brand { color: var(--sk-accent) !important; }
 :root[data-skin="print"] .wp-open-list-btn {
   border-radius: 0 !important;
   border: 2px solid var(--sk-fg) !important;
@@ -1016,35 +982,20 @@
 }
 :root[data-skin="paper"] .wp-live-stage {
   background: color-mix(in srgb, var(--sk-base) 88%, #d9c49c) !important;
-  border: 1px solid rgba(120, 88, 42, 0.2) !important;
   border-radius: 4px !important;
 }
 :root[data-skin="paper"] .wp-live-card {
   background: var(--sk-grain), var(--sk-base) !important;
   box-shadow: 1px 3px 8px rgba(70,45,18,0.14) !important;
-  border: 1px solid rgba(120, 88, 42, 0.16);
 }
 
 :root[data-skin="board"] .wp-list .wp-row::after { content: none !important; }
 :root[data-skin="board"] .wp-row-title { color: var(--sk-fg) !important; font-weight: 500 !important; }
 :root[data-skin="board"] .wp-due { color: var(--sk-accent) !important; font-family: var(--wp-font-mono); }
 :root[data-skin="board"] .wp-live-row-title { font-family: var(--wp-font-mono) !important; color: var(--sk-fg) !important; font-size: 15px !important; }
-:root[data-skin="board"] .wp-live-stage { background: var(--sk-face) !important; border-radius: 8px !important; border: 1px solid rgba(0,0,0,0.5) !important; }
+:root[data-skin="board"] .wp-live-stage { background: var(--sk-face) !important; border-radius: 8px !important; }
 
 :root[data-skin="vinyl"] .wp-settings-nav::after { content: none !important; }
-:root[data-skin="vinyl"] .wp-settings-brand svg { display: none; }
-:root[data-skin="vinyl"] .wp-settings-brand::before {
-  content: '';
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  flex: none;
-  background:
-    radial-gradient(circle, #fdf3e7 0 12%, var(--v-ink) 13% 42%, transparent 43%),
-    repeating-radial-gradient(circle, #2a2426 0 1.5px, #110f10 1.7px 3px);
-  box-shadow: 0 1px 3px rgba(0,0,0,0.3);
-  display: inline-block;
-}
 :root[data-skin="vinyl"] .wp-title-label::before {
   width: 18px !important;
   height: 18px !important;
@@ -1058,18 +1009,6 @@
 :root[data-skin="vinyl"] .wp-live-stage { background: color-mix(in srgb, var(--sk-base) 85%, var(--v-ink)) !important; border-radius: 18px !important; }
 :root[data-skin="vinyl"] .wp-live-card { background: var(--sk-face) !important; border-radius: 14px !important; box-shadow: var(--wp-shadow-card) !important; }
 
-:root[data-skin="ink"] .wp-settings-brand { position: relative; }
-:root[data-skin="ink"] .wp-settings-brand svg { display: none; }
-:root[data-skin="ink"] .wp-settings-brand::after {
-  content: '';
-  width: 24px;
-  height: 24px;
-  margin-left: 10px;
-  background: var(--i-seal) no-repeat center / contain;
-  transform: rotate(-6deg);
-  opacity: .92;
-  display: inline-block;
-}
 :root[data-skin="ink"] .wp-title-label::before {
   width: 18px !important;
   height: 18px !important;
@@ -1088,7 +1027,7 @@
   margin-right: 2px;
   opacity: .88;
 }
-:root[data-skin="ink"] .wp-live-stage { background: var(--sk-base) !important; border: 1px solid rgba(60,85,78,0.16) !important; }
+:root[data-skin="ink"] .wp-live-stage { background: var(--sk-base) !important; }
 :root[data-skin="ink"] .wp-live-card { background: var(--sk-face) !important; box-shadow: var(--wp-shadow-card) !important; }
 :root[data-skin="ink"] .wp-live-row-title { font-family: 'KaiTi', 'STKaiti', serif !important; color: var(--wp-text-1) !important; font-weight: 400 !important; font-size: 18px !important; }
 
@@ -1107,8 +1046,8 @@
   height: 18px;
 }
 :root[data-skin="print"] .wp-btn:disabled { opacity: .58; }
-:root[data-skin="print"] .wp-live-stage { background: var(--sk-accent) !important; border: 2px solid var(--sk-fg) !important; }
-:root[data-skin="print"] .wp-live-card { background: var(--sk-base) !important; border: 2px solid var(--sk-fg); box-shadow: 4px 4px 0 var(--sk-red); }
+:root[data-skin="print"] .wp-live-stage { background: color-mix(in srgb,var(--sk-base) 88%,var(--sk-accent)) !important; }
+:root[data-skin="print"] .wp-live-card { background: var(--sk-base) !important; box-shadow: 4px 4px 0 var(--sk-red); }
 
 
 :root[data-skin] .wp-articles-intro { font-family: var(--wp-font); }

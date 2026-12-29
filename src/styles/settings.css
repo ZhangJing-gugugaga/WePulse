@@ -1,4 +1,4 @@
-/* 有系统边框的设置窗口沿用实底，导航栏和引导栏呼应桌面玻璃的反光。 */
+/* 设置页正文沿用实底，导航栏和引导栏呼应桌面玻璃的反光。 */
 .wp-settings {
   height: 100%;
   display: grid;
@@ -16,10 +16,9 @@
   box-shadow: var(--wp-glass-edge);
   border-right: 1px solid var(--wp-hairline);
 }
-.wp-settings-brand, .wp-onboard-title, .wp-nav-item, .wp-demo-link, .wp-demo-label, .wp-demo-tip { display: flex; align-items: center; gap: 8px; }
-.wp-settings-brand, .wp-onboard-title { font-size: 16px; font-weight: var(--wp-fw-bold); letter-spacing: -0.01em; }
-.wp-settings-brand { margin: 0 10px 14px; }
-.wp-settings-brand svg, .wp-onboard-title svg, .wp-demo-link, .wp-demo-label svg, .wp-demo-tip svg, .wp-open-list, .wp-connection-summary[data-ready=true] > svg { color: var(--wp-accent-strong); }
+.wp-onboard-title, .wp-nav-item, .wp-demo-link, .wp-demo-label, .wp-demo-tip { display: flex; align-items: center; gap: 8px; }
+.wp-onboard-title { font-size: 16px; font-weight: var(--wp-fw-bold); letter-spacing: -0.01em; }
+.wp-onboard-title svg, .wp-demo-link, .wp-demo-label svg, .wp-demo-tip svg, .wp-open-list, .wp-connection-summary[data-ready=true] > svg { color: var(--wp-accent-strong); }
 .wp-settings-nav h3 { font-size: 11.5px; font-weight: var(--wp-fw-bold); color: var(--wp-text-3); margin: 14px 10px 4px; }
 .wp-nav-item {
   min-height: 33px;

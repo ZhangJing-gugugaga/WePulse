@@ -29,7 +29,7 @@ pub fn ensure_unlocked(state: &AppState) -> AppResult<()> {
     Ok(())
 }
 
-/// 主窗口保留系统标题栏和缩放控件，模糊直接施加在自己的原生窗口上。
+/// 标题栏在 WebView 中绘制，系统模糊覆盖同一个窗口。
 #[tauri::command]
 pub fn library_glass(window: tauri::WebviewWindow, enabled: bool) -> bool {
     window.label() == "library" && crate::platform::win32::library_glass(&window, enabled)
@@ -55,6 +55,7 @@ pub fn open(app: &AppHandle) -> AppResult<()> {
         WebviewUrl::App("index.html?win=library".into()),
     )
     .title("WePulse · 微信与待办")
+    .decorations(false)
     .transparent(true)
     .inner_size(1180., 768.)
     .min_inner_size(760., 520.)

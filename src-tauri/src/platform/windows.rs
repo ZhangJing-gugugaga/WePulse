@@ -663,6 +663,7 @@ pub fn open_settings(app: &AppHandle, section: Option<&str>) -> AppResult<()> {
     let _ = app.emit_to(ISLAND_LABEL, "wp://settings-opened", ());
     if let Some(window) = app.get_webview_window(SETTINGS_LABEL) {
         navigate_to_section(&window, section);
+        window.unminimize()?;
         window.show()?;
         window.set_focus()?;
         return Ok(());
@@ -677,6 +678,7 @@ pub fn open_settings(app: &AppHandle, section: Option<&str>) -> AppResult<()> {
     let window = WebviewWindowBuilder::new(app, SETTINGS_LABEL, url)
         .content_protected(settings_repo::get_bool_or(&state.db, "display.protect", false)?)
         .title("WePulse 设置")
+        .decorations(false)
         .inner_size(880.0, 720.0)
         .min_inner_size(720.0, 560.0)
         .transparent(true)

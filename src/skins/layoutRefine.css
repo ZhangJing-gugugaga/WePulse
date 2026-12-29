@@ -60,16 +60,6 @@
   overflow-x: hidden;
   border-right: 1px solid var(--wp-hairline);
 }
-:root[data-skin] .wp-settings-brand {
-  font-family: var(--sk-font-display, var(--wp-font));
-  font-size: 17px;
-  font-weight: 700;
-  margin: 2px 8px 14px;
-  color: var(--wp-text-1);
-  letter-spacing: 0;
-  gap: 8px;
-}
-:root[data-skin] .wp-settings-brand svg { color: var(--wp-accent); }
 
 :root[data-skin] .wp-open-list-btn {
   display: flex;

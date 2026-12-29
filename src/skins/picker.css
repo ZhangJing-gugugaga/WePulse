@@ -1,0 +1,158 @@
+/* 桌面浮窗的 SkinSelect 和主窗口的顶层选择器共用材质。 */
+:root[data-skin] {
+  --menu-base: color-mix(in srgb,var(--sk-base) 94%,var(--sk-fg));
+  --menu-texture: linear-gradient(160deg,#ffffff0c,transparent 46%);
+  --menu-shadow: 0 18px 46px -12px #06132366,0 5px 12px -5px #03142445,inset 0 1px #ffffff28;
+  --menu-radius: 15px;
+  --menu-item-radius: 9px;
+  --menu-active: color-mix(in srgb,var(--sk-accent) 14%,transparent);
+  --menu-hover: color-mix(in srgb,var(--sk-fg) 9%,transparent);
+  --menu-filter: none;
+}
+:root[data-skin][data-pale=true] {
+  --menu-base: color-mix(in srgb,var(--sk-base) 62%,white);
+  --menu-shadow: 0 18px 42px -12px #162a4240,0 4px 12px -4px #1c344322,inset 0 1px #ffffffb3;
+}
+:root[data-skin=glass] {
+  --menu-texture: linear-gradient(148deg,#ffffff1c,transparent 24%,transparent 75%,#ffffff0c);
+  --menu-filter: blur(28px) saturate(1.25);
+}
+:root[data-skin=paper] {
+  --menu-texture: var(--sk-grain);
+  --menu-radius: 7px;
+  --menu-item-radius: 4px;
+}
+:root[data-skin=board] {
+  --menu-radius: 9px;
+  --menu-item-radius: 5px;
+  --menu-texture: repeating-linear-gradient(#00000006 0 1px,transparent 1px 3px);
+}
+:root[data-skin=vinyl] {
+  --menu-radius: 20px;
+  --menu-item-radius: 16px;
+  --menu-texture: var(--sk-grain);
+}
+:root[data-skin=ink] {
+  --menu-texture: var(--sk-grain);
+  --menu-radius: 10px 7px 12px 8px;
+  --menu-item-radius: 6px;
+}
+:root[data-skin=print] {
+  --menu-radius: 4px;
+  --menu-item-radius: 2px;
+  --menu-texture: radial-gradient(color-mix(in srgb,var(--sk-accent) 5%,transparent) 1px,transparent 1px);
+  --menu-shadow: 3px 3px var(--sk-red),0 12px 26px -7px #0003;
+}
+:root[data-skin] .wp-sselect-pop {
+  color: var(--sk-fg);
+  border: none;
+  border-radius: var(--menu-radius);
+  background: var(--menu-texture),var(--menu-base);
+  box-shadow: var(--menu-shadow);
+  backdrop-filter: var(--menu-filter);
+}
+:root[data-skin] .wp-sselect-opt { border-radius: var(--menu-item-radius); color: var(--sk-fg); }
+:root[data-skin] .wp-sselect-opt.is-active:not(.is-disabled) { background: var(--menu-hover); }
+:root[data-skin] .wp-sselect-opt.is-selected { color: var(--sk-accent); background: var(--menu-active); }
+:root[data-skin] .wp-sselect-check { color: var(--sk-accent); }
+
+/* WebView2 的可定制选择器把弹层放入浏览器顶层，模态窗口和滚动区不裁切选项。 */
+@supports (appearance:base-select) and selector(::picker(select)) {
+  :root[data-skin] select,:root[data-skin] select::picker(select) { appearance: base-select; }
+  :root[data-win][data-skin] :is(.library-root,.wp-settings) select {
+    cursor: pointer;
+    align-items: center;
+    gap: 13px;
+    color: var(--sk-fg);
+    background: var(--menu-texture),color-mix(in srgb,var(--sk-fg) 7%,var(--sk-base));
+    border: 0;
+    border-radius: var(--menu-item-radius);
+    box-shadow: inset 0 1px 0 #ffffff1c,0 1px 3px #11263409;
+    transition: background-color .16s,box-shadow .16s;
+  }
+  :root[data-skin] :is(.library-root,.wp-settings) select:hover:not(:disabled) { background-color: color-mix(in srgb,var(--sk-accent) 12%,var(--sk-base)); }
+  :root[data-skin] :is(.library-root,.wp-settings) select:open {
+    background-color: color-mix(in srgb,var(--sk-accent) 12%,var(--sk-base));
+    color: var(--sk-accent);
+    box-shadow: inset 0 1px 0 #ffffff1c,0 2px 6px #1126340d;
+  }
+  :root[data-skin] select::picker-icon {
+    content: "";
+    width: 11px;
+    height: 7px;
+    flex-shrink: 0;
+    background: var(--sk-secondary);
+    clip-path: polygon(0 18%,10% 0,50% 70%,90% 0,100% 18%,50% 100%);
+    transition: transform .2s ease;
+  }
+  :root[data-skin] select:open::picker-icon { transform: rotate(180deg); background: var(--sk-accent); }
+  :root[data-skin] select::picker(select) {
+    box-sizing: border-box;
+    padding: 6px;
+    margin-block: 6px;
+    max-height: min(372px,calc(round(down,48vh - 12px,36px) + 12px));
+    min-width: max(154px,anchor-size(width));
+    max-width: min(420px,calc(100vw - 20px));
+    overscroll-behavior: contain;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb,var(--sk-fg) 24%,transparent) transparent;
+    font: 14px/1.45 var(--wp-font);
+    color: var(--sk-fg);
+    border: none;
+    border-radius: var(--menu-radius);
+    background: var(--menu-texture),var(--menu-base);
+    box-shadow: var(--menu-shadow);
+    backdrop-filter: var(--menu-filter);
+  }
+  :root[data-skin=print] select::picker(select),:root[data-skin=print] .wp-sselect-pop,
+  :root[data-win][data-skin=print] :is(.library-root,.wp-settings) select { background-size: 4px 4px,auto; }
+  :root[data-skin=glass] select::picker(select),:root[data-skin=glass] .wp-sselect-pop {
+    background-color: color-mix(in srgb,var(--menu-base) 91%,transparent);
+  }
+  :root[data-skin] select option {
+    display: flex;
+    gap: 10px;
+    justify-content: space-between;
+    align-items: center;
+    padding: 7px 11px;
+    min-height: 36px;
+    font-size: 14px;
+    line-height: 20px;
+    border: none;
+    border-radius: var(--menu-item-radius);
+    background: transparent;
+    color: var(--sk-fg);
+    cursor: pointer;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  :root[data-skin] select option:hover { background: var(--menu-hover); }
+  :root[data-skin] select option:focus-visible { outline: none; background: var(--menu-hover); }
+  :root[data-skin] select option:checked { color: var(--sk-accent); background: var(--menu-active); font-weight: 600; }
+  :root[data-skin] select:has(option:focus-visible:not(:checked)) option:checked { background: transparent; }
+  :root[data-skin] select option:disabled { cursor: default; opacity: .48; }
+  :root[data-skin] select option::checkmark {
+    content: "";
+    order: 1;
+    width: 13px;
+    height: 10px;
+    flex-shrink: 0;
+    background: currentColor;
+    clip-path: polygon(0 51%,10% 38%,38% 77%,90% 1%,100% 13%,38% 100%);
+  }
+  @media (prefers-reduced-motion:no-preference) {
+    :root[data-skin]:not(:has(.library-root[data-still=true])) select:open::picker(select) {
+      animation: wp-choose-open .145s ease-out;
+    }
+    @keyframes wp-choose-open { from { opacity: 0; transform: translateY(-3px) scale(.985); } }
+  }
+  @media (prefers-reduced-motion:reduce) { :root[data-skin] select::picker-icon { transition: none; } }
+  @media (prefers-reduced-transparency:reduce) {
+    :root[data-skin=glass] select::picker(select),:root[data-skin=glass] .wp-sselect-pop { background: var(--menu-base); backdrop-filter: none; }
+  }
+  @media (forced-colors:active) {
+    :root[data-skin] select,:root[data-skin] select::picker(select) { appearance: auto; }
+    :root[data-skin] select::picker-icon,:root[data-skin] select option::checkmark { content: normal; }
+  }
+}

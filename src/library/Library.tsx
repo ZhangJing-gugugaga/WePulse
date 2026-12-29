@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
-import { Activity, ArrowLeftToLine, ArrowRightFromLine, BookOpenText, ChartNoAxesCombined, CheckCheck, ContactRound, Download, EyeOff, Aperture, FileClock, Images, ListChecks, LockKeyhole, MessageCircle, RefreshCw, Search, Settings2, Sparkles, Star } from 'lucide-react';
+import { PanelLeftClose, PanelLeftOpen, BookOpenText, ChartNoAxesCombined, CheckCheck, ContactRound, Download, EyeOff, Aperture, FileClock, Images, ListChecks, LockKeyhole, MessageCircle, RefreshCw, Search, Settings2, Sparkles, Star } from 'lucide-react';
+import { WindowBar } from '../components/WindowBar';
 import { invokeCmd, USE_MOCK } from '../ipc/client';
 import { listenAll } from '../ipc/events';
 import type { ConfigView, GroupView, LibraryConversation } from '../ipc/contract';
@@ -101,12 +102,13 @@ export default function Library(){
   return <div ref={root} className={glass?'library-root lb-glass':'library-root'} data-compact={slim} data-still={still}>
     {!veil&&<div className="lb-material" aria-hidden="true"/>}
     {glass&&<canvas aria-hidden="true" className="lb-glint" ref={rim}/>}
+    <WindowBar title={veil?'隐私模式':'微信与待办'}>
+      {!veil&&<button className="wp-fold-nav" onClick={()=>setSlim(v=>!v)} aria-label={slim?'展开导航':'收起导航'} title={slim?'展开导航':'收起导航'}>
+        {slim?<PanelLeftOpen size={17}/>:<PanelLeftClose size={17}/>}
+      </button>}
+    </WindowBar>
     {veil?<section className="lb-empty"><EyeOff size={34}/><h2>已隐藏窗口内容</h2><button className="lib-btn primary" onClick={()=>setVeil(false)}>恢复显示</button><small>Ctrl + Shift + H</small></section>:<>
     <aside className="lb-rail">
-      <button className="lb-brand" onClick={()=>setSlim(v=>!v)} aria-label={slim?'展开导航':'收起导航'} title={slim?'展开导航':'收起导航'}>
-        <span className="lb-mark"><Activity strokeWidth={2.6} size={21}/></span><strong>WePulse</strong>
-        {slim?<ArrowRightFromLine className="lb-collapse"/>:<ArrowLeftToLine className="lb-collapse"/>}
-      </button>
       <nav aria-label="主导航">{areas.filter(([id])=>id==='tasks'||id==='chats'||!hiddenPages.includes(id)).map(([id,label,Icon])=><button key={id} title={label+(id==='search'?'  Ctrl + K':'')} aria-label={label}
         aria-current={area===id?'page':undefined} onClick={()=>go(id)}><Icon/><span>{label}</span>{id==='search'&&<kbd>⌃ K</kbd>}</button>)}</nav>
       <footer>

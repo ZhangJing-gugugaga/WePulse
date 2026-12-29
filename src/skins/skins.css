@@ -1,4 +1,4 @@
-/* 皮肤沿用四个窗口的语义颜色，系统标题栏和弹出菜单保留实底。 */
+/* 各窗口及其标题栏和弹出菜单共用皮肤的语义颜色。 */
 :root[data-skin] {
   --wp-font:"Microsoft YaHei UI","PingFang SC","HarmonyOS Sans SC","Segoe UI",sans-serif;
   --sk-pen-font:"KaiTi","STKaiti",serif;
@@ -424,7 +424,7 @@
 .wp-list:has(.wp-row:hover) .wp-needle {--arm:18deg}
 .wp-disc:hover b {animation:wp-spin var(--sk-spin) var(--wp-ease)}
 @keyframes wp-spin {to{rotate:var(--sk-turn)}}
-[data-skin=vinyl] :is(.wp-title-label,.wp-note-group,.wp-settings-brand)::before {
+[data-skin=vinyl] :is(.wp-title-label,.wp-note-group)::before {
   content:'';width:15px;height:15px;border-radius:50%;margin-right:3px;flex:none;background:radial-gradient(circle,transparent 14%,var(--sk-accent) 16% 40%,transparent 41% 46%,var(--sk-accent) 47% 70%,transparent 71%)
 }
 
@@ -517,13 +517,10 @@
   position:absolute;content:'';inset:0 0 0 65%;background:var(--screen);opacity:calc(.15*var(--sk-density));pointer-events:none
 }
 [data-skin=print] .wp-capsule-text {font-weight:700}
-[data-skin=vinyl] .wp-settings-brand::before,[data-skin=vinyl] .wp-note-group::before {background:radial-gradient(circle,#141215 1px,transparent 1px 4px,#141215 4px),var(--label)}
+[data-skin=vinyl] .wp-note-group::before {background:radial-gradient(circle,#141215 1px,transparent 1px 4px,#141215 4px),var(--label)}
 [data-skin=ink] .wp-vertical .wp-row:hover {background:transparent}
 [data-skin=ink] .wp-vertical .wp-row-title {min-width:36px;display:grid;justify-items:center}
 [data-skin=ink] .wp-vertical .wp-row-title>span {margin:auto}
-[data-skin=print] .wp-settings-brand::before {content:'';width:16px;height:16px;background:var(--screen);box-shadow:2px 2px var(--sk-red);opacity:var(--sk-density)}
-[data-skin=print] .wp-settings-brand svg {display:none}
-[data-skin=paper] .wp-settings-brand svg {color:var(--sk-ribbon)}
 [data-skin=paper] .wp-settings-main {background:color-mix(in srgb,var(--sk-base) 42%,transparent)}
 [data-skin=glass] .wp-settings-nav {background:linear-gradient(143deg,var(--wp-accent-soft),transparent 60%),var(--wp-surface-3)}
 [data-skin] .wp-simple .wp-row:hover .wp-row-title {cursor:pointer}
@@ -580,7 +577,6 @@
   margin-block:14px 10px;
   padding:12px 14px;
   border-radius:14px;
-  border:1px solid var(--wp-hairline-strong);
   background:var(--sk-face);
   color:var(--sk-fg);
   position:relative;

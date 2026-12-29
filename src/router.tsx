@@ -23,6 +23,7 @@ import { USE_MOCK, invokeCmd } from './ipc/client';
 import { PanelWindow } from './island/PanelWindow';
 import { IslandShell } from './island/IslandShell';
 import { SettingsShell } from './settings/SettingsShell';
+import { WindowBar } from './components/WindowBar';
 import { NoteApp } from './note/NoteApp';
 
 const Unlock = React.lazy(()=>import('./library/Security').then(m=>({default:m.Unlock})));
@@ -47,6 +48,7 @@ export function readQuery(key: string): string | null {
 async function loadStyles(win: WinKind): Promise<void> {
   document.documentElement.dataset.win = win;
   if (win === 'library') {
+    await import('./skins/controlsSkin.css');
     await import('./skins/liquidGlass.css');
     await import('./skins/ritual.css');
     return;
@@ -120,6 +122,7 @@ export function AppRouter(): React.ReactElement | null {
     return (
       <>
         <LiquidGlassRuntime />
+        <WindowBar title={win==='history'?'聊天原话':'设置'}/>
         <StoreProvider key={profile} subscribe={false}>
           <ChatDraftDialog />
           <SettingsShell initialSection={win === 'history' ? 'history' : readQuery('section')} />

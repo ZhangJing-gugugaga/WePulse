@@ -106,8 +106,37 @@ else:
   try{
     await server.listen();
     const fresh=await start();
+    const winStatus=(page,command)=>page.evaluate(command=>window.__TAURI_INTERNALS__.invoke('plugin:window|'+command),command);
+    const verifyFrame=async page=>{
+      const bar=page.locator('.wp-windowbar');
+      await bar.waitFor();
+      assert.equal(await winStatus(page,'is_decorated'),false);
+      assert.equal(await bar.evaluate(node=>{
+        const hit=el=>{
+          const r=el.getBoundingClientRect();
+          return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
+        };
+        return node.hasAttribute('data-tauri-drag-region') && hit(node)===node &&
+          hit(node.querySelector('.wp-wordmark'))===node &&
+          [...node.querySelectorAll('button')].every(b=>hit(b)===b&&!b.hasAttribute('data-tauri-drag-region'));
+      }),true);
+      if(await winStatus(page,'is_maximized'))await click(bar,'还原窗口');
+      await click(bar,'最大化');
+      await bar.getByRole('button',{name:'还原窗口'}).waitFor();
+      assert.equal(await winStatus(page,'is_maximized'),true);
+      await click(bar,'还原窗口');
+      await bar.getByRole('button',{name:'最大化'}).waitFor();
+      assert.equal(await winStatus(page,'is_maximized'),false);
+      // 向标题栏发送双击的第二次按下，由 Tauri 的拖动区处理，避免操控系统鼠标。
+      for(const maximized of [true,false]){
+        await bar.dispatchEvent('mousedown',{button:0,detail:2});
+        await bar.getByRole('button',{name:maximized?'还原窗口':'最大化'}).waitFor();
+        assert.equal(await winStatus(page,'is_maximized'),maximized);
+      }
+    };
     const settings=await fresh.win('settings');
     await settings.getByRole('button',{name:'先手动记待办'}).waitFor();
+    await verifyFrame(settings);
     await click(settings,'先手动记待办');
     const desktop=await fresh.win('panel');
     await sleep(1200);
@@ -123,6 +152,22 @@ else:
     await click(library,'待办清单');
     await library.locator('.lb-task').filter({hasText:manual}).waitFor();
     console.log('PASS native fresh profile → manual → library task');
+    await verifyFrame(library);
+    await click(library,'最小化');
+    await sleep(450);
+    assert.equal(await winStatus(library,'is_minimized'),true);
+    await desktop.evaluate(()=>window.__TAURI_INTERNALS__.invoke('library_open'));
+    await sleep(450);
+    assert.equal(await winStatus(library,'is_minimized'),false);
+    await library.locator('.lb-task').filter({hasText:manual}).waitFor();
+    await Promise.all([library.waitForEvent('close'),click(library,'关闭窗口')]);
+    await desktop.getByText(manual,{exact:true}).first().waitFor();
+    await desktop.evaluate(()=>window.__TAURI_INTERNALS__.invoke('settings_open',{}));
+    await settings.locator('.wp-window-actions').waitFor();
+    await click(settings,'关闭窗口');
+    await sleep(400);
+    assert.equal(await winStatus(settings,'is_visible'),false);
+    console.log('PASS native custom controls: minimize, maximize, restore, close, settings hide and desktop persistence');
     await stop();
     python(`import sqlite3,sys,datetime
 d=sqlite3.connect(sys.argv[1])
@@ -159,6 +204,16 @@ d.commit()`);
     await capsule.click({timeout:5000});
     const p=await openLibrary(desk,second.win);
     const nav=name=>p.locator('.lb-rail').getByRole('button',{name,exact:true}).click();
+    await nav('全局搜索');
+    const menu=p.getByLabel('消息类型');
+    await menu.click();
+    await p.waitForFunction(()=>!!document.querySelector('select:open'));
+    assert.equal(await menu.evaluate(el=>getComputedStyle(el,'::picker(select)').appearance),'base-select');
+    await p.keyboard.press('ArrowDown');
+    await p.keyboard.press('Enter');
+    assert.equal(await menu.evaluate(el=>el.selectedIndex),1);
+    await nav('聊天记录');
+    console.log('PASS native WebView2 styled menu and keyboard selection');
     await nav('切换皮肤');
     const picker=p.getByRole('dialog',{name:'皮肤与明暗'});
     const shared=async key=>{

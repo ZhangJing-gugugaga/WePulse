@@ -28,7 +28,7 @@ html[data-pale=false] .library-root{--lib-soft:color-mix(in oklab,var(--lib-bg) 
 .library-root .lib-btn,.lb-icon,.lb-link,.lb-more{display:inline-flex;justify-content:center;align-items:center;gap:6px;font-size:13px;font-weight:500}
 .library-root .lib-btn{min-height:34px;padding:7px 14px;background:var(--lib-soft);border-radius:10px}
 .library-root .lib-btn svg{width:16px;height:16px}
-.library-root .lib-btn.primary,.lb-mark{background:var(--lib-accent);color:var(--sk-on,#fff)}
+.library-root .lib-btn.primary{background:var(--lib-accent);color:var(--sk-on,#fff)}
 .library-root .lib-btn.primary:hover:not(:disabled){filter:brightness(1.08)}
 .lb-icon{width:34px;height:34px;border-radius:10px;color:var(--lib-muted);flex-shrink:0}
 .lb-icon svg{width:18px;height:18px}
@@ -37,18 +37,13 @@ html[data-pale=false] .library-root{--lib-soft:color-mix(in oklab,var(--lib-bg) 
 .lb-icon:hover,.lb-link:hover,.lb-more:hover,.library-root .lib-btn:not(.primary):hover:not(:disabled),.lb-rail button:hover,.lb-session-list>button:hover,.lb-tabs button:hover{background:var(--lb-over)}
 .lb-icon[data-on=true],.lb-tabs [aria-pressed=true]{color:var(--lib-accent);background:var(--lb-tint)}
 .lb-rail{width:184px;flex:none;display:flex;flex-direction:column;overflow:auto;padding:16px 12px 12px;background:color-mix(in oklab,var(--lib-bg),var(--lib-accent) 5%);transition:width .2s ease}
-.lb-rail .lb-brand{height:46px;margin-bottom:18px;gap:9px;padding:3px 7px;flex-shrink:0}
-.lb-rail .lb-brand strong{font:700 18px/1.1 "Segoe UI",sans-serif;letter-spacing:-.55px}
-.lb-rail .lb-mark,.lb-rail .lb-identity i{display:grid;place-items:center;width:32px;height:32px;flex:none;border-radius:11px;font-style:normal}
-.lb-rail .lb-mark svg{stroke-width:2.6}
+.lb-rail .lb-identity i{display:grid;place-items:center;width:32px;height:32px;flex:none;border-radius:11px;font-style:normal}
 .lb-rail .lb-identity i{color:var(--lib-accent);background:var(--lb-tint)}
-.lb-rail .lb-brand .lb-collapse{width:15px;margin-left:auto;color:var(--lib-muted)}
 .lb-rail nav,.lb-rail footer{display:grid;gap:3px}
-.lb-rail :is(nav,footer)>button,.lb-rail>.lb-brand{width:100%;justify-content:flex-start;gap:12px;border-radius:10px;padding:0 13px;height:clamp(30px,calc((100vh - 220px) / 17),43px);white-space:nowrap;color:var(--lib-muted);overflow:hidden}
+.lb-rail :is(nav,footer)>button{width:100%;justify-content:flex-start;gap:12px;border-radius:10px;padding:0 13px;height:clamp(30px,calc((100vh - 196px) / 17),43px);white-space:nowrap;color:var(--lib-muted);overflow:hidden}
 .lb-rail button span{overflow:hidden;text-overflow:ellipsis}
 .lb-rail :is(nav,footer)>button svg{width:18px;height:18px}
-.lb-rail .lb-brand,.lb-rail .lb-identity{color:var(--lib-ink)}
-.lb-rail .lb-identity{padding-left:7px;height:45px;margin-top:6px;font-size:13px;gap:9px}
+.lb-rail .lb-identity{color:var(--lib-ink);padding-left:7px;height:45px;margin-top:6px;font-size:13px;gap:9px}
 .lb-rail nav button[aria-current=page]{color:var(--lib-accent);background:var(--lib-surface);font-weight:650;box-shadow:0 3px 14px #102c3a06}
 .lb-rail kbd{margin-left:auto;font:11px "Segoe UI",sans-serif}
 .lb-rail footer{margin-top:auto;padding-top:16px}
@@ -234,21 +229,21 @@ html[data-pale=false] .library-root{--lib-soft:color-mix(in oklab,var(--lib-bg) 
 @keyframes lb-enter{from{opacity:.55;transform:translateY(4px)}to{opacity:1;transform:translateY(0)}}
 .lb-spinning{animation:lb-spin .95s linear infinite}
 .library-root[data-compact=true] .lb-rail{width:68px}
-.library-root[data-compact=true] .lb-rail button span:not(.lb-mark),.library-root[data-compact=true] .lb-brand strong,.library-root[data-compact=true] .lb-rail .lb-collapse,.library-root[data-compact=true] .lb-rail kbd{display:none}
+.library-root[data-compact=true] .lb-rail button span,.library-root[data-compact=true] .lb-rail kbd{display:none}
 @media(max-width:990px){
  .lb-rail{width:68px}
- .lb-rail button span:not(.lb-mark),.lb-brand strong,.lb-rail .lb-collapse,.lb-rail kbd{display:none}
+ .lb-rail button span,.lb-rail kbd{display:none}
  .lb-sessions{flex-basis:216px}
  .lb-toolbar{padding:14px 16px}.lb-filters{padding:0 16px 12px}.lb-scroll{padding:0 14px 16px}
  .lb-flow .lb-actions{position:absolute;right:4px;bottom:0;background:var(--lib-surface);border-radius:9px;box-shadow:0 4px 15px #0001;pointer-events:none}
  .lb-message:hover .lb-actions,.lb-message:focus-within .lb-actions{pointer-events:auto}
  .lb-flow [data-mine=true] .lb-actions{right:auto;left:4px}
 }
-@media(max-height:730px){.lb-rail{padding-top:7px}.lb-rail .lb-brand{margin-bottom:6px}.lb-rail footer{padding-top:6px}}
+@media(max-height:730px){.lb-rail{padding-top:7px}.lb-rail footer{padding-top:6px}}
 @media(max-height:715px){
  .lb-rail{padding-block:5px;scrollbar-width:none}
  .lb-rail nav,.lb-rail footer{gap:1px}
  .lb-rail :is(nav,footer)>button{height:max(23px,calc((100vh - 120px) / 17))}
- .lb-rail .lb-identity,.lb-rail .lb-brand{margin-block:2px;height:38px}
+ .lb-rail .lb-identity{margin-block:2px;height:38px}
 }
 @media(prefers-reduced-motion:reduce){.library-root *{animation:none!important;transition:none!important;scroll-behavior:auto!important}}

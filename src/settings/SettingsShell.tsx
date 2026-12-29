@@ -175,7 +175,7 @@ export function SettingsShell({ initialSection }: SettingsShellProps): React.Rea
       <div className="wp-settings wp-settings--onboard">
         <SettingsFeedback onOpen={() => void showList()} />
         <header className="wp-onboard-head">
-          <div className="wp-onboard-title"><Activity aria-hidden="true" size={21}/> WePulse</div>
+          <div className="wp-onboard-title">开始使用</div>
           <ol className="wp-onboard-steps">
             {ONBOARD_TITLES.map((title, i) => (
               <li
@@ -266,7 +266,6 @@ export function SettingsShell({ initialSection }: SettingsShellProps): React.Rea
     <div className="wp-settings">
       <SettingsFeedback onOpen={() => void showList()} />
       <nav className="wp-settings-nav" aria-label="设置导航">
-        <div className="wp-settings-brand"><Activity aria-hidden="true" size={20}/> WePulse</div>
         <button type="button" className="wp-open-list-btn" onClick={() => void showList(!!cfg.onboardDone)}>
           <ListChecks aria-hidden="true" size={16}/><span>打开待办清单</span>
         </button>

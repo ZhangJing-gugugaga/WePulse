@@ -1,0 +1,137 @@
+/* 两个可缩放的桌面窗口共用标题栏。空白和字标交给 Windows 处理拖动与双击。 */
+:root {
+  --caption-height: 46px;
+  --key-radius: 9px;
+  --key-light: linear-gradient(175deg, #ffffff1a, transparent 80%);
+  --key-shadow: inset 0 1px #ffffff20, 0 2px 4px #0815230b;
+  --key-fill: color-mix(in srgb, var(--sk-fg) 7%, transparent);
+}
+:root[data-pale=true] {
+  --key-shadow: inset 0 1px #ffffff80, 0 2px 5px #0815230c;
+  --key-fill: color-mix(in srgb, var(--sk-base) 60%, white);
+}
+:root[data-win=library] .library-root,
+:root:is([data-win=settings],[data-win=history]) #root {
+  position: relative;
+  padding-top: var(--caption-height);
+  box-sizing: border-box;
+}
+.wp-windowbar {
+  position: absolute;
+  z-index: 6;
+  inset: 0 0 auto;
+  height: var(--caption-height);
+  padding: 0 10px 0 17px;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  background: linear-gradient(180deg,#ffffff08,transparent),color-mix(in srgb,var(--sk-base) 68%,transparent);
+  color: var(--sk-fg);
+  user-select: none;
+  cursor: default;
+  font: 13px/1.3 var(--wp-font);
+}
+#root>.wp-windowbar { background-color: var(--sk-base); }
+.wp-wordmark,.wp-window-title,.wp-windowbar button svg { pointer-events: none; }
+.wp-wordmark {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--sk-fg);
+  font: 700 16px/1 "Segoe UI",sans-serif;
+  letter-spacing: -.4px;
+}
+.wp-window-symbol {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--key-radius);
+  color: var(--sk-on);
+  background: var(--key-light),var(--sk-accent);
+  box-shadow: var(--key-shadow);
+}
+.wp-window-title {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  color: var(--sk-muted);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: .06em;
+}
+.wp-window-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+}
+.wp-windowbar .wp-window-actions button,.wp-windowbar .wp-fold-nav {
+  display: grid;
+  place-items: center;
+  width: 39px;
+  height: 30px;
+  padding: 0;
+  color: var(--sk-secondary);
+  background: var(--key-light),var(--key-fill);
+  box-shadow: var(--key-shadow);
+  border: 0;
+  border-radius: var(--key-radius);
+  cursor: pointer;
+  transition: background-color .16s, color .16s, transform .15s, box-shadow .16s;
+}
+.wp-windowbar .wp-fold-nav { width: 30px; background: transparent; box-shadow: none; }
+.wp-windowbar button:focus-visible { outline: 2px solid var(--sk-accent); outline-offset: 2px; }
+.wp-windowbar .wp-window-actions button svg { stroke-width: 1.35; }
+.wp-windowbar .wp-window-actions button:hover,.wp-windowbar .wp-fold-nav:hover {
+  color: var(--sk-accent);
+  background-color: color-mix(in srgb,var(--sk-accent) 18%,var(--sk-base));
+}
+.wp-windowbar .wp-window-actions button[data-action=close]:hover {
+  color: white;
+  background-color: #c93747;
+  box-shadow: inset 0 1px #fff4, 0 3px 10px #8b0c2226;
+}
+.wp-windowbar .wp-window-actions button:active:not(:disabled) {
+  transform: translateY(1px) scale(.96);
+  box-shadow: inset 0 2px 4px #05112228;
+}
+[data-skin=glass] .lb-glass .wp-windowbar {
+  background: linear-gradient(178deg,var(--wp-glass-glint),transparent 42%),color-mix(in srgb,var(--sk-base) 24%,transparent);
+}
+[data-skin=glass] .wp-windowbar { --key-radius: 14px; --key-light: linear-gradient(162deg,#ffffff27,transparent 68%); }
+[data-skin=glass][data-pale=true] .wp-windowbar { --key-fill: #ffffff52; }
+[data-skin=paper] .wp-windowbar { --key-radius: 4px; --key-light: var(--sk-grain); background-image: var(--sk-grain); }
+[data-skin=paper] .wp-window-symbol {
+  height: 31px;
+  color: white;
+  background: var(--sk-ribbon);
+  clip-path: polygon(0 0,100% 0,100% 100%,50% 80%,0 100%);
+  padding-bottom: 5px;
+}
+[data-skin=board] .wp-windowbar {
+  --key-radius: 5px;
+  --key-light: linear-gradient(#ffffff12,transparent 46%,#0002 48% 50%,#ffffff12 52%,transparent);
+  --key-shadow: inset 0 1px #fff2, 0 2px 3px #0003;
+  background: var(--sk-casing);
+}
+[data-skin=board] .wp-window-actions button { --key-light: linear-gradient(0deg,#0001,transparent 50%,#ffffff0f); }
+[data-skin=vinyl] .wp-windowbar { --key-radius: 50%; background-image: var(--sk-grain); }
+[data-skin=vinyl] .wp-window-actions button { width: 31px; height: 31px; }
+[data-skin=vinyl] .wp-window-symbol { background: var(--sk-disc); }
+[data-skin=vinyl] .wp-window-symbol svg { display: none; }
+[data-skin=ink] .wp-windowbar { --key-radius: 9px 6px 8px 5px; background-image: var(--sk-grain); }
+[data-skin=ink] .wp-window-symbol { transform: rotate(-5deg); }
+[data-skin=ink] .wp-window-title { font-family: var(--sk-font-display); font-size: 15px; letter-spacing: .16em; }
+[data-skin=print] .wp-windowbar { --key-radius: 3px; --key-shadow: 2px 2px 0 color-mix(in srgb,var(--sk-accent) 24%,transparent); }
+[data-skin=print] .wp-window-symbol { box-shadow: 3px 2px var(--sk-red); }
+@media (max-height: 620px) { :root { --caption-height: 39px; } }
+@media (max-width: 990px) { .wp-windowbar .wp-fold-nav { display: none; } }
+@media (prefers-reduced-motion: no-preference) {
+  [data-skin=vinyl] .wp-windowbar:hover .wp-window-symbol { animation: wp-caption-spin var(--sk-rpmDur) linear infinite; }
+  @keyframes wp-caption-spin { to { transform: rotate(360deg); } }
+}
+@media (prefers-reduced-motion: reduce) { .wp-windowbar button { transition: none !important; } }
+@media (forced-colors: active) {
+  .wp-windowbar .wp-window-actions button { background: ButtonFace; color: ButtonText; border: 1px solid ButtonText; }
+}

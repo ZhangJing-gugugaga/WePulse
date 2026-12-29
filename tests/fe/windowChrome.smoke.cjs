@@ -1,0 +1,112 @@
+// Edge 合成数据验证标题栏与浮层实际绘制。系统窗口调用由 library.native.cjs 单独验证。
+const assert=require('node:assert/strict');
+const {chromium}=require('playwright');
+const path=require('node:path');
+
+async function run(){
+  const {createServer}=await import('vite');
+  const server=await createServer({mode:'mock',server:{host:'127.0.0.1',port:0,hmr:false}});
+  let browser;
+  try{
+    await server.listen();
+    browser=await chromium.launch({channel:'msedge',headless:true});
+    const context=await browser.newContext({baseURL:server.resolvedUrls.local[0],viewport:{width:1160,height:742}});
+    const p=await context.newPage();
+    const errors=[];
+    p.on('pageerror',e=>errors.push(e.message));
+    p.setDefaultTimeout(8500);
+    const shot=async name=>{
+      if(process.env.WEPULSE_SCREEN_DIR)await p.screenshot({path:path.join(process.env.WEPULSE_SCREEN_DIR,'chrome-'+name+'.png')});
+    };
+    const nav=name=>p.locator('.lb-rail').getByRole('button',{name,exact:true}).click();
+    await p.goto('/?win=library&mock=panel');
+    await p.getByRole('button',{name:'收起导航'}).click();
+    await p.locator('.library-root[data-compact=true]').waitFor();
+    await p.getByRole('button',{name:'展开导航'}).click();
+    await nav('导出中心');
+    const format=p.getByLabel('文件格式');
+    await format.waitFor();
+    const verifyMenu=async (picker,expectedRows)=>{
+      await picker.click();
+      await p.waitForFunction(()=>!!document.querySelector('select:open'));
+      await p.waitForTimeout(230);
+      const result=await picker.evaluate((el,expected)=>{
+        const css=getComputedStyle(el,'::picker(select)');
+        const rows=Array.from(el.options).map(o=>o.getBoundingClientRect());
+        const visible=rows.filter(r=>r.height>=30 && r.left>=0 && r.right<=window.innerWidth && r.top>=0 && r.bottom<=window.innerHeight);
+        return [getComputedStyle(el).appearance,css.appearance,css.boxShadow!=='none',
+          expected ? visible.length===expected && rows.at(-1).bottom-rows[0].top+12<=parseFloat(css.maxHeight)+1 : visible.length>0,
+          getComputedStyle(el.options[el.selectedIndex]).backgroundColor!=='rgba(0, 0, 0, 0)'];
+      },expectedRows);
+      assert.deepEqual(result,['base-select','base-select',true,true,true]);
+    };
+    const picker=p.getByRole('dialog',{name:'皮肤与明暗'});
+    for(const [mode,label] of [['dark','深色'],['light','浅色']]){
+      for(const name of ['glass','paper','board','vinyl','ink','print']){
+        await nav('切换皮肤');
+        await picker.getByRole('button',{name:label,exact:true}).click();
+        await picker.locator('[data-sample='+name+']').click();
+        await p.keyboard.press('Escape');
+        await p.waitForFunction(([s,m])=>document.documentElement.dataset.skin===s&&document.documentElement.dataset.scheme===m,[name,mode]);
+        const bounds=await p.locator('.wp-window-actions button').evaluateAll(els=>els.map(b=>{
+          const r=b.getBoundingClientRect();
+          return r.height>=28&&r.width>=30&&r.right<=innerWidth&&r.top>=0&&r.bottom<=document.querySelector('.lb-main').getBoundingClientRect().top+1;
+        }));
+        assert.deepEqual(bounds,[true,true,true]);
+        await verifyMenu(format,9);
+        await shot(mode+'-'+name);
+        await p.keyboard.press('Escape');
+        assert.equal(await format.inputValue(),'html');
+        if(process.env.WEPULSE_SCREEN_DIR){
+          for(const [area,selector,key] of [['待办清单','.lb-task','main'],['聊天记录','.lb-message','chat']]){
+            await nav(area);
+            await p.locator(selector).first().waitFor();
+            await p.mouse.move(390,21);
+            await p.waitForTimeout(350);
+            await shot(mode+'-'+name+'-'+key);
+          }
+          await nav('导出中心');
+        }
+      }
+      console.log('PASS six themed title bars, menu surfaces, escape and usable targets',mode);
+    }
+    await verifyMenu(format);
+    await p.keyboard.press('ArrowDown');
+    await p.keyboard.press('Enter');
+    await p.waitForFunction(()=>document.querySelector('.ex-field select')?.value==='xlsx');
+    await p.setViewportSize({width:760,height:520});
+    await verifyMenu(p.getByLabel('同名文件'));
+    await shot('small');
+    await p.keyboard.press('Escape');
+    await nav('全局搜索');
+    const sessions=p.getByLabel('选择会话',{exact:true});
+    await sessions.evaluate(el=>{el.options[1].textContent='特长的合成会话名称'.repeat(10);});
+    await verifyMenu(sessions);
+    assert.equal(await sessions.evaluate(el=>{
+      const r=el.options[1].getBoundingClientRect();
+      return r.width<=420 && r.left>=0 && r.right<=innerWidth && r.height>36;
+    }),true);
+    await p.keyboard.press('Escape');
+    await verifyMenu(p.getByLabel('消息类型'));
+    await p.keyboard.press('End');
+    await p.keyboard.press('Enter');
+    assert.equal(await p.getByLabel('消息类型').evaluate(el=>el.selectedIndex===el.options.length-1),true);
+    await p.keyboard.press('Control+Shift+h');
+    await p.getByText('已隐藏窗口内容').waitFor();
+    assert.equal(await p.locator('.wp-windowbar .wp-window-actions button').count(),3);
+    await p.keyboard.press('Control+Shift+h');
+    await nav('导出中心');
+    await p.emulateMedia({forcedColors:'active'});
+    assert.equal(await format.evaluate(el=>getComputedStyle(el).appearance),'auto');
+    await p.emulateMedia({forcedColors:'none'});
+    await p.setViewportSize({width:1050,height:730});
+    await p.goto('/?win=settings&mock=panel&section=display');
+    await p.locator('.wp-settings').waitFor();
+    await p.waitForTimeout(450);
+    await shot('settings');
+    assert.equal(await p.locator('.wp-window-actions button').count(),3);
+    assert.deepEqual(errors,[]);
+    console.log('PASS keyboard, small window, privacy and settings');
+  } finally {await browser?.close();await server.close();}
+}
+run().catch(e=>{console.error(e);process.exitCode=1;});

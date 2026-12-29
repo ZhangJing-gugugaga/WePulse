@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Fingerprint, LockKeyhole, ShieldCheck } from 'lucide-react';
+import { WindowBar } from '../components/WindowBar';
 import { invokeCmd, USE_MOCK } from '../ipc/client';
 import type { LockRequest, LockState } from '../ipc/contract';
 import { readableError } from './libraryModel';
@@ -21,7 +22,7 @@ function useLock(){
 export function Unlock({hello,onChange}:{hello:boolean;onChange:(s:LockState)=>void}){
   const [password,setPassword]=useState('');
   const {run,busy,error}=useLock();
-  return <div className="library-root"><form className="lb-lock lb-unlock" onSubmit={e=>{e.preventDefault();void run({action:'password',password},onChange);setPassword('');}}>
+  return <div className="library-root"><WindowBar title="已锁定"/><form className="lb-lock lb-unlock" onSubmit={e=>{e.preventDefault();void run({action:'password',password},onChange);setPassword('');}}>
     <LockKeyhole size={32}/>
     <h1>WePulse 已锁定</h1>
     <label>应用密码<input type="password" autoFocus autoComplete="off" placeholder="输入密码解锁" maxLength={128} value={password} onChange={e=>setPassword(e.target.value)}/></label>

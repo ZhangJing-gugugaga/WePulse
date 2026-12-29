@@ -11,7 +11,6 @@ html[data-win=library] .library-root{
 .library-root>.lb-rail,.library-root>.lb-main{isolation:isolate}
 .library-root>.lb-rail{background:color-mix(in srgb,var(--wp-sidebar) 82%,transparent)}
 .library-root .lb-sessions{background:color-mix(in srgb,var(--wp-surface-2) 65%,transparent)}
-.library-root .lb-brand{height:46px;padding-inline:7px;gap:9px}
 .library-root :is(.lb-rail nav button,.lb-rail footer>button,.lb-tabs button,.lb-icon,.lib-btn,.lb-task,.lb-find,.lb-add,.lb-undo,.lb-avatar){border-radius:var(--lb-radius)}
 .library-root :is(h1,h2,.lib-heading,.lb-task-title .wp-row-title){font-family:var(--sk-font-display)}
 .library-root .lb-task-title .wp-row-title{font-size:var(--sk-size)}
@@ -58,7 +57,7 @@ html[data-win=library]:has(.lb-glass),html[data-win=library]:has(.lb-glass) :is(
 [data-skin=glass] .lb-material::before{opacity:var(--sk-light);background:linear-gradient(173deg,#d6fcff12,transparent 27%)}
 [data-skin=glass] .library-root .lb-rail{background:linear-gradient(165deg,var(--wp-glass-glint),transparent 28%),color-mix(in srgb,var(--sk-base) 32%,transparent)}
 [data-skin=glass] .library-root .lb-sessions{background:color-mix(in srgb,var(--sk-base) 36%,transparent)}
-[data-skin=glass] .library-root :is(.lb-rail nav [aria-current=page],.lb-session-list button[data-selected=true],.lb-flow .lb-text,.lb-add,.lb-find,.lb-mark,.lib-btn.primary){
+[data-skin=glass] .library-root :is(.lb-rail nav [aria-current=page],.lb-session-list button[data-selected=true],.lb-flow .lb-text,.lb-add,.lb-find,.lib-btn.primary){
   box-shadow:var(--wp-shadow-card);background-image:var(--m-card-sheen)
 }
 [data-skin=glass] .library-root .lb-task:hover::after{content:'';position:absolute;inset:0;border-radius:inherit;background:radial-gradient(ellipse at var(--sk-ray,50%) 0%,var(--wp-glass-glint),transparent 70%);pointer-events:none}
@@ -68,7 +67,6 @@ html[data-win=library]:has(.lb-glass),html[data-win=library]:has(.lb-glass) :is(
 
 /* 纸张沿用手账格纹和纸纤维，书签本身为折叠导航的按钮。 */
 [data-skin=paper] .lb-material::before{background:var(--sk-face)}
-[data-skin=paper] .lb-rail .lb-mark{background:var(--sk-ribbon);color:#fff;clip-path:polygon(0 0,100% 0,100% 100%,50% 78%,0 100%);padding-bottom:6px;border-radius:1px;height:38px}
 [data-skin=paper] .library-root :is(h1,.lib-heading){font-size:26px;letter-spacing:.06em}
 [data-skin=paper] .library-root .lb-flow .lb-text{background:var(--sk-grain),var(--wp-surface-2);box-shadow:1px 3px 9px #65371414}
 [data-skin=paper] .library-root .lb-flow [data-mine=true] .lb-text{background-color:var(--lb-tint)}
@@ -80,7 +78,7 @@ html[data-win=library]:has(.lb-glass),html[data-win=library]:has(.lb-glass) :is(
 /* 机械翻牌。按设置调整牌缝与机壳表面。 */
 [data-skin=board] .lb-material::before{background:var(--sk-casing)}
 [data-skin=board] .library-root .lb-rail nav{gap:clamp(1px,var(--sk-gap),3px)}
-[data-skin=board] .library-root .lb-rail nav button[aria-current=page],[data-skin=board] .library-root .lb-mark{
+[data-skin=board] .library-root .lb-rail nav button[aria-current=page]{
   color:var(--sk-on);background:linear-gradient(180deg,#fff2,transparent 48%,#0002 49% 51%,#ffffff10 52%,#0001),var(--lib-accent);box-shadow:0 3px 5px #0002
 }
 [data-skin=board] .library-root :is(.lb-task.wp-row,.lb-session-list button[data-selected=true]){
@@ -93,8 +91,6 @@ html[data-win=library]:has(.lb-glass),html[data-win=library]:has(.lb-glass) :is(
 
 /* 黑胶封套和唱标。 */
 [data-skin=vinyl] .lb-material::before{background:var(--sk-face)}
-[data-skin=vinyl] .library-root .lb-mark{background:var(--sk-disc);border-radius:50%;box-shadow:0 3px 8px #23161942}
-[data-skin=vinyl] .library-root .lb-mark svg{display:none}
 [data-skin=vinyl][data-ornament=true] .lb-material::after{content:'';position:absolute;right:-10%;bottom:-20%;aspect-ratio:1;width:42%;background:var(--sk-disc);border-radius:50%;opacity:calc(.065 * var(--sk-density))}
 [data-skin=vinyl] .library-root .lb-task.wp-row{border-bottom:1px dashed color-mix(in srgb,var(--sk-label) 18%,transparent)}
 [data-skin=vinyl] .library-root .lb-task-title .wp-row-title{font-weight:600;letter-spacing:.015em}
@@ -107,7 +103,6 @@ html[data-win=library]:has(.lb-glass),html[data-win=library]:has(.lb-glass) :is(
 [data-skin=ink] .library-root .lb-material::before{opacity:calc(.19 * var(--sk-density))}
 [data-skin=ink] .library-root .lb-task-title .wp-row-title{font-size:calc(var(--sk-size) + 1px);letter-spacing:.04em;background:radial-gradient(ellipse at left,var(--lb-over),transparent 70%) left / 0% 100% no-repeat;transition:background-size .52s ease-out,color .3s}
 [data-skin=ink] .library-root .lb-task:hover .wp-row-title{background-size:100% 100%}
-[data-skin=ink] .library-root .lb-mark{border-radius:5px 8px 4px 7px;transform:rotate(-5deg)}
 [data-skin=ink] .library-root :is(h1,.lib-heading){font-size:26px;letter-spacing:.08em}
 [data-skin=ink] .library-root .lb-flow .lb-text{background:color-mix(in srgb,var(--wp-surface-2) 89%,transparent);box-shadow:0 2px 9px #172f3410}
 [data-skin=ink] .library-root .lb-flow [data-mine=true] .lb-text{background:var(--lb-tint)}
@@ -116,10 +111,9 @@ html[data-win=library]:has(.lb-glass),html[data-win=library]:has(.lb-glass) :is(
 [data-skin=print] .lb-material::before{background:var(--screen);opacity:calc(.056 * var(--sk-density))}
 [data-skin=print] .library-root .lb-task-title .wp-row-title{font-weight:700;letter-spacing:0}
 [data-skin=print] .library-root :is(h1,.lib-heading){color:var(--lib-accent);font-weight:950;text-shadow:calc(var(--sk-offset)*.34) calc(var(--sk-offset)*.3) color-mix(in srgb,var(--sk-red) 54%,transparent)}
-[data-skin=print] .library-root :is(.lb-rail nav [aria-current=page],.lib-btn.primary,.lb-mark){color:var(--sk-on);background:var(--lib-accent);border-radius:2px;box-shadow:min(4px,var(--sk-offset)) min(4px,var(--sk-offset)) var(--sk-red);font-weight:800}
-@media(max-height:715px){[data-skin=board] .library-root .lb-rail nav{gap:1px}.library-root .lb-brand{height:38px}}
+[data-skin=print] .library-root :is(.lb-rail nav [aria-current=page],.lib-btn.primary){color:var(--sk-on);background:var(--lib-accent);border-radius:2px;box-shadow:min(4px,var(--sk-offset)) min(4px,var(--sk-offset)) var(--sk-red);font-weight:800}
+@media(max-height:715px){[data-skin=board] .library-root .lb-rail nav{gap:1px}}
 @media(prefers-reduced-motion:no-preference){
-  [data-skin=vinyl] .library-root:not([data-still=true]) .lb-brand:hover .lb-mark{animation:lb-spin var(--sk-rpmDur) linear infinite}
   [data-skin=board] .library-root .lb-rail nav button[aria-current=page]{animation:lb-board-in .22s ease-out}
   @keyframes lb-board-in{from{transform:perspective(320px) rotateX(-28deg);opacity:.75}}
 }
