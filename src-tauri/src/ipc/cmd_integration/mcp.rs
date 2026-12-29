@@ -1,6 +1,8 @@
 //! MCP 的 Streamable HTTP JSON 响应子集。工具只读取本机资料，不执行聊天中的动作。
 use super::*;
 
+mod reports;
+
 struct Tool {
     name: &'static str,
     description: &'static str,
@@ -71,9 +73,9 @@ const TOOLS: &[Tool] = &[
     ),
     tool!(
         "wechat.contacts.get_group_members",
-        "本机发言成员及消息数",
+        "授权通讯录时返回已选群的群名单，否则仅返回发言成员。source 表明来源",
         "group-members",
-        "chatroomId offset",
+        "chatroomId keyword offset limit includeMessageCounts",
         "chatroomId"
     ),
     tool!(
@@ -204,10 +206,94 @@ const TOOLS: &[Tool] = &[
     ),
     tool!(
         "wechat.analytics.get_wrapped_meta",
-        "查询本机年度统计",
-        "analytics",
-        "scope username from to",
+        "当前授权数据可用的年份和统计卡片",
+        "wrapped/meta",
+        "scope username from to year",
         ""
+    ),
+    tool!(
+        "wechat.analytics.get_wrapped_annual",
+        "按本地自然年统计聊天，可限单个会话",
+        "wrapped/annual",
+        "year username scope",
+        ""
+    ),
+    tool!(
+        "wechat.analytics.get_wrapped_card",
+        "按目录中的 card_id 查看年度统计卡片",
+        "wrapped/card",
+        "card_id year username scope",
+        "card_id"
+    ),
+    tool!(
+        "wechat.biz.list_accounts",
+        "按授权范围查询公众号与服务号",
+        "biz/accounts",
+        "keyword limit offset",
+        ""
+    ),
+    tool!(
+        "wechat.biz.get_messages",
+        "查询已选公众号的消息",
+        "biz/messages",
+        "username start end keyword limit offset order",
+        "username"
+    ),
+    tool!(
+        "wechat.mobile.get_home_snapshot",
+        "当前账号、已选会话和最近联系人",
+        "mobile/home",
+        "limit offset",
+        ""
+    ),
+    tool!(
+        "wechat.mobile.search_context",
+        "跨会话搜索，附带命中会话和联系人",
+        "mobile/search",
+        "query username start end offset limit",
+        "query"
+    ),
+    tool!(
+        "wechat.mobile.get_session_bundle",
+        "查询指定会话、消息及可选聊天分析",
+        "mobile/session",
+        "username limit offset order include_analytics",
+        "username"
+    ),
+    tool!(
+        "wechat.media.get_chat_image_url",
+        "查找与本机已授权原话匹配的图片",
+        "chat-media/image",
+        "username message_id server_id",
+        "username"
+    ),
+    tool!(
+        "wechat.media.get_chat_emoji_url",
+        "查找与原话匹配的本机表情",
+        "chat-media/emoji",
+        "username message_id server_id",
+        "username"
+    ),
+    tool!(
+        "wechat.media.get_chat_video_url",
+        "查找与原话匹配的本机视频",
+        "chat-media/video",
+        "username message_id server_id",
+        "username"
+    ),
+    tool!(
+        "wechat.media.get_chat_voice_url",
+        "查找与原话匹配的本机语音",
+        "chat-media/audio",
+        "username message_id server_id",
+        "username"
+    ),
+    tool!(
+        "wechat.mobile.get_message_media_bundle",
+        "同一条消息的本机媒体链接",
+        "chat-media/all",
+        "username message_id server_id",
+        "username"
     ),
     tool!(
         "wechat.mobile.get_overview",
@@ -248,14 +334,17 @@ const TOOLS: &[Tool] = &[
 fn available(api: &Service) -> impl Iterator<Item = &'static Tool> + '_ {
     TOOLS
         .iter()
+        .filter(|t| api.chat_media || !t.path.starts_with("chat-media/"))
         .filter(|t| api.archives || !(t.path.starts_with("sns/") || t.path.starts_with("archive/")))
 }
 fn schema(tool: &Tool) -> Value {
     let mut fields = json!({"account":{"type":"string"}});
     for key in tool.fields.split_whitespace() {
         let t = match key {
-            "limit" | "offset" | "idx" => "integer",
+            "limit" | "offset" | "idx" | "year" => "integer",
             "include_friends"
+            | "includeMessageCounts"
+            | "include_analytics"
             | "include_groups"
             | "include_officials"
             | "group_by_conversation" => "boolean",
@@ -263,15 +352,49 @@ fn schema(tool: &Tool) -> Value {
         };
         fields[key] = json!({"type":t});
     }
-    json!({"name":tool.name,"description":tool.description,"annotations":{"readOnlyHint":true,"destructiveHint":false},
+    if fields.get("username").is_some() {
+        fields["session_id"] = json!({"type":"string"});
+    }
+    for (k, alias) in [("start", "start_time"), ("end", "end_time")] {
+        if fields.get(k).is_some() {
+            fields[alias] = json!({"type":"integer"});
+        }
+    }
+    let mut schema = json!({"name":tool.name,"description":tool.description,"annotations":{"readOnlyHint":true,"destructiveHint":false},
         "inputSchema":{"type":"object","properties":fields,"required":tool.required.split_whitespace().collect::<Vec<_>>(),"additionalProperties":false},
-        "outputSchema":{"type":"object","additionalProperties":true}})
+        "outputSchema":{"type":"object","additionalProperties":true}});
+    if tool.required.split_whitespace().any(|k| k == "username") {
+        schema["inputSchema"]["required"] = json!(tool
+            .required
+            .split_whitespace()
+            .filter(|k| *k != "username")
+            .collect::<Vec<_>>());
+        schema["inputSchema"]["oneOf"] =
+            json!([{"required":["username"]},{"required":["session_id"]}]);
+    }
+    schema
 }
 fn call(state: &AppState, api: &Service, params: &Value) -> ResultApi<Value> {
+    api.check(state)?;
     let name = params["name"].as_str().ok_or(INVALID)?;
     let tool = available(api).find(|t| t.name == name).ok_or(NOT_FOUND)?;
-    let empty = json!({});
-    let args = params.get("arguments").unwrap_or(&empty);
+    let mut normalized = params
+        .get("arguments")
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    let supplied = normalized.as_object_mut().ok_or(INVALID)?;
+    for (alias, field) in [
+        ("session_id", "username"),
+        ("start_time", "start"),
+        ("end_time", "end"),
+    ] {
+        if let Some(value) = supplied.remove(alias) {
+            if supplied.insert(field.to_owned(), value).is_some() {
+                return Err(INVALID);
+            }
+        }
+    }
+    let args = &normalized;
     let fields = args.as_object().ok_or(INVALID)?;
     if fields
         .keys()
@@ -290,6 +413,40 @@ fn call(state: &AppState, api: &Service, params: &Value) -> ResultApi<Value> {
         return Err(DENIED);
     }
     match tool.path {
+        path if path.starts_with("wrapped/") => reports::wrapped(state, api, path, args),
+        path if path.starts_with("mobile/") || path.starts_with("biz/") => {
+            reports::bundle(state, api, path, args)
+        }
+        path if path.starts_with("chat-media/") => {
+            let mut args = args.clone();
+            args["media"] = json!(true);
+            let results = query::dispatch(state, api, "/api/v1/item", "GET", &args)?;
+            let items = results["items"].as_array().ok_or(NOT_FOUND)?;
+            if items.len() != 1 {
+                return Err(NOT_FOUND);
+            }
+            let msg = &items[0];
+            let code = msg["source_type"].as_i64().ok_or(NOT_FOUND)?;
+            let mime = match (path.strip_prefix("chat-media/"), code) {
+                (Some("image"), 3) | (Some("emoji"), 47) => "image/",
+                (Some("video"), 43 | 62) => "video/",
+                (Some("audio"), 34) => "audio/",
+                (Some("all"), _) => {
+                    return Ok(
+                        json!({"id":msg["id"],"media":msg.get("media").cloned().unwrap_or_else(||json!([]))}),
+                    )
+                }
+                _ => return Err(NOT_FOUND),
+            };
+            msg["media"]
+                .as_array()
+                .and_then(|a| {
+                    a.iter()
+                        .find(|f| f["type"].as_str().is_some_and(|s| s.starts_with(mime)))
+                })
+                .cloned()
+                .ok_or(NOT_FOUND)
+        }
         "status" => Ok(json!({"ready":true,"toolCount":available(api).count(),"readOnly":true})),
         "tools" => {
             let prefix = args["package"].as_str().unwrap_or("");

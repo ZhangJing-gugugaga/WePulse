@@ -154,11 +154,7 @@ pub(super) fn message(conn: &Connection, account: &str, item: &Entry) -> AppResu
     Ok(Some(id))
 }
 
-pub(in crate::ipc) fn attach(
-    conn: &Connection,
-    account: &str,
-    rows: &mut [cmd_library::Entry],
-) -> AppResult<()> {
+fn linked(conn: &Connection, account: &str, id: i64) -> AppResult<Option<Entry>> {
     let mut lookup = conn.prepare_cached(
         "SELECT a.record FROM msg
         JOIN library_archive a ON a.account_id=msg.account_id AND a.section='media'
@@ -168,16 +164,22 @@ pub(in crate::ipc) fn attach(
             AND json_extract(a.record,'$.origin.sender')=msg.sender_id
         GROUP BY msg.id HAVING count(*)=1",
     )?;
+    let raw: Option<String> = lookup.query_row((account, id), |r| r.get(0)).optional()?;
+    let Some(raw) = raw else { return Ok(None) };
+    let item: Entry = serde_json::from_str(&raw)?;
+    Ok((message(conn, account, &item)? == Some(id)).then_some(item))
+}
+
+pub(in crate::ipc) fn attach(
+    conn: &Connection,
+    account: &str,
+    rows: &mut [cmd_library::Entry],
+) -> AppResult<()> {
     for row in rows {
         if row.item.withdrawn || !matches!(row.type_code, 3 | 34 | 43 | 47 | 62) {
             continue;
         }
-        let raw: Option<String> = lookup
-            .query_row((account, row.item.id), |r| r.get(0))
-            .optional()?;
-        let Some(raw) = raw else { continue };
-        let item: Entry = serde_json::from_str(&raw)?;
-        if message(conn, account, &item)? == Some(row.item.id) {
+        if let Some(item) = linked(conn, account, row.item.id)? {
             row.attachment = Some(Attachment {
                 entry_id: item.id,
                 files: item.media,
@@ -185,4 +187,51 @@ pub(in crate::ipc) fn attach(
         }
     }
     Ok(())
+}
+
+pub(in crate::ipc) fn api_files(
+    conn: &Connection,
+    account: &str,
+    id: i64,
+    port: u16,
+) -> AppResult<Vec<Value>> {
+    let Some(entry) = linked(conn, account, id)? else {
+        return Ok(Vec::new());
+    };
+    Ok(entry
+        .media
+        .iter()
+        .enumerate()
+        .map(|(index, file)| {
+            json!({
+                "idx":index,"type":file.mime,"size":file.size,
+                "url":format!("http://127.0.0.1:{port}/api/v1/media/chat-{}",file.handle)
+            })
+        })
+        .collect())
+}
+
+// 下载时再次检查原话、账号、会话和归档关联，旧链接不得穿透撤回或范围变化。
+pub(in crate::ipc) fn api_bytes(
+    conn: &Connection,
+    account: &str,
+    handle: &str,
+) -> AppResult<(String, Vec<u8>)> {
+    let raw:String=conn.query_row("SELECT a.record FROM library_media m JOIN library_archive a
+        USING(account_id,section,entry_id) WHERE m.account_id=?1 AND m.section='media' AND m.handle=?2",
+        (account,handle),|r|r.get(0))?;
+    let entry: Entry = serde_json::from_str(&raw)?;
+    let id = message(conn, account, &entry)?.ok_or_else(invalid_archive)?;
+    let visible = linked(conn, account, id)?.ok_or_else(invalid_archive)?;
+    let file = visible
+        .media
+        .iter()
+        .find(|f| f.handle == handle)
+        .ok_or_else(invalid_archive)?;
+    let bytes = conn.query_row(
+        "SELECT content FROM library_media WHERE account_id=?1 AND section='media' AND handle=?2",
+        (account, handle),
+        |r| r.get(0),
+    )?;
+    Ok((file.mime.clone(), bytes))
 }

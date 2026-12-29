@@ -72,7 +72,7 @@ pub(super) fn bounds(args: &Value, cap: usize) -> ResultApi<(usize, usize)> {
     }
     Ok((offset as usize, limit as usize))
 }
-fn group(args: &Value) -> ResultApi<Option<&str>> {
+pub(super) fn group(args: &Value) -> ResultApi<Option<&str>> {
     param(
         args,
         &[
@@ -99,15 +99,7 @@ pub(super) fn flag(args: &Value, key: &str) -> ResultApi<Option<bool>> {
         },
     }
 }
-fn session_values(
-    state: &AppState,
-    api: &Service,
-    args: &Value,
-    contacts: bool,
-) -> ResultApi<Value> {
-    let chatlab = param(args, &["format"])? == Some("chatlab");
-    let (offset, limit) = bounds(args, if chatlab { 10000 } else { 200 })?;
-    let needle = keyword(args)?.unwrap_or_default().to_lowercase();
+pub(super) fn usernames(args: &Value) -> ResultApi<Vec<&str>> {
     let ids = match args.get("usernames") {
         Some(Value::Array(a)) => a
             .iter()
@@ -117,9 +109,24 @@ fn session_values(
         None => vec![],
         _ => return Err(INVALID),
     };
-    if ids.len() > 2000 {
+    if ids.len() > 2000
+        || (args.get("usernames").is_some() && ids.is_empty())
+        || ids.iter().any(|s| s.trim().is_empty() || s.len() > 512)
+    {
         return Err(INVALID);
     }
+    Ok(ids.into_iter().map(str::trim).collect())
+}
+fn session_values(
+    state: &AppState,
+    api: &Service,
+    args: &Value,
+    contacts: bool,
+) -> ResultApi<Value> {
+    let chatlab = param(args, &["format"])? == Some("chatlab");
+    let (offset, limit) = bounds(args, if chatlab { 10000 } else { 200 })?;
+    let needle = keyword(args)?.unwrap_or_default().to_lowercase();
+    let ids = usernames(args)?;
     let id = group(args)?;
     let friends = flag(args, "include_friends")?.unwrap_or(true);
     let groups = flag(args, "include_groups")?.unwrap_or(true);
@@ -185,6 +192,13 @@ fn lookup(state: &AppState, api: &Service, args: &Value, kind: &str) -> ResultAp
     let mut from = stamp(args, "start", false)?.map(iso);
     let mut to = stamp(args, "end", true)?.map(iso);
     let (offset, mut limit) = bounds(args, 10000)?;
+    let include_media = flag(args, "media")?.unwrap_or(false);
+    if include_media && !api.chat_media {
+        return Err(DENIED);
+    }
+    if include_media && needle.is_some() && limit > 128 {
+        return Err(INVALID);
+    }
     let mut asc = match param(args, &["order"])? {
         Some("asc") => true,
         None | Some("desc") => false,
@@ -230,11 +244,19 @@ fn lookup(state: &AppState, api: &Service, args: &Value, kind: &str) -> ResultAp
         }
     }
     if kind == "single" {
-        let mid = integer(args, "id")?
-            .or(integer(args, "message_id")?)
-            .ok_or(INVALID)?;
-        filter.push_str(" AND id=?");
-        values.push(mid.into());
+        let server = param(args, &["server_id"])?;
+        let mid = integer(args, "id")?.or(integer(args, "message_id")?);
+        match (mid, server) {
+            (Some(mid), None) => {
+                filter.push_str(" AND id=?");
+                values.push(mid.into());
+            }
+            (None, Some(s)) if id.is_some() && s != "0" => {
+                filter.push_str(" AND server_id=?");
+                values.push(s.to_owned().into());
+            }
+            _ => return Err(INVALID),
+        }
     }
     if kind == "favorites" {
         filter.push_str(" AND EXISTS (SELECT 1 FROM library_star f WHERE f.account_id=msg.account_id AND f.msg_id=msg.id)");
@@ -248,7 +270,7 @@ fn lookup(state: &AppState, api: &Service, args: &Value, kind: &str) -> ResultAp
     let collapsed = flag(args, "group_by_conversation")?.unwrap_or(false);
     let order = if asc { "ASC" } else { "DESC" };
     let items=state.db.with(|conn|{
-        let base=format!("SELECT {HISTORY_COLUMNS},account_id FROM msg");
+        let base=format!("SELECT {HISTORY_COLUMNS},account_id,server_id FROM msg");
         if kind=="senders"||kind=="days"{
             let field=if kind=="senders"{"sender_id"}else{"date(sent_at_utc,'localtime')"};
             let sql=format!("SELECT {field},COUNT(*) FROM ({base}) msg WHERE {filter} GROUP BY 1 ORDER BY 2 DESC,1 LIMIT {} OFFSET {offset}",limit+1);
@@ -274,7 +296,13 @@ fn lookup(state: &AppState, api: &Service, args: &Value, kind: &str) -> ResultAp
             let mut item=json!({"id":m.id.to_string(),"conversation_id":m.group_id,"time":to_local_string(&m.sent_at),
                 "sent_at_unix_ms":timestamp,"sender_id":m.sender_id,"sender":if mine{Some("我".into())}else{m.sender_name},
                 "from_me":mine,"text":if m.text_decoded{m.text}else{String::new()},"source_type":m.type_code,"type":m.type_code});
-            if collapsed{item["match_count"]=json!(r.get::<_,i64>(17)?);}
+            if let Some(server)=r.get::<_,Option<String>>(17)? {item["server_id"]=json!(server);}
+            if collapsed{item["match_count"]=json!(r.get::<_,i64>(18)?);}
+            if include_media && matches!(m.type_code,3|34|43|47|62) {
+                let files=cmd_export::archive::links::api_files(conn,&api.account,m.id,api.port)?;
+                if let Some(first)=files.first(){ item["mediaUrl"]=first["url"].clone(); }
+                item["media"]=Value::Array(files);
+            }
             out.push(item);
         }
         Ok(out)
@@ -312,8 +340,18 @@ pub(super) fn dispatch(
         | "/api/v1/sns/media-url"
         | "/api/v1/archive/favorites" => archive::list(state, api, path, args),
         "/api/v1/sessions" => session_values(state, api, args, false),
-        "/api/v1/contacts" => session_values(state, api, args, true),
-        "/api/v1/group-members" => records(state, api, args, "members"),
+        "/api/v1/contacts" if api.directory => directory::contacts(state, api, args),
+        "/api/v1/contacts" => {
+            let mut result = session_values(state, api, args, true)?;
+            result["source"] = json!("sessions");
+            Ok(result)
+        }
+        "/api/v1/group-members" if api.directory => directory::members(state, api, args),
+        "/api/v1/group-members" => {
+            let mut result = records(state, api, args, "members")?;
+            result["source"] = json!("speakers");
+            Ok(result)
+        }
         "/api/v1/messages" => lookup(state, api, args, "messages"),
         "/api/v1/search" => lookup(state, api, args, "search"),
         "/api/v1/push/status" => Ok(json!({"enabled":api.push})),
@@ -321,8 +359,11 @@ pub(super) fn dispatch(
             json!({"formats":["html","xlsx","json","chatlab-json","chatlab-jsonl","weclone","sql","txt","markdown"]}),
         ),
         "/api/v1/exports" if method == "POST" => {
-            if args.get("destination_path").is_some() || flag(args, "include_media")? == Some(true)
-            {
+            let media = flag(args, "include_media")?.unwrap_or(false);
+            if media && !api.chat_media {
+                return Err(DENIED);
+            }
+            if args.get("destination_path").is_some() {
                 return Err(INVALID);
             }
             let chat = group(args)?.ok_or(INVALID)?;
@@ -338,6 +379,7 @@ pub(super) fn dispatch(
                 &api.account,
                 chat,
                 param(args, &["format"])?.unwrap_or("json"),
+                media,
             )
             .map_err(|_| (409, "EXPORT_UNAVAILABLE"))
         }

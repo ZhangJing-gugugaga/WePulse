@@ -454,8 +454,20 @@ with zipfile.ZipFile(file) as z:
     const localPort=api.address().port;
     await new Promise(r=>api.close(r));
     await p.getByLabel('本机端口').fill(String(localPort));
+    const permissions=p.getByRole('group',{name:'额外权限'});
+    assert.equal(await permissions.getByRole('checkbox').count(),4);
+    assert.equal(await permissions.getByRole('checkbox',{checked:true}).count(),0);
+    await permissions.getByLabel(/微信通讯录/).check();
+    await permissions.getByLabel(/图片、视频和语音/).check();
     await click(p,'启动本机服务');
     await p.getByText('正在本机运行',{exact:true}).waitFor();
+    await p.getByText(/已授权读取当前账号保存的整份微信通讯录/).waitFor();
+    await p.getByText(/已授权下载和打包/).waitFor();
+    const grants=await p.evaluate(async()=>{
+      const s=await window.__TAURI_INTERNALS__.invoke('library_integration',{action:'status'});
+      return [s.directory,s.chatMedia,s.archives,s.push];
+    });
+    assert.deepEqual(grants,[true,true,false,false]);
     const origin='http://127.0.0.1:'+localPort;
     // Windows 非阻塞监听器的已接入端不能在下一段请求到达前主动断开。
     const split=net.createConnection(localPort,'127.0.0.1');

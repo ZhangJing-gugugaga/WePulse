@@ -207,9 +207,12 @@ html[data-pale=false] .library-root{--lib-soft:color-mix(in oklab,var(--lib-bg) 
 .lb-choices{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));max-height:245px;overflow:auto;gap:8px;padding:12px 0}
 .lb-choices label{font-size:13px;overflow-wrap:anywhere}
 .lb-choices input,.lb-profiles>label input{width:16px;height:16px;flex:none}
-.lb-server form{display:flex;gap:20px;align-items:center;flex-wrap:wrap}
+.lb-server form{display:grid;justify-items:start;gap:18px;max-width:720px}
+.lb-permissions{display:grid;gap:4px;width:100%;background:var(--lib-soft);padding:16px 20px;border-radius:14px}
+.lb-permissions strong{margin-bottom:4px}
+.lb-permissions label{min-height:32px;cursor:pointer;line-height:1.5}
 .lb-server form input[type=number]{width:105px}
-.lb-server form input[type=checkbox]{width:16px;height:16px}
+.lb-server form input[type=checkbox]{width:16px;height:16px;flex:none;margin:0;accent-color:var(--lib-accent)}
 .lb-endpoints{display:grid;grid-template-columns:auto 1fr;gap:10px 18px;max-width:720px;padding:20px;background:var(--lib-soft);border-radius:14px}
 .lb-endpoints dd{margin:0;font-family:Consolas,monospace;overflow-wrap:anywhere;user-select:all}
 .lb-lock{display:grid;gap:14px;max-width:460px}

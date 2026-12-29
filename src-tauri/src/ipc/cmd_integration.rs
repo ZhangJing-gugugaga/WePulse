@@ -24,6 +24,7 @@ use tauri_plugin_clipboard_manager::ClipboardExt;
 use uuid::Uuid;
 
 mod archive;
+mod directory;
 mod mcp;
 mod query;
 #[cfg(test)]
@@ -44,6 +45,8 @@ pub(crate) struct Service {
     port: u16,
     push: bool,
     archives: bool,
+    directory: bool,
+    chat_media: bool,
     token: Mutex<String>,
     active: AtomicBool,
     serial: AtomicU64,
@@ -59,6 +62,8 @@ impl Service {
             port,
             push,
             archives: false,
+            directory: false,
+            chat_media: false,
             token: Mutex::new(secret()),
             active: AtomicBool::new(true),
             serial: AtomicU64::new(0),
@@ -335,6 +340,8 @@ pub fn library_integration(
     port: Option<u16>,
     push: Option<bool>,
     archives: Option<bool>,
+    directory: Option<bool>,
+    chat_media: Option<bool>,
 ) -> AppResult<Value> {
     if window.label() != "library" {
         return Err(invalid("请从主窗口管理本机接口"));
@@ -364,6 +371,8 @@ pub fn library_integration(
             }
             let mut service = Service::new(state.account(), port, push.unwrap_or(false));
             service.archives = archives.unwrap_or(false);
+            service.directory = directory.unwrap_or(false);
+            service.chat_media = chat_media.unwrap_or(false);
             let api = Arc::new(service);
             if api.check(&state).is_err()
                 || group_repo::selected_for(&state.db, &api.account)?.is_empty()
@@ -399,8 +408,9 @@ pub fn library_integration(
         _ => return Err(invalid("请先停止正在运行的服务")),
     }
     Ok(if let Some(a) = slot.as_ref() {
-        json!({"running":true,"port":a.port,"push":a.push,"archives":a.archives,"connections":a.clients.lock().map(|m|m.len()).unwrap_or(0)})
+        json!({"running":true,"port":a.port,"push":a.push,"archives":a.archives,"directory":a.directory,
+            "chatMedia":a.chat_media,"connections":a.clients.lock().map(|m|m.len()).unwrap_or(0)})
     } else {
-        json!({"running":false,"port":5031,"push":false,"archives":false,"connections":0})
+        json!({"running":false,"port":5031,"push":false,"archives":false,"directory":false,"chatMedia":false,"connections":0})
     })
 }

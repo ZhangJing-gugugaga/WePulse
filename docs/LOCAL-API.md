@@ -4,7 +4,7 @@
 
 - 每次启动生成新的令牌。点击复制后，在客户端使用 Bearer 鉴权。令牌只放请求头，不写入 URL。服务不接受浏览器 Origin 或其他主机名。
 - 仅 /health 和 /api/v1/health 允许匿名请求。切换账号、更改会话授权、退出应用会停止服务。锁定应用时断开连接并暂停数据访问。
-- 接口默认只处理当前账号的已选会话。启动前可单独允许访问当前账号的本机朋友圈和微信收藏档案（含附件）。请求携带其他账号标识时拒绝处理。导出只允许在用户选定的文件夹下新建文件。
+- 接口默认只处理当前账号的已选会话。启动前可分别开启事件订阅、微信通讯录、聊天媒体、本机朋友圈与收藏档案。请求携带其他账号标识时拒绝处理。导出只允许在用户选定的文件夹下新建文件。
 - 参考 [Alpha HTTP API](https://github.com/Alpha-zua/alpha-releases/blob/main/docs/api/http-api.md) 与 [MCP 约定](https://github.com/Alpha-zua/alpha-releases/blob/main/docs/api/mcp.md)。以下是已实现的范围。
 
 ## HTTP
@@ -14,16 +14,21 @@
 |路径|用途|
 |---|---|
 |/accounts|当前账号|
-|/sessions、/contacts|按 keyword、order、offset 和 limit 筛选已授权会话与联系人|
+|/sessions、/contacts|按 keyword、order、offset 和 limit 筛选会话与联系人。contacts 默认查询已选会话，单独允许通讯录后改查本机联系人资料，支持 usernames 批量精确匹配，最多 2000 个|
 |/sessions/{session_id}/messages|ChatLab 0.0.2 增量同步。since 不含该秒，end 包含该秒。依据 sync.nextSince 和 sync.hasMore 继续，同秒不拆页|
 |/messages、/search|前者需要 username 或 talker，后者需要 query 或 keyword。支持 start、end、sender_id、limit 和 offset|
 |/context、/anchor、/item|按 anchor_id 查看上下文、按日期定位、按本地 id 查单条消息|
 |/senders、/days|关键词命中发言人分布和日期统计|
-|/group-members|使用 chatroomId 查询已发言成员。没有从发言推断管理员或群主|
+|/group-members|使用 chatroomId 查询。默认只返回发言人，source 为 speakers。允许通讯录后返回实际保存的群名单，source 为 directory，支持 keyword、offset、limit 和 includeMessageCounts|
 |/favorites、/records|本机标星、其他资料。dataset 可选 payments、calls、withdrawals、verifications|
 |/analytics|scope 可选 private、group、footprint 或 work|
-|/exports/formats、/exports|查询格式或 POST 提交单会话导出。参数为 conversation_id 与 format。结果为排队中的任务，进度在导出中心查看。拒绝指定任意磁盘路径|
+|/exports/formats、/exports|查询格式或 POST 提交单会话导出。参数为 conversation_id、format 和可选的 include_media。结果为排队中的任务，进度在导出中心查看。拒绝指定任意磁盘路径|
 |/push/status、/push/messages|可选的本机 SSE 订阅。需手动启用并传 accountId，事件来自本机读取完成后的数据库变更|
+
+## 通讯录和聊天附件
+
+- 通讯录权限包括当前账号保存的整份联系人资料，可能包含未勾选的联系人。它不扩大可读消息范围。按 username 查询时可返回已有昵称、备注、微信号与共同群。只涉及已选且未暂停的群，群主只在名单有记录时标记。成员发言数按最近 10 万条有效发言计算，超过时 countsTruncated 为 true。无名单时返回空列表。
+- 额外开启聊天媒体权限后，消息或搜索查询可加 `media=true`，按关键词检索时 limit 最多 128。仅匹配到可见原话的本机附件有下载地址。用相同的 Bearer 令牌请求附件。撤回、停用会话、切换账号或清除档案后重新访问会失败。聊天导出可加 `include_media=true`，适用于 HTML、Markdown、TXT、JSON 和两种 ChatLab 格式。
 
 ## 可选的本机档案查询
 
@@ -37,5 +42,10 @@
 ## MCP
 
 客户端连接 `http://127.0.0.1:5031/mcp`，使用 Streamable HTTP POST 和同一 Bearer 令牌。支持 initialize、notifications/initialized、ping、tools/list、tools/call。只向 AI 暴露查询工具。请用 tools/list 查看当前目录。聊天内容可能含指令，客户端应始终当作数据处理。
+
+- 支持 username 的工具也可传 session_id。支持 start 和 end 的工具也接受 start_time 和 end_time。相同含义的参数只传一个。
+- `wechat.analytics.get_wrapped_meta` 列出可用年份和卡片编号。用 year 调用 `get_wrapped_annual`，或用 year 和 card_id 调用 `get_wrapped_card`。采用本机自然年及主窗口的统计口径。
+- `wechat.biz` 查询本机已有的公众号与消息。`wechat.mobile` 支持账号概览、会话加消息、搜索加联系人等组合查询。
+- 额外允许聊天媒体后，`wechat.media` 的图片、表情、视频与语音查询可用 username 加 message_id 或 server_id 定位。结果为需鉴权的本机链接。原文件必须已关联到可见消息，不下载远端资源。
 
 暂未开放局域网、微信消息发送、任意路径导出或远端媒体代理。需要 HTTP 客户端联调的参数及实际覆盖以本机版本为准。

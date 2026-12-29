@@ -131,6 +131,22 @@ pub(super) fn list(state: &AppState, api: &Service, path: &str, args: &Value) ->
     rows(state, api, path, args)
 }
 fn attachment(state: &AppState, api: &Service, id: &str) -> ResultApi<(String, Vec<u8>)> {
+    api.check(state)?;
+    if let Some(handle) = id.strip_prefix("chat-") {
+        if !api.chat_media {
+            return Err(DENIED);
+        }
+        if Uuid::parse_str(handle).is_err() {
+            return Err(NOT_FOUND);
+        }
+        return state
+            .db
+            .with(|db| cmd_export::archive::links::api_bytes(db, &api.account, handle))
+            .map_err(|_| NOT_FOUND);
+    }
+    if !api.archives {
+        return Err(DENIED);
+    }
     if Uuid::parse_str(id).is_err() {
         return Err(NOT_FOUND);
     }
@@ -147,7 +163,11 @@ pub(super) fn download(
     stream: &mut TcpStream,
     req: Request,
 ) -> ResultApi<()> {
-    authorize(state, api, &req.args)?;
+    api.check(state)?;
+    if param(&req.args, &["account", "accountId", "account_id"])?.is_some_and(|a| a != api.account)
+    {
+        return Err(DENIED);
+    }
     let (mime, content) = if let Some(id) = req.path.strip_prefix("/api/v1/media/") {
         if req.method != "GET" {
             return Err(METHOD);
@@ -169,6 +189,7 @@ pub(super) fn download(
         }
         (mime, data)
     } else {
+        authorize(state, api, &req.args)?;
         if req.method != "POST" {
             return Err(METHOD);
         }

@@ -133,6 +133,252 @@ fn loopback_denies_missing_auth_cross_origin_and_untrusted_host() {
 }
 
 #[test]
+fn mcp_wrapped_and_combined_queries_keep_scope_and_honor_aliases() {
+    let (state, api) = sample();
+    let call = |tool: &str, args: Value| {
+        mcp::dispatch(
+            &state,
+            &api,
+            json!({"jsonrpc":"2.0","id":2,
+        "method":"tools/call","params":{"name":tool,"arguments":args}}),
+        )
+        .unwrap()["result"]
+            .clone()
+    };
+    let meta = call("wechat.analytics.get_wrapped_meta", json!({}));
+    assert_eq!(meta["structuredContent"]["years"], json!([2026]));
+    assert_eq!(meta["structuredContent"]["cards"][0]["card_id"], "overview");
+    let card = call(
+        "wechat.analytics.get_wrapped_card",
+        json!({"year":2026,"card_id":"overview"}),
+    );
+    assert_eq!(card["structuredContent"]["data"]["received"], 3);
+    let report = call(
+        "wechat.analytics.get_wrapped_annual",
+        json!({"year":"2025"}),
+    );
+    assert_eq!(report["structuredContent"]["received"], 0);
+    let messages = call(
+        "wechat.mobile.get_session_bundle",
+        json!({"session_id":"a@chatroom","limit":2,"include_analytics":true}),
+    );
+    assert_eq!(messages["structuredContent"]["nextOffset"], 2);
+    assert_eq!(messages["structuredContent"]["analytics"]["received"], 3);
+    assert_eq!(
+        call(
+            "wechat.mobile.get_session_bundle",
+            json!({"session_id":"b"})
+        )["isError"],
+        true
+    );
+    let hits = call(
+        "wechat.mobile.search_context",
+        json!({"query":"会议","start_time":20261104}),
+    );
+    assert_eq!(hits["structuredContent"]["count"], 3);
+    assert_eq!(
+        hits["structuredContent"]["sessions"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        call(
+            "wechat.mobile.search_context",
+            json!({"query":"会议","start_time":20261105})
+        )["structuredContent"]["count"],
+        0
+    );
+    assert_eq!(
+        call(
+            "wechat.mobile.search_context",
+            json!({"query":"会议","start":0,"start_time":0})
+        )["isError"],
+        true
+    );
+    assert_eq!(
+        call("wechat.biz.list_accounts", json!({}))["structuredContent"]["count"],
+        0
+    );
+    assert_eq!(
+        call("wechat.biz.get_messages", json!({"username":"a@chatroom"}))["isError"],
+        true
+    );
+    assert_eq!(
+        call("wechat.mobile.get_home_snapshot", json!({}))["structuredContent"]["sessions"][0]
+            ["username"],
+        "a@chatroom"
+    );
+}
+
+#[test]
+fn directory_permission_distinguishes_roster_from_speakers_and_scopes_counts() {
+    let (state, mut api) = sample();
+    state
+        .db
+        .with(|db| {
+            db.execute_batch(
+                "INSERT INTO library_directory VALUES
+            ('acct','','quiet','未发言','好友','同学','项目组','example','',''),
+            ('acct','','a@chatroom','甲','群聊','','','','',''),
+            ('acct','','gh_demo','示例资讯','公众号','','','','',''),
+            ('other','','quiet','另一个账号','好友','','','','',''),
+            ('acct','a@chatroom','quiet','未发言','群主','','','','静静',''),
+            ('acct','a@chatroom','user','小周','成员','','','','','');",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let run = |api: &Service, path: &str, args: Value| {
+        query::dispatch(&state, api, &format!("/api/v1/{path}"), "GET", &args)
+    };
+    let query = json!({"chatroomId":"a@chatroom","includeMessageCounts":true,"limit":1});
+    let speakers = run(&api, "group-members", query.clone()).unwrap();
+    assert_eq!(speakers["source"], "speakers");
+    assert!(!speakers.to_string().contains("quiet"));
+    assert_eq!(
+        run(&api, "contacts", json!({"keyword":"同学"})).unwrap()["count"],
+        0
+    );
+    api.directory = true;
+    let first = run(&api, "group-members", query.clone()).unwrap();
+    assert_eq!(first["total"], 2);
+    assert_eq!(first["nextOffset"], 1);
+    assert_eq!(first["members"][0]["isOwner"], true);
+    assert_eq!(first["members"][0]["messageCount"], 0);
+    let mut second = query.clone();
+    second["offset"] = json!(1);
+    let speaker = run(&api, "group-members", second).unwrap();
+    assert_eq!(speaker["items"][0]["messageCount"], 3);
+    assert!(speaker["items"][0].get("isAdmin").is_none());
+    let find = run(
+        &api,
+        "contacts",
+        json!({"usernames":"quiet,gh_demo","include_officials":false}),
+    )
+    .unwrap();
+    assert_eq!(find["count"], 1);
+    assert_eq!(find["items"][0]["nickname"], "同学");
+    let profile = run(&api, "contacts", json!({"username":"quiet"})).unwrap();
+    assert_eq!(
+        profile["items"][0]["commonGroups"][0]["username"],
+        "a@chatroom"
+    );
+    let owner = run(&api, "contacts", json!({"username":"a@chatroom"})).unwrap();
+    assert_eq!(owner["items"][0]["owner"], "quiet");
+    assert_eq!(run(&api, "contacts", json!({"usernames":[]})), Err(INVALID));
+    let result=mcp::dispatch(&state,&api,json!({"jsonrpc":"2.0","method":"tools/call","id":1,"params":{
+        "name":"wechat.contacts.get_group_members","arguments":{"chatroomId":"a@chatroom","keyword":"静静"}}})).unwrap();
+    let item = &result["result"]["structuredContent"]["items"][0];
+    assert_eq!(item["username"], "quiet");
+    assert!(item.get("messageCount").is_none());
+    state
+        .db
+        .with(|db| {
+            db.execute("UPDATE chat_group SET paused=1 WHERE account_id='acct'", [])?;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(run(&api, "group-members", query), Err(DENIED));
+    assert!(!run(&api, "contacts", json!({"username":"quiet"}))
+        .unwrap()
+        .to_string()
+        .contains("a@chatroom"));
+}
+
+#[test]
+fn media_permissions_and_message_recheck_cover_http_and_mcp() {
+    let (state, mut api) = sample();
+    let handle = Uuid::new_v4().to_string();
+    state.db.with(|db|{
+        db.execute("UPDATE msg SET server_id='71001',type_code=3,text='[图片]' WHERE id=1",[])?;
+        let stamp:i64=db.query_row("SELECT unixepoch(sent_at_utc) FROM msg WHERE id=1",[],|r|r.get(0))?;
+        let entry=json!({"id":"photo","username":"a@chatroom","author":"小周","timestamp":stamp,"day":"2026-11-04",
+            "text":"图片","kind":"image","comments":[],"likes":[],"missing":0,"origin":{"message":"71001","sender":"user"},
+            "media":[{"handle":handle,"size":3,"mime":"image/png"}]});
+        db.execute("INSERT INTO library_archive VALUES('acct','media','photo',?1,'小周','a@chatroom','图片',?2)",rusqlite::params![stamp,entry.to_string()])?;
+        db.execute("INSERT INTO library_media VALUES('acct','media','photo',?1,X'010203')",[&handle])?;
+        Ok(())
+    }).unwrap();
+    let q = json!({"username":"a@chatroom","media":true});
+    let load = |api: &Service| query::dispatch(&state, api, "/api/v1/messages", "GET", &q);
+    let download = |api: &Service, path: &str| {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (mut server, _) = listener.accept().unwrap();
+        archive::download(
+            &state,
+            api,
+            &mut server,
+            Request {
+                method: "GET".into(),
+                path: path.into(),
+                args: json!({}),
+            },
+        )?;
+        drop(server);
+        let mut bytes = vec![];
+        client.read_to_end(&mut bytes).unwrap();
+        Ok(bytes)
+    };
+    let path = format!("/api/v1/media/chat-{handle}");
+    let tools = |api: &Service| {
+        mcp::dispatch(
+            &state,
+            api,
+            json!({"id":1,"jsonrpc":"2.0","method":"tools/list"}),
+        )
+        .unwrap()
+        .to_string()
+    };
+    api.archives = true;
+    assert_eq!(load(&api), Err(DENIED));
+    assert_eq!(download(&api, &path), Err(DENIED));
+    assert!(!tools(&api).contains("wechat.media.get_chat_image_url"));
+    api.archives = false;
+    api.chat_media = true;
+    assert!(tools(&api).contains("wechat.media.get_chat_image_url"));
+    let data = load(&api).unwrap();
+    assert!(data.to_string().contains(&path));
+    assert!(download(&api, &path).unwrap().ends_with(&[1, 2, 3]));
+    let get = |tool: &str, args: Value| {
+        mcp::dispatch(
+            &state,
+            &api,
+            json!({"id":1,"jsonrpc":"2.0","method":"tools/call",
+        "params":{"name":tool,"arguments":args}}),
+        )
+        .unwrap()["result"]
+            .clone()
+    };
+    let params = json!({"username":"a@chatroom","server_id":"71001"});
+    let tool = "wechat.media.get_chat_image_url";
+    assert!(get(tool, params.clone())["structuredContent"]["url"]
+        .as_str()
+        .unwrap()
+        .ends_with(&path));
+    assert_eq!(
+        get("wechat.media.get_chat_voice_url", params.clone())["isError"],
+        true
+    );
+    assert_eq!(
+        get(tool, json!({"username":"b","message_id":"1"}))["isError"],
+        true
+    );
+    state
+        .db
+        .with(|db| {
+            db.execute("UPDATE msg SET withdraw_at='now' WHERE id=1", [])?;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(download(&api, &path), Err(NOT_FOUND));
+    assert!(!load(&api).unwrap().to_string().contains(&path));
+    assert_eq!(get(tool, params)["isError"], true);
+}
+
+#[test]
 fn archived_moments_require_explicit_scope_and_filter_by_author_time_and_content() {
     let (state, mut api) = sample();
     let path = "/api/v1/sns/timeline";

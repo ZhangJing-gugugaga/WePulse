@@ -884,7 +884,10 @@ export interface CommandMap {
 
   // 消息
   library_preferences: {args:{selected?:string;alerts?:MessageAlerts;current?:string};result:ProfileState};
-  library_integration: {args:{action:'status'|'start'|'stop'|'copy'|'rotate';port?:number;push?:boolean;archives?:boolean};result:{running:boolean;port:number;push:boolean;archives:boolean;connections:number}};
+  library_integration: {
+    args:{action:'status'|'start'|'stop'|'copy'|'rotate';port?:number;push?:boolean;archives?:boolean;directory?:boolean;chatMedia?:boolean};
+    result:{running:boolean;port:number;push:boolean;archives:boolean;directory:boolean;chatMedia:boolean;connections:number};
+  };
   app_lock: { args: LockRequest; result: LockState };
   library_archive: {args:import('../library/archiveModel').ArchiveRequest;result:import('../library/archiveModel').ArchiveResult};
   library_media: {args:{handle:string};result:ArrayBuffer};

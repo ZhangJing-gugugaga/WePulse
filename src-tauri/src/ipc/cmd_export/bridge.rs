@@ -89,6 +89,7 @@ pub(in crate::ipc) fn api_export(
     account: &str,
     group: &str,
     format: &str,
+    include_media: bool,
 ) -> AppResult<Value> {
     authorize(state, account)?;
     let app = state.app().ok_or_else(|| invalid("导出中心不可用"))?;
@@ -97,10 +98,10 @@ pub(in crate::ipc) fn api_export(
     let folder = load(state, account)?
         .folder
         .ok_or_else(|| invalid("请先选择导出目录"))?;
-    let spec = Spec {
-        folder,
-        options: options(group, format)?,
-    };
+    let mut options = options(group, format)?;
+    options.include_media = include_media;
+    options.validate()?;
+    let spec = Spec { folder, options };
     launch(&app, &mut active, account, spec, false)?;
     let report = active
         .as_ref()
