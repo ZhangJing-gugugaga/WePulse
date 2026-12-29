@@ -81,6 +81,24 @@ html[data-pale=false] .library-root{--lib-soft:color-mix(in oklab,var(--lib-bg) 
 .lb-toolbar{padding:19px 24px;min-height:78px}
 .lb-toolbar>div{min-width:0;margin-right:auto}
 .lb-toolbar h1{font-size:19px;margin-bottom:2px}
+.lb-calendar-key{anchor-name:--chat-date}
+.lb-calendar-key:has(+.lb-calendar:popover-open){background:var(--lb-tint);color:var(--lib-accent)}
+.lb-calendar{
+ position:fixed;position-anchor:--chat-date;position-area:bottom span-left;justify-self:end;
+ inset:auto;margin:6px 0;padding:12px 15px 16px;width:348px;max-height:calc(100vh - 140px);overflow:auto;
+ border:0;border-radius:var(--menu-radius);color:var(--lib-ink);background:var(--menu-texture),var(--menu-base);
+ box-shadow:var(--menu-shadow);font:14px/1.4 var(--wp-font)
+}
+[data-skin=print] .lb-calendar{background-size:4px 4px,auto}
+.lb-calendar:popover-open{animation:lb-enter .15s ease-out}
+.lb-calendar header{display:flex;align-items:center;justify-content:space-between}
+.lb-month{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;text-align:center;margin:6px 0 13px}
+.lb-month>small{padding-block:3px}
+.lb-month button{height:41px;border-radius:var(--menu-item-radius);flex-direction:column;gap:0;font-variant-numeric:tabular-nums}
+.lb-month button:not(:disabled){color:var(--lib-accent);font-weight:600;background:var(--menu-active)}
+.lb-month button:is(:hover,:focus-visible):not(:disabled){color:var(--sk-on);background:var(--lib-accent)}
+.lb-month button>small{color:inherit;font-size:10px;font-weight:500}
+.lb-calendar footer{text-align:center;color:var(--lib-muted);font-size:12px}
 .lb-toolbar .lb-name{max-width:100%;vertical-align:top}
 .lb-name span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .lb-name svg,.lb-name:hover{color:var(--lib-accent)}
@@ -166,6 +184,15 @@ html[data-pale=false] .library-root{--lib-soft:color-mix(in oklab,var(--lib-bg) 
 .lb-profile dt{flex:none;color:var(--lib-muted);min-width:76px}
 .lb-profile dd{margin:0}
 .lb-profile .lib-btn{margin:6px 5px 0 0}
+.lb-common{margin:14px 0}
+.lb-common h3{margin:0 0 6px}
+.lb-common>div{max-height:min(215px,26vh);overflow-y:auto}
+.lb-common>div button{width:100%;gap:8px;padding:9px 10px;border-radius:var(--menu-item-radius);text-align:left}
+.lb-common>div button:hover{background:var(--menu-hover)}
+.lb-common>div button span,.lb-common>div button small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lb-common>div button span{flex:1}
+.lb-common>div button small{max-width:44%}
+.lb-common>div button svg{color:var(--lib-accent)}
 .lb-data{overflow:auto;max-width:100%;margin:10px 0 16px}
 .lb-data table{border-collapse:collapse;width:100%;font-size:13px}
 .lb-data td,.lb-data th{text-align:left;padding:13px 12px;max-width:260px;overflow-wrap:anywhere}

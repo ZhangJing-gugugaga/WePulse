@@ -217,6 +217,7 @@ pub fn run() {
             ipc::cmd_library::library_glass,
             ipc::cmd_library::library_open,
             ipc::cmd_library::library_catalog,
+            ipc::cmd_library::library_calendar,
             ipc::cmd_library::library_page,
             ipc::cmd_library::library_star,
             ipc::cmd_message::msg_search,

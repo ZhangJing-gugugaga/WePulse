@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { Activity } from 'lucide-react';
 import { USE_MOCK } from '../ipc/client';
@@ -10,19 +10,34 @@ type Action = 'minimize' | 'toggleMaximize' | 'close';
 export function WindowBar({title,children}:{title:string;children?:ReactNode}){
   const [full,setFull]=useState(false);
   const [error,setError]=useState('');
+  const sequence=useRef(0);
+  const refresh=useCallback(()=>{
+    const ticket=++sequence.current;
+    void getCurrentWindow().isMaximized().then(value=>{
+      if(sequence.current===ticket)setFull(value);
+    }).catch(()=>{});
+  },[]);
   useEffect(()=>{
     if(USE_MOCK)return;
-    const current=getCurrentWindow();
-    let seq=0;
-    const refresh=()=>{
-      const ticket=++seq;
-      void current.isMaximized().then(value=>{if(seq===ticket)setFull(value);}).catch(()=>{});
+    // Windows 快速还原时 WebView 可能合并 resize，等宿主处理完双击后再核对一次。
+    let timer:number|undefined;
+    const checkDoubleClick=(event:MouseEvent)=>{
+      if(event.detail!==2||!(event.target instanceof Element)||!event.target.hasAttribute('data-tauri-drag-region'))return;
+      window.clearTimeout(timer);
+      timer=window.setTimeout(refresh,240);
     };
     refresh();
     window.addEventListener('resize',refresh);
     window.addEventListener('focus',refresh);
-    return ()=>{seq++;window.removeEventListener('resize',refresh);window.removeEventListener('focus',refresh);};
-  },[]);
+    window.addEventListener('mousedown',checkDoubleClick,true);
+    return ()=>{
+      sequence.current++;
+      window.clearTimeout(timer);
+      window.removeEventListener('resize',refresh);
+      window.removeEventListener('focus',refresh);
+      window.removeEventListener('mousedown',checkDoubleClick,true);
+    };
+  },[refresh]);
   async function run(action:Action){
     setError('');
     if(USE_MOCK){
@@ -32,7 +47,7 @@ export function WindowBar({title,children}:{title:string;children?:ReactNode}){
     try{
       const current=getCurrentWindow();
       await current[action]();
-      if(action==='toggleMaximize')setFull(await current.isMaximized());
+      if(action==='toggleMaximize')refresh();
     }catch{setError('窗口操作未完成，请重试');}
   }
   const control=(action:Action,label:string,path:string)=>

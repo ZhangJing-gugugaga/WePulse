@@ -2288,7 +2288,7 @@ const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K>
         }
       }
     }
-    const out=rows.filter(r=>r.values.join(' ').toLowerCase().includes(q.keyword?.trim().toLowerCase()||''));
+    const out=rows.filter(r=>(!q.memberId||r.values[1]===q.memberId)&&r.values.join(' ').toLowerCase().includes(q.keyword?.trim().toLowerCase()||''));
     const offset=q.offset||0;
     return q.format?{name:names[q.dataset],rows:out.length}:{name:names[q.dataset],columns:cols,rows:out.slice(offset,offset+80),more:out.length>offset+80};
   },
@@ -2324,6 +2324,18 @@ const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K>
       return {id:g.id,name:g.name,memberCount:g.memberCount,preview:m?.withdrawn?'消息已撤回':m?.text??'',
         lastAt:m?.sentAtLocal,latestId:m?.id,mine:m?.senderName==='阿远'};
     }).sort((a,b)=>(b.lastAt??'').localeCompare(a.lastAt??''));
+  },
+  library_calendar: ({groupId,month}) => {
+    const data:import('./contract').LibraryCalendar={days:{},earlier:null,later:null};
+    const list=visibleMessages().filter(m=>m.groupId===groupId&&!m.withdrawn)
+      .sort((a,b)=>a.sentAtUtc.localeCompare(b.sentAtUtc)||a.id-b.id);
+    for(const m of list){
+      const day=m.sentAtLocal.slice(0,10), key=day.slice(0,7);
+      if(key<month)data.earlier=key;
+      else if(key>month){data.later=key;break;}
+      else (data.days[day]??={count:0,first:m.id}).count++;
+    }
+    return data;
   },
   library_star: ({id,enabled}) => {
     if(!visibleMessages().some(m=>m.id===id&&!m.withdrawn)) throw makeAppError('NOT_FOUND');

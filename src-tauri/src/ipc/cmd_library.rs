@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
 
 pub(super) mod cards;
+mod calendar;
+pub use calendar::*;
 
 pub(super) fn ensure_access(state: &AppState) -> AppResult<()> {
     ensure_unlocked(state)?;
@@ -339,6 +341,29 @@ mod tests {
             Ok(())
         }).unwrap();
         db
+    }
+    #[test]
+    fn calendar_keeps_local_days_scoped_and_uses_stable_anchors() {
+        let db = fixture();
+        db.with(|c| {
+            for (id, day) in [(7,"2026-02-28T23:59:59"),(6,"2026-03-01T00:00:00"),(5,"2026-04-01T00:00:00")] {
+                c.execute("UPDATE msg SET sent_at_utc=?1,sent_at=?1 WHERE id=?2",(crate::util::to_utc_string(day),id))?;
+            }
+            Ok(())
+        }).unwrap();
+        let result = calendar::read(&db, "a", "work", "2026-03").unwrap();
+        assert_eq!(result.earlier.as_deref(),Some("2026-02"));
+        assert_eq!(result.later.as_deref(),Some("2026-04"));
+        assert_eq!(result.days["2026-03-01"].first,6);
+        let same_day=crate::util::local_date_of("2026-03-02T12:00:00Z").unwrap().to_string();
+        assert_eq!((result.days[&same_day].first,result.days[&same_day].count),(1,2));
+        assert!(calendar::read(&db,"a","quiet","2026-03").unwrap().days.is_empty());
+        let hidden=calendar::read(&db,"b","work","2026-03").unwrap();
+        assert!(hidden.days.is_empty() && hidden.earlier.is_none() && hidden.later.is_none());
+        assert!(calendar::read(&db,"a","work","2026-13").is_err());
+        db.with(|c| {c.execute("UPDATE chat_group SET paused=1",[])?;Ok(())}).unwrap();
+        let paused=calendar::read(&db,"a","work","2026-03").unwrap();
+        assert!(paused.days.is_empty() && paused.earlier.is_none() && paused.later.is_none());
     }
     #[test]
     fn quote_previews_are_scoped_and_never_copy_nested_or_withdrawn_text() {

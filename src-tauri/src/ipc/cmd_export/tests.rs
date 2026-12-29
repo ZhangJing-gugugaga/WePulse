@@ -502,6 +502,11 @@ fn directory_is_opt_in_and_keeps_silent_members_separate_from_speakers() {
     assert_eq!(roster.rows[0].values[3], "群主");
     assert_eq!(roster.rows[1].values[4], "AB");
     assert_eq!(roster.rows[1].values[5], "安静成员");
+    let shared = |id: &str| query(json!({"dataset":"roster","memberId":id})).rows;
+    assert_eq!(shared("quiet"), roster.rows[1..]);
+    assert_eq!(shared("peer"), roster.rows[..1]);
+    assert!(shared("qui").is_empty());
+    assert!(shared("AB").is_empty());
     assert!(!json!(read("directory")).to_string().contains("安静成员"));
     assert_eq!(
         query(json!({"dataset":"directory","kind":"曾经的好友"})).rows[0].values[1],
@@ -555,6 +560,7 @@ fn directory_is_opt_in_and_keeps_silent_members_separate_from_speakers() {
         })
         .unwrap();
     assert!(read("roster").rows.is_empty());
+    assert!(shared("quiet").is_empty());
     assert_eq!(read("directory").rows.len(), 4);
     directory::replace(&state, "me", None).unwrap();
     assert!(read("directory").rows.is_empty());

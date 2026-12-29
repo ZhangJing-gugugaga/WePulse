@@ -64,6 +64,13 @@ async function run(){
             await p.mouse.move(390,21);
             await p.waitForTimeout(350);
             await shot(mode+'-'+name+'-'+key);
+            if(key==='chat'){
+              await p.getByRole('button',{name:'按日期跳转'}).click();
+              await p.locator('.lb-month button:enabled').first().waitFor();
+              await p.waitForTimeout(220);
+              await shot(mode+'-'+name+'-calendar');
+              await p.keyboard.press('Escape');
+            }
           }
           await nav('导出中心');
         }
@@ -78,6 +85,20 @@ async function run(){
     await verifyMenu(p.getByLabel('同名文件'));
     await shot('small');
     await p.keyboard.press('Escape');
+    await nav('聊天记录');
+    await p.getByRole('button',{name:'按日期跳转'}).click();
+    const calendar=p.getByRole('dialog',{name:'聊天日历'});
+    const day=calendar.locator('.lb-month button:enabled').first();
+    await day.waitFor();
+    await p.waitForTimeout(240);
+    assert.equal(await calendar.evaluate(el=>{
+      const r=el.getBoundingClientRect();
+      return r.left>=0&&r.top>document.querySelector('.wp-windowbar').offsetHeight&&r.right<=innerWidth&&r.bottom<=innerHeight&&el.scrollWidth<=el.clientWidth;
+    }),true);
+    await shot('calendar-small');
+    await day.click();
+    await p.locator('.lb-message[data-focused=true]').waitFor();
+    await p.getByRole('button',{name:'返回最新'}).click();
     await nav('全局搜索');
     const sessions=p.getByLabel('选择会话',{exact:true});
     await sessions.evaluate(el=>{el.options[1].textContent='特长的合成会话名称'.repeat(10);});
@@ -106,7 +127,7 @@ async function run(){
     await shot('settings');
     assert.equal(await p.locator('.wp-window-actions button').count(),3);
     assert.deepEqual(errors,[]);
-    console.log('PASS keyboard, small window, privacy and settings');
+    console.log('PASS keyboard, small window, calendar jump, privacy and settings');
   } finally {await browser?.close();await server.close();}
 }
 run().catch(e=>{console.error(e);process.exitCode=1;});

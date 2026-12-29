@@ -4,6 +4,7 @@ import { invokeCmd } from '../ipc/client';
 import type { GroupView, LibraryConversation, LibraryMessage, LibraryPage, LibraryQuery } from '../ipc/contract';
 import { categories, filterRange, localStamp, mergeMessages, messageTitle, readableError, type LibraryArea } from './libraryModel';
 import { MessageActions } from './MessageActions';
+import { ChatCalendar } from './ChatCalendar';
 import { useAppearance } from '../skins/appearance';
 
 type Props={
@@ -150,6 +151,9 @@ export function Chat({area,group,anchor,go,notify,catalog,groups,revision,busy,r
         {archives}
         {area==='search'&&<button className="lib-btn" onClick={history}><History/>搜索记录</button>}
         {chat&&current?.kind==='group'&&<button className="lb-icon" aria-label="发言成员" title="发言成员" onClick={()=>go('contacts',resolved)}><UsersRound/></button>}
+        {chat&&current&&<ChatCalendar groupId={current.id} revision={revision}
+          at={page.items.find(m=>m.id===focus)?.sentAtLocal??catalog.find(g=>g.id===current.id)?.lastAt}
+          locate={id=>go('chats',current.id,id)}/>}
         {chat&&<button className="lb-icon" data-on={showFilters} aria-label="会话内搜索" title="会话内搜索" onClick={()=>{if(focus)jump(resolved||catalog[0]!.id);if(filter)reset();else setFilter(true);}}><Search/></button>}
         <button className="lb-icon" aria-label="聊天分析" title="聊天分析" onClick={()=>go('analytics',resolved)}><ChartNoAxesCombined/></button>
         <button className="lb-icon" aria-label="总结会话" title="总结会话" onClick={()=>go('assistant',resolved)}><Sparkles/></button>

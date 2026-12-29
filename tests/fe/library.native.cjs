@@ -181,6 +181,8 @@ for k,v in [('account.current','sample-a'),('onboard.done','1'),('onboard.localL
  d.execute("INSERT OR REPLACE INTO setting(key,value,updated_at) VALUES (?,?,?)",(k,v,time(-4)))
 d.executemany("INSERT INTO library_directory(account_id,room,username,display_name,kind,nickname,remark,alias,room_name,updated_at) VALUES ('sample-a',?,?,?,?,?,'','',?,?)",
  [('', 'trial@chatroom','交付计划群','群聊','交付计划群','',time(-4)),
+  ('','quiet','演示好友','好友','演示昵称','',time(-4)),
+  ('other','quiet','未选群成员','成员','演示昵称','未选群成员',time(-4)),
   ('trial@chatroom','quiet','未发言成员','成员','演示昵称','未发言成员',time(-4))])
 sql="INSERT INTO msg(account_id,group_id,source,dedupe_key,sent_at,sent_at_utc,sender_id,sender_name,type_code,text,inserted_at) VALUES(?,?,'builtin',?,?,?,?,?,1,?,?)"
 d.executemany(sql,(('sample-a','trial@chatroom','candidate-'+str(i),time(i-12000),time(i-12000),'sample-a' if i%2 else 'peer','我' if i%2 else '项目组','演示归档 '+str(i),time(-2)) for i in range(12000)))
@@ -265,6 +267,15 @@ d.commit()`);
     if(nativeGlass)await p.locator('.lb-glass').waitFor();
     console.log('PASS native six skins, material and color sync for library, panel and island. Windows blur accepted='+nativeGlass);
     await nav('通讯录');await click(p,'微信通讯录');
+    await click(p,'演示好友');
+    const common=p.getByRole('region',{name:'共同群聊'});
+    const mutual=common.getByRole('button',{name:/交付计划群/});
+    await mutual.waitFor();
+    assert.equal(await common.getByRole('button').count(),1);
+    await mutual.click();
+    await p.locator('.lb-session-list button[data-selected=true]').filter({hasText:'交付计划群'}).waitFor();
+    console.log('PASS native common groups from silent member, excluded unselected group, entered matching chat');
+    await nav('通讯录');await click(p,'微信通讯录');
     await p.locator('.lb-data').getByRole('button',{name:'交付计划群'}).click();
     await click(p,'查看群名单');
     await click(p,'未发言成员');
@@ -292,6 +303,20 @@ d.commit()`);
     await details.getByText('对方先开口').waitFor();
     await p.keyboard.press('Escape');
     await session('交付计划群');
+    const calendar=p.getByRole('dialog',{name:'聊天日历'});
+    const dateStart=Date.now();
+    await click(p,'按日期跳转');
+    const day=calendar.locator('.lb-month button:enabled').first();
+    await day.waitFor();
+    const calendarMs=Date.now()-dateStart;
+    if(await calendar.getByRole('button',{name:'上一个有消息的月份'}).isEnabled()){
+      await click(calendar,'上一个有消息的月份');
+      await calendar.locator('.lb-month[aria-busy=false]').waitFor();
+    }
+    await day.click();
+    await p.locator('.lb-message[data-focused=true] .lb-text').filter({hasText:/^演示归档 0$/}).waitFor();
+    await click(p,'返回最新');
+    console.log('PASS native calendar to earliest message, 12001 messages, first active date visible in '+calendarMs+'ms');
     await click(p,'会话详情');
     await details.getByText('12,001',{exact:true}).waitFor();
     await click(details,'聊天海报');
@@ -621,9 +646,9 @@ with zipfile.ZipFile(file) as z:
     await click(p,'立即锁定');
     await p.getByText('WePulse 已锁定').waitFor();
     const blocked=page=>page.evaluate(async()=>{
-      const commands=['cfg_get','library_page','todo_list','library_catalog','library_export','library_preferences','library_archive','library_media','library_transcribe','library_directory','library_table'];
+      const commands=['cfg_get','library_page','library_calendar','todo_list','library_catalog','library_export','library_preferences','library_archive','library_media','library_transcribe','library_directory','library_table'];
       return Promise.all(commands.map(async cmd=>{
-        try{await window.__TAURI_INTERNALS__.invoke(cmd,cmd==='library_directory'?{action:'clear'}:cmd==='library_table'?{request:{dataset:'directory'}}:cmd==='library_archive'?{action:'list',section:'moments'}:cmd==='library_media'?{handle:'test'}:cmd==='library_page'?{query:{}}:cmd==='library_export'?{request:{action:'status'}}:{});return false;}
+        try{await window.__TAURI_INTERNALS__.invoke(cmd,cmd==='library_calendar'?{groupId:'trial@chatroom',month:'2026-12'}:cmd==='library_directory'?{action:'clear'}:cmd==='library_table'?{request:{dataset:'directory'}}:cmd==='library_archive'?{action:'list',section:'moments'}:cmd==='library_media'?{handle:'test'}:cmd==='library_page'?{query:{}}:cmd==='library_export'?{request:{action:'status'}}:{});return false;}
         catch(e){return e.userMessage==='请先解锁 WePulse';}
       }));
     });

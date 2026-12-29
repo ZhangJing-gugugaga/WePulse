@@ -533,6 +533,12 @@ export interface LibraryQuery {
   to?: string;
   starred?: boolean;
 }
+export interface LibraryCalendar {
+  earlier: string | null;
+  later: string | null;
+  days: Record<string, {count: number; first: number}>;
+}
+
 export interface LibraryConversation {
   id: string;
   name: string;
@@ -896,6 +902,7 @@ export interface CommandMap {
   library_glass: {args:{enabled:boolean};result:boolean};
   library_open: { args: Record<string, never>; result: void };
   library_catalog: { args: Record<string, never>; result: LibraryConversation[] };
+  library_calendar: { args: { groupId: string; month: string }; result: LibraryCalendar };
   library_page: { args: {query: LibraryQuery}; result: LibraryPage };
   library_star: { args: {id: number; enabled: boolean}; result: void };
   analytics_report: { args: {query: import('../library/analyticsTypes').AnalyticsQuery}; result: import('../library/analyticsTypes').AnalyticsReport };
@@ -1003,6 +1010,7 @@ export const CMD = {
   libraryGlass: 'library_glass',
   libraryOpen: 'library_open',
   libraryCatalog: 'library_catalog',
+  libraryCalendar: 'library_calendar',
   libraryPage: 'library_page',
   libraryStar: 'library_star',
   analyticsReport: 'analytics_report',

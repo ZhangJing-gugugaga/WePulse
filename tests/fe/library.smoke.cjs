@@ -150,6 +150,9 @@ async function run(){
     await p.locator('.lb-data tbody').getByText('群主').first().waitFor();
     await click('安然');
     await dlg.getByText('平安').waitFor();
+    const common=dlg.getByRole('region',{name:'共同群聊'});
+    await common.getByRole('button',{name:/开发群/}).waitFor();
+    assert.equal(await common.getByText(/群主/).count(),0);
     await p.keyboard.press('Escape');
     await click('微信通讯录');
     await p.getByLabel('联系人类型').selectOption('公众号');

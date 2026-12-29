@@ -148,6 +148,7 @@ pub const COMMAND_NAMES: &[&str] = &[
     "library_glass",
     "library_open",
     "library_catalog",
+    "library_calendar",
     "library_page",
     "library_star",
     "msg_search",

@@ -10,13 +10,42 @@ const personTabs=new Set(['contacts','directory','roster','members']);
 export type Dataset=keyof typeof labels;
 const fileLabels={xlsx:'Excel',csv:'CSV',json:'JSON',vcf:'vCard',html:'HTML'};
 type Format=keyof typeof fileLabels;
-export type TableRequest={dataset:Dataset;from?:string;to?:string;groupId?:string;offset?:number;format?:Format;keyword?:string;kind?:string};
+export type TableRequest={dataset:Dataset;from?:string;to?:string;groupId?:string;memberId?:string;offset?:number;format?:Format;keyword?:string;kind?:string};
 export type TableData={name:string;columns:string[];more:boolean;rows:{message?:number;group:string;values:string[]}[]};
 type Saved={name:string;rows:number};
 interface Props {
   groups:GroupView[];initial?:string;records?:boolean;embedded?:boolean;revision:number;
   searches?:boolean;openRecord:OpenRecord;
   locate:(group:string,id?:number)=>void;notify:(s:string)=>void;
+}
+
+function CommonGroups({memberId,locate}:{memberId:string;locate:Props['locate']}){
+  const [offset,change]=useState(0);
+  const [page,show]=useState<TableData>();
+  const [error,fail]=useState('');
+  const [attempt,retry]=useState(0);
+  useEffect(()=>{
+    let live=true;
+    show(undefined);fail('');
+    invokeCmd('library_table',{request:{dataset:'roster',memberId,offset}}).then(result=>{
+      if(live&&result&&'columns' in result)show(result);
+    }).catch(e=>{if(live)fail(readableError(e));});
+    return ()=>{live=false;};
+  },[memberId,offset,attempt]);
+  return <section className="lb-common" aria-label="共同群聊">
+    <h3>共同群聊</h3>
+    {error?<p role="alert">{error} <button className="lb-link" onClick={()=>retry(n=>n+1)}>重试</button></p>
+      :!page?<small role="status">正在查找群名单…</small>
+      :!page.rows.length?<small>已选群的本机名单中没有找到该成员。</small>
+      :<div>{page.rows.map(row=><button key={row.group} onClick={()=>locate(row.group)}>
+        <UsersRound size={16}/><span>{row.values[2]}</span>
+        <small>{[row.values[4],row.values[3]].filter(Boolean).join(' · ')}</small><ChevronRight size={14}/>
+      </button>)}</div>}
+    {(!!offset||page?.more)&&<footer>
+      <button className="lb-link" disabled={!offset} onClick={()=>change(offset-80)}>上一页</button>
+      <button className="lb-link" disabled={!page?.more} onClick={()=>change(offset+80)}>下一页</button>
+    </footer>}
+  </section>;
 }
 
 export function Directory({groups,initial,records,embedded,revision,locate,notify,searches,openRecord}:Props){
@@ -124,6 +153,8 @@ export function Directory({groups,initial,records,embedded,revision,locate,notif
     <dialog ref={dialog} className="lb-dialog lb-profile" aria-label={heading} onCancel={e=>{if(busy)e.preventDefault();}} onClose={()=>{inspect(undefined);setAction(undefined);}}>
       <div><header><h2>{heading}</h2><button className="lb-icon" disabled={busy} aria-label="关闭" onClick={()=>dialog.current?.close()}><X/></button></header>
         {profile?<><dl>{data?.columns.map((name,i)=>i>0&&profile.values[i]?<div key={name}><dt>{name}</dt><dd>{profile.values[i]}</dd></div>:null)}</dl>
+          {profile.values[1]&&(dataset==='roster'||(dataset==='directory'&&!['群聊','公众号'].includes(profile.values[2]!)))&&
+            <CommonGroups key={revision} memberId={profile.values[1]} locate={locate}/>}
           {canLocate?<button className="lib-btn primary" onClick={()=>locate(profile.group)}>{dataset==='roster'?'查看群聊':'打开聊天记录'}</button>:<small>当前没有授权查看这个会话的聊天记录。</small>}
           {canLocate&&dataset==='directory'&&profile.values[2]==='群聊'&&<button className="lib-btn" onClick={()=>{dialog.current?.close();select('roster');change({dataset:'roster',groupId:profile.group});setFormat('xlsx');}}>查看群名单</button>}
         </>:<><p>{history?'清除当前账号保存的全部搜索关键词和会话范围，包括筛选条件以外的记录。聊天和待办都会保留。':action==='refresh'?'读取当前微信账号的联系人资料（含未勾选会话的联系人）和已选群的名单，替换本机副本。不会勾选新会话、读取额外的聊天正文或发送给 AI。':'将移除这个账号保存在 WePulse 的全部联系人资料和群名单。已选会话、聊天、待办、导出的文件和微信原始资料都会保留。'}</p>

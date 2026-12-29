@@ -25,6 +25,7 @@ pub enum Dataset {
 pub struct Query {
     pub dataset: Dataset,
     pub group_id: Option<String>,
+    pub member_id: Option<String>,
     pub keyword: Option<String>,
     pub from: Option<String>,
     pub to: Option<String>,
@@ -105,6 +106,9 @@ fn time(raw: Option<&str>) -> AppResult<Option<String>> {
 pub(super) fn collect(state: &AppState, account: &str, q: &Query) -> AppResult<Table> {
     authorize(state, account)?;
     let (name, columns) = q.dataset.fields();
+    if q.member_id.is_some() && q.dataset != Dataset::Roster {
+        return Err(invalid("成员筛选仅适用于群名单"));
+    }
     let format = q.format.as_deref();
     let full = format.is_some();
     if let Some(f) = format {
@@ -150,7 +154,7 @@ pub(super) fn collect(state: &AppState, account: &str, q: &Query) -> AppResult<T
         Dataset::Roster=>String::from("SELECT NULL,d.room,d.display_name,d.username,g.name,d.kind,d.room_name,d.nickname,d.remark,d.room,d.updated_at
             FROM library_directory d JOIN chat_group g ON g.account_id=d.account_id AND g.id=d.room
             WHERE d.account_id=?1 AND d.room<>'' AND g.selected=1 AND g.paused=0 AND g.policy NOT IN ('paused','intelOnly')
-            AND (?2 IS NULL OR d.room=?2) AND ?3 IS NULL AND ?4 IS NULL
+            AND (?2 IS NULL OR d.room=?2) AND ?3 IS NULL AND ?4 IS NULL AND (?5 IS NULL OR d.username=?5)
             ORDER BY g.name,d.room,(d.kind='群主') DESC,d.display_name,d.username"),
         Dataset::Contacts=>String::from("SELECT NULL,g.id,g.name,g.id,
             CASE WHEN g.id LIKE '%@chatroom' THEN '群聊' WHEN g.id GLOB 'gh_*' THEN '公众号' ELSE '好友' END,
@@ -181,7 +185,11 @@ pub(super) fn collect(state: &AppState, account: &str, q: &Query) -> AppResult<T
     };
     let table = state.db.with(|conn| {
         let mut st = conn.prepare(&sql)?;
-        let mut cursor = st.query(rusqlite::params![account, q.group_id, from, to])?;
+        let mut cursor = if q.dataset == Dataset::Roster {
+            st.query(rusqlite::params![account, q.group_id, from, to, q.member_id])?
+        } else {
+            st.query(rusqlite::params![account, q.group_id, from, to])?
+        };
         let mut rows = Vec::new();
         let mut skip = offset;
         let mut bytes = 0usize;
