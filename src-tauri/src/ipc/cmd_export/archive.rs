@@ -51,6 +51,11 @@ struct Media {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     transcript: String,
 }
+impl Media {
+    fn is_document(&self) -> bool {
+        matches!(self.mime.as_str(), "application/pdf" | "text/plain")
+    }
+}
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 struct Entry {
@@ -96,6 +101,8 @@ impl Entry {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Query {
     entry_id: Option<String>,
+    media_handle: Option<String>,
+    message_id: Option<i64>,
     voice_handle: Option<String>,
     transcript: Option<String>,
     keyword: Option<String>,
@@ -303,17 +310,22 @@ pub fn library_archive(
             })?;
             Ok(json!({"count":count}))
         }
-        "export" => {
+        "export" | "saveAttachment" => {
             let Some(folder) = window
                 .dialog()
                 .file()
                 .set_parent(&window)
-                .set_title("选择导出目录")
+                .set_title(if action == "saveAttachment" { "选择附件保存目录" } else { "选择导出目录" })
                 .blocking_pick_folder()
             else {
                 return Ok(Value::Null);
             };
             let folder = folder.into_path().map_err(|_| invalid_archive())?;
+            if action == "saveAttachment" {
+                let coord = window.state::<Coordinator>();
+                let _slot = coord.0.lock().map_err(|_| invalid("请稍后再试"))?;
+                return output::save_attachment(&state, &account, section, &q, &folder);
+            }
             output::publish(
                 &state,
                 &account,

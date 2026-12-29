@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { initialOptions, effectiveOptions, eligibleGroups, exportMock, formats } from '../../src/library/exportApi.ts';
+import { initialOptions, effectiveOptions, eligibleGroups, exportMock, formats, includedAttachments } from '../../src/library/exportApi.ts';
 import type { ExportStatus } from '../../src/library/exportApi.ts';
 import type { GroupView } from '../../src/ipc/contract.ts';
 
@@ -29,6 +29,16 @@ test('导出媒体须显式勾选，代称和纯表格格式始终不打包',()=
   for(const format of Object.keys(formats) as (keyof typeof formats)[]){
     assert.equal(effectiveOptions({...packed,format},[enabled]).includeMedia,!['sql','weclone','xlsx'].includes(format));
   }
+});
+
+test('旧计划不增加文件权限，附件选择和语音转写独立于消息范围',()=>{
+  const legacy={...initialOptions('group'),includeMedia:true};
+  assert.equal(includedAttachments(legacy),'图片、语音及转写、视频、表情');
+  const selected=effectiveOptions({...legacy,mediaTypes:[2,4],includeTranscripts:false},[enabled]);
+  assert.equal(includedAttachments(selected),'语音、PDF 和 TXT');
+  assert.deepEqual(selected.types,[]);
+  assert.equal(includedAttachments({...selected,names:'anonymous'}),'');
+  assert.equal(includedAttachments({...selected,includeMedia:false}),'');
 });
 
 test('演示导出支持创建计划、执行、取消和删除，未操作系统目录',()=>{

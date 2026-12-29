@@ -43,7 +43,8 @@ pub(in crate::ipc::cmd_export) fn bundle(
     conn: &Connection,
     account: &str,
     group: &str,
-    mut includes: impl FnMut(i64) -> AppResult<bool>,
+    options: &Options,
+    mut message_type: impl FnMut(i64) -> AppResult<Option<i64>>,
 ) -> AppResult<Bundle> {
     let mut stmt = conn.prepare_cached(
         "SELECT record FROM library_archive WHERE account_id=?1 AND section='media' AND username=?2
@@ -59,15 +60,27 @@ pub(in crate::ipc::cmd_export) fn bundle(
         let Some(id) = message(conn, account, &entry)? else {
             continue;
         };
-        if !includes(id)? {
+        let Some(code) = message_type(id)? else {
             continue;
-        }
+        };
         if !seen.insert(id) {
             result.remove(&id);
             continue;
         }
         let mut files = Vec::new();
         for (j, file) in entry.media.into_iter().enumerate() {
+            // 实况照片与视频缩略图可以出现在同一条消息里，按实际文件逐件筛选。
+            let kind = match file.mime.split_once('/').map(|(kind, _)| kind) {
+                Some("image") if code == 47 => 5,
+                Some("image") => 1,
+                Some("audio") => 2,
+                Some("video") => 3,
+                _ if file.is_document() && code == 49 => 4,
+                _ => continue,
+            };
+            if !options.media_types.contains(&kind) {
+                continue;
+            }
             size += file.size;
             if size > 512 * 1024 * 1024 {
                 return Err(invalid("单个会话的媒体超过 512 MB，请缩小导出时段。"));
@@ -75,11 +88,17 @@ pub(in crate::ipc::cmd_export) fn bundle(
             files.push(Asset {
                 path: output::filename(seen.len() - 1, j, &file),
                 mime: file.mime,
-                transcription: file.transcript,
+                transcription: if options.include_transcripts {
+                    file.transcript
+                } else {
+                    String::new()
+                },
                 handle: file.handle,
             });
         }
-        result.insert(id, files);
+        if !files.is_empty() {
+            result.insert(id, files);
+        }
     }
     Ok(result)
 }
@@ -115,7 +134,10 @@ pub(in crate::ipc::cmd_export) fn pack(
     Ok(())
 }
 
-fn matches_media(item: &Entry, code: i64) -> bool {
+fn matches_media(item: &Entry, code: i64, file_card: bool) -> bool {
+    if item.media.iter().any(Media::is_document) {
+        return file_card && item.media.iter().all(Media::is_document);
+    }
     let kind = match code {
         3 | 47 => "image/",
         34 => "audio/",
@@ -131,7 +153,8 @@ pub(super) fn message(conn: &Connection, account: &str, item: &Entry) -> AppResu
         return Ok(None);
     };
     let sql = format!(
-        "SELECT id,type_code FROM msg WHERE {HISTORY_SCOPE}
+        "SELECT id,type_code,type_code=49 AND (COALESCE(type_full >> 32,0)=6
+            OR (COALESCE(type_full >> 32,0)=0 AND text LIKE '[文件]%')) FROM msg WHERE {HISTORY_SCOPE}
         AND group_id=?2 AND sent_at_utc=strftime('%Y-%m-%dT%H:%M:%SZ',?3,'unixepoch')
         AND source='builtin' AND withdraw_at IS NULL AND is_system=0
         AND server_id=?4 AND sender_id=?5 LIMIT 2"
@@ -148,13 +171,13 @@ pub(super) fn message(conn: &Connection, account: &str, item: &Entry) -> AppResu
         return Ok(None);
     };
     let id = row.get(0)?;
-    if !matches_media(item, row.get(1)?) || rows.next()?.is_some() {
+    if !matches_media(item, row.get(1)?, row.get(2)?) || rows.next()?.is_some() {
         return Ok(None);
     }
     Ok(Some(id))
 }
 
-fn linked(conn: &Connection, account: &str, id: i64) -> AppResult<Option<Entry>> {
+pub(super) fn linked(conn: &Connection, account: &str, id: i64) -> AppResult<Option<Entry>> {
     let mut lookup = conn.prepare_cached(
         "SELECT a.record FROM msg
         JOIN library_archive a ON a.account_id=msg.account_id AND a.section='media'
@@ -176,7 +199,11 @@ pub(in crate::ipc) fn attach(
     rows: &mut [cmd_library::Entry],
 ) -> AppResult<()> {
     for row in rows {
-        if row.item.withdrawn || !matches!(row.type_code, 3 | 34 | 43 | 47 | 62) {
+        if row.item.withdrawn
+            || !(matches!(row.type_code, 3 | 34 | 43 | 47 | 62)
+                || (row.type_code == 49
+                    && (row.subtype == Some(6) || row.item.text.starts_with("[文件]"))))
+        {
             continue;
         }
         if let Some(item) = linked(conn, account, row.item.id)? {
@@ -201,6 +228,7 @@ pub(in crate::ipc) fn api_files(
     Ok(entry
         .media
         .iter()
+        .filter(|f| !f.is_document())
         .enumerate()
         .map(|(index, file)| {
             json!({
@@ -226,7 +254,7 @@ pub(in crate::ipc) fn api_bytes(
     let file = visible
         .media
         .iter()
-        .find(|f| f.handle == handle)
+        .find(|f| f.handle == handle && !f.is_document())
         .ok_or_else(invalid_archive)?;
     let bytes = conn.query_row(
         "SELECT content FROM library_media WHERE account_id=?1 AND section='media' AND handle=?2",

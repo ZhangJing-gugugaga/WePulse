@@ -192,7 +192,7 @@ export function Chat({area,group,anchor,go,notify,catalog,groups,revision,busy,r
             </header>
             {quoteAbove&&quote}
             {m.attachment&&!m.withdrawn&&<div className="lb-attachment">
-              <Suspense fallback={<small>正在加载附件…</small>}><MediaGrid files={m.attachment.files}/></Suspense>
+              <Suspense fallback={<small>正在加载附件…</small>}><MediaGrid files={m.attachment.files} section="media" messageId={m.id}/></Suspense>
               {m.attachment.files.map(file=>file.transcript&&<p key={file.handle}>{file.transcript}</p>)}
               <button className="lb-link" onClick={()=>media(m.attachment!.entryId)}>查看媒体档案 <ChevronRight size={13}/></button>
             </div>}

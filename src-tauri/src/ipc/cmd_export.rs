@@ -104,6 +104,18 @@ pub struct Options {
     linked_todos: bool,
     #[serde(default)]
     include_media: bool,
+    #[serde(default = "legacy_media_types")]
+    media_types: Vec<u8>,
+    #[serde(default = "with_transcripts")]
+    include_transcripts: bool,
+}
+
+// 保持既有计划和本机接口的授权范围，文件需要在桌面另行勾选。
+fn legacy_media_types() -> Vec<u8> {
+    vec![1, 2, 3, 5]
+}
+fn with_transcripts() -> bool {
+    true
 }
 
 impl Options {
@@ -150,6 +162,13 @@ impl Options {
                 || matches!(self.format, Format::Xlsx | Format::Sql | Format::Weclone))
         {
             return Err(invalid("代称或当前文件格式不支持打包媒体。"));
+        }
+        if self.include_media
+            && (self.media_types.is_empty()
+                || self.media_types.len() > 5
+                || self.media_types.iter().any(|t| !matches!(t, 1..=5)))
+        {
+            return Err(invalid("请至少选择一种有效的附件类型。"));
         }
         if self.linked_todos
             && matches!(

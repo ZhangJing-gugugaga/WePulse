@@ -120,7 +120,9 @@ CREATE TABLE IF NOT EXISTS messages (conversation_id TEXT, conversation_name TEX
                 }
                 for file in &msg.media {
                     let path = &file.path;
-                    if file.mime.starts_with("image/") {
+                    if matches!(file.mime.as_str(), "application/pdf" | "text/plain") {
+                        writeln!(out, r#"<a download href="{path}">保存附件 {path}</a>"#)?;
+                    } else if file.mime.starts_with("image/") {
                         writeln!(
                             out,
                             r#"<img loading="lazy" style="max-width:100%" alt="图片" src="{path}">"#

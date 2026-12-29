@@ -87,6 +87,17 @@ fn mime(data: &[u8]) -> Option<&'static str> {
     })
 }
 
+fn document_mime(name: &str, data: &[u8]) -> Option<&'static str> {
+    let (_, ext) = name.rsplit_once('.')?;
+    if ext.eq_ignore_ascii_case("pdf") && data.starts_with(b"%PDF-") {
+        Some("application/pdf")
+    } else if ext.eq_ignore_ascii_case("txt") && !data.contains(&0) && std::str::from_utf8(data).is_ok() {
+        Some("text/plain")
+    } else {
+        None
+    }
+}
+
 pub(super) struct Batch(Vec<(Entry, Vec<Vec<u8>>)>);
 pub(super) fn read(path: &Path, section: Section, account: &str) -> AppResult<Batch> {
     files::check_folder(path.parent().ok_or_else(invalid_archive)?)?;
@@ -378,7 +389,13 @@ fn parse(root: Value, section: Section, account: &str, mut zip: Option<Zip>) -> 
             }
             let data = bounded(file, budget.min(32 * MB))?;
             budget -= data.len();
-            let Some(mime) = mime(&data) else { continue };
+            // 文件仅保留在本机资料中，不运行，也不沿用原始路径或扩展名生成输出文件。
+            let mime = if section == Section::Media && matches!(kind.as_str(), "4" | "file" | "文件") {
+                document_mime(name, &data)
+            } else {
+                mime(&data)
+            };
+            let Some(mime) = mime else { continue };
             media.push(Media {
                 transcript: if mime.starts_with("audio/") {
                     transcripts.remove(&index).unwrap_or_default()

@@ -75,6 +75,100 @@ fn fixture() -> (Tmp, AppState, PathBuf) {
 const SNS: Section = Section::Moments;
 
 #[test]
+fn choose_attachments_without_dropping_messages_or_extending_api_access() {
+    let (dir, state, _) = fixture();
+    let path = dir.0.join("mixed.zip");
+    let mut z = ZipWriter::new(File::create(&path).unwrap());
+    let opt = SimpleFileOptions::default();
+    z.start_file("chat.json", opt).unwrap();
+    let descriptions = [
+        (1, "still.png", 3, "[图片]"),
+        (5, "face.png", 47, "[表情]"),
+        (2, "voice.wav", 34, "[语音]"),
+        (3, "movie.mp4", 43, "[视频]"),
+        (4, "document.pdf", 49, "[文件] 资料.pdf"),
+        (4, "coffee.txt", 49, "[文件] 笔记.txt"),
+        (4, "fake.pdf", 49, "[文件] 未识别.pdf"),
+        (4, "script.exe", 49, "[文件] 不支持"),
+    ];
+    let mut messages = vec![];
+    state.db.with(|db| {
+        db.execute("INSERT INTO chat_group(id,account_id,name,selected,first_seen_at,updated_at) VALUES('peer','a','联系人',1,'','')", [])?;
+        for (index,(kind, path, code, text)) in descriptions.iter().enumerate() {
+            let id = (500 + index).to_string();
+            let mut item = json!({"type":kind,"platformMessageId":id,"sender":"peer",
+                "timestamp":1700000000,"mediaPath":path,"content":text});
+            if *kind == 2 { item["transcription"] = json!("校对文字"); }
+            messages.push(item);
+            db.execute("INSERT INTO msg(account_id,group_id,source,dedupe_key,server_id,sent_at,sent_at_utc,sender_id,type_code,text,inserted_at)
+                VALUES ('a','peer','builtin',?1,?1,'2023-11-14T22:13:20Z','2023-11-14T22:13:20Z','peer',?2,?3,'')",params![id,code,text])?;
+        }
+        Ok(())
+    }).unwrap();
+    serde_json::to_writer(&mut z,&json!({"chatlab":{"version":"0.0.2"},
+        "meta":{"ownerId":"a","platform":"wechat","peerId":"peer","type":"private","name":"联系人"},
+        "messages":messages
+    })).unwrap();
+    for (name, body) in [
+        ("still.png", &b"\x89PNG\r\n\x1a\nstill"[..]), ("face.png", b"\x89PNG\r\n\x1a\nface"),
+        ("voice.wav", b"RIFF1234WAVEdata"), ("movie.mp4", b"0000ftypmp42"),
+        ("document.pdf", b"%PDF-1.4\n%%EOF"), ("coffee.txt", b"milk"),
+        ("fake.pdf", b"plain"), ("script.exe", b"MZ"),
+    ] {
+        z.start_file(name, opt).unwrap();
+        z.write_all(body).unwrap();
+    }
+    z.finish().unwrap();
+    input::save_batch(&state, "a", Section::Media, input::read(&path, Section::Media, "a").unwrap()).unwrap();
+    let (id, handle) = state.db.with(|db| {
+        let (id, handle):(i64,String) = db.query_row(
+            "SELECT msg.id,m.handle FROM msg,library_media m WHERE msg.server_id='504' AND substr(content,1,4)=X'25504446'",
+            [],|r| Ok((r.get(0)?,r.get(1)?)))?;
+        assert!(links::api_files(db, "a", id, 8888)?.is_empty());
+        assert!(links::api_bytes(db, "a", &handle).is_err());
+        Ok((id,handle))
+    }).unwrap();
+    let q = Query { media_handle: Some(handle), message_id: Some(id), ..Default::default() };
+    let save = || output::save_attachment(&state, "a", Section::Media, &q, &dir.0);
+    let name = save().unwrap()["name"].as_str().unwrap().to_owned();
+    assert!(name.ends_with(".pdf") && !name.contains("document"));
+    assert_eq!(fs::read(dir.0.join(name)).unwrap(), b"%PDF-1.4\n%%EOF");
+    let mut spec = Spec{folder:dir.0.clone(),options:serde_json::from_value(json!({
+        "groups":["peer"],"format":"html","mode":"incremental","layout":"fixed","includeMedia":true
+    })).unwrap()};
+    let run = |s: &Spec, expected: usize| {
+        let r = run_job(&state, s, &Task::new("a", s, false));
+        assert!(r.errors.is_empty(), "{:?}", r.errors);
+        assert_eq!(r.rows, 8);
+        let mut zip = zip::ZipArchive::new(File::open(dir.0.join(&r.files[0])).unwrap()).unwrap();
+        assert_eq!(zip.len(), expected + 1);
+        let mut html = String::new();
+        zip.by_index(0).unwrap().read_to_string(&mut html).unwrap();
+        html
+    };
+    let legacy = run(&spec, 4);
+    assert!(legacy.contains("校对文字") && !legacy.contains("download href"));
+    spec.options.media_types = vec![2, 4];
+    spec.options.include_transcripts = false;
+    let docs = run(&spec, 3);
+    assert_eq!(docs.matches("download href").count(), 2);
+    assert!(docs.contains(".wav") && !docs.contains("校对文字") && !docs.contains(".png"));
+    spec.options.include_transcripts = true;
+    assert!(run(&spec, 3).contains("校对文字"));
+    spec.options.media_types = vec![5];
+    assert!(run(&spec, 1).contains(".png"));
+    spec.options.media_types.clear();
+    assert!(spec.options.validate().is_err());
+    spec.options.media_types = vec![6];
+    assert!(spec.options.validate().is_err());
+    state.db.with(|db| {
+        db.execute("UPDATE msg SET withdraw_at='now' WHERE id=?1", [id])?;
+        Ok(())
+    }).unwrap();
+    assert!(save().is_err());
+}
+
+#[test]
 fn packed_exports_apply_filters_and_refresh_after_withdrawal() {
     let (dir, state, _) = fixture();
     let path = dir.0.join("voice-linked.zip");

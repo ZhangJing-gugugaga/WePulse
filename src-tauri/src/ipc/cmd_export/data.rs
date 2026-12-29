@@ -261,18 +261,18 @@ impl<'a> Chat<'a> {
         );
         let media = if self.options.include_media {
             let mut scoped = conn.prepare_cached(&format!(
-                "SELECT 1 FROM msg WHERE {} AND id=?6",
+                "SELECT type_code FROM msg WHERE {} AND id=?6",
                 self.predicate
             ))?;
-            archive::links::bundle(conn, self.account, self.group, |id| {
-                Ok(scoped.exists(params![
+            archive::links::bundle(conn, self.account, self.group, self.options, |id| {
+                Ok(scoped.query_row(params![
                     self.account,
                     self.group,
                     self.range.0,
                     self.range.1,
                     high,
                     id
-                ])?)
+                ], |row| row.get(0)).optional()?)
             })?
         } else {
             Default::default()

@@ -2,8 +2,8 @@ use super::super::formats::escaped;
 use super::*;
 use zip::{write::SimpleFileOptions, ZipWriter};
 
-pub(super) fn filename(i: usize, j: usize, m: &Media) -> String {
-    let ext = match m.mime.as_str() {
+fn extension(m: &Media) -> &'static str {
+    match m.mime.as_str() {
         "audio/mp4" => "m4a",
         "audio/mpeg" => "mp3",
         "audio/ogg" => "ogg",
@@ -13,9 +13,60 @@ pub(super) fn filename(i: usize, j: usize, m: &Media) -> String {
         "image/png" => "png",
         "image/gif" => "gif",
         "image/webp" => "webp",
+        "application/pdf" => "pdf",
+        "text/plain" => "txt",
         _ => "bin",
+    }
+}
+pub(super) fn filename(i: usize, j: usize, m: &Media) -> String {
+    format!("media/{}-{}.{}", i + 1, j + 1, extension(m))
+}
+
+pub(super) fn save_attachment(
+    state: &AppState,
+    account: &str,
+    section: Section,
+    query: &Query,
+    folder: &Path,
+) -> AppResult<Value> {
+    let handle = query.media_handle.as_deref().ok_or_else(invalid_archive)?;
+    let resolve = || {
+        authorize(state, account)?;
+        state.db.with(|db| {
+            let entry = if let Some(id) = query.message_id {
+                if section != Section::Media { return Err(invalid_archive()); }
+                links::linked(db, account, id)?.ok_or_else(|| invalid("原话或附件已不可用。"))?
+            } else {
+                let raw: String = db.query_row(
+                    "SELECT record FROM library_archive JOIN library_media USING(account_id,section,entry_id)
+                     WHERE account_id=?1 AND section=?2 AND handle=?3",
+                    (account,section.key(),handle), |r| r.get(0),
+                )?;
+                serde_json::from_str(&raw)?
+            };
+            entry.media.into_iter().find(|m| m.handle == handle).ok_or_else(invalid_archive)
+        })
     };
-    format!("media/{}-{}.{ext}", i + 1, j + 1)
+    let media = resolve()?;
+    files::check_folder(folder)?;
+    let id = Uuid::new_v4().to_string();
+    let name = format!(
+        "WePulse-{}-{}.{}",
+        Local::now().format("%Y%m%d-%H%M%S"),
+        &id[..8],
+        extension(&media)
+    );
+    let temp = files::Pending(folder.join(format!(".wepulse-{id}.part")));
+    let mut file = File::create_new(&temp.0)?;
+    file.write_all(&media_bytes(state, account, handle)?)?;
+    file.sync_all()?;
+    drop(file);
+    if resolve()? != media {
+        return Err(invalid("附件发生变化，请重新保存。"));
+    }
+    files::check_folder(folder)?;
+    files::copy_new(&temp.0, &folder.join(&name))?;
+    Ok(json!({"count":1, "name":name}))
 }
 fn markdown(s: &str) -> String {
     let mut result = String::new();
@@ -92,7 +143,9 @@ pub(super) fn render(
                 escaped(&e.text_with_voice())
             )?;
             for (m, p) in e.media.iter().zip(paths) {
-                if m.mime.starts_with("image/") {
+                if m.is_document() {
+                    write!(w, r#"<a download href="{p}">保存附件 {p}</a>"#)?;
+                } else if m.mime.starts_with("image/") {
                     write!(w, "<img loading=lazy alt=\"图片\" src=\"{p}\">")?;
                 } else {
                     let tag = if m.mime.starts_with("audio/") {

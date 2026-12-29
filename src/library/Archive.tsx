@@ -112,7 +112,7 @@ function Timeline({section,back,notify,embedded,entryId,locate}:Props){
                 <small>{e.day} · {new Date(e.timestamp*1000).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})}{e.kind&&!/^\d+$/.test(e.kind)?' · '+e.kind:''}</small></div>
               <button title="转为待办" className="lb-icon" aria-label="从档案添加待办" onClick={()=>{edit((e.media.find(m=>m.transcript)?.transcript||e.text||'查看'+e.author+'的'+label).slice(0,100));action('task');}}><ListPlus/></button></header>
             {e.text&&<p>{e.text}</p>}
-            {e.media.length>0&&<MediaGrid files={e.media}/>}
+            {e.media.length>0&&<MediaGrid files={e.media} section={section}/>}
             {locate&&feed.links?.[e.id]&&<button className="lb-link" onClick={()=>locate(feed.links![e.id]!)}><LocateFixed size={15}/>定位聊天原话</button>}
             {e.media.map((file,i)=>file.mime.startsWith('audio/')&&<div className="arc-written" key={file.handle}>
               {file.transcript&&<p>{file.transcript}</p>}
@@ -129,7 +129,7 @@ function Timeline({section,back,notify,embedded,entryId,locate}:Props){
       <form onSubmit={e=>{e.preventDefault();void confirm();}}>
         {dialog==='import'?<>
           <p>所选资料将保存在当前账号下。相同编号会更新，其他记录保留。仅选择自己有权处理的文件。</p>
-          <small>一份 JSON 或根目录含一份 JSON 的 ZIP。每条需包含时间、{section==='favorites'?'':'作者、'}正文或媒体。{section==='media'?'支持含 mediaPath 的 ChatLab JSON。':''}只读取包内附件，不访问外部链接。档案不进入 AI 或待办备份。</small>
+          <small>一份 JSON 或根目录含一份 JSON 的 ZIP。每条需包含时间、{section==='favorites'?'':'作者、'}正文或媒体。{section==='media'?'支持含 mediaPath 的 ChatLab JSON，文件消息可附 PDF 或 UTF-8 文本。':''}只读取包内附件，不访问外部链接。档案不进入 AI 或待办备份。</small>
         </>:dialog==='clear'?<p>将移除当前账号下全部 {feed?.total} 条{label}档案和所附媒体，包含筛选范围以外的记录。原文件、微信和已建待办不受影响。</p>:
           dialog==='task'?<label>待办标题<input autoFocus value={title} maxLength={100} onChange={e=>edit(e.target.value)}/></label>:<>
             <p>保存当前筛选结果，共 {feed?.count} 条，包含所有分页。</p>

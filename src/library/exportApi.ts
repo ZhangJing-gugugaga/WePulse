@@ -17,6 +17,8 @@ export const categories:Record<number,string> = {
   22:'拍一拍',23:'通话',24:'分享',25:'引用回复',26:'合并转发',27:'名片',80:'系统消息',99:'其他',
 };
 export const periods:Record<number,string> = {1:'每小时',6:'每 6 小时',12:'每 12 小时',24:'每天',168:'每周'};
+export const defaultMediaTypes=[1,2,3,5];
+export const attachmentNames:Record<number,string>={1:'图片',2:'语音',3:'视频',4:'PDF 和 TXT',5:'表情'};
 export interface Options {
   groups: string[];
   format: keyof typeof formats;
@@ -30,6 +32,14 @@ export interface Options {
   columns: string[];
   linkedTodos: boolean;
   includeMedia?: boolean;
+  mediaTypes?: number[];
+  includeTranscripts?: boolean;
+}
+
+export function includedAttachments(options:Options){
+  if(!options.includeMedia||!canPackMedia(options))return '';
+  const types=options.mediaTypes??defaultMediaTypes;
+  return types.map(k=>k===2&&options.includeTranscripts!==false?'语音及转写':attachmentNames[k]).join('、');
 }
 
 export interface Report {

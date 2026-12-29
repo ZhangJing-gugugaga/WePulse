@@ -6,7 +6,7 @@ import { chatKind, filterChats, type ChatFilter } from '../lib/conversations';
 import { toIsoLocal } from '../lib/format';
 import { readableError } from './libraryModel';
 import {
-  canPackMedia, categories, columns, effectiveOptions, eligibleGroups, formats, initialOptions, periods,
+  attachmentNames, canPackMedia, categories, columns, defaultMediaTypes, effectiveOptions, eligibleGroups, formats, includedAttachments, initialOptions, periods,
   type ExportRequest, type ExportStatus, type Options, type Report, type Stats,
 } from './exportApi';
 import { Archive } from './Archive';
@@ -124,7 +124,7 @@ export function ExportCenter({groups,initialGroup,revision,notify,locate,openRec
     if(!canPackMedia(next))next.includeMedia=false;
     return next;
   });
-  const {format,types,from,to,days}=options;
+  const {format,types,from,to,days,mediaTypes=defaultMediaTypes}=options;
   const invalidRange=range==='custom' && (!from||!to||from>to);
   const noTypes=typeMode==='custom'&&!types.length;
   const invalidFirst=scheduled&&(!first||!(Date.parse(first)>Date.now()));
@@ -183,6 +183,7 @@ export function ExportCenter({groups,initialGroup,revision,notify,locate,openRec
   const active=status.running;
   const canLink=options.names!=='anonymous'&&!['chatlab-json','chatlab-jsonl','weclone'].includes(format);
   const invalid=invalidRange?'请选择有效的起止日期。':noTypes?'请至少选择一种消息类型。':
+    options.includeMedia&&!mediaTypes.length?'请勾选需要的附件，或关闭打包。':
     format==='xlsx'&&!options.columns.length?'请选择需要的 Excel 列。':invalidFirst?'请选择未来的首次执行时间。':'';
   const ready=!busy&&!invalid&&options.groups.length>0&&status.folder&&(scheduled||!active);
 
@@ -233,8 +234,17 @@ export function ExportCenter({groups,initialGroup,revision,notify,locate,openRec
         </div>}
         {canPackMedia(options)&&<label className="ex-check"><input type="checkbox" checked={!!options.includeMedia}
           onChange={e=>patch({includeMedia:e.target.checked})}/>打包已关联的本机媒体</label>}
-        <small>{options.includeMedia?'每个会话保存为 ZIP，仅附上匹配的 ChatLab 图片、视频、语音和转写。单个会话媒体上限 512 MB，解压后阅读。':
-          options.names==='anonymous'?'使用代称时不导出附件。':'默认只保留消息说明。HTML、Markdown、TXT、JSON 和 ChatLab 可附上本机媒体。'}</small>
+        {options.includeMedia?<div className="ex-attachments">
+          <div className="ex-checks" role="group" aria-label="选择附件类型">
+            {Object.entries(attachmentNames).map(([key,label])=><label key={key}>
+              <input type="checkbox" checked={mediaTypes.includes(Number(key))}
+                onChange={()=>patch({mediaTypes:toggle(mediaTypes,Number(key))})}/>{label}
+            </label>)}
+          </div>
+          {mediaTypes.includes(2)&&<label className="ex-check"><input type="checkbox" checked={options.includeTranscripts!==false}
+            onChange={e=>patch({includeTranscripts:e.target.checked})}/>附上音频档案中的转写</label>}
+          <small>只打包已匹配的附件，取消勾选仍保留消息正文。每个会话保存为 ZIP，附件合计上限 512 MB。</small>
+        </div>:<small>{options.names==='anonymous'?'使用代称时不导出附件。':'默认只保留消息说明。HTML、Markdown、TXT、JSON 和 ChatLab 可附上本机媒体。'}</small>}
         <label className="ex-field">发送人<select value={options.names} onChange={e=>patch({names:e.target.value as Options['names']})}>
           <option value="display">已记录的名称</option><option value="remark">优先用备注</option><option value="roomName">优先用群昵称</option>
           <option value="nickname">优先用微信昵称</option><option value="id">微信 ID</option><option value="anonymous">使用代称</option>
@@ -291,6 +301,7 @@ export function ExportCenter({groups,initialGroup,revision,notify,locate,openRec
             :<button className="lib-btn" aria-label="删除计划" onClick={()=>setRemove(p.id)}><Trash2 size={15}/></button>}
         </div>
         <p>{p.spec.options.groups.map(id=>available.find(g=>g.id===id)?.name??'已停用会话').join('、')}</p>
+        {p.spec.options.includeMedia&&<small>随附 {includedAttachments(p.spec.options)}</small>}
         <small>下次 {time(p.next*1000)} · {p.spec.folder}</small>
       </article>)}
       {!status.schedules.length&&<p className="ex-muted">暂无定时计划。可按天或按周把指定会话保存到本机。</p>}

@@ -57,6 +57,7 @@
 .library-root .ex-options > small { margin-top: -6px; }
 .library-root .ex-checks { display: grid; grid-template-columns: repeat(auto-fit,minmax(106px,1fr)); gap: 8px; }
 .library-root .ex-checks label, .library-root .ex-check { font-size: 13px; }
+.library-root .ex-attachments { display: grid; gap: 10px; padding: 12px 14px; border-radius: var(--lb-radius); background: var(--lib-soft); }
 .library-root .ex-dates { display: grid; grid-template-columns: repeat(auto-fit,minmax(134px,1fr)); gap: 10px; }
 .library-root .ex-dates label { font-size: 12px; color: var(--lib-muted); }
 .library-root .ex-destination small { flex: 1; min-width: 90px; }

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Image, Play, X } from 'lucide-react';
+import { Download, FileText, Image, Play, X } from 'lucide-react';
 import { invokeCmd } from '../ipc/client';
-import type { ArchiveMedia } from './archiveModel';
+import type { ArchiveMedia, ArchiveSection } from './archiveModel';
+import { readableError } from './libraryModel';
 import './archive.css';
 
 export function Dialog({label,children,close,large}:{label:string;children:ReactNode;close:()=>void;large?:boolean}){
@@ -17,9 +18,10 @@ export function Preview({file,open}:{file:ArchiveMedia;open?:()=>void}){
   const box=useRef<HTMLDivElement>(null);
   const picture=file.mime.startsWith('image/');
   const audio=file.mime.startsWith('audio/');
+  const doc=file.mime==='application/pdf'?'PDF':file.mime==='text/plain'?'TXT':'';
   const thumb=!!open;
   useEffect(()=>{
-    if(thumb&&(!picture||file.size>5*1024*1024))return;
+    if(doc||thumb&&(!picture||file.size>5*1024*1024))return;
     let disposed=false, link='';
     const observer=new IntersectionObserver(([e])=>{
       if(!e?.isIntersecting||disposed)return;
@@ -31,7 +33,9 @@ export function Preview({file,open}:{file:ArchiveMedia;open?:()=>void}){
     });
     observer.observe(box.current!);
     return ()=>{disposed=true;observer.disconnect();if(link)URL.revokeObjectURL(link);};
-  },[file.handle,file.mime,file.size,picture,thumb]);
+  },[file.handle,file.mime,file.size,picture,thumb,doc]);
+  if(doc)return <div className="arc-preview">{thumb?<button onClick={open} aria-label={'查看'+doc+'附件'}><FileText/>{doc}</button>:
+    <p><FileText size={18}/> {doc} 文件 · {file.size.toLocaleString('zh-CN')} 字节<br/>仅在本机保存。请确认来源可信后再打开。</p>}</div>;
   const label=picture?'图片':audio?'语音':'视频';
   return <div className="arc-preview" ref={box}>
     {thumb?<button onClick={open} aria-label={'查看'+label}>{url&&!failure?<img src={url} alt="" onError={()=>fail(true)}/>:<>{picture?<Image/>:<Play/>}{label}</>}</button>:
@@ -40,7 +44,21 @@ export function Preview({file,open}:{file:ArchiveMedia;open?:()=>void}){
   </div>;
 }
 
-export function MediaGrid({files}:{files:ArchiveMedia[]}) {
+function SaveAttachment({file,section,messageId}:{file:ArchiveMedia;section:ArchiveSection;messageId?:number}){
+  const [busy,setBusy]=useState(false);
+  const [notice,setNotice]=useState('');
+  async function save(){
+    setBusy(true);setNotice('');
+    try{
+      const result=await invokeCmd('library_archive',{action:'saveAttachment',section,query:{mediaHandle:file.handle,messageId}},600000);
+      if(result&&'name' in result)setNotice('已保存为 '+result.name);
+    }catch(e){setNotice(readableError(e));}
+    finally{setBusy(false);}
+  }
+  return <><button className="lib-btn" disabled={busy} onClick={()=>void save()}><Download/>另存附件</button><small role="status">{notice}</small></>;
+}
+
+export function MediaGrid({files,section,messageId}:{files:ArchiveMedia[];section:ArchiveSection;messageId?:number}) {
   const [index,view]=useState<number>();
   const file=index===undefined?undefined:files[index];
   return <>
@@ -48,8 +66,10 @@ export function MediaGrid({files}:{files:ArchiveMedia[]}) {
     {file&&index!==undefined&&<Dialog large label={'媒体预览 · '+(index+1)+' / '+files.length} close={()=>view(undefined)}>
       <Preview file={file} key={file.handle}/>
       {file.transcript&&<p className="arc-written">{file.transcript}</p>}
-      {files.length>1&&<footer><button className="lib-btn" disabled={!index} onClick={()=>view(index-1)}>上一项</button>
-        <button className="lib-btn" disabled={index===files.length-1} onClick={()=>view(index+1)}>下一项</button></footer>}
+      <footer><SaveAttachment file={file} key={file.handle} section={section} messageId={messageId}/>
+        {files.length>1&&<><button className="lib-btn" disabled={!index} onClick={()=>view(index-1)}>上一项</button>
+        <button className="lib-btn" disabled={index===files.length-1} onClick={()=>view(index+1)}>下一项</button></>}
+      </footer>
     </Dialog>}
   </>;
 }
