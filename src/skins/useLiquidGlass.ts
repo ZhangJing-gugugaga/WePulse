@@ -9,15 +9,15 @@
  * - 真机桌面壁纸浏览器无法读取像素：由原生 Acrylic 模糊桌面，前端用 tintFloor 给极端白/黑背景的安全下限。
  */
 
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import { USE_MOCK } from '../ipc/client';
 import { liquidGlass, isLensSupported, type LensInstance, type LensOptions } from './liquidLens';
 import { computeSurfaceTone, tintFloorExact, summarizeGrid, pickInk, type RGB, type InkKind } from './liquidAdapt';
 import { useAppearance } from './appearance';
 import { getLook } from './model';
 
-const LENS_SELECTOR = '.wp-panel, .wp-capsule, .wp-note, .wp-settings, .wp-settings--onboard, .wp-live-card';
-const ADAPT_SELECTOR = '.wp-panel, .wp-capsule, .wp-note, .wp-toast, .wp-live-card, .wp-settings, .wp-settings--onboard';
+const LENS_SELECTOR = '.wp-panel, .wp-capsule, .wp-note, .wp-settings, .wp-settings--onboard, .wp-live-card, .lb-glass';
+const ADAPT_SELECTOR = LENS_SELECTOR + ', .wp-toast';
 
 const XS = [0.18, 0.34, 0.5, 0.66, 0.82];
 const YS = [0.24, 0.5, 0.76];
@@ -80,16 +80,16 @@ function createWallpaperSampler(source: HTMLCanvasElement) {
   return { capture, sampleAt };
 }
 
-export function useLiquidGlassController(): void {
+export function useLiquidGlassController(enabled = true): void {
   const prefs = useAppearance();
-  const panelLook = getLook(prefs, 'panel');
+  const panelLook = useMemo(() => getLook(prefs, 'panel'), [prefs]);
   const style = panelLook.style;
   const lensOn = panelLook.lens !== false;
 
   // 1) 折射 lens 生命周期（MutationObserver 跟进设置样片等动态出现的表面）
   useEffect(() => {
     const instances = new Map<Element, LensInstance>();
-    const active = prefs.skin === 'glass' && USE_MOCK && lensOn && style !== 1 && isLensSupported();
+    const active = enabled && prefs.skin === 'glass' && USE_MOCK && lensOn && style !== 1 && isLensSupported();
 
     const destroyAll = () => {
       for (const inst of instances.values()) inst.destroy();
@@ -143,7 +143,7 @@ export function useLiquidGlassController(): void {
       const needSync = records.some((r) => {
         if (r.type === 'childList') return true;
         const el = r.target as HTMLElement;
-        return el.classList?.contains('wp-panel') || el.classList?.contains('wp-capsule') || el.classList?.contains('wp-live-card') || el.classList?.contains('wp-settings') || el.classList?.contains('wp-note');
+        return el.matches(LENS_SELECTOR);
       });
       if (needSync) schedule();
     });
@@ -153,11 +153,11 @@ export function useLiquidGlassController(): void {
       cancelAnimationFrame(queued);
       destroyAll();
     };
-  }, [prefs.skin, style, lensOn]);
+  }, [enabled, prefs.skin, style, lensOn]);
 
   // 2) 每个外层玻璃板按自己背后的景物独立调节浓度、饱和保留与 --floor 对比度下限
   useEffect(() => {
-    if (prefs.skin !== 'glass') return;
+    if (!enabled || prefs.skin !== 'glass') return;
     const root = document.documentElement;
     let stop = false;
     let sampler: ReturnType<typeof createWallpaperSampler> | null = null;
@@ -245,7 +245,7 @@ export function useLiquidGlassController(): void {
       window.removeEventListener('resize', onScrollOrResize);
       window.removeEventListener('scroll', onScrollOrResize, true);
       window.removeEventListener('wepulse:wallpaper-change', onWallpaperChange);
-      document.querySelectorAll<HTMLElement>(ADAPT_SELECTOR).forEach((el) => {
+      document.querySelectorAll<HTMLElement>(ADAPT_SELECTOR + ', .library-root').forEach((el) => {
         el.style.removeProperty('--density');
         el.style.removeProperty('--keep');
         el.style.removeProperty('--floor');
@@ -254,5 +254,5 @@ export function useLiquidGlassController(): void {
       });
       lastSig = new WeakMap();
     };
-  }, [prefs.skin, panelLook.guard, panelLook.tone, panelLook.colors, style]);
+  }, [enabled, prefs.skin, panelLook.guard, panelLook.tone, panelLook.colors, style]);
 }

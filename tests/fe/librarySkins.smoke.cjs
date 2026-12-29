@@ -12,8 +12,9 @@ const main=async()=>{
     const c=await browser.newContext({baseURL:server.resolvedUrls.local[0],viewport:{width:1180,height:768}});
     const errors=[];
     c.on('page',p=>p.on('pageerror',e=>errors.push(String(e))));
-    const panel=await c.newPage(),p=await c.newPage();
+    const panel=await c.newPage(),island=await c.newPage(),p=await c.newPage();
     await panel.goto('/?mock=panel&win=panel');
+    await island.goto('/?mock=panel&win=island');
     await p.goto('/?win=library&mock=panel');
     p.setDefaultTimeout(13000);
     const nav=name=>p.locator('.lb-rail').getByRole('button',{name,exact:true}).click();
@@ -23,7 +24,7 @@ const main=async()=>{
     const select=async key=>{
       await nav('切换皮肤');
       await p.locator('[data-sample='+key+']').click();
-      for(const page of [p,panel])await page.waitForFunction(s=>document.documentElement.dataset.skin===s,key);
+      for(const page of [p,panel,island])await page.waitForFunction(s=>document.documentElement.dataset.skin===s,key);
       await p.keyboard.press('Escape');
       await p.waitForFunction(()=>!document.querySelector('dialog[open]'));
     };
@@ -80,7 +81,10 @@ const main=async()=>{
       await p.waitForFunction(id=>!Array.from(document.querySelectorAll('.lb-tasks .wp-row')).some(r=>r.dataset.todoId===id),id);
       if(method==='click'){
         const titleInput=p.getByRole('textbox',{name:'待办标题'});
-        await titleInput.pressSequentially('abc');
+        // 一次插入一个完整的编辑事务，避免浏览器把慢速逐字输入拆成两次撤销。
+        await titleInput.focus();
+        await p.keyboard.insertText('abc');
+        assert.equal(await titleInput.inputValue(),'abc');
         await titleInput.press('Control+z');
         assert.equal(await titleInput.inputValue(),'');
         assert.equal(await p.locator('.lb-undo').count(),1);
@@ -98,6 +102,27 @@ const main=async()=>{
     };
     for(const key of names){
       await select(key);
+      if(key==='glass'){
+        await p.waitForFunction(()=>!!document.querySelector('.lb-glass')?.style.getPropertyValue('--floor'));
+        // 最后一项饱和度按各窗背后的壁纸采样，每个窗口独立计算。
+        const filter=el=>{
+          const s=getComputedStyle(el);
+          return s.backdropFilter.split(' url(')[0].replace(' saturate('+s.getPropertyValue('--keep').trim()+')','');
+        };
+        await panel.waitForFunction(()=>!!document.querySelector('.wp-panel')?.style.getPropertyValue('--floor'));
+        await p.waitForTimeout(700);
+        const glass=await p.locator('.library-root').evaluate(filter);
+        assert.match(glass,/blur\(/);
+        assert.equal(glass,await panel.locator('.wp-panel').evaluate(filter));
+        await p.emulateMedia({forcedColors:'active'});
+        await p.locator('.lb-glass').waitFor({state:'detached'});
+        assert.equal(await p.locator('.library-root').evaluate(filter),'none');
+        await p.emulateMedia({forcedColors:'none'});
+        await p.locator('.lb-glass').waitFor();
+      }
+      if(key==='board'){
+        assert(await row.evaluate(el=>getComputedStyle(el).position==='relative'&&getComputedStyle(el,'::after').position==='absolute'));
+      }
       for(const method of ['click','hold','swipe'])await gestures(method);
       console.log('PASS',key,'click, hold, cancel, swipe and undo');
       await p.setViewportSize({width:760,height:520});
@@ -120,6 +145,31 @@ const main=async()=>{
     }
     await p.locator('.lb-undo').waitFor({state:'detached'});
     assert(!await p.locator('#wp-ritual-stage>*').count());
+    await nav('切换皮肤');
+    const picker=p.getByRole('dialog',{name:'皮肤与明暗'});
+    for(const [mode,label] of [['dark','深色'],['light','浅色']]){
+      await picker.getByRole('button',{name:label,exact:true}).click();
+      for(const skin of names){
+        const swatch=picker.locator('[data-sample='+skin+']');
+        const sample=await swatch.locator('i').evaluate(el=>getComputedStyle(el).backgroundColor);
+        await swatch.click();
+        for(const page of [p,panel,island]){
+          await page.waitForFunction(([skin,mode])=>{
+            const d=document.documentElement.dataset;
+            return d.skin===skin&&d.scheme===mode&&d.pale===String(mode==='light');
+          },[skin,mode]);
+        }
+        const paint=await panel.evaluate(()=>getComputedStyle(document.documentElement).getPropertyValue('--sk-paint').trim());
+        assert.equal(sample,'rgb('+paint.split(' ').join(', ')+')',skin+' '+mode+' 预览应使用实际底色');
+        if(['paper','board','vinyl'].includes(skin)){
+          const bg=el=>getComputedStyle(el).backgroundColor;
+          assert.equal(await island.locator('.wp-capsule').evaluate(bg),sample);
+          assert.equal(await panel.locator('.wp-panel').evaluate(bg),sample);
+        }
+      }
+    }
+    await p.keyboard.press('Escape');
+    console.log('PASS six light and dark swatches, shared glass, forced colors and capsule surfaces');
     assert.deepEqual(errors,[]);
     console.log('PASS reduced motion and narrow windows');
   }finally{await browser?.close();await server.close();}

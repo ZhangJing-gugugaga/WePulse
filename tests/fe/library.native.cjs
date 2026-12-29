@@ -176,10 +176,36 @@ d.commit()`);
       await shared(key);
       const texture=await p.locator('.lb-material').evaluate(el=>getComputedStyle(el,'::before').backgroundImage);
       assert.notEqual(texture,'none');
+      if(['board','paper','vinyl'].includes(key)){
+        const background=el=>getComputedStyle(el).backgroundImage;
+        assert.equal(texture,await desk.locator('.wp-panel').evaluate(background),key+' 主窗口和清单的实际材质');
+        assert.equal(texture,await island.locator('.wp-capsule').evaluate(background),key+' 主窗口和灵动岛的实际材质');
+      }
+      if(key==='ink'){
+        const landscape=el=>{
+          const mountains=getComputedStyle(el,'::before'),sun=getComputedStyle(el,'::after');
+          return [mountains.backgroundImage,mountains.opacity,Math.round(100*parseFloat(sun.left)/el.clientWidth),sun.backgroundColor];
+        };
+        assert.deepEqual(await p.locator('.lb-material').evaluate(landscape),await desk.locator('.wp-panel').evaluate(landscape));
+      }
     }
     await p.keyboard.press('Escape');
     await p.waitForTimeout(500);
     const nativeGlass=await p.evaluate(()=>document.documentElement.dataset.libraryGlass==='true');
+    const glassStyle=el=>{
+      const s=getComputedStyle(el);
+      return [s.backgroundImage,s.backdropFilter,s.getPropertyValue('--m-tint'),el.style.getPropertyValue('--floor')];
+    };
+    if(nativeGlass){
+      await p.waitForFunction(()=>document.querySelector('.lb-glass')?.style.getPropertyValue('--floor'));
+      await p.waitForTimeout(650);
+      assert.deepEqual(await p.locator('.lb-glass').evaluate(glassStyle),await desk.locator('.wp-panel').evaluate(glassStyle));
+    }else assert.equal(await p.locator('.lb-glass').count(),0);
+    await nav('隐私模式');
+    await p.getByText('已隐藏窗口内容').waitFor();
+    assert.equal(await p.locator('.lb-glass,.lb-glint,.lb-material').count(),0);
+    await click(p,'恢复显示');
+    if(nativeGlass)await p.locator('.lb-glass').waitFor();
     console.log('PASS native six skins, material and color sync for library, panel and island. Windows blur accepted='+nativeGlass);
     await nav('通讯录');await click(p,'微信通讯录');
     await p.locator('.lb-data').getByRole('button',{name:'交付计划群'}).click();

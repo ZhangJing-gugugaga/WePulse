@@ -47,6 +47,7 @@ export function readQuery(key: string): string | null {
 async function loadStyles(win: WinKind): Promise<void> {
   document.documentElement.dataset.win = win;
   if (win === 'library') {
+    await import('./skins/liquidGlass.css');
     await import('./skins/ritual.css');
     return;
   }

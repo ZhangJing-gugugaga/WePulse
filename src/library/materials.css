@@ -15,6 +15,8 @@ html[data-win=library] .library-root{
 .library-root :is(.lb-rail nav button,.lb-rail footer>button,.lb-tabs button,.lb-icon,.lib-btn,.lb-task,.lb-find,.lb-add,.lb-undo,.lb-avatar){border-radius:var(--lb-radius)}
 .library-root :is(h1,h2,.lib-heading,.lb-task-title .wp-row-title){font-family:var(--sk-font-display)}
 .library-root .lb-task-title .wp-row-title{font-size:var(--sk-size)}
+.library-root .lb-tasks.wp-panel-body{margin:0}
+.library-root .lb-task{position:relative}
 .library-root .lb-flow .lb-text{border-radius:var(--lb-radius)}
 .library-root :is(.lb-rail nav button[aria-current=page],.lb-tabs button[aria-pressed=true],.lb-session-list button[data-selected=true]){
   background:var(--lb-tint);color:var(--lib-accent);font-weight:650
@@ -27,103 +29,92 @@ html[data-win=library] .library-root{
 .lb-samples button{display:grid;grid-template-columns:1fr auto;color:var(--lib-muted);font-size:13px;text-align:left;padding:5px;border-radius:10px}
 .lb-samples button[aria-pressed=true]{font-weight:700;color:var(--lib-accent);background:var(--lb-tint)}
 .lb-samples i{grid-column:1/-1;display:block;width:100%;height:58px;border-radius:7px;position:relative;overflow:hidden}
-.lb-samples [data-sample=glass] i{background:linear-gradient(126deg,#fff5 8%,#fff0 28% 62%,#fff3 72%,transparent 76%),radial-gradient(at 10% 100%,#258193,transparent),#132b40}
-.lb-samples [data-sample=paper] i{background:var(--sk-grain),repeating-linear-gradient(#fbefd7 0 10px,#dcd7c6 10px 11px)}
-.lb-samples [data-sample=paper] i:after{content:'';position:absolute;inset:0 14px auto auto;width:13px;height:30px;background:#af4731;clip-path:polygon(0 0,100% 0,100% 100%,50% 75%,0 100%)}
-.lb-samples [data-sample=board] i{background:linear-gradient(#373941,#272932 48%,#101013 49% 52%,#383c40 53%,#25292e)}
-.lb-samples [data-sample=board] i:after{content:'08 26';font:700 24px/58px Consolas,monospace;color:#ffc050;display:block;text-align:center}
-.lb-samples [data-sample=vinyl] i{background:radial-gradient(circle at 67% 53%,#231e27 2px,#c34d36 3px 12px,#252533 13px 31px,transparent 32px),var(--sk-grain),#f5d6bd}
-.lb-samples [data-sample=ink] i{background:var(--sk-mountains) center bottom / auto 93% no-repeat,radial-gradient(circle at 64% 32%,#c4533d 6px,transparent 7px),#e8efe2}
-.lb-samples [data-sample=print] i{background:radial-gradient(circle,#1f36b533 1px,transparent 1.1px) 0 0/4px 4px,#fff2c8}
-.lb-samples [data-sample=print] i:after{content:'Wp';display:block;font:1000 32px/54px 'Segoe UI',sans-serif;letter-spacing:-3px;text-align:center;color:#1f36b5;text-shadow:3px 2px #ee4729}
+.lb-samples [data-sample=glass] i{background:linear-gradient(126deg,#fff5 8%,#fff0 28% 62%,#fff3 72%,transparent 76%),radial-gradient(at 10% 100%,color-mix(in srgb,var(--sample-accent) 50%,transparent),transparent),var(--sample-base)}
+.lb-samples [data-sample=paper] i{background:var(--sk-grain),repeating-linear-gradient(transparent 0 10px,#83756230 10px 11px),var(--sample-base)}
+.lb-samples [data-sample=paper] i:after{content:'';position:absolute;inset:0 14px auto auto;width:13px;height:30px;background:var(--sample-ribbon);clip-path:polygon(0 0,100% 0,100% 100%,50% 75%,0 100%)}
+.lb-samples [data-sample=board] i{background:linear-gradient(#fff2,transparent 48%,#0006 49% 52%,#fff2 53%,transparent),var(--sample-base)}
+.lb-samples [data-sample=board] i:after{content:'08 26';font:700 24px/58px Consolas,monospace;color:var(--sample-accent);display:block;text-align:center}
+.lb-samples [data-sample=vinyl] i{background:radial-gradient(circle at 67% 53%,#f5dcc8 2px,var(--sample-label) 3px 12px,#252533 13px 31px,transparent 32px),var(--sk-grain),var(--sample-base)}
+.lb-samples [data-sample=ink] i{background:var(--sample-mountains) center bottom / auto 93% no-repeat,radial-gradient(circle at var(--sample-sun) 32%,var(--sample-accent) 6px,transparent 7px),var(--sample-base)}
+.lb-samples [data-sample=print] i{background:radial-gradient(circle,color-mix(in srgb,var(--sample-accent) 20%,transparent) 1px,transparent 1.1px) 0 0/4px 4px,var(--sample-base)}
+.lb-samples [data-sample=print] i:after{content:'Wp';display:block;font:1000 32px/54px 'Segoe UI',sans-serif;letter-spacing:-3px;text-align:center;color:var(--sample-accent);text-shadow:3px 2px var(--sample-red)}
 .lb-material,.lb-glint{position:absolute;inset:0;pointer-events:none;overflow:hidden;width:100%;height:100%}
 .lb-glint{z-index:5}
-.lb-material::before,.lb-material::after{content:'';position:absolute;inset:0}
+.lb-material{isolation:isolate}
+[data-skin]:not([data-skin=ink]) .lb-material::before{content:'';position:absolute;inset:0}
+.library-root[data-still=true],
 .library-root[data-still=true] *{transition:none!important;animation:none!important;scroll-behavior:auto!important}
 html[data-win=library]:has(.library-root[data-still=true]) #wp-ritual-stage,
 html[data-win=library]:not(:has(.library-root>.lb-main)) #wp-ritual-stage{display:none}
 
-/* 透光玻璃。系统模糊确认成功才透出桌面。 */
+/* 外层玻璃复用清单的浓度下限、折射、反光与追光，内层只铺阅读底色。 */
 html[data-win=library][data-skin=glass] .library-root{
   --lib-surface:color-mix(in srgb,var(--sk-base),white 6%);
-  --lib-soft:var(--wp-surface-2);
+  --lib-soft:var(--m-well);
+  --lib-muted:var(--m-ink-2);
   --lb-tint:color-mix(in oklab,var(--lib-accent) 18%,transparent);
-  --lb-wash:.75;--lb-shine:.085;
-  --lb-haze:calc(var(--lb-wash) + var(--sk-density) * .2);
 }
-html[data-skin=glass][data-finish="1"] .library-root{--lb-wash:.79;--lb-shine:.04}
-html[data-skin=glass][data-finish="2"] .library-root{--lb-wash:.7;--lb-shine:.145}
-html[data-skin=glass][data-library-glass=true],html[data-skin=glass][data-library-glass=true] :is(body,#root){background:transparent}
-html[data-win=library][data-library-glass=true][data-skin=glass] #root>.library-root{background:rgb(var(--sk-paint)/var(--lb-haze))}
-[data-skin=glass] .lb-material{background:radial-gradient(ellipse at 18% 4%,color-mix(in srgb,var(--sk-accent) 13%,transparent),transparent 50%),radial-gradient(ellipse at 94% 92%,#6396d02b,transparent 60%)}
-[data-skin=glass] .lb-material::before{opacity:var(--sk-light);background:linear-gradient(130deg,#fff1,transparent 22% 45%,rgb(255 255 255/var(--lb-shine)) 51%,transparent 63%),linear-gradient(173deg,#d6fcff12,transparent 27%)}
+html[data-win=library]:has(.lb-glass),html[data-win=library]:has(.lb-glass) :is(body,#root){background:transparent}
+[data-skin=glass] .lb-material::before{opacity:var(--sk-light);background:linear-gradient(173deg,#d6fcff12,transparent 27%)}
 [data-skin=glass] .library-root .lb-rail{background:linear-gradient(165deg,var(--wp-glass-glint),transparent 28%),color-mix(in srgb,var(--sk-base) 32%,transparent)}
 [data-skin=glass] .library-root .lb-sessions{background:color-mix(in srgb,var(--sk-base) 36%,transparent)}
 [data-skin=glass] .library-root :is(.lb-rail nav [aria-current=page],.lb-session-list button[data-selected=true],.lb-flow .lb-text,.lb-add,.lb-find,.lb-mark,.lib-btn.primary){
-  box-shadow:var(--wp-shadow-card);background-image:linear-gradient(158deg,rgb(255 255 255/calc(var(--sk-light) * var(--lb-shine))),transparent 64%)
+  box-shadow:var(--wp-shadow-card);background-image:var(--m-card-sheen)
 }
-[data-skin=glass] .library-root .lb-task:hover{background:radial-gradient(ellipse at var(--sk-ray,50%) 0%,var(--wp-glass-glint),transparent 70%),var(--wp-glass-hover)}
+[data-skin=glass] .library-root .lb-task:hover::after{content:'';position:absolute;inset:0;border-radius:inherit;background:radial-gradient(ellipse at var(--sk-ray,50%) 0%,var(--wp-glass-glint),transparent 70%);pointer-events:none}
 [data-skin=glass] .library-root .lb-sessions .lb-find{background-color:var(--wp-surface-2)}
 [data-skin=glass] .library-root .lb-text{color:var(--wp-text-1)}
 [data-skin=glass] .library-root .lb-flow .lb-message[data-mine=true] .lb-text{background-color:var(--lb-tint)}
 
 /* 纸张沿用手账格纹和纸纤维，书签本身为折叠导航的按钮。 */
-[data-skin=paper] .lb-material{background:var(--sk-grain)}
-[data-skin=paper] .lb-material::before{background:var(--sk-paper-grid);opacity:calc(var(--sk-density) * .54)}
+[data-skin=paper] .lb-material::before{background:var(--sk-face)}
 [data-skin=paper] .lb-rail .lb-mark{background:var(--sk-ribbon);color:#fff;clip-path:polygon(0 0,100% 0,100% 100%,50% 78%,0 100%);padding-bottom:6px;border-radius:1px;height:38px}
 [data-skin=paper] .library-root :is(h1,.lib-heading){font-size:26px;letter-spacing:.06em}
 [data-skin=paper] .library-root .lb-flow .lb-text{background:var(--sk-grain),var(--wp-surface-2);box-shadow:1px 3px 9px #65371414}
 [data-skin=paper] .library-root .lb-flow [data-mine=true] .lb-text{background-color:var(--lb-tint)}
-[data-skin=paper] .library-root .lb-task-title .wp-row-title{font-weight:500;letter-spacing:.04em}
+[data-skin=paper] .library-root .lb-task-title .wp-row-title{font-weight:400;letter-spacing:.03em}
 [data-skin=paper] .library-root .lb-session-list>button[data-selected=true]{background:var(--sk-grain),var(--wp-surface-1);box-shadow:1px 4px 8px #65401914}
 [data-skin=paper][data-ornament=true] .library-root .lb-add{position:relative;background:var(--wp-surface-2)}
 [data-skin=paper][data-ornament=true] .library-root .lb-add:after{content:'';position:absolute;width:55px;height:17px;background:var(--sk-grain),#c6a97158;top:-9px;left:66%;transform:rotate(-4deg);pointer-events:none}
 
 /* 机械翻牌。按设置调整牌缝与机壳表面。 */
-[data-skin=board] .lb-material::before{background:radial-gradient(ellipse at 40% -10%,#ffffff14,transparent 72%),radial-gradient(#7773 .6px,transparent .9px) 0 0/3px 3px;opacity:var(--sk-density)}
-[data-skin=board][data-finish="1"] .lb-material::before{background:repeating-linear-gradient(#fff1 0,transparent 1px 3px);opacity:calc(var(--sk-density) * .3)}
-[data-skin=board][data-finish="2"] .lb-material::before{background:linear-gradient(135deg,#fff2,transparent 34% 58%,#fff1,transparent 82%)}
+[data-skin=board] .lb-material::before{background:var(--sk-casing)}
 [data-skin=board] .library-root .lb-rail nav{gap:clamp(1px,var(--sk-gap),3px)}
 [data-skin=board] .library-root .lb-rail nav button[aria-current=page],[data-skin=board] .library-root .lb-mark{
   color:var(--sk-on);background:linear-gradient(180deg,#fff2,transparent 48%,#0002 49% 51%,#ffffff10 52%,#0001),var(--lib-accent);box-shadow:0 3px 5px #0002
 }
-[data-skin=board] .library-root :is(.lb-task,.lb-flow .lb-text,.lb-session-list button[data-selected=true]){
-  background-image:linear-gradient(#fff1,transparent 47%,#0001 49% 51%,#ffffff09 52%,transparent);
-  background-color:var(--wp-surface-3);box-shadow:0 2px 0 #0002
+[data-skin=board] .library-root :is(.lb-task.wp-row,.lb-session-list button[data-selected=true]){
+  background:var(--sk-flap);box-shadow:0 2px 3px #0003,inset 0 1px 0 #ffffff10
 }
-[data-skin=board] .library-root .lb-task{margin-block:clamp(2px,var(--sk-gap),9px)}
+[data-skin=board] .library-root .lb-task.wp-row{margin-block:clamp(2px,var(--sk-gap),9px);padding-inline:10px}
+[data-skin=board] .library-root .lb-task.wp-row:hover{background-color:var(--lb-over)}
+[data-skin=board] .library-root .lb-task-title .wp-row-title{letter-spacing:.04em}
 [data-skin=board] .library-root time{font:600 12px/1.4 Consolas,monospace;letter-spacing:.06em}
 
 /* 黑胶封套和唱标。 */
-[data-skin=vinyl] .lb-material{background:var(--sk-grain)}
-[data-skin=vinyl] .lb-material::before{opacity:calc(.035 * var(--sk-density));background:repeating-linear-gradient(130deg,transparent 0 15px,var(--sk-label) 16px 19px)}
-[data-skin=vinyl][data-finish="1"] .lb-material::before{background:repeating-radial-gradient(circle at 90% 85%,transparent 0 12px,var(--sk-label) 13px 16px)}
-[data-skin=vinyl][data-finish="2"] .lb-material::before{background:radial-gradient(circle at 95% 95%,transparent 0 10%,var(--sk-label) 10% 35%,transparent 35%)}
-[data-skin=vinyl] .library-root .lb-mark,[data-skin=vinyl] .lb-material::after{
-  background:radial-gradient(circle,#f7dabc 0 4%,var(--sk-label) 4.5% 29%,transparent 29.5%),conic-gradient(#121015 4%,#424048 19%,#201e25 26%,#141417 54%,#41404b 72%,#161619 83%);border-radius:50%
-}
+[data-skin=vinyl] .lb-material::before{background:var(--sk-face)}
+[data-skin=vinyl] .library-root .lb-mark{background:var(--sk-disc);border-radius:50%;box-shadow:0 3px 8px #23161942}
 [data-skin=vinyl] .library-root .lb-mark svg{display:none}
-[data-skin=vinyl] .lb-material::after{inset:auto -10% -20% auto;aspect-ratio:1;width:42%;opacity:calc(.095 * var(--sk-density))}
+[data-skin=vinyl][data-ornament=true] .lb-material::after{content:'';position:absolute;right:-10%;bottom:-20%;aspect-ratio:1;width:42%;background:var(--sk-disc);border-radius:50%;opacity:calc(.065 * var(--sk-density))}
+[data-skin=vinyl] .library-root .lb-task.wp-row{border-bottom:1px dashed color-mix(in srgb,var(--sk-label) 18%,transparent)}
+[data-skin=vinyl] .library-root .lb-task-title .wp-row-title{font-weight:600;letter-spacing:.015em}
 [data-skin=vinyl] .library-root .lb-avatar{border-radius:50%}
 [data-skin=vinyl] .library-root :is(h1,h2){font-family:Georgia,'SimSun',serif}
 [data-skin=vinyl] .library-root .lb-rail nav [aria-current=page]{color:var(--sk-on);background:var(--sk-accent);border-radius:20px}
 
 /* 山水手卷沿用清单的远山、纸纹与落日。 */
-[data-skin=ink] .lb-material{background:var(--sk-grain);--lb-scene:var(--sk-mountains)}
-[data-skin=ink][data-pale=false] .lb-material{--lb-scene:var(--sk-mountains-dark)}
-[data-skin=ink] .lb-material::before{background:var(--lb-scene) center bottom / 100% auto no-repeat;opacity:calc(.44 * var(--sk-density))}
-[data-skin=ink][data-finish="1"] .lb-material::before{transform:scaleX(-1)}
-[data-skin=ink][data-finish="2"] .lb-material::before{background-size:100% 28%;opacity:calc(.25 * var(--sk-density))}
-[data-skin=ink][data-ornament=true] .lb-material::after{inset:auto var(--sk-sun) 29% auto;width:60px;height:60px;background:var(--sk-accent);opacity:calc(.2 * var(--sk-density));border-radius:50%}
+[data-skin=ink] .lb-material{background:var(--sk-face)}
+[data-skin=ink] .library-root .lb-material::before{opacity:calc(.19 * var(--sk-density))}
+[data-skin=ink] .library-root .lb-task-title .wp-row-title{font-size:calc(var(--sk-size) + 1px);letter-spacing:.04em;background:radial-gradient(ellipse at left,var(--lb-over),transparent 70%) left / 0% 100% no-repeat;transition:background-size .52s ease-out,color .3s}
+[data-skin=ink] .library-root .lb-task:hover .wp-row-title{background-size:100% 100%}
 [data-skin=ink] .library-root .lb-mark{border-radius:5px 8px 4px 7px;transform:rotate(-5deg)}
 [data-skin=ink] .library-root :is(h1,.lib-heading){font-size:26px;letter-spacing:.08em}
 [data-skin=ink] .library-root .lb-flow .lb-text{background:color-mix(in srgb,var(--wp-surface-2) 89%,transparent);box-shadow:0 2px 9px #172f3410}
 [data-skin=ink] .library-root .lb-flow [data-mine=true] .lb-text{background:var(--lb-tint)}
 
 /* 套色海报只对标题与操作焦点做套印，正文保持单色。 */
-[data-skin=print] .lb-material::before{background:radial-gradient(var(--sk-accent) .85px,transparent 1px) 0 0/5px 5px;opacity:calc(.095 * var(--sk-density))}
-[data-skin=print][data-finish="1"] .lb-material::before{background:repeating-linear-gradient(135deg,var(--sk-accent) 0 1px,transparent 1px 7px)}
-[data-skin=print][data-finish="2"] .lb-material::before{background:repeating-conic-gradient(var(--sk-accent) 0 25%,transparent 0 50%) 0 0/12px 12px;opacity:calc(.06 * var(--sk-density))}
+[data-skin=print] .lb-material::before{background:var(--screen);opacity:calc(.056 * var(--sk-density))}
+[data-skin=print] .library-root .lb-task-title .wp-row-title{font-weight:700;letter-spacing:0}
 [data-skin=print] .library-root :is(h1,.lib-heading){color:var(--lib-accent);font-weight:950;text-shadow:calc(var(--sk-offset)*.34) calc(var(--sk-offset)*.3) color-mix(in srgb,var(--sk-red) 54%,transparent)}
 [data-skin=print] .library-root :is(.lb-rail nav [aria-current=page],.lib-btn.primary,.lb-mark){color:var(--sk-on);background:var(--lib-accent);border-radius:2px;box-shadow:min(4px,var(--sk-offset)) min(4px,var(--sk-offset)) var(--sk-red);font-weight:800}
 @media(max-height:715px){[data-skin=board] .library-root .lb-rail nav{gap:1px}.library-root .lb-brand{height:38px}}

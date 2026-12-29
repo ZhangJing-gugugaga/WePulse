@@ -182,7 +182,7 @@
  * ========================================================================== */
 :root[data-skin="glass"],
 :root[data-skin="glass"] :is(
-  .wp-panel, .wp-capsule, .wp-note, .wp-toast, .wp-live-card, .wp-settings, .wp-settings--onboard,
+  .wp-panel, .wp-capsule, .wp-note, .wp-toast, .wp-live-card, .wp-settings, .wp-settings--onboard, .lb-glass,
   dialog.wp-more, dialog.wp-row-menu, .wp-postpone
 ) {
   --veil-k: min(1, var(--m-k));
@@ -223,13 +223,12 @@
 }
 
 /* ---------- 外层悬浮厚玻璃板（折射 lens 挂载面） ---------- */
-:root[data-skin="glass"] :is(.wp-panel, .wp-capsule, .wp-note, .wp-toast, .wp-live-card) {
+:root[data-skin="glass"] :is(.wp-panel, .wp-capsule, .wp-note, .wp-toast, .wp-live-card, .lb-glass) {
   position: relative;
   isolation: isolate;
   background: color-mix(in srgb, var(--m-tint) calc(var(--tint-a) * 100%), transparent);
   backdrop-filter: var(--m-filter) var(--glass-lens,);
   -webkit-backdrop-filter: var(--m-filter) var(--glass-lens,);
-  border: 1px solid transparent !important;
   box-shadow: var(--m-edge-dark) !important;
   color: var(--m-ink);
   text-shadow: var(--m-glow-title);
@@ -239,6 +238,7 @@
     --m-catch 560ms ease, --m-bevel 560ms ease, --m-shadow 560ms ease,
     --density 500ms ease, --keep 500ms ease, --floor 500ms ease, box-shadow 420ms ease;
 }
+:root[data-skin="glass"] :is(.wp-panel, .wp-capsule, .wp-note, .wp-toast, .wp-live-card) { border: 1px solid transparent !important; }
 
 /* 玻璃表面本身不发光、不放灯斑或鼠标白雾团；通透感只来自环境透射、边缘折射与菲涅尔细边 */
 /* 面板圆角与连续曲率：胶囊保持正圆防止两端压扁 */
@@ -296,7 +296,7 @@
   box-shadow: none !important;
   border-radius: 0 !important;
 }
-:root[data-skin="glass"] .wp-panel-body { margin: 0; padding-inline: 6px; }
+:root[data-skin="glass"] .wp-panel .wp-panel-body { margin: 0; padding-inline: 6px; }
 :root[data-skin="glass"] .wp-list { padding-inline: 4px; }
 :root[data-skin="glass"] .wp-panel-body:has(> .wp-list)::after { background: transparent !important; }
 :root[data-skin="glass"] .wp-list-heading { color: var(--m-ink-3); font-weight: 600; letter-spacing: 0.02em; }
@@ -1424,12 +1424,12 @@
   --m-sat: 2.0;
   --m-bri: 1.16;
 }
-:root[data-skin="glass"] :is(.wp-panel, .wp-note, .wp-live-card) {
+:root[data-skin="glass"] :is(.wp-panel, .wp-note, .wp-live-card, .lb-glass) {
   background:
     linear-gradient(145deg, rgba(255, 255, 255, 0.09) 0%, rgba(255, 255, 255, 0.01) 36%, rgba(130, 225, 255, 0.04) 70%, rgba(255, 255, 255, 0.05) 100%),
     color-mix(in srgb, var(--m-tint) calc(var(--tint-a) * 100%), transparent) !important;
 }
-:root[data-skin="glass"][data-pale="true"] :is(.wp-panel, .wp-note, .wp-live-card) {
+:root[data-skin="glass"][data-pale="true"] :is(.wp-panel, .wp-note, .wp-live-card, .lb-glass) {
   --m-thin: 0.3;
   --m-dense: 0.42;
   background:

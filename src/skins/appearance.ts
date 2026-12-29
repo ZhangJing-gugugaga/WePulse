@@ -35,9 +35,12 @@ function watchTone(update:()=>void){
   systemTone.addEventListener('change',update);
   return ()=>systemTone.removeEventListener('change',update);
 }
+export function useSystemDark(){
+  return useSyncExternalStore(watchTone,()=>systemTone.matches);
+}
 export function usePaint(windowName:Surface|'history'|'library') {
   const p=useAppearance();
-  const dark=useSyncExternalStore(watchTone,()=>p.colorMode==='system'&&systemTone.matches);
+  const dark=useSystemDark();
   useLayoutEffect(()=>{
     const root=document.documentElement;
     const target=windowName==='history'?'settings':windowName==='library'?'panel':windowName;

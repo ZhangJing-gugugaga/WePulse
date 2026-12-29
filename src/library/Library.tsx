@@ -98,9 +98,9 @@ export default function Library(){
   const name=snapshot?.config.account?.maskedId;
   const still=snapshot?.config.display.reduceMotion===true;
   const {root,rim,glass,hiddenPages}=useLibraryMaterial(still,veil);
-  return <div ref={root} className="library-root" data-compact={slim} data-still={still}>
+  return <div ref={root} className={glass?'library-root lb-glass':'library-root'} data-compact={slim} data-still={still}>
     {!veil&&<div className="lb-material" aria-hidden="true"/>}
-    {glass&&!veil&&<canvas aria-hidden="true" className="lb-glint" ref={rim}/>}
+    {glass&&<canvas aria-hidden="true" className="lb-glint" ref={rim}/>}
     {veil?<section className="lb-empty"><EyeOff size={34}/><h2>已隐藏窗口内容</h2><button className="lib-btn primary" onClick={()=>setVeil(false)}>恢复显示</button><small>Ctrl + Shift + H</small></section>:<>
     <aside className="lb-rail">
       <button className="lb-brand" onClick={()=>setSlim(v=>!v)} aria-label={slim?'展开导航':'收起导航'} title={slim?'展开导航':'收起导航'}>
