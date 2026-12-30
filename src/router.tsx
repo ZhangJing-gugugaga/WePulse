@@ -18,7 +18,7 @@ import './skins/checkSkin.css';
 import { ChatDraftDialog } from './ChatDraftDialog';
 import { StoreProvider } from './state/store';
 import { listenEvent } from './ipc/events';
-import type { LockState } from './ipc/contract';
+import type { IslandView, LockState } from './ipc/contract';
 import { USE_MOCK, invokeCmd } from './ipc/client';
 import { PanelWindow } from './island/PanelWindow';
 import { IslandShell } from './island/IslandShell';
@@ -77,6 +77,13 @@ export function AppRouter(): React.ReactElement | null {
   const [ready, setReady] = useState(false);
   const [profile,setProfile]=useState(0);
   useEffect(()=>listenEvent('wp://account-changed',()=>setProfile(n=>n+1)),[]);
+  // 布局变更可能仍在传送。让窗口持有订阅，切换账号时只交接当前清单的接收函数。
+  const onIslandView = React.useRef<((view: IslandView) => void) | null>(null);
+  useEffect(() => {
+    if (win === 'island' || win === 'panel') {
+      return listenEvent('wp://island-view', view => onIslandView.current?.(view));
+    }
+  }, [win]);
   const [lock,setLock]=useState<LockState>();
   useEffect(()=>{
     let cancelled=false, revision=0, timer:number|undefined;
@@ -143,7 +150,7 @@ export function AppRouter(): React.ReactElement | null {
   return (
     <>
       <LiquidGlassRuntime />
-      <StoreProvider key={profile}>
+      <StoreProvider key={profile} islandViewRef={onIslandView}>
         {win === 'panel' ? <><PanelWindow /><ChatDraftDialog /></> : <IslandShell />}
       </StoreProvider>
     </>

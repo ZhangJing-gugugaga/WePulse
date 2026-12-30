@@ -337,10 +337,12 @@ const StoreContext = createContext<StoreValue | null>(null);
 export interface StoreProviderProps {
   children: React.ReactNode;
   subscribe?: boolean;
+  islandViewRef?: React.Ref<(view: IslandView) => void>;
 }
 
-export function StoreProvider({ children, subscribe = true }: StoreProviderProps): React.ReactElement {
+export function StoreProvider({ children, subscribe = true, islandViewRef }: StoreProviderProps): React.ReactElement {
   const [state, dispatch] = useReducer(reducer, INITIAL);
+  React.useImperativeHandle(islandViewRef, () => (view: IslandView) => dispatch({ type: 'setView', view }), []);
   const stateRef = useRef(state);
   stateRef.current = state;
 
@@ -505,9 +507,6 @@ export function StoreProvider({ children, subscribe = true }: StoreProviderProps
               }
             });
         }
-      },
-      [EVT.islandView]: (view) => {
-        dispatch({ type: 'setView', view });
       },
       [EVT.openTodos]: () => {
         if (document.documentElement.dataset.win === 'panel') void invokeCmd('island_show_panel', {});

@@ -55,10 +55,19 @@ for attempt in range(130):
   edits=[h for h,k,t,i,p in items if k=='Edit' and (i in (1148,1152) or p==1148 or (caption=='保存分析结果' and i==1001))]
   buttons=[h for h,k,t,i,p in items if k=='Button' and i==1]
   if len(edits)==1 and len(buttons)==1:
-   time.sleep(.25)
-   assert user.SendMessageW(edits[0],12,0,c.c_wchar_p(value))
-   time.sleep(.15)
-   user.PostMessageW(buttons[0],245,0,0)
+   edit,button=edits[0],buttons[0]
+   if not user.IsWindowEnabled(edit):continue
+   assert user.SendMessageW(edit,12,0,c.c_wchar_p(value))
+   # Windows 可能在加载上次的目录后重置文件名。只提交确认仍是本次目标的对话框。
+   time.sleep(.3)
+   current=c.create_unicode_buffer(len(value)+8)
+   user.SendMessageW(edit,13,len(current),current)
+   if current.value!=value or not user.IsWindowEnabled(button):continue
+   assert user.PostMessageW(button,245,0,0)
+   for _ in range(80):
+    if not user.IsWindow(windows[0]):break
+    time.sleep(.1)
+   else:raise RuntimeError(f'提交后系统选择框仍打开 {caption}')
    break
  time.sleep(.1)
 else:
@@ -89,7 +98,10 @@ else:
     ctx.setDefaultTimeout(15000);
     const attach=p=>{
       p.on('pageerror',e=>errors.push(e.name));
-      p.on('console',m=>{if(m.text().includes('state not managed'))errors.push('startup IPC before state');});
+      p.on('console',m=>{
+        if(m.text().includes('state not managed'))errors.push('startup IPC before state');
+        if(m.text().includes("Couldn't find callback id"))errors.push('lost window callback');
+      });
     };
     ctx.pages().forEach(attach);
     ctx.on('page',attach);
@@ -209,6 +221,22 @@ d.commit()`);
     await capsule.click({timeout:5000});
     const p=await openLibrary(desk,second.win);
     const nav=name=>p.locator('.lb-rail').getByRole('button',{name,exact:true}).click();
+    if(process.env.WEPULSE_TEST_SWITCH==='1'){
+      for(let cycle=0;cycle<6;cycle++){
+        for(const other of [true,false]){
+          await nav('导出中心');
+          await p.locator('.ex-page').waitFor();
+          await nav('账号与消息通知');
+          await p.locator('.lb-account:not(:disabled)').click();
+          const expected=other?'仅第二个账号可见':'下周请核对合同日期';
+          const absent=other?'下周请核对合同日期':'仅第二个账号可见';
+          await p.getByText(expected,{exact:true}).first().waitFor();
+          assert.equal(await p.getByText(absent,{exact:true}).count(),0);
+        }
+      }
+      assert.deepEqual(errors,[]);
+      console.log('PASS native 12 profile switches with isolated chats and no lost window callbacks');
+    }
     await nav('全局搜索');
     const menu=p.getByLabel('消息类型');
     await menu.click();
@@ -327,12 +355,14 @@ d.commit()`);
     assert.equal(await details.getByLabel('显示会话名称').isChecked(),false);
     await click(details,'保存聊天海报');
     const posterPath=path.join(profile,'chat-card.png');
-    try{pick('保存分析结果',posterPath);}
+    try{
+      pick('保存分析结果',posterPath);
+      await details.getByText('已保存聊天海报').waitFor();
+    }
     catch(e){
       console.error('poster status',await details.locator('[role=status],[role=alert]').allTextContents());
       throw e;
     }
-    await details.getByText('已保存聊天海报').waitFor();
     const posterData=fs.readFileSync(posterPath);
     assert.equal(posterData.subarray(1,4).toString(),'PNG');
     assert.deepEqual([posterData.readUInt32BE(16),posterData.readUInt32BE(20)],[900,1230]);
