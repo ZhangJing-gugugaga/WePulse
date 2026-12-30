@@ -14,6 +14,7 @@
 
 ## 原话检索、回复核对与 ChatLab
 
+- 本机 MCP 互通测试使用已安装的 [MCP Python SDK 1.28.0](https://github.com/modelcontextprotocol/python-sdk)（MIT），通过 Streamable HTTP 验证真实客户端请求。仅用于手动运行的测试，桌面程序和安装包均不依赖 Python。
 - 按 Alpha v0.5.0 的 [HTTP](https://github.com/Alpha-zua/alpha-releases/blob/v0.5.0/docs/api/http-api.md) 和 [MCP](https://github.com/Alpha-zua/alpha-releases/blob/v0.5.0/docs/api/mcp.md) 说明提供本机图片编号查询。复用项目已有的 RustCrypto md-5 0.10.6（MIT 或 Apache-2.0）和 SQLite 索引，仅用于文件定位。
 
 - 参考 [Alpha v0.5.0 发行说明](https://github.com/Alpha-zua/alpha-releases/releases/tag/v0.5.0) 和[公开仓库](https://github.com/Alpha-zua/alpha-releases)。本轮核对的发行仓库没有客户端源码和明确的客户端开源许可。依据公开产品说明与接口格式独立实现微信资料能力，未引入其程序、接口服务、代码或资源。

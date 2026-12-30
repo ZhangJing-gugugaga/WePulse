@@ -817,3 +817,62 @@ fn archived_moments_require_explicit_scope_and_filter_by_author_time_and_content
         .unwrap();
     assert_eq!(archive::image(&state, &api, digest), Err(NOT_FOUND));
 }
+
+// 可选的真实客户端验收。测试只向临时回环端口提供合成资料，不读取系统剪贴板。
+#[test]
+#[ignore = "需要 Python 和官方 MCP SDK，运行方法见 docs/LOCAL-API.md"]
+fn official_python_mcp_client() {
+    let (state, mut api) = sample();
+    state.db.with(|db| {
+        let id = Uuid::new_v4().to_string();
+        db.execute("INSERT INTO library_avatar VALUES('acct','a@chatroom','user',?1,'image/png',X'010203')", [&id])?;
+        Ok(())
+    }).unwrap();
+    probe_official_client(&state, &mut api, "default");
+    api.chat_media = true;
+    api.archives = true;
+    api.directory = true;
+    probe_official_client(&state, &mut api, "granted");
+}
+
+fn probe_official_client(state: &AppState, api: &mut Service, mode: &str) {
+    use std::process::{Command, Stdio};
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    api.port = listener.local_addr().unwrap().port();
+    listener.set_nonblocking(true).unwrap();
+    let client = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../tests/interop/mcp_client.py");
+    let mut process = Command::new("python")
+        .args(["-I", "-X", "utf8", "-B"])
+        .arg(client)
+        .arg(api.port.to_string())
+        .arg(mode)
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    writeln!(process.stdin.take().unwrap(), "{}", api.token.lock().unwrap()).unwrap();
+    let started = Instant::now();
+    while process.try_wait().unwrap().is_none() {
+        if started.elapsed() > Duration::from_secs(120) {
+            let _ = process.kill();
+            let _ = process.wait();
+            panic!("MCP 客户端未按时退出");
+        }
+        match listener.accept() {
+            Ok((mut stream, peer)) => {
+                assert!(peer.ip().is_loopback());
+                stream.set_nonblocking(false).unwrap();
+                stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                stream.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
+                if let Err((status, code)) = api.serve(&mut stream, state) {
+                    let _ = reply(&mut stream, status, &json!({"code":code}));
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(e) => panic!("本机测试端口不可用: {e}"),
+        }
+    }
+    assert!(process.wait().unwrap().success(), "MCP 客户端互通失败");
+}

@@ -66,4 +66,14 @@
 - 开启聊天媒体后，`wechat.media.get_avatar_url` 用 `username` 查找当前账号已选会话或成员的内嵌头像。优先采用直接会话的头像。同一人在多个群里有头像时可用 `group_id` 指定来源。无可见发言的群成员需要额外开启通讯录权限且仍在已选群名单中。会话及请求媒体的消息可带 `avatarUrl`，下载仍需令牌。
 - 额外允许聊天媒体后，`wechat.media` 的图片、表情、视频与语音查询可用 username 加 message_id 或 server_id 定位。结果为需鉴权的本机链接。原文件必须已关联到可见消息，不下载远端资源。
 
+### 用官方 Python 客户端复查
+
+使用已装有 `mcp` 的 Python 环境，在仓库根目录执行以下测试。已验证 Python SDK 1.28.0，协商协议版本 2025-11-25。
+
+```powershell
+cargo test --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc -j 1 --lib -- official_python_mcp_client --ignored --nocapture
+```
+
+测试以合成资料分别启动默认权限和额外授权的回环服务，临时令牌通过标准输入传给客户端，不经过剪贴板。核对初始化、工具清单、只读声明、会话列表、群名单来源、搜索分页、年度卡片、会话摘要、未选会话、跨账号拒绝以及头像授权与下载。测试只覆盖其中一部分工具的实际调用。
+
 暂未开放局域网、微信消息发送、任意路径导出或远端媒体代理。需要 HTTP 客户端联调的参数及实际覆盖以本机版本为准。
