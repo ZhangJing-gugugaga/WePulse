@@ -29,7 +29,8 @@ async def probe():
                 assert all(t.annotations and t.annotations.readOnlyHint for t in tools)
                 assert "wechat.chat.search_messages" in names
                 assert "wechat.chat.send_text" not in names
-                granted = sys.argv[2] == "granted"
+                granted = sys.argv[2] != "default"
+                remote = sys.argv[2] == "remote"
                 assert ("wechat.media.get_avatar_url" in names) == granted
                 assert ("wechat.moments.list_timeline" in names) == granted
 
@@ -145,6 +146,20 @@ async def probe():
                 else:
                     denied = await client.call_tool("wechat.media.get_avatar_url", {"username": "user"})
                     assert denied.isError
+                for tool in ["wechat.biz.get_proxy_image_url", "wechat.media.get_proxy_image_url",
+                             "wechat.media.get_favicon_url", "wechat.moments.get_remote_video_url"]:
+                    assert (tool in names) == remote
+                    source = "https://cdn.example/path?demo=1"
+                    if remote:
+                        link = await query(tool, url=source)
+                        assert link["expires_in"] == 300
+                        prefix = url.removesuffix("/mcp") + "/api/v1/media/proxy/"
+                        assert link["url"].startswith(prefix) and len(link["url"].removeprefix(prefix)) == 32
+                        assert "cdn.example" not in str(link) and "demo" not in str(link)
+                    else:
+                        assert (await client.call_tool(tool, {"url": source})).isError
+                    for args in [{"url": "https://other.example/"}, {"url": source, "account": "other"}]:
+                        assert (await client.call_tool(tool, args)).isError
                 args = {"query": "会议", "limit": 2}
                 first = await client.call_tool("wechat.chat.search_messages", args)
                 assert not first.isError and first.structuredContent["count"] == 2

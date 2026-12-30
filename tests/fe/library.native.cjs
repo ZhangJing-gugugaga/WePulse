@@ -853,19 +853,31 @@ with zipfile.ZipFile(file) as z:
     await new Promise(r=>api.close(r));
     await p.getByLabel('本机端口').fill(String(localPort));
     const permissions=p.getByRole('group',{name:'额外权限'});
-    assert.equal(await permissions.getByRole('checkbox').count(),4);
+    assert.equal(await permissions.getByRole('checkbox').count(),5);
     assert.equal(await permissions.getByRole('checkbox',{checked:true}).count(),0);
     await permissions.getByLabel(/微信通讯录/).check();
     await permissions.getByLabel(/图片、视频和语音/).check();
+    const remotePermission=permissions.getByLabel(/从指定网站下载/);
+    const hostNames=permissions.getByLabel('允许访问的域名');
+    await remotePermission.check();
+    assert.equal(await hostNames.inputValue(),'');
+    await hostNames.fill('127.0.0.1');
+    await click(p,'启动本机服务');
+    await p.getByRole('alert').filter({hasText:'完整公网域名'}).waitFor();
+    await p.getByText('本机服务已关闭',{exact:true}).waitFor();
+    await hostNames.fill('CDN.example，cdn.example');
+    await p.getByRole('alert').filter({hasText:'完整公网域名'}).waitFor({state:'hidden'});
+    if(process.env.WEPULSE_SCREEN_DIR)await p.screenshot({path:path.join(process.env.WEPULSE_SCREEN_DIR,'media-hosts.png')});
     await click(p,'启动本机服务');
     await p.getByText('正在本机运行',{exact:true}).waitFor();
     await p.getByText(/已授权读取当前账号保存的整份微信通讯录/).waitFor();
     await p.getByText(/已授权读取已选会话的本机头像，下载和打包/).waitFor();
+    await p.getByText('允许下载媒体的网站 · cdn.example').waitFor();
     const grants=await p.evaluate(async()=>{
       const s=await window.__TAURI_INTERNALS__.invoke('library_integration',{action:'status'});
-      return [s.directory,s.chatMedia,s.archives,s.push];
+      return [s.directory,s.chatMedia,s.archives,s.push,s.mediaHosts];
     });
-    assert.deepEqual(grants,[true,true,false,false]);
+    assert.deepEqual(grants,[true,true,false,false,['cdn.example']]);
     const origin='http://127.0.0.1:'+localPort;
     // Windows 非阻塞监听器的已接入端不能在下一段请求到达前主动断开。
     const split=net.createConnection(localPort,'127.0.0.1');
@@ -883,6 +895,10 @@ with zipfile.ZipFile(file) as z:
     await sleep(250);
     await assert.rejects(fetch(origin+'/health'));
     console.log('PASS native start, unauthenticated read denied, stop closes port');
+    assert.equal(await remotePermission.isChecked(),false);
+    await remotePermission.check();
+    assert.equal(await hostNames.inputValue(),'');
+    await remotePermission.uncheck();
     await permissions.getByLabel('订阅新消息和撤回事件').check();
     const scopeButton=p.getByRole('button',{name:/订阅范围/});
     await scopeButton.click();
@@ -895,6 +911,8 @@ with zipfile.ZipFile(file) as z:
     await scopeButton.getByText('仅推送 1 个会话').waitFor();
     await click(p,'启动本机服务');
     await p.getByRole('button',{name:'复制本账号订阅地址'}).waitFor();
+    assert.deepEqual(await p.evaluate(async()=>(await window.__TAURI_INTERNALS__.invoke('library_integration',{action:'status'})).mediaHosts),[]);
+    console.log('PASS native remote media domain validation, normalization and permission reset on restart');
     const checkScope=()=>p.evaluate(async()=>{
       const result=await window.__TAURI_INTERNALS__.invoke('library_integration',{action:'status'});
       return {push:result.push,filter:result.filter};

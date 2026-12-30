@@ -87,7 +87,7 @@ fn interactions(row: &Value, key: &str) -> Vec<String> {
         })
         .collect()
 }
-pub(super) fn mime(data: &[u8]) -> Option<&'static str> {
+pub(in crate::ipc) fn mime(data: &[u8]) -> Option<&'static str> {
     Some(if data.starts_with(b"\x89PNG\r\n\x1a\n") {
         "image/png"
     } else if data.starts_with(&[255, 216, 255]) {

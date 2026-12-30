@@ -19,6 +19,7 @@ export function Integration({groups,notify}:{groups:GroupView[];notify:(s:string
   const [archives,allowArchives]=useState(false);
   const [directory,allowDirectory]=useState(false);
   const [chatMedia,allowChatMedia]=useState(false);
+  const [hosts,setHosts]=useState<string>();
   const [push,setPush]=useState(false);
   const [error,fail]=useState('');
   const [busy,wait]=useState(false);
@@ -38,8 +39,10 @@ export function Integration({groups,notify}:{groups:GroupView[];notify:(s:string
     try{
       const result=await invokeCmd('library_integration',{action,current:service?.current,
         ...(action==='start'?{port:Number(port),push,archives,directory,chatMedia}:{}),
+        ...(action==='start'&&hosts!==undefined?{mediaHosts:hosts.split(/[\s,，]+/).filter(Boolean)}:{}),
         ...(action==='filter'?{filter:draft}:{})});
       setService(result);confirm(false);
+      if(action==='stop'||action==='start')setHosts(undefined);
       if(action==='filter'){edit(undefined);notify('订阅范围已保存');}
       if(action==='copyPush')notify('订阅地址已复制，令牌需单独填写');
       if(action==='copy')notify('访问令牌已复制，请保管好剪贴板内容');
@@ -60,6 +63,7 @@ export function Integration({groups,notify}:{groups:GroupView[];notify:(s:string
       {service?.running&&service.archives&&<p>已授权读取当前账号的朋友圈和微信收藏档案，包含附件。</p>}
       {service?.running&&service.directory&&<p>已授权读取当前账号保存的整份微信通讯录和已选群名单。</p>}
       {service?.running&&service.chatMedia&&<p>已授权读取已选会话的本机头像，下载和打包与原话匹配的媒体。</p>}
+      {service?.running&&service.mediaHosts.length>0&&<p className="lb-web-hosts">允许下载媒体的网站 · {service.mediaHosts.join('、')}</p>}
       {service?.running&&service.push&&scope}
       {!service?(!error&&<p role="status">正在读取本机服务设置…</p>):service.running?<div className="lb-tabs">
           <button className="lib-btn primary" disabled={busy} onClick={()=>void act('copy')}><Clipboard/>复制访问令牌</button>
@@ -76,6 +80,12 @@ export function Integration({groups,notify}:{groups:GroupView[];notify:(s:string
             <label><input type="checkbox" checked={directory} disabled={busy} onChange={e=>allowDirectory(e.target.checked)}/>读取本机微信通讯录（含未选联系人）和已选群名单</label>
             <label><input type="checkbox" checked={chatMedia} disabled={busy} onChange={e=>allowChatMedia(e.target.checked)}/>读取已选会话头像，下载、导出关联的本机图片、视频和语音</label>
             <label><input type="checkbox" checked={archives} disabled={busy} onChange={e=>allowArchives(e.target.checked)}/>读取本机朋友圈和微信收藏档案，包含附件</label>
+            <label><input type="checkbox" checked={hosts!==undefined} disabled={busy} onChange={e=>{fail('');setHosts(e.target.checked?'':undefined);}}/>允许从指定网站下载图片、图标和视频</label>
+            {hosts!==undefined&&<div className="lb-web-access">
+              <textarea aria-label="允许访问的域名" aria-describedby="lb-web-help" placeholder="完整域名，用逗号或换行分隔，最多 16 个" rows={2}
+                required spellCheck={false} value={hosts} disabled={busy} onChange={e=>{fail('');setHosts(e.target.value);}}/>
+              <small id="lb-web-help">仅当客户端请求下载时联网。网站能看到你的 IP、请求路径和参数，收不到本机令牌。停止服务后清空授权。</small>
+            </div>}
           </div>
           {USE_MOCK?<p>演示模式不会开放本机端口。请在 Windows 正式窗口中操作。</p>:
             <button className="lib-btn primary" disabled={busy}>启动本机服务</button>}

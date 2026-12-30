@@ -292,6 +292,10 @@ html[data-pale=false] .library-root{--lib-soft:color-mix(in oklab,var(--lib-bg) 
 .lb-permissions{display:grid;gap:4px;width:100%;background:var(--lib-soft);padding:16px 20px;border-radius:14px}
 .lb-permissions strong{margin-bottom:4px}
 .lb-permissions label{min-height:32px;cursor:pointer;line-height:1.5}
+.lb-web-hosts{overflow-wrap:anywhere;user-select:text}
+.lb-web-access{display:grid;gap:7px;padding:0 0 4px 25px;min-width:0}
+.lb-web-access textarea{width:100%;resize:vertical;line-height:1.5;background:var(--lib-surface)}
+.lb-web-access small{color:var(--lib-muted);line-height:1.6}
 .lb-server .lb-push-scope{margin:0 0 10px;gap:10px;flex-wrap:wrap;font-size:13px}
 .lb-push-line{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0 12px}
 .lb-push-line .lb-push-scope{margin:0 0 0 18px;justify-content:flex-start}

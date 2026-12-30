@@ -28,6 +28,7 @@ mod directory;
 mod mcp;
 mod push;
 mod query;
+mod remote;
 #[cfg(test)]
 mod tests;
 
@@ -48,6 +49,7 @@ pub(crate) struct Service {
     archives: bool,
     directory: bool,
     chat_media: bool,
+    remote: remote::Remote,
     token: Mutex<String>,
     active: AtomicBool,
     serial: AtomicU64,
@@ -67,6 +69,7 @@ impl Service {
             archives: false,
             directory: false,
             chat_media: false,
+            remote: remote::Remote::default(),
             token: Mutex::new(secret()),
             active: AtomicBool::new(true),
             serial: AtomicU64::new(0),
@@ -91,6 +94,7 @@ impl Service {
         Ok(())
     }
     fn disconnect(&self) {
+        self.remote.clear();
         if let Ok(mut clients) = self.clients.lock() {
             for stream in clients.values() {
                 let _ = stream.shutdown(Shutdown::Both);
@@ -202,6 +206,9 @@ fn reply(stream: &mut TcpStream, status: u16, value: &Value) -> ResultApi<()> {
         200 => "OK",
         202 => "Accepted",
         400 => "Bad Request",
+        415 => "Unsupported Media Type",
+        429 => "Too Many Requests",
+        502 => "Bad Gateway",
         401 => "Unauthorized",
         403 => "Forbidden",
         404 => "Not Found",
@@ -363,6 +370,7 @@ pub fn library_integration(
     archives: Option<bool>,
     directory: Option<bool>,
     chat_media: Option<bool>,
+    media_hosts: Option<Vec<String>>,
     filter: Option<push::Filter>,
     current: Option<String>,
 ) -> AppResult<Value> {
@@ -430,6 +438,12 @@ pub fn library_integration(
             service.archives = archives.unwrap_or(false);
             service.directory = directory.unwrap_or(false);
             service.chat_media = chat_media.unwrap_or(false);
+            if let Some(hosts) = media_hosts {
+                if current.as_deref() != Some(profile.as_str()) || service.account != account {
+                    return Err(invalid("请重新打开接口设置并核对当前账号的联网权限"));
+                }
+                service.remote = remote::Remote::new(hosts)?;
+            }
             let api = Arc::new(service);
             if api.check(&state).is_err()
                 || group_repo::selected_for(&state.db, &api.account)?.is_empty()
@@ -466,9 +480,9 @@ pub fn library_integration(
     }
     let mut result = if let Some(a) = slot.as_ref() {
         json!({"running":true,"port":a.port,"push":a.push,"archives":a.archives,"directory":a.directory,
-            "chatMedia":a.chat_media,"connections":a.clients.lock().map(|m|m.len()).unwrap_or(0)})
+            "chatMedia":a.chat_media,"mediaHosts":a.remote.hosts,"connections":a.clients.lock().map(|m|m.len()).unwrap_or(0)})
     } else {
-        json!({"running":false,"port":5031,"push":false,"archives":false,"directory":false,"chatMedia":false,"connections":0})
+        json!({"running":false,"port":5031,"push":false,"archives":false,"directory":false,"chatMedia":false,"mediaHosts":[],"connections":0})
     };
     result["filter"] = json!(push::Filter::load(&state, &account)?);
     result["mutedCount"] = json!(super::cmd_preferences::muted_for_push(&state, &account)?.len());

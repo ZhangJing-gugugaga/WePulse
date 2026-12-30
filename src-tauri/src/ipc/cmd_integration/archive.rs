@@ -1,4 +1,4 @@
-//! 独立的档案权限。只向已授权程序返回当前账号的本机内容，不代理外部 URL。
+//! 档案、本机媒体与临时链接各自校验授权，外部媒体由 remote 模块处理。
 use super::*;
 use crate::ipc::cmd_export;
 use query::{bounds, flag, integer, keyword, param, stamp};
@@ -286,7 +286,12 @@ pub(super) fn download(
     {
         return Err(DENIED);
     }
-    let (mime, content) = if let Some(id) = req.path.strip_prefix("/api/v1/media/") {
+    let (mime, content) = if let Some(id) = req.path.strip_prefix("/api/v1/media/proxy/") {
+        if req.method != "GET" {
+            return Err(METHOD);
+        }
+        api.remote.download(state, api, id)?
+    } else if let Some(id) = req.path.strip_prefix("/api/v1/media/") {
         if req.method != "GET" {
             return Err(METHOD);
         }

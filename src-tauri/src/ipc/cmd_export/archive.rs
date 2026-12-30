@@ -14,6 +14,7 @@ use tauri::{State, WebviewWindow};
 
 pub(in crate::ipc) mod avatar;
 mod input;
+pub(in crate::ipc) use input::mime as media_type;
 pub(in crate::ipc) mod links;
 mod output;
 #[cfg(test)]

@@ -895,6 +895,8 @@ fn official_python_mcp_client() {
     api.archives = true;
     api.directory = true;
     probe_official_client(&state, &mut api, "granted");
+    api.remote = remote::Remote::new(vec!["cdn.example".into()]).unwrap();
+    probe_official_client(&state, &mut api, "remote");
 }
 
 fn probe_official_client(state: &AppState, api: &mut Service, mode: &str) {

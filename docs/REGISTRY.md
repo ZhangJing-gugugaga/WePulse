@@ -19,6 +19,7 @@
 
 ## 原话检索、回复核对与 ChatLab
 
+- 对照 [Alpha v0.5.0 媒体工具](https://github.com/Alpha-zua/alpha-releases/blob/v0.5.0/docs/api/mcp.md)，沿用文章读取的域名检查思路、档案媒体格式识别和 [reqwest 0.12.24](https://docs.rs/reqwest/0.12.24/reqwest/blocking/struct.ClientBuilder.html#method.resolve_to_addrs)（MIT 或 Apache-2.0）。固定已核验公网地址，禁止跳转和代理，不新增依赖。
 - 本机 MCP 互通测试使用已安装的 [MCP Python SDK 1.28.0](https://github.com/modelcontextprotocol/python-sdk)（MIT），通过 Streamable HTTP 验证真实客户端请求。仅用于手动运行的测试，桌面程序和安装包均不依赖 Python。
 - 按 Alpha v0.5.0 的 [HTTP](https://github.com/Alpha-zua/alpha-releases/blob/v0.5.0/docs/api/http-api.md) 和 [MCP](https://github.com/Alpha-zua/alpha-releases/blob/v0.5.0/docs/api/mcp.md) 说明提供本机图片编号查询。复用项目已有的 RustCrypto md-5 0.10.6（MIT 或 Apache-2.0）和 SQLite 索引，仅用于文件定位。
 

@@ -310,6 +310,34 @@ const TOOLS: &[Tool] = &[
         "username"
     ),
     tool!(
+        "wechat.biz.get_proxy_image_url",
+        "获取用户授权域名上的公众号图片临时链接",
+        "remote/image",
+        "url",
+        "url"
+    ),
+    tool!(
+        "wechat.media.get_proxy_image_url",
+        "获取用户授权域名上的 HTTPS 图片临时链接",
+        "remote/image",
+        "url",
+        "url"
+    ),
+    tool!(
+        "wechat.media.get_favicon_url",
+        "获取授权站点根目录的 favicon.ico 临时链接",
+        "remote/favicon",
+        "url",
+        "url"
+    ),
+    tool!(
+        "wechat.moments.get_remote_video_url",
+        "获取授权域名上可直接播放的朋友圈 MP4 或实况短片临时链接",
+        "remote/video",
+        "url",
+        "url"
+    ),
+    tool!(
         "wechat.media.get_avatar_url",
         "获取已选会话或成员的本机头像，多群同名编号可指定 group_id",
         "chat-media/avatar",
@@ -411,6 +439,7 @@ const TOOLS: &[Tool] = &[
 fn available(api: &Service) -> impl Iterator<Item = &'static Tool> + '_ {
     TOOLS
         .iter()
+        .filter(|t| !api.remote.hosts.is_empty() || !t.path.starts_with("remote/"))
         .filter(|t| api.chat_media || !t.path.starts_with("chat-media/"))
         .filter(|t| {
             api.chat_media || api.archives || !matches!(t.path, "media-links" | "image-by-md5")
@@ -512,6 +541,7 @@ fn call(state: &AppState, api: &Service, params: &Value) -> ResultApi<Value> {
         path => path,
     };
     match path {
+        path if path.starts_with("remote/") => api.remote.issue(api, path, args),
         "chat-media/avatar" => archive::avatar(state, api, args),
         "image-by-md5" => {
             let md5 = args["md5"].as_str().ok_or(INVALID)?;

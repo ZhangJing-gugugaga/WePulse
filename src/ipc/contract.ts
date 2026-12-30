@@ -910,8 +910,8 @@ export interface CommandMap {
   // 消息
   library_preferences: {args:{selected?:string;alerts?:MessageAlerts;current?:string};result:ProfileState};
   library_integration: {
-    args:{action:'status'|'start'|'stop'|'copy'|'rotate'|'filter'|'copyPush';current?:string;filter?:PushFilter;port?:number;push?:boolean;archives?:boolean;directory?:boolean;chatMedia?:boolean};
-    result:{running:boolean;port:number;push:boolean;archives:boolean;directory:boolean;chatMedia:boolean;connections:number;current:string;filter:PushFilter;mutedCount:number};
+    args:{action:'status'|'start'|'stop'|'copy'|'rotate'|'filter'|'copyPush';current?:string;filter?:PushFilter;port?:number;push?:boolean;archives?:boolean;directory?:boolean;chatMedia?:boolean;mediaHosts?:string[]};
+    result:{running:boolean;port:number;push:boolean;archives:boolean;directory:boolean;chatMedia:boolean;mediaHosts:string[];connections:number;current:string;filter:PushFilter;mutedCount:number};
   };
   app_lock: { args: LockRequest; result: LockState };
   library_archive: {args:import('../library/archiveModel').ArchiveRequest;result:import('../library/archiveModel').ArchiveResult};

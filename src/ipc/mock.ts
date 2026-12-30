@@ -2308,7 +2308,7 @@ const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K>
   library_media: ()=>new ArrayBuffer(0),
   library_transcribe: ()=>{throw makeAppError('INVALID_ARG','离线听写需要 Windows 客户端');},
   library_integration: ({filter})=>({current:'demo',filter:filter??{mode:'all'},mutedCount:Number(hasDirectory&&demoAlerts.mute.groupValue===false
-    &&!demoAlerts.mute.pushMuted&&!demoAlerts.mute.pushExceptions.includes('g-dev')),running:false,port:5031,push:false,archives:false,directory:false,chatMedia:false,connections:0}),
+    &&!demoAlerts.mute.pushMuted&&!demoAlerts.mute.pushExceptions.includes('g-dev')),running:false,port:5031,push:false,archives:false,directory:false,chatMedia:false,mediaHosts:[],connections:0}),
   app_lock: ({action,password,newPassword})=>{
     if(action==='set'||action==='disable'||action==='password'){
       if(demoPassword&&password!==demoPassword)throw makeAppError('INVALID_ARG','密码不正确');
