@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { DateField } from './DateField';
 import { RefreshCw, SlidersHorizontal } from 'lucide-react';
 import type { AppError, GroupView } from '../ipc/contract';
 import { invokeCmd } from '../ipc/client';
@@ -96,9 +97,9 @@ function AnalysisPage({groups,initialGroup,report,revision,onMessage}:Props) {
           {(['today','week','7','30','year','all','custom'] as Period[]).map(v=><option key={v} value={v}>{ranges[v]}</option>)}
         </select>
         {period==='custom' && <>
-          <input aria-label="开始日期" type="date" value={from} onChange={e=>setFrom(e.target.value)}/>
+          <DateField label="开始日期" value={from} change={setFrom}/>
           <span>至</span>
-          <input aria-label="结束日期" type="date" value={to} onChange={e=>setTo(e.target.value)}/>
+          <DateField label="结束日期" value={to} change={setTo}/>
         </>}
       </>}
       <select aria-label={report&&pair?'选择朋友':'选择会话'} value={groupId} onChange={e=>switchGroup(e.target.value)}>

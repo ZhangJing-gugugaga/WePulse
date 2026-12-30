@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { DateField } from './DateField';
 import { ArrowLeft, ArrowRight, ChevronRight, Download, RefreshCw, Search, Trash2, UsersRound, X } from 'lucide-react';
 import { invokeCmd, USE_MOCK } from '../ipc/client';
 import type { GroupView } from '../ipc/contract';
@@ -142,7 +143,7 @@ export function Directory({groups,initial,records,embedded,revision,locate,notif
       {dataset==='roster'&&<select aria-label="群成员身份" value={query.kind||''} onChange={e=>update({kind:e.target.value})}>
         <option value="">全部身份</option><option>群主</option><option>管理员</option><option>成员</option>
       </select>}
-      {!contacts&&!synced&&<div className="lb-dates"><input aria-label="开始日期" type="date" value={start} onChange={e=>{setStart(e.target.value);update(filterRange(e.target.value,end));}}/> 至 <input aria-label="结束日期" type="date" value={end} onChange={e=>{setEnd(e.target.value);update(filterRange(start,e.target.value));}}/></div>}
+      {!contacts&&!synced&&<div className="lb-dates"><DateField label="开始日期" value={start} change={date=>{setStart(date);update(filterRange(date,end));}}/> 至 <DateField label="结束日期" value={end} change={date=>{setEnd(date);update(filterRange(start,date));}}/></div>}
       <select aria-label="资料导出格式" value={format} onChange={e=>setFormat(e.target.value as Format)}>{(Object.keys(fileLabels) as Format[]).filter(f=>f==='vcf'?contacts:f!=='html'||people).map(f=><option key={f} value={f}>{fileLabels[f]}</option>)}</select>
       <button className="lib-btn primary" disabled={!data?.rows.length||busy} onClick={()=>void save()}><Download/>{busy?'正在导出…':'导出'+labels[dataset]}</button>
     </div>

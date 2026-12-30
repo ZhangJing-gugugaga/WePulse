@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { DateField } from './DateField';
 import { Aperture, ArrowLeft, CalendarDays, ChevronLeft, ChevronRight, Download, FolderOpen, Heart, Image, ListPlus, LocateFixed, MessageCircle, Search, Star, Trash2 } from 'lucide-react';
 import { invokeCmd, USE_MOCK } from '../ipc/client';
 import { readableError } from './libraryModel';
@@ -89,7 +90,7 @@ function Timeline({section,onMediaChanged,back,notify,embedded,entryId,locate}:P
     {!!feed?.total&&<div className="lb-filters">
       <label className="lb-find"><Search/><input aria-label="检索档案" placeholder={moments?'搜索动态、点赞或评论':section==='favorites'?'搜索收藏、来源或明细':'搜索档案'} value={query.keyword||''} onChange={e=>patch({keyword:e.target.value})}/></label>
       <select aria-label="筛选作者" value={query.username||''} onChange={e=>{setMonth('');patch({username:e.target.value,from:'',to:''});}}><option value="">全部{section==='media'?'来源':'作者'}</option>{Object.entries(feed.authors).map(([id,name])=><option value={id} key={id}>{name}</option>)}</select>
-      <div className="lb-dates"><input type="date" aria-label="档案起始日" value={query.from||''} onChange={e=>{patch({from:e.target.value});setMonth(e.target.value.slice(0,7));}}/>至<input aria-label="档案结束日" type="date" value={query.to||''} onChange={e=>patch({to:e.target.value})}/></div>
+      <div className="lb-dates"><DateField label="档案起始日" value={query.from||''} change={from=>{patch({from});setMonth(from.slice(0,7));}}/>至<DateField label="档案结束日" value={query.to||''} change={to=>patch({to})}/></div>
       {active&&<button className="lb-link" onClick={()=>{setQuery({});setMonth('');}}>{query.entryId?(moments?'查看全部动态':'查看全部媒体'):'重置'}</button>}
     </div>}
     {error&&!dialog&&<p role="alert">{error} <button className="lb-link" onClick={()=>reload(n=>n+1)}>重试</button></p>}

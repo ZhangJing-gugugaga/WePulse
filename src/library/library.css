@@ -109,7 +109,23 @@ html[data-pale=false] .library-root{--lib-soft:color-mix(in oklab,var(--lib-bg) 
 .lb-filters{flex-wrap:wrap;padding:0 24px 14px;font-size:13px}
 .lb-filters .lb-find{flex:1;min-width:160px}
 .lb-filters select{max-width:180px}
-.lb-dates{font-size:12px;color:var(--lib-muted)}
+.lb-dates{font-size:12px;color:var(--lib-muted);flex-wrap:wrap}
+.library-root .lib-btn.lb-date-field{color:var(--lib-ink);font-variant-numeric:tabular-nums;min-width:116px;gap:8px}
+.library-root .lb-date-field svg{color:var(--lib-muted)}
+.library-root .lb-date-field:has(+.lb-date-pop:popover-open){color:var(--lib-accent);background:var(--lb-tint)}
+.library-root .lb-date-pop{position-area:none;position-anchor:auto;inset:auto;max-height:calc(100vh - 16px);width:min(310px,100vw - 16px);padding:12px;margin:0}
+.library-root .lb-date-pop header input[type=date]{width:146px;text-align:center;padding:5px;background:transparent;color:inherit;font-size:15px;font-weight:600}
+.lb-date-pop input::-webkit-calendar-picker-indicator{display:none}
+.lb-date-pop:empty{visibility:hidden}
+.lb-date-pop .lb-month{grid-template-rows:auto repeat(6,32px)}
+.library-root .lb-date-pop header input[aria-invalid=true]{color:var(--sk-danger,#bf4141)}
+.library-root .lb-date-pop .lb-month button{height:32px;padding:0;color:var(--lib-ink);background:transparent;font-weight:500}
+.library-root .lb-date-pop .lb-month button[aria-current=date]{color:var(--lib-accent);font-weight:750}
+.library-root .lb-date-pop .lb-month button:is([data-active=true],:enabled:hover){color:var(--lib-accent);background:var(--menu-active)}
+.library-root .lb-date-pop .lb-month button[aria-pressed=true]{background:var(--lib-accent);color:var(--sk-on)}
+.library-root .lb-date-pop footer{display:flex;align-items:center;gap:5px}
+.library-root .lb-date-pop footer button:first-child{margin-right:auto}
+@media(forced-colors:active){.library-root .lb-date-pop .lb-month button[aria-pressed=true]{outline:2px solid Highlight}}
 .lb-pins{margin:0 22px 10px;background:var(--lb-over);border-radius:var(--lb-radius);font-size:13px;min-width:0}
 .lb-pins button{width:100%;padding:9px 12px;gap:10px;text-align:left;border-radius:var(--lb-radius)}
 .lb-pins button:hover{background:var(--lb-over)}

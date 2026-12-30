@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { DateField } from './DateField';
 import { AppWindow, ArrowDown, ArrowLeft, BookmarkPlus, CalendarDays, ChartNoAxesCombined, ChevronDown, ChevronRight, Copy, Download, FileText, History, Image, Link2, ListChecks, ListPlus, LocateFixed, MessageCircle, MessagesSquare, Pin, RefreshCw, Search, SlidersHorizontal, Sparkles, Star, UsersRound, X } from 'lucide-react';
 import { invokeCmd } from '../ipc/client';
 import type { GroupView, LibraryConversation, LibraryMessage, LibraryPage, LibraryQuery, RoomPin } from '../ipc/contract';
@@ -192,7 +193,7 @@ export function Chat({area,group,anchor,go,notify,catalog,groups,revision,busy,r
           {gallery&&<option value="media">照片与视频</option>}{Object.entries(categories).filter(([k])=>canPick(k)).map(([k,v])=><option key={k} value={k}>{v}</option>)}
         </select>
         <button className="lb-icon" aria-label="选择日期" title="选择日期" data-on={!!(start||end||dates)} onClick={()=>setDates(v=>!v)}><CalendarDays/></button>
-        {dates&&<div className="lb-dates"><input aria-label="开始日期" type="date" value={start} onChange={e=>setStart(e.target.value)}/> 至 <input aria-label="结束日期" type="date" value={end} onChange={e=>setEnd(e.target.value)}/></div>}
+        {dates&&<div className="lb-dates"><DateField label="开始日期" value={start} change={setStart}/> 至 <DateField label="结束日期" value={end} change={setEnd}/></div>}
         {sender&&<button className="lib-btn" onClick={()=>setSender(undefined)}>{sender.name} <X size={13}/></button>}
         {filtered&&<button className="lb-link" onClick={reset}><SlidersHorizontal size={14}/> 重置</button>}
       </div>}

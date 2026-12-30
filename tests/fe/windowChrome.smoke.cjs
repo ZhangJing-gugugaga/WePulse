@@ -57,6 +57,18 @@ async function run(){
         await shot(mode+'-'+name);
         await p.keyboard.press('Escape');
         assert.equal(await format.inputValue(),'html');
+        await p.getByLabel('时间范围').selectOption('custom');
+        await p.getByRole('button',{name:'开始日期',exact:true}).click();
+        const dates=p.getByRole('dialog',{name:'开始日期'});
+        await dates.locator('.lb-month button:focus').waitFor();
+        await p.waitForTimeout(190);
+        assert(await dates.evaluate(el=>{
+          const r=el.getBoundingClientRect();
+          return r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight&&el.scrollWidth<=el.clientWidth+1;
+        }),name+' date bounds');
+        if(process.env.WEPULSE_DATE_SHOTS)await p.screenshot({path:path.join(process.env.WEPULSE_DATE_SHOTS,'dates-'+mode+'-'+name+'.png')});
+        await p.keyboard.press('Escape');
+        assert(await p.locator('.lb-date-field').first().evaluate(el=>el===document.activeElement));
         if(process.env.WEPULSE_SCREEN_DIR){
           for(const [area,selector,key] of [['待办清单','.lb-task','main'],['聊天记录','.lb-message','chat']]){
             await nav(area);
@@ -85,6 +97,33 @@ async function run(){
     await verifyMenu(p.getByLabel('同名文件'));
     await shot('small');
     await p.keyboard.press('Escape');
+    await p.getByLabel('时间范围').selectOption('custom');
+    const start=p.getByRole('button',{name:'开始日期',exact:true});
+    const end=p.getByRole('button',{name:'结束日期',exact:true});
+    await start.click();
+    const range=p.locator('.lb-date-pop:popover-open');
+    await range.getByLabel('手动输入日期').fill('2024-02-29');
+    await range.getByRole('button',{name:'2024-02-29'}).focus();
+    await p.keyboard.press('ArrowRight');
+    await range.locator('[aria-label="2024-03-01"]:focus').waitFor();
+    await p.keyboard.press('PageUp');
+    await range.locator('[aria-label="2024-02-01"]:focus').waitFor();
+    await p.keyboard.press('Enter');
+    assert.equal(await start.innerText(),'2024-02-01');
+    await end.click();
+    await range.getByLabel('手动输入日期').fill('2024-02-29');
+    await range.getByRole('button',{name:'确定'}).click();
+    await start.click();
+    assert(await range.getByRole('button',{name:'下个月'}).isDisabled());
+    await range.getByLabel('手动输入日期').fill('2024-03-01');
+    assert(await range.getByRole('button',{name:'确定'}).isDisabled());
+    assert(await range.evaluate(el=>{
+      const r=el.getBoundingClientRect();
+      return r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight&&el.scrollHeight<=el.clientHeight+1;
+    }));
+    await range.getByRole('button',{name:'清除'}).click();
+    assert.equal(await start.innerText(),'开始日期');
+    console.log('PASS date keyboard, leap day, range limits, clear and compact window');
     await nav('聊天记录');
     await p.getByRole('button',{name:'按日期跳转'}).click();
     const calendar=p.getByRole('dialog',{name:'聊天日历'});

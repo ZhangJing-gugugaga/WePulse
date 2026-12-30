@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { DateField } from './DateField';
 import { CalendarClock, Download, FolderOpen, Play, Search, Trash2, X } from 'lucide-react';
 import { invokeCmd, USE_MOCK } from '../ipc/client';
 import type { GroupView } from '../ipc/contract';
@@ -223,8 +224,8 @@ export function ExportCenter({onMediaChanged,groups,initialGroup,revision,notify
           const val=e.target.value;setRange(val);patch({from:undefined,to:undefined,days:Number(val)||undefined});
         }}>{Object.entries(ranges).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>
         {range==='custom'&&<div className="ex-dates">
-          <label>从<input type="date" value={from??''} max={to} onChange={e=>patch({from:e.target.value})}/></label>
-          <label>到<input type="date" value={to??''} min={from} onChange={e=>patch({to:e.target.value})}/></label>
+          <DateField label="开始日期" value={from??''} max={to} change={from=>patch({from})}/>
+          <DateField label="结束日期" value={to??''} min={from} change={to=>patch({to})}/>
         </div>}
         <label className="ex-field">消息类型<select value={typeMode} onChange={e=>{
           const val=e.target.value;setTypeMode(val);patch({types:val==='text'?[0]:[]});

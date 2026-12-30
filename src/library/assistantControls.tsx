@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { DateField } from './DateField';
 import { AtSign, Check, ChevronDown, History, Search, Trash2, UserRound, UsersRound, X } from 'lucide-react';
 import type { GroupView } from '../ipc/contract';
 import { chatKind, filterChats } from '../lib/conversations';
@@ -99,8 +100,8 @@ export function AssistantControls({ groups, scope, change, picker, toggle, retur
         return <button key={period} aria-pressed={scope.from === range.from && scope.to === range.to}
           onClick={() => change({ ...scope, ...range })}>{period === 'today' ? '今天' : '近' + period + '天'}</button>;
       })}</div>
-      <label><input type="date" aria-label="起始日期" value={scope.from} onChange={e => change({ ...scope, from: e.target.value })}/>
-        至 <input type="date" aria-label="结束日期" value={scope.to} onChange={e => change({ ...scope, to: e.target.value })}/></label>
+      <div className="lb-dates"><DateField label="起始日期" value={scope.from} change={from=>change({...scope,from})}/>
+        至 <DateField label="结束日期" value={scope.to} change={to=>change({...scope,to})}/></div>
       <label className="as-keyword"><Search size={14}/><input type="search" aria-label="只看含关键词的原话" maxLength={80}
         placeholder="筛选原话关键词" value={scope.keyword} onChange={e => change({ ...scope, keyword: e.target.value })}/></label>
     </div>
