@@ -4,6 +4,7 @@ import { invokeCmd } from '../ipc/client';
 import type { MsgDetail, ReplyDirection } from '../ipc/contract';
 import { fromLocalInput } from '../lib/format';
 import { localStamp, readableError } from './libraryModel';
+import { DateField } from './DateField';
 import { useAppearance } from '../skins/appearance';
 
 type Props = {
@@ -60,7 +61,7 @@ export function MessageActions({id,direction,close,notify,changed,locate}:Props)
         {!detail.withdrawn&&!detail.isSystem&&detail.textDecoded&&
           (!detail.todos.length||extra?<form onSubmit={e=>{e.preventDefault();void save();}}>
             <label>待办标题<input autoFocus placeholder="想要完成什么？" value={title} onChange={e=>setTitle(e.target.value)} maxLength={120} required/></label>
-            <label>截止时间（选填）<input type="datetime-local" value={due} onChange={e=>setDue(e.target.value)}/></label>
+            <div className="lb-deadline">截止时间（选填）<DateField label="选择截止时间" withTime value={due} change={setDue}/></div>
             <button className="lib-btn primary" disabled={!title.trim()||busy}><Check size={16}/>{direction==='followUp'?'确认并加入需跟进':direction?'确认并加入待我处理':'加入待办'}</button>
           </form>:!direction&&<button className="lb-link" onClick={()=>{setTitle('');setExtra(true);}}><ListPlus size={15}/> 再拆一件事</button>)}
       </>:!error&&<p>正在查找原话…</p>}

@@ -270,7 +270,7 @@ export function ExportCenter({onMediaChanged,groups,initialGroup,revision,notify
         </div>
         <label className="ex-check"><input type="checkbox" checked={scheduled} onChange={e=>setScheduled(e.target.checked)}/>定时导出</label>
         {scheduled&&<>
-          <label className="ex-field">首次执行<input type="datetime-local" value={first} onChange={e=>setFirst(e.target.value)}/></label>
+          <div className="ex-field">首次执行<DateField label="首次执行时间" withTime value={first} change={setFirst}/></div>
           <label className="ex-field">重复周期<select value={hours} onChange={e=>setHours(Number(e.target.value))}>
             {Object.entries(periods).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>
           <small>应用运行且已解锁时执行。错过多个周期只会补一次，最近天数随执行时间滚动。</small>

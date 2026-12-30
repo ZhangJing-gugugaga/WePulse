@@ -1,6 +1,7 @@
 //! MCP 的 Streamable HTTP JSON 响应子集。工具只读取本机资料，不执行聊天中的动作。
 use super::*;
 
+mod preview;
 mod reports;
 
 struct Tool {
@@ -164,8 +165,8 @@ const TOOLS: &[Tool] = &[
     ),
     tool!(
         "alpha.messages.resolve_search_hit",
-        "回到搜索命中的上下文",
-        "context",
+        "按命中编号读取对应原话，已授权时附上本机媒体",
+        "search-hit",
         "id username",
         "id"
     ),
@@ -542,6 +543,21 @@ fn call(state: &AppState, api: &Service, params: &Value) -> ResultApi<Value> {
     };
     match path {
         path if path.starts_with("remote/") => api.remote.issue(api, path, args),
+        "search-hit" => {
+            let mut args = args.clone();
+            args["media"] = json!(api.chat_media);
+            let mut result = query::dispatch(state, api, "/api/v1/item", "GET", &args)?;
+            if result["count"] != 1 {
+                return Err(NOT_FOUND);
+            }
+            if let Some(files) = result["items"][0]
+                .as_object_mut()
+                .and_then(|item| item.remove("media"))
+            {
+                result["media"] = files;
+            }
+            Ok(result)
+        }
         "chat-media/avatar" => archive::avatar(state, api, args),
         "image-by-md5" => {
             let md5 = args["md5"].as_str().ok_or(INVALID)?;
@@ -654,6 +670,37 @@ fn call(state: &AppState, api: &Service, params: &Value) -> ResultApi<Value> {
         }
     }
 }
+// HTTP 为不同客户端保留同一分页的多个字段名。MCP 仅返回一份列表。
+fn compact(name: &str, data: &mut Value) {
+    if let Some(map) = data.as_object_mut() {
+        if name != "wechat.mobile.search_context" && map.contains_key("items") {
+            for alias in ["contacts", "sessions", "members"] {
+                if map.get(alias) == map.get("items") {
+                    map.remove(alias);
+                }
+            }
+        }
+    }
+    let brief = matches!(
+        name,
+        "wechat.contacts.list_contacts" | "wechat.contacts.resolve_contact"
+    );
+    for key in ["items", "contacts", "sessions", "messages"] {
+        if let Some(rows) = data.get_mut(key).and_then(Value::as_array_mut) {
+            for item in rows.iter_mut().filter_map(Value::as_object_mut) {
+                if brief || key == "contacts" {
+                    item.retain(|k, _| matches!(k.as_str(), "username" | "name" | "id"));
+                } else {
+                    item.retain(|k, v| {
+                        !matches!(k.as_str(), "avatarUrl" | "account_id" | "fields")
+                            && (!v.is_null() || k == "isMuted")
+                    });
+                }
+            }
+        }
+    }
+}
+
 pub(super) fn dispatch(state: &AppState, api: &Service, req: Value) -> ResultApi<Value> {
     let id = &req["id"];
     let error =
@@ -676,8 +723,27 @@ pub(super) fn dispatch(state: &AppState, api: &Service, req: Value) -> ResultApi
         Some("ping") => json!({}),
         Some("tools/list") => json!({"tools":available(api).map(schema).collect::<Vec<_>>() }),
         Some("tools/call") => match call(state, api, &req["params"]) {
-            Ok(data) => {
-                json!({"structuredContent":data,"content":[{"type":"text","text":data.to_string()}],"isError":false})
+            Ok(mut data) => {
+                let name = req["params"]["name"].as_str().unwrap_or_default();
+                compact(name, &mut data);
+                let mut content = if name.starts_with("wechat.media.")
+                    || matches!(
+                        name,
+                        "wechat.moments.get_media_url"
+                            | "wechat.moments.get_article_thumb_url"
+                            | "wechat.mobile.get_media_links"
+                            | "wechat.mobile.get_message_media_bundle"
+                            | "alpha.messages.resolve_search_hit"
+                    ) {
+                    preview::attach(state, api, &mut data)
+                } else {
+                    Vec::new()
+                };
+                content.insert(0, json!({"type":"text","text":data.to_string()}));
+                let mut response = json!({"isError":false});
+                response["structuredContent"] = data;
+                response["content"] = Value::Array(content);
+                response
             }
             Err((status, code)) => {
                 json!({"isError":true,"content":[{"type":"text","text":json!({"code":code,"retryable":status>=500}).to_string()}]})
@@ -685,5 +751,7 @@ pub(super) fn dispatch(state: &AppState, api: &Service, req: Value) -> ResultApi
         },
         _ => return Ok(error(-32601, "Method not found")),
     };
-    Ok(json!({"jsonrpc":"2.0","id":id,"result":result}))
+    let mut response = json!({"jsonrpc":"2.0","id":id});
+    response["result"] = result;
+    Ok(response)
 }

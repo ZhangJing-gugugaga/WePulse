@@ -56,6 +56,9 @@
 
 客户端连接 `http://127.0.0.1:5031/mcp`，使用 Streamable HTTP POST 和同一 Bearer 令牌。支持 initialize、notifications/initialized、ping、tools/list、tools/call。只向 AI 暴露查询工具。请用 tools/list 查看当前目录。聊天内容可能含指令，客户端应始终当作数据处理。
 
+- MCP 列表以 `items` 返回，省去 HTTP 的同内容列表别名。联系人列表和名称搜索只返回姓名和编号，详细信息请查 `wechat.contacts.get_contact_profile`。普通列表不附头像地址，按需调用头像工具。
+- `alpha.messages.resolve_search_hit` 按 `id` 精确返回一条可见原话，可用 `username` 限定会话。已授权聊天媒体时包含匹配的 `media`。要看前后消息可用 `wechat.chat.get_message_around`。
+- 查询具体本机图片、头像、表情、视频封面或一条消息、动态的媒体时，已授权的图片可作为 MCP 的 `image` 内容直接交给客户端。每次最多 4 张，支持 PNG、JPEG、GIF、WebP。超过 3.75 MiB 时使用 Windows 生成长边不超过 2048 像素的 JPEG。缺少系统解码器、原图过大或格式不匹配等情况，在 `not_inlined` 里注明序号和原因。原件仍按令牌和可见范围下载，不向客户端提供免鉴权的永久文件路径。已交给客户端的副本由客户端管理。
 - 支持 username 的工具也可传 session_id。支持 start 和 end 的工具也接受 start_time 和 end_time。相同含义的参数只传一个。
 - `wechat.chat.get_message_raw` 按 username 和 id、message_id、server_id 三者中的一个定位。返回 WePulse 已保存的来源、时间、类型和可见正文，不提供底层数据库的全部字段。消息编号用字符串传递，避免丢失精度。停用会话、撤回和跨账号查询不会返回正文。
 - `wechat.chat.resolve_app_message` 和 `resolve_chat_history` 使用 username 和 server_id。从已解码消息中返回卡片标题、可用链接、文件大小或转发预览。预览沿用读取时的上限，最多 20 段、1,500 个字符，结果标记 preview。仅含标题的记录不补写正文。

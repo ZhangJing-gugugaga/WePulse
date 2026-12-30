@@ -2,15 +2,22 @@ import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 're
 import { CalendarDays, ChevronLeft, ChevronRight } from 'lucide-react';
 import { monthDays, shiftMonth } from './archiveModel';
 import { dateKey } from './analyticsTools';
+import { toIsoLocal } from '../lib/format';
 
-type Props={label:string;value:string;change:(value:string)=>void;min?:string;max?:string};
+type Props={label:string;value:string;change:(value:string)=>void;min?:string;max?:string;withTime?:boolean};
 
-export function DateField({label,value,change,min,max}:Props){
+function clockOptions(count:number){
+  return Array.from({length:count},(_,n)=><option key={n}>{String(n).padStart(2,'0')}</option>);
+}
+
+export function DateField({label,value,change,min,max,withTime=false}:Props){
   const id=useId();
   const trigger=useRef<HTMLButtonElement>(null);
   const panel=useRef<HTMLDivElement>(null);
   const [day,setDay]=useState('');
   const [draft,edit]=useState('');
+  const [clock,setClock]=useState('');
+  const display=value.replace('T',' ');
   const focusDay=(date:string)=>{setDay(date);edit(date);};
   const today=dateKey(new Date());
   const bound=(date:string)=>min&&date<min?min:max&&date>max?max:date;
@@ -18,9 +25,10 @@ export function DateField({label,value,change,min,max}:Props){
   const valid=draft===day;
   const choose=(date:string)=>{
     panel.current?.hidePopover();
-    change(date);
+    change(date&&withTime?date+'T'+clock:date);
     trigger.current?.focus({preventScroll:true});
   };
+  const pick=withTime?focusDay:choose;
   // 日历在顶层显示，窄窗和靠近窗口边缘的筛选栏都要能看到完整日期。
   const open=!!day;
   useLayoutEffect(()=>{
@@ -64,11 +72,16 @@ export function DateField({label,value,change,min,max}:Props){
   };
   return <>
     <button type="button" className="lib-btn lb-date-field" ref={trigger} popoverTarget={id}
-      aria-haspopup="dialog" aria-label={label} aria-description={value||'未选择'} title={label}>
-      <CalendarDays/>{value||label}
+      aria-haspopup="dialog" aria-label={label} aria-description={display||'未选择'} title={label}>
+      <CalendarDays/>{display||label}
     </button>
     <div popover="auto" id={id} ref={panel} role="dialog" aria-label={label} className="lb-calendar lb-date-pop"
-      onToggle={e=>focusDay(e.newState==='open'?bound(value||today):'')}>
+      onToggle={e=>{
+        if(e.newState==='closed'){focusDay('');return;}
+        const initial=value||(withTime?toIsoLocal(new Date(Date.now()+3600000)):dateKey(new Date()));
+        focusDay(bound(initial.slice(0,10)));
+        if(withTime)setClock(initial.slice(11,16));
+      }}>
       {day&&<>
         <header>
           <button type="button" className="lb-icon" aria-label="上个月" disabled={!!min&&month<=min.slice(0,7)} onClick={()=>move(-1)}><ChevronLeft/></button>
@@ -80,12 +93,22 @@ export function DateField({label,value,change,min,max}:Props){
         <div className="lb-month" onKeyDown={keys}>
           {Array.from('一二三四五六日').map(d=><small key={d}>{d}</small>)}
           {monthDays(month).map((date,i)=>date?<button key={date} type="button" tabIndex={date===day?0:-1}
-            aria-label={date} aria-current={date===today?'date':undefined} aria-pressed={date===value}
-            data-active={day===date} disabled={date!==bound(date)} onClick={()=>choose(date)}>{Number(date.slice(-2))}</button>:<span key={i}/>)}
+            aria-label={date} aria-current={date===today?'date':undefined} aria-pressed={date===(withTime?day:value)}
+            data-active={day===date} disabled={date!==bound(date)} onClick={()=>pick(date)}>{Number(date.slice(-2))}</button>:<span key={i}/>)}
         </div>
+        {withTime&&<div className="lb-clock">
+          <span>时间</span>
+          <select aria-label="小时" value={clock.slice(0,2)} onChange={e=>setClock(e.target.value+clock.slice(2))}>
+            {clockOptions(24)}
+          </select>
+          <span>:</span>
+          <select aria-label="分钟" value={clock.slice(3)} onChange={e=>setClock(clock.slice(0,3)+e.target.value)}>
+            {clockOptions(60)}
+          </select>
+        </div>}
         <footer>
           <button type="button" className="lb-link" disabled={!value} onClick={()=>choose('')}>清除</button>
-          <button type="button" className="lb-link" disabled={today!==bound(today)} onClick={()=>choose(today)}>今天</button>
+          <button type="button" className="lb-link" disabled={today!==bound(today)} onClick={()=>pick(today)}>今天</button>
           <button type="button" className="lib-btn primary" disabled={!valid} onClick={()=>choose(day)}>确定</button>
         </footer>
       </>}

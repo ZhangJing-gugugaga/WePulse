@@ -833,7 +833,7 @@ fn official_python_mcp_client() {
     let (state, mut api) = sample();
     state.db.with(|db| {
         let id = Uuid::new_v4().to_string();
-        db.execute("INSERT INTO library_avatar VALUES('acct','a@chatroom','user',?1,'image/png',X'010203')", [&id])?;
+        db.execute("INSERT INTO library_avatar VALUES('acct','a@chatroom','user',?1,'image/png',X'89504E470D0A1A0A0000000D4948445200000001000000010804000000B51C0C020000000B4944415478DA6364F80F00010501012718E3660000000049454E44AE426082')", [&id])?;
         db.execute_batch("INSERT INTO chat_group(account_id,id,name,selected,first_seen_at,updated_at)
             VALUES('acct','gh_pay','微信支付',1,'','');
             UPDATE msg SET type_code=49,type_full=(19 << 32)+49,server_id='802',text='[聊天记录] 会议纪要' WHERE id=2;

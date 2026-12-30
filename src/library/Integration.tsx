@@ -60,6 +60,7 @@ export function Integration({groups,notify}:{groups:GroupView[];notify:(s:string
     <div className="lb-server">
       <h2><PlugZap size={19}/>{service?.running?'正在本机运行':'本机服务已关闭'}</h2>
       <p>只监听本机。锁定时暂停访问，退出、切换账号或更改会话授权后自动停止。再次启动会生成新的令牌。</p>
+      {service?.running&&(service.archives||service.chatMedia)&&<p>客户端查询媒体时可直接收到图片。停止服务无法收回已发送的副本。</p>}
       {service?.running&&service.archives&&<p>已授权读取当前账号的朋友圈和微信收藏档案，包含附件。</p>}
       {service?.running&&service.directory&&<p>已授权读取当前账号保存的整份微信通讯录和已选群名单。</p>}
       {service?.running&&service.chatMedia&&<p>已授权读取已选会话的本机头像，下载和打包与原话匹配的媒体。</p>}
@@ -80,6 +81,7 @@ export function Integration({groups,notify}:{groups:GroupView[];notify:(s:string
             <label><input type="checkbox" checked={directory} disabled={busy} onChange={e=>allowDirectory(e.target.checked)}/>读取本机微信通讯录（含未选联系人）和已选群名单</label>
             <label><input type="checkbox" checked={chatMedia} disabled={busy} onChange={e=>allowChatMedia(e.target.checked)}/>读取已选会话头像，下载、导出关联的本机图片、视频和语音</label>
             <label><input type="checkbox" checked={archives} disabled={busy} onChange={e=>allowArchives(e.target.checked)}/>读取本机朋友圈和微信收藏档案，包含附件</label>
+            {(archives||chatMedia)&&<small className="lb-inline-hint">MCP 客户端查询媒体时可直接收到图片，请只连接可信的客户端。</small>}
             <label><input type="checkbox" checked={hosts!==undefined} disabled={busy} onChange={e=>{fail('');setHosts(e.target.checked?'':undefined);}}/>允许从指定网站下载图片、图标和视频</label>
             {hosts!==undefined&&<div className="lb-web-access">
               <textarea aria-label="允许访问的域名" aria-describedby="lb-web-help" placeholder="完整域名，用逗号或换行分隔，最多 16 个" rows={2}

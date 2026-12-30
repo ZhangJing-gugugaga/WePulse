@@ -1,5 +1,6 @@
 """Exercise the authenticated WePulse loopback API with the official MCP client."""
 import asyncio
+import base64
 import sys
 from datetime import timedelta
 
@@ -67,6 +68,9 @@ async def probe():
                 ]:
                     result = await query("wechat." + key, **params)
                     assert [item["id"] for item in result["items"]] == [chat], key
+                    if key in ("contacts.list_contacts", "contacts.resolve_contact"):
+                        assert "contacts" not in result
+                        assert set(result["items"][0]) == {"name", "id", "username"}
                 assert (await query("wechat.chat.get_messages", username=chat))["count"] == 3
                 for name in ["wechat.chat.get_message_around", "wechat.mobile.get_chat_context",
                              "alpha.messages.resolve_search_hit"]:
@@ -139,10 +143,23 @@ async def probe():
                     for tool in ["get_message_media_bundle", "get_media_links"]:
                         media = await query("wechat.mobile." + tool, username="gh_pay", server_id="904")
                         assert [file["type"] for file in media["media"]] == ["video/mp4", "image/png"]
-                    avatar = await query("wechat.media.get_avatar_url", username="user", group_id=chat)
+                    avatar_tool = "wechat.media.get_avatar_url"
+                    reply = await client.call_tool(avatar_tool, {"username": "user", "group_id": chat})
+                    assert not reply.isError and len(reply.content) == 2
+                    checked.add(avatar_tool)
+                    avatar = reply.structuredContent
+                    inline = reply.content[1]
+                    assert inline.type == "image" and inline.mimeType == "image/png"
+                    assert inline.data == "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
                     assert avatar["url"].startswith(url.removesuffix("/mcp") + "/api/v1/media/avatar-")
                     response = await http.get(avatar["url"])
-                    assert response.status_code == 200 and response.content == bytes([1, 2, 3])
+                    assert response.status_code == 200 and response.content == base64.b64decode(inline.data)
+                    hit = await query("alpha.messages.resolve_search_hit", id="7", username="gh_pay")
+                    assert len(hit["items"]) == 1 and hit["items"][0]["id"] == "7"
+                    assert hit["media"][0]["type"] == "image/png"
+                    assert hit["not_inlined"][0]["reason"] == "format_mismatch"
+                    for message_id in ["4", "5", "6"]:
+                        assert (await client.call_tool("alpha.messages.resolve_search_hit", {"id": message_id})).isError
                 else:
                     denied = await client.call_tool("wechat.media.get_avatar_url", {"username": "user"})
                     assert denied.isError

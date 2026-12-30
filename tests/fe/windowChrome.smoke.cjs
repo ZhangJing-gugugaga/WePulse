@@ -124,6 +124,25 @@ async function run(){
     await range.getByRole('button',{name:'清除'}).click();
     assert.equal(await start.innerText(),'开始日期');
     console.log('PASS date keyboard, leap day, range limits, clear and compact window');
+    await p.getByLabel('时间范围').selectOption('all');
+    await p.getByRole('checkbox',{name:'定时导出'}).check();
+    const first=p.getByRole('button',{name:'首次执行时间'});
+    await first.click();
+    await range.getByLabel('手动输入日期').fill('2032-02-29');
+    await range.getByLabel('小时').selectOption('08');
+    assert.equal(await range.evaluate(el=>el.scrollWidth<=el.clientWidth &&
+      el.querySelector('.lb-clock span').offsetHeight<30 &&
+      [...el.querySelectorAll('select')].every(s=>s.offsetWidth<=80)),true);
+    await verifyMenu(range.getByLabel('分钟'));
+    await shot('scheduled-time');
+    await p.keyboard.press('Escape');
+    await range.getByLabel('分钟').selectOption('07');
+    await range.getByRole('button',{name:'确定'}).click();
+    assert.equal(await first.innerText(),'2032-02-29 08:07');
+    await first.click();
+    await range.getByRole('button',{name:'清除'}).click();
+    await p.getByText('请选择未来的首次执行时间。').waitFor();
+    console.log('PASS scheduled time menu, keyboard dismissal and required date');
     await nav('聊天记录');
     await p.getByRole('button',{name:'按日期跳转'}).click();
     const calendar=p.getByRole('dialog',{name:'聊天日历'});

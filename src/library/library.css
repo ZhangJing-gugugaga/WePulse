@@ -123,6 +123,12 @@ html[data-pale=false] .library-root{--lib-soft:color-mix(in oklab,var(--lib-bg) 
 .library-root .lb-date-pop .lb-month button[aria-current=date]{color:var(--lib-accent);font-weight:750}
 .library-root .lb-date-pop .lb-month button:is([data-active=true],:enabled:hover){color:var(--lib-accent);background:var(--menu-active)}
 .library-root .lb-date-pop .lb-month button[aria-pressed=true]{background:var(--lib-accent);color:var(--sk-on)}
+.lb-clock{display:grid;grid-template-columns:1fr 78px auto 78px;gap:8px;align-items:center;margin:0 0 10px;font-variant-numeric:tabular-nums}
+.lb-clock span:first-child{margin-right:auto;white-space:nowrap;color:var(--lib-muted)}
+:root[data-skin] .lb-clock select::picker(select){min-width:96px;max-height:min(264px,calc(round(down,48vh - 12px,72px) + 48px))}
+:root[data-skin] .lb-clock option{scroll-snap-align:center}
+.lb-deadline{display:grid;gap:5px;font-size:13px;font-weight:500}
+.lb-dialog .lb-deadline .lb-date-field{justify-content:start}
 .library-root .lb-date-pop footer{display:flex;align-items:center;gap:5px}
 .library-root .lb-date-pop footer button:first-child{margin-right:auto}
 @media(forced-colors:active){.library-root .lb-date-pop .lb-month button[aria-pressed=true]{outline:2px solid Highlight}}
@@ -292,6 +298,7 @@ html[data-pale=false] .library-root{--lib-soft:color-mix(in oklab,var(--lib-bg) 
 .lb-permissions{display:grid;gap:4px;width:100%;background:var(--lib-soft);padding:16px 20px;border-radius:14px}
 .lb-permissions strong{margin-bottom:4px}
 .lb-permissions label{min-height:32px;cursor:pointer;line-height:1.5}
+.lb-inline-hint{margin:0 0 5px 25px}
 .lb-web-hosts{overflow-wrap:anywhere;user-select:text}
 .lb-web-access{display:grid;gap:7px;padding:0 0 4px 25px;min-width:0}
 .lb-web-access textarea{width:100%;resize:vertical;line-height:1.5;background:var(--lib-surface)}

@@ -233,7 +233,7 @@ pub(super) fn avatar(state: &AppState, api: &Service, args: &Value) -> ResultApi
     Ok(json!({"type":mime,"url":avatar_url(api,&id)}))
 }
 
-fn attachment(state: &AppState, api: &Service, id: &str) -> ResultApi<(String, Vec<u8>)> {
+pub(super) fn attachment(state: &AppState, api: &Service, id: &str) -> ResultApi<(String, Vec<u8>)> {
     api.check(state)?;
     if let Some(handle) = id.strip_prefix("avatar-") {
         if !api.chat_media {
