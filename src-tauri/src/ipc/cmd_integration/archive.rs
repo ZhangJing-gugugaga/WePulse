@@ -125,7 +125,9 @@ fn rows(state: &AppState, api: &Service, path: &str, args: &Value) -> ResultApi<
                 if let Some(files)=v["media"].as_array_mut(){
                     for (i,f) in files.iter_mut().enumerate(){
                         let id=f["handle"].as_str().unwrap_or_default().to_owned();
+                        let live=f["live"]==true;
                         *f=json!({"idx":i,"type":f["mime"],"size":f["size"]});
+                        if live { f["live"]=json!(true); }
                         if media{
                             f["url"]=json!(format!("http://127.0.0.1:{}/api/v1/media/{id}",api.port));
                             cmd_export::archive::links::api_image_id(db,&id,f)?;

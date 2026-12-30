@@ -30,6 +30,8 @@ pub struct Attachment {
 pub(in crate::ipc::cmd_export) struct Asset {
     pub path: String,
     pub mime: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub live: bool,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub transcription: String,
     // 本机句柄仅供写包和增量比较，不能写进文档。
@@ -87,6 +89,7 @@ pub(in crate::ipc::cmd_export) fn bundle(
             }
             files.push(Asset {
                 path: output::filename(seen.len() - 1, j, &file),
+                live: file.live && options.media_types.contains(&3),
                 mime: file.mime,
                 transcription: if options.include_transcripts {
                     file.transcript
@@ -304,6 +307,7 @@ pub(in crate::ipc) fn api_files(
                 "url":format!("http://127.0.0.1:{port}/api/v1/media/chat-{}",file.handle)
             });
             api_image_id(conn, &file.handle, &mut data)?;
+            if file.live {data["live"] = json!(true);}
             Ok(data)
         })
         .collect()

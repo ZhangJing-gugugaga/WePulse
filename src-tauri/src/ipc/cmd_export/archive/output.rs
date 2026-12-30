@@ -125,7 +125,9 @@ pub(super) fn render(
                     .iter()
                     .zip(paths)
                     .map(|(m, path)| {
-                        if m.transcript.is_empty() {
+                        if m.live {
+                            json!({"path":path,"live":true})
+                        } else if m.transcript.is_empty() {
                             json!(path)
                         } else {
                             json!({"path":path,"transcription":m.transcript})

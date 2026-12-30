@@ -389,17 +389,53 @@ d.commit()`);
     const inputZip=path.join(profile,'moments.zip');
     const exported=path.join(profile,'archive-output');
     fs.mkdirSync(exported);
+    const livePhoto=process.env.WEPULSE_TEST_LIVE==='1';
+    if(livePhoto)execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','testsrc2=size=160x120:rate=12',
+      '-t','1.5','-c:v','libx264','-pix_fmt','yuv420p','-an',path.join(profile,'live.mp4')],{windowsHide:true,timeout:20000});
     python(`import sys,os,json,zipfile,base64
+clip=os.path.join(os.path.dirname(sys.argv[1]),'live.mp4')
 with zipfile.ZipFile(os.path.join(os.path.dirname(sys.argv[1]),'moments.zip'),'w') as z:
+ if os.path.isfile(clip):z.write(clip,'images/live.mp4')
  z.writestr('timeline.json',json.dumps({'accountId':'sample-a','items':[
   {'id':'sample-1','username':'example','nickname':'示例作者','timestamp':1797926300,'content':'合成图片记录','media':['images/demo.png'],'likes':['小雨'],'comments':['请整理至相册']},
-  {'id':'sample-2','username':'example','nickname':'示例作者','timestamp':1797426300,'content':'不在导出范围'}
+  {'id':'sample-2','username':'example','nickname':'示例作者','timestamp':1797426300,'content':'不在导出范围',
+   'media':[{'path':'images/demo.png','liveVideoPath':'images/live.mp4'},'images/demo.png'] if os.path.isfile(clip) else []}
  ]},ensure_ascii=False))
  z.writestr('images/demo.png',base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='))`);
     await nav('朋友圈');
     await click(p,'添加档案');await click(p,'选择文件并添加');
     pick('添加朋友圈档案到本机',inputZip);
     await p.locator('.arc-entry').filter({hasText:'合成图片记录'}).waitFor();
+    if(livePhoto){
+      const live=p.locator('.arc-entry').filter({hasText:'不在导出范围'});
+      await click(live,'查看实况照片');
+      assert.equal(await live.locator('.arc-grid .arc-preview').count(),2);
+      assert.equal(await live.locator('.arc-wide .arc-preview').count(),1);
+      await click(p,'播放实况');
+      await p.waitForFunction(()=>{const clip=document.querySelector('.arc-wide video');
+        return clip?.videoWidth===160&&clip.muted&&clip.currentTime>0;});
+      const clipFolder=path.join(profile,'live-copy');
+      fs.mkdirSync(clipFolder);
+      await click(p,'另存实况视频');
+      pick('选择附件保存目录',clipFolder);
+      await p.locator('.arc-wide').getByText(/已保存为 WePulse-/).waitFor();
+      const clips=fs.readdirSync(clipFolder);
+      assert.equal(clips.length,1);
+      assert(fs.readFileSync(path.join(clipFolder,clips[0])).equals(fs.readFileSync(path.join(profile,'live.mp4'))));
+      await click(p,'返回照片');
+      await p.waitForFunction(()=>document.querySelector('.arc-wide img')?.naturalWidth===1);
+      await p.getByRole('button',{name:'另存照片'}).waitFor();
+      await p.keyboard.press('ArrowRight');
+      await p.getByRole('button',{name:'另存附件'}).waitFor();
+      await p.keyboard.press('ArrowLeft');
+      await p.getByRole('button',{name:'另存照片'}).waitFor();
+      await click(p.locator('.arc-wide'),'下一项');
+      assert.equal(await p.getByRole('button',{name:'播放实况'}).count(),0);
+      await click(p.locator('.arc-wide'),'上一项');
+      await p.getByRole('button',{name:'播放实况'}).waitFor();
+      await p.keyboard.press('Escape');
+      console.log('PASS native live photo, muted MP4 playback, still image and next/previous');
+    }
     await p.getByLabel('检索档案').fill('请整理');
     await p.waitForFunction(()=>document.querySelectorAll('.arc-entry').length===1);
     await click(p,'查看图片');
@@ -465,7 +501,15 @@ with zipfile.ZipFile(os.path.join(root,'moments.zip')) as source,zipfile.ZipFile
     fs.mkdirSync(single);
     await click(p,'另存附件');
     pick('选择附件保存目录',single);
-    await p.locator('.arc-wide').getByText(/已保存为 WePulse-/).waitFor();
+    const status=p.locator('.arc-wide small[role="status"]');
+    try{
+      await status.filter({hasText:/已保存为 WePulse-/}).waitFor();
+    }catch(error){
+      console.error('Attachment save diagnostic',fs.readdirSync(single).length,
+        await status.evaluateAll(nodes=>nodes.map(n=>({notice:n.innerText,width:n.clientWidth,height:n.clientHeight,
+          busy:n.previousElementSibling?.disabled}))));
+      throw error;
+    }
     const saved=fs.readdirSync(single);
     assert.equal(saved.length,1);
     assert.match(saved[0],/\.png$/);

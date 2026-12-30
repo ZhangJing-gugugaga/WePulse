@@ -251,6 +251,7 @@ fn parse(root: Value, section: Section, account: &str, mut zip: Option<Zip>) -> 
     let mut budget = 128 * MB;
     for row in rows {
         let mut paths = vec![];
+        let mut motion = HashSet::new();
         let mut transcripts = BTreeMap::new();
         let list = row["media"]
             .as_array()
@@ -268,7 +269,12 @@ fn parse(root: Value, section: Section, account: &str, mut zip: Option<Zip>) -> 
             }
             let live = field(m, &["liveVideoPath", "livePhotoVideo", "videoPath"]);
             if !live.is_empty() {
+                if !field(m, &["liveVideoPath", "livePhotoVideo"]).is_empty() {
+                    motion.insert(paths.len());
+                }
                 paths.push(live);
+            } else if m["live"] == true {
+                motion.insert(paths.len());
             }
         }
         let path = field(row, &["mediaPath", "filePath", "localPath"]);
@@ -418,7 +424,8 @@ fn parse(root: Value, section: Section, account: &str, mut zip: Option<Zip>) -> 
             continue;
         }
         let kind = field(row, &["kind", "typeName", "type"]);
-        let mut media = vec![];
+        let mut media: Vec<Media> = vec![];
+        let mut last_image = None;
         let mut content = vec![];
         for (index, p) in paths.iter().enumerate() {
             // 只读压缩包中的条目，不解压到磁盘，不回退到文件系统。
@@ -444,7 +451,15 @@ fn parse(root: Value, section: Section, account: &str, mut zip: Option<Zip>) -> 
                 mime(&data)
             };
             let Some(mime) = mime else { continue };
+            // 导入时有一侧缺失，不能让相邻的其他照片或视频补位。
+            if motion.contains(&index) && last_image == Some(index) && mime.starts_with("video/") {
+                if let Some(photo) = media.last_mut() {
+                    photo.live = true;
+                }
+            }
+            last_image = mime.starts_with("image/").then_some(index + 1);
             media.push(Media {
+                live: false,
                 transcript: if mime.starts_with("audio/") {
                     transcripts.remove(&index).unwrap_or_default()
                 } else {

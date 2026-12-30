@@ -1,6 +1,18 @@
 export const archiveTitles={moments:'朋友圈',favorites:'微信收藏',media:'聊天媒体'};
 export type ArchiveSection=keyof typeof archiveTitles;
-export type ArchiveMedia={mime:string;size:number;handle:string;transcript?:string};
+export type ArchiveMedia={mime:string;size:number;handle:string;transcript?:string;live?:boolean};
+
+export function mediaSlides(files:ArchiveMedia[]){
+  const slides:{still:ArchiveMedia;clip?:ArchiveMedia}[]=[];
+  for(let i=0;i<files.length;i++){
+    const still=files[i]!, next=files[i+1];
+    if(still.live&&still.mime.startsWith('image/')&&next?.mime.startsWith('video/')){
+      slides.push({still,clip:next});
+      i++;
+    }else slides.push({still});
+  }
+  return slides;
+}
 export type ArchiveEntry={
   id:string;username:string;author:string;day:string;timestamp:number;text:string;kind:string;likes:string[];comments:string[];
   media:ArchiveMedia[];missing:number;

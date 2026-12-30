@@ -49,6 +49,8 @@ struct Media {
     handle: String,
     mime: String,
     size: usize,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    live: bool,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     transcript: String,
 }

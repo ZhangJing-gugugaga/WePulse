@@ -1,18 +1,32 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Download, FileText, Image, Play, X } from 'lucide-react';
+import { CircleDot, Download, FileText, Image, Play, X } from 'lucide-react';
+import { mediaSlides } from './archiveModel';
 import { invokeCmd } from '../ipc/client';
 import type { ArchiveMedia, ArchiveSection } from './archiveModel';
 import { readableError } from './libraryModel';
 import './archive.css';
 
-export function Dialog({label,children,close,large}:{label:string;children:ReactNode;close:()=>void;large?:boolean}){
+export function Dialog({label,children,close,large,step}:{label:string;children:ReactNode;close:()=>void;large?:boolean;step?:(dir:number)=>void}){
   const ref=useRef<HTMLDialogElement>(null);
   useEffect(()=>{const d=ref.current!;d.showModal();return ()=>d.close();},[]);
-  return <dialog ref={ref} aria-label={label} className={'lb-dialog arc-dialog'+(large?' arc-wide':'')} onCancel={e=>{e.preventDefault();close();}} onClick={e=>{if(e.target===ref.current)close();}}>
+  useEffect(()=>{
+    if(!step)return;
+    // 切换媒体后原按钮可能随之卸载，焦点暂时落到页面也应能继续翻页。
+    const key=(e:KeyboardEvent)=>{
+      if(!ref.current?.open||e.defaultPrevented||e.target instanceof HTMLMediaElement||e.ctrlKey||e.metaKey||e.altKey||e.shiftKey)return;
+      if(e.key==='ArrowLeft'||e.key==='ArrowRight'){
+        e.preventDefault();step(e.key==='ArrowLeft'?-1:1);
+      }
+    };
+    window.addEventListener('keydown',key);
+    return ()=>window.removeEventListener('keydown',key);
+  },[step]);
+  return <dialog ref={ref} aria-label={label} className={'lb-dialog arc-dialog'+(large?' arc-wide':'')}
+    onCancel={e=>{e.preventDefault();close();}} onClick={e=>{if(e.target===ref.current)close();}}>
     <div><header><h2>{label}</h2><button aria-label="关闭" className="lb-icon" onClick={close}><X/></button></header>{children}</div>
   </dialog>;
 }
-export function Preview({file,open}:{file:ArchiveMedia;open?:()=>void}){
+export function Preview({file,open,live,play}:{file:ArchiveMedia;open?:()=>void;live?:boolean;play?:boolean}){
   const [url,setUrl]=useState('');
   const [failure,fail]=useState(false);
   const box=useRef<HTMLDivElement>(null);
@@ -36,15 +50,18 @@ export function Preview({file,open}:{file:ArchiveMedia;open?:()=>void}){
   },[file.handle,file.mime,file.size,picture,thumb,doc]);
   if(doc)return <div className="arc-preview">{thumb?<button onClick={open} aria-label={'查看'+doc+'附件'}><FileText/>{doc}</button>:
     <p><FileText size={18}/> {doc} 文件 · {file.size.toLocaleString('zh-CN')} 字节<br/>仅在本机保存。请确认来源可信后再打开。</p>}</div>;
-  const label=picture?'图片':audio?'语音':'视频';
+  const label=live?'实况照片':picture?'图片':audio?'语音':'视频';
   return <div className="arc-preview" ref={box}>
-    {thumb?<button onClick={open} aria-label={'查看'+label}>{url&&!failure?<img src={url} alt="" onError={()=>fail(true)}/>:<>{picture?<Image/>:<Play/>}{label}</>}</button>:
+    {thumb?<button onClick={open} aria-label={'查看'+label}>
+      {url&&!failure?<img src={url} alt="" onError={()=>fail(true)}/>:<>{picture?<Image/>:<Play/>}{label}</>}
+      {live&&<span className="arc-live"><CircleDot size={13}/>实况</span>}
+    </button>:
       failure?<p role="alert">系统暂时无法预览此附件，可导出后使用本机播放器查看。</p>:!url?<p>正在读取…</p>:
-      picture?<img src={url} alt="大图" onError={()=>fail(true)}/>:audio?<audio src={url} controls onError={()=>fail(true)}/>:<video src={url} controls onError={()=>fail(true)}/>}
+      picture?<img src={url} alt="大图" onError={()=>fail(true)}/>:audio?<audio src={url} controls onError={()=>fail(true)}/>:<video src={url} controls autoPlay={play} muted={play} playsInline onError={()=>fail(true)}/>}
   </div>;
 }
 
-function SaveAttachment({file,section,messageId}:{file:ArchiveMedia;section:ArchiveSection;messageId?:number}){
+function SaveAttachment({file,section,messageId,live}:{file:ArchiveMedia;section:ArchiveSection;messageId?:number;live:boolean}){
   const [busy,setBusy]=useState(false);
   const [notice,setNotice]=useState('');
   async function save(){
@@ -55,20 +72,31 @@ function SaveAttachment({file,section,messageId}:{file:ArchiveMedia;section:Arch
     }catch(e){setNotice(readableError(e));}
     finally{setBusy(false);}
   }
-  return <><button className="lib-btn" disabled={busy} onClick={()=>void save()}><Download/>另存附件</button><small role="status">{notice}</small></>;
+  const label=live?(file.live?'另存照片':'另存实况视频'):'另存附件';
+  return <><button className="lib-btn" disabled={busy} onClick={()=>void save()}><Download/>{label}</button><small role="status">{notice}</small></>;
 }
 
 export function MediaGrid({files,section,messageId}:{files:ArchiveMedia[];section:ArchiveSection;messageId?:number}) {
-  const [index,view]=useState<number>();
-  const file=index===undefined?undefined:files[index];
+  const [selected,select]=useState<string>();
+  const [moving,setMoving]=useState(false);
+  const slides=mediaSlides(files);
+  const index=slides.findIndex(s=>s.still.handle===selected);
+  const slide=slides[index];
+  const file=moving?slide?.clip:slide?.still;
+  const view=(item?:string)=>{setMoving(false);select(item);};
+  const step=(dir:number)=>{const next=slides[index+dir];if(next)view(next.still.handle);};
   return <>
-    <div className="arc-grid">{files.map((m,i)=><Preview file={m} key={m.handle} open={()=>view(i)}/>)}</div>
-    {file&&index!==undefined&&<Dialog large label={'媒体预览 · '+(index+1)+' / '+files.length} close={()=>view(undefined)}>
-      <Preview file={file} key={file.handle}/>
+    <div className="arc-grid">{slides.map(({still,clip})=><Preview file={still} key={still.handle} live={!!clip} open={()=>view(still.handle)}/>)}</div>
+    {file&&slide&&<Dialog large step={slides.length>1?step:undefined} label={(slide.clip?'实况照片':'媒体预览')+' · '+(index+1)+' / '+slides.length} close={()=>view()}>
+      <Preview file={file} key={file.handle} play={moving}/>
       {file.transcript&&<p className="arc-written">{file.transcript}</p>}
-      <footer><SaveAttachment file={file} key={file.handle} section={section} messageId={messageId}/>
-        {files.length>1&&<><button className="lib-btn" disabled={!index} onClick={()=>view(index-1)}>上一项</button>
-        <button className="lib-btn" disabled={index===files.length-1} onClick={()=>view(index+1)}>下一项</button></>}
+      <footer>
+        {slide.clip&&<button className="lib-btn" onClick={()=>setMoving(!moving)}>
+          {moving?<><Image/>返回照片</>:<><Play/>播放实况</>}
+        </button>}
+        <SaveAttachment file={file} key={file.handle} section={section} messageId={messageId} live={!!slide.clip}/>
+        {slides.length>1&&<><button className="lib-btn" disabled={!index} onClick={()=>step(-1)}>上一项</button>
+        <button className="lib-btn" disabled={index===slides.length-1} onClick={()=>step(1)}>下一项</button></>}
       </footer>
     </Dialog>}
   </>;

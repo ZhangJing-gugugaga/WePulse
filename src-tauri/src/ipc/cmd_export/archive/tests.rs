@@ -542,6 +542,7 @@ fn archive_is_scoped_searchable_and_deduplicated() {
     assert_eq!(f.days.values().sum::<usize>(), 1);
     let entry = &f.items[0];
     assert_eq!(entry.media.len(), 2);
+    assert!(entry.media[0].live && !entry.media[1].live);
     assert_eq!(entry.likes, ["乙"]);
     let h = &entry.media[0].handle;
     assert!(media_bytes(&state, "a", h).unwrap().starts_with(b"\x89PNG"));
@@ -568,6 +569,33 @@ fn archive_is_scoped_searchable_and_deduplicated() {
         })
         .unwrap();
 }
+#[test]
+fn live_pairs_require_an_explicit_source_and_both_files() {
+    let (dir, state, _) = fixture();
+    let path = dir.0.join("pair.zip");
+    let mut z = ZipWriter::new(File::create(&path).unwrap());
+    let opt = SimpleFileOptions::default();
+    z.start_file("data.json", opt).unwrap();
+    serde_json::to_writer(&mut z, &json!([{
+        "id":"pair","username":"a1","nickname":"A","timestamp":1797926300,
+        "media":["pic.png",{"path":"absent.png","liveVideoPath":"film.mp4"},
+            {"path":"pic.png","videoPath":"film.mp4"},
+            {"path":"pic.png","liveVideoPath":"absent.mp4"},"film.mp4",
+            {"path":"pic.png","livePhotoVideo":"film.mp4"}]
+    }])).unwrap();
+    for (name, bytes) in [("pic.png", &b"\x89PNG\r\n\x1a\n"[..]),("film.mp4",b"1234ftypisom")] {
+        z.start_file(name, opt).unwrap();
+        z.write_all(bytes).unwrap();
+    }
+    z.finish().unwrap();
+    input::save_batch(&state, "a", SNS, input::read(&path, SNS, "a").unwrap()).unwrap();
+    let feed = read_feed(&state, "a", SNS, &Query::default(), false).unwrap();
+    let post=&feed.items[0];
+    assert_eq!(post.missing,2);
+    assert_eq!(post.media.iter().map(|m|m.live).collect::<Vec<_>>(),
+        [false,false,false,false,false,false,true,false]);
+}
+
 #[test]
 fn offline_document_and_json_attachments_roundtrip() {
     let (dir, state, path) = fixture();
@@ -596,6 +624,7 @@ fn offline_document_and_json_attachments_roundtrip() {
         if format == "json" {
             let batch = input::read(&file, SNS, "a").unwrap();
             input::save_batch(&state, "a", SNS, batch).unwrap();
+            assert!(read_feed(&state, "a", SNS, &q, false).unwrap().items[0].media[0].live);
             assert_eq!(
                 read_feed(&state, "a", SNS, &q, false).unwrap().items[0]
                     .media
