@@ -21,6 +21,9 @@ pub(crate) struct Entry {
 struct Room {
     #[prost(message, repeated, tag = "1")]
     users: Vec<Member>,
+    // 部分 RoomData 版本单列管理员 ID。只匹配当前群的真实成员。
+    #[prost(bytes = "vec", repeated, tag = "9")]
+    admins: Vec<Vec<u8>>,
 }
 #[derive(Message)]
 struct Member {
@@ -28,6 +31,8 @@ struct Member {
     username: String,
     #[prost(string, tag = "2")]
     name: String,
+    #[prost(uint32, tag = "3")]
+    flags: u32,
 }
 
 pub(crate) type Directory = BTreeMap<(String, String), Entry>;
@@ -160,19 +165,26 @@ pub(crate) fn read(files: &[PathBuf], selected: &HashSet<String>) -> AppResult<D
             if list.users.is_empty() {
                 return Err(unsupported());
             }
+            let admins: HashSet<_> = list.admins.into_iter().collect();
             for member in list.users {
                 if member.username.trim().is_empty() {
                     return Err(unsupported());
                 }
-                let is_owner = owner.as_ref() == Some(&member.username);
-                members.push((room.clone(), member, is_owner));
+                let role = if owner.as_ref() == Some(&member.username) {
+                    "群主"
+                } else if member.flags & 0x800 != 0 || admins.contains(member.username.as_bytes()) {
+                    "管理员"
+                } else {
+                    "成员"
+                };
+                members.push((room.clone(), member, role));
             }
         }
     }
     let mut out = Directory::new();
-    for (room, member, is_owner) in members {
+    for (room, member, role) in members {
         let mut entry = people.get(&member.username).cloned().unwrap_or_default();
-        entry.kind = if is_owner { "群主" } else { "成员" };
+        entry.kind = role;
         entry.room_name = member.name;
         if entry.remark.is_empty() && !entry.room_name.is_empty() {
             entry.name = entry.room_name.clone();

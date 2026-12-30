@@ -130,7 +130,7 @@ export function Directory({groups,initial,records,embedded,revision,locate,notif
       <small>仅保留在 WePulse 主动保存的最近 200 条搜索。点击记录，按原关键词和会话范围重新搜索。</small>
       <button className="lb-link" disabled={busy} onClick={()=>open('clear')}>清除搜索记录</button>
     </div>:interactions?<p>来自本机朋友圈档案。按原动态发布时间筛选，点击互动查看原动态。</p>:synced?<div className="lb-directory-actions">
-      <small>{dataset==='directory'?'包含未选会话的联系人。点击查看资料。':'仅显示已选群中有成员记录的人，含未发言成员。'}{data?.rows[0]&&' 更新于 '+data.rows[0].values.at(-1)}</small>
+      <small>{dataset==='directory'?'包含未选会话的联系人。点击查看资料。':'按本机群名单显示身份，含未发言成员。'}{data?.rows[0]&&' 更新于 '+data.rows[0].values.at(-1)}</small>
       <button className="lib-btn" disabled={busy} onClick={()=>open('refresh')}><RefreshCw/>从微信更新</button>
       <button className="lb-link" disabled={busy} onClick={()=>open('clear')}>清除本机副本</button>
     </div>:<p>{contacts?'按已选会话整理，点击联系人进入聊天记录。':dataset==='members'?'按群和发言次数排列。仅统计已读取消息中可识别的成员。':dataset==='withdrawals'?'已撤回消息只保留时间和会话信息。':'根据本机已读取的微信消息分类，点击记录查看上下文。'}</p>}
@@ -139,12 +139,16 @@ export function Directory({groups,initial,records,embedded,revision,locate,notif
       {interactions?<select aria-label="互动类型" value={query.kind||''} onChange={e=>update({kind:e.target.value})}><option value="">全部互动</option><option>点赞</option><option>评论</option></select>:
       contacts?<select aria-label="联系人类型" value={query.kind||''} onChange={e=>update({kind:e.target.value})}><option value="">全部类型</option><option>好友</option><option>群聊</option><option>公众号</option>{synced&&<><option>曾经的好友</option><option>企业微信</option></>}</select>:
       <select aria-label="资料所属会话" value={query.groupId||''} onChange={e=>update({groupId:e.target.value||undefined})}><option value="">全部{people?'群聊':'会话'}</option>{matches.map(g=><option value={g.id} key={g.id}>{g.name}</option>)}</select>}
+      {dataset==='roster'&&<select aria-label="群成员身份" value={query.kind||''} onChange={e=>update({kind:e.target.value})}>
+        <option value="">全部身份</option><option>群主</option><option>管理员</option><option>成员</option>
+      </select>}
       {!contacts&&!synced&&<div className="lb-dates"><input aria-label="开始日期" type="date" value={start} onChange={e=>{setStart(e.target.value);update(filterRange(e.target.value,end));}}/> 至 <input aria-label="结束日期" type="date" value={end} onChange={e=>{setEnd(e.target.value);update(filterRange(start,e.target.value));}}/></div>}
       <select aria-label="资料导出格式" value={format} onChange={e=>setFormat(e.target.value as Format)}>{(Object.keys(fileLabels) as Format[]).filter(f=>f==='vcf'?contacts:f!=='html'||people).map(f=><option key={f} value={f}>{fileLabels[f]}</option>)}</select>
       <button className="lib-btn primary" disabled={!data?.rows.length||busy} onClick={()=>void save()}><Download/>{busy?'正在导出…':'导出'+labels[dataset]}</button>
     </div>
     {error&&<p className="lb-error" role="alert">{error}<button className="lb-link" onClick={()=>retry(n=>n+1)}>重试</button></p>}
     {!data&&!error?<p role="status">正在读取…</p>:data?.rows.length===0?<div className="lb-empty"><UsersRound size={28}/><h3>没有匹配的{labels[dataset]}</h3>
+      {dataset==='roster'&&query.kind==='管理员'&&<small>当前筛选范围内没有明确标为管理员的成员。</small>}
       {synced&&!query.keyword&&!query.kind&&<small>点击「从微信更新」读取本机可用资料。{dataset==='roster'&&'缺少名单时可切到「发言成员」查看聊天统计。'}</small>}</div>:
       <div className="lb-data"><table><thead><tr>{visible.map(i=><th key={i}>{data?.columns[i]}</th>)}<th/></tr></thead><tbody>{data?.rows.map((r,i)=><tr key={i} onClick={()=>open(r)}>
         {visible.map(j=><td key={j}>{j===0?<button onClick={e=>{e.stopPropagation();open(r);}}>{r.avatar&&<Avatar handle={r.avatar} name={r.values[0]||''}/>}{r.values[j]||'查看会话'}</button>:r.values[j]||'—'}</td>)}<td>{history?<button className="lb-icon" aria-label="移除搜索记录" title="移除搜索记录" disabled={busy} onClick={e=>{e.stopPropagation();if(r.message)void removeSearch(r.message);}}><Trash2/></button>:<ChevronRight size={14}/>}</td>

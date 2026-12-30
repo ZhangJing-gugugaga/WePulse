@@ -382,6 +382,14 @@ fn directory_permission_distinguishes_roster_from_speakers_and_scopes_counts() {
     let speaker = run(&api, "group-members", second).unwrap();
     assert_eq!(speaker["items"][0]["messageCount"], 3);
     assert!(speaker["items"][0].get("isAdmin").is_none());
+    state.db.with(|db| {
+        db.execute("INSERT INTO library_directory VALUES('acct','a@chatroom','mod','高同学','管理员','','','','','')", [])?;
+        Ok(())
+    }).unwrap();
+    let admins = run(&api, "group-members", json!({"chatroomId":"a@chatroom","offset":1})).unwrap();
+    assert_eq!(admins["items"][0]["username"], "mod");
+    assert_eq!(admins["items"][0]["isAdmin"], true);
+    assert!(admins["items"][0].get("isOwner").is_none());
     let find = run(
         &api,
         "contacts",

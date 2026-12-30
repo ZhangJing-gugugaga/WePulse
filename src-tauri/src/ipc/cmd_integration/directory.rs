@@ -104,7 +104,7 @@ pub(super) fn members(state: &AppState, api: &Service, args: &Value) -> ResultAp
         let values=params![api.account,room,term];
         let total:usize=db.query_row(&format!("SELECT COUNT(*) {scope}"),values,|r|r.get(0))?;
         let mut stmt=db.prepare(&format!("SELECT username,display_name,kind,room_name,nickname,remark {scope}
-            ORDER BY (kind='群主') DESC,display_name,username LIMIT {limit} OFFSET {offset}"))?;
+            ORDER BY (kind='群主') DESC,(kind='管理员') DESC,display_name,username LIMIT {limit} OFFSET {offset}"))?;
         let mut rows=stmt.query(values)?;
         let mut items=Vec::new();
         let mut speakers=HashMap::<String,usize>::new();

@@ -2226,7 +2226,7 @@ const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K>
     hasDirectory=action==='refresh';
     const available=groups.filter(g=>g.selected&&!g.paused&&!['paused','intelOnly'].includes(g.policy));
     const rooms=available.filter(g=>g.kind==='group').length;
-    return hasDirectory?{contacts:available.length+1,groups:rooms,members:rooms*2}:{contacts:0,groups:0,members:0};
+    return hasDirectory?{contacts:available.length+1,groups:rooms,members:rooms*3}:{contacts:0,groups:0,members:0};
   },
   library_search_history:({request:r})=>{
     if(r.action==='save'){
@@ -2270,6 +2270,7 @@ const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K>
       }else if(q.dataset==='roster'){
         if(hasDirectory&&group.kind==='group'){
           rows.push({group:group.id,values:['小林','sample-lin',group.name,'群主','林同学','小林','',group.id,stamp]},
+            {group:group.id,values:['小夏','sample-xia',group.name,'管理员','夏天','小夏','',group.id,stamp]},
             {group:group.id,values:['安然','sample-an',group.name,'成员','安然','平安','',group.id,stamp]});
         }
       }else if(q.dataset==='contacts'){
@@ -2288,7 +2289,7 @@ const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K>
         }
       }
     }
-    const out=rows.filter(r=>(!q.memberId||r.values[1]===q.memberId)&&r.values.join(' ').toLowerCase().includes(q.keyword?.trim().toLowerCase()||''));
+    const out=rows.filter(r=>(q.dataset!=='roster'||!q.kind||r.values[3]===q.kind)&&(!q.memberId||r.values[1]===q.memberId)&&r.values.join(' ').toLowerCase().includes(q.keyword?.trim().toLowerCase()||''));
     const offset=q.offset||0;
     return q.format?{name:names[q.dataset],rows:out.length}:{name:names[q.dataset],columns:cols,rows:out.slice(offset,offset+80),more:out.length>offset+80};
   },

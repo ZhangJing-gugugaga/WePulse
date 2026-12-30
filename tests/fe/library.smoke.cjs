@@ -166,6 +166,11 @@ async function run(){
     await click('从微信更新');
     await click('确认更新');
     await p.locator('.lb-data tbody').getByText('群主').first().waitFor();
+    const roles=p.getByLabel('群成员身份');
+    await roles.selectOption('管理员');
+    await p.locator('.lb-data tbody').getByText('管理员').first().waitFor();
+    assert.equal(await p.locator('.lb-data tbody tr').count(),1);
+    await roles.selectOption('成员');
     await click('安然');
     await dlg.getByText('平安').waitFor();
     const common=dlg.getByRole('region',{name:'共同群聊'});

@@ -198,7 +198,8 @@ d.executemany("INSERT INTO library_directory(account_id,room,username,display_na
  [('', 'trial@chatroom','交付计划群','群聊','交付计划群','',time(-4)),
   ('','quiet','演示好友','好友','演示昵称','',time(-4)),
   ('other','quiet','未选群成员','成员','演示昵称','未选群成员',time(-4)),
-  ('trial@chatroom','quiet','未发言成员','成员','演示昵称','未发言成员',time(-4))])
+  ('trial@chatroom','owner','演示群主','群主','群主昵称','群主',time(-4)),
+  ('trial@chatroom','quiet','未发言成员','管理员','演示昵称','未发言成员',time(-4))])
 sql="INSERT INTO msg(account_id,group_id,source,dedupe_key,sent_at,sent_at_utc,sender_id,sender_name,type_code,text,inserted_at) VALUES(?,?,'builtin',?,?,?,?,?,1,?,?)"
 d.executemany(sql,(('sample-a','trial@chatroom','candidate-'+str(i),time(i-12000),time(i-12000),'sample-a' if i%2 else 'peer','我' if i%2 else '项目组','演示归档 '+str(i),time(-2)) for i in range(12000)))
 d.execute("UPDATE msg SET server_id='70111',type_code=3,text='[图片]' WHERE dedupe_key='candidate-11990'")
@@ -309,6 +310,10 @@ d.commit()`);
     await nav('通讯录');await click(p,'微信通讯录');
     await p.locator('.lb-data').getByRole('button',{name:'交付计划群'}).click();
     await click(p,'查看群名单');
+    await p.locator('.lb-data tbody tr').first().getByText('演示群主').waitFor();
+    await p.getByLabel('群成员身份').selectOption('管理员');
+    await p.locator('.lb-data tbody tr').first().getByText('管理员').waitFor();
+    assert.equal(await p.locator('.lb-data tbody tr').count(),1);
     await click(p,'未发言成员');
     await p.getByRole('dialog').getByText('演示昵称').waitFor();
     await p.keyboard.press('Escape');
@@ -321,11 +326,11 @@ d.commit()`);
     const memberFiles=fs.readdirSync(memberFolder);
     assert.equal(memberFiles.length,1);
     const roster=JSON.parse(fs.readFileSync(path.join(memberFolder,memberFiles[0]),'utf8'));
-    assert.deepEqual(roster.map(r=>[r['群 ID'],r['成员 ID'],r['群昵称']]),[['trial@chatroom','quiet','未发言成员']]);
+    assert.deepEqual(roster.map(r=>[r['群 ID'],r['成员 ID'],r['群昵称'],r['身份']]),[['trial@chatroom','quiet','未发言成员','管理员']]);
     await click(p,'发言成员');
     await p.locator('.lb-data tbody tr').first().waitFor();
     assert.equal(await p.getByText('未发言成员',{exact:true}).count(),0);
-    console.log('PASS native contact profile, group roster JSON and separate sender statistics');
+    console.log('PASS native group owner, administrator filter, profile, roster JSON and separate sender statistics');
     await nav('聊天记录');
     const session=name=>p.locator('.lb-session-list button').filter({hasText:name}).click();
     await session('项目设计');

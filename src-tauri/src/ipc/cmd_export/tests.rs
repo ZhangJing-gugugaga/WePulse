@@ -474,6 +474,31 @@ fn directory_names_follow_selected_chat_and_refresh_incremental_exports() {
 }
 
 #[test]
+fn roster_roles_use_explicit_ids_and_flags_before_pagination_and_export() {
+    let (state, home, _) = fixture();
+    let path = home.0.join("roles.db");
+    let source = rusqlite::Connection::open(&path).unwrap();
+    // peer 同时出现在群主和管理员名单。quiet 的 flag 为 0x801，bob 仅在管理员名单，
+    // ann 的普通状态为 9。缺席者 anna 不能匹配 ann。
+    source.execute_batch("CREATE TABLE contact(username TEXT, local_type INTEGER);
+        INSERT INTO contact VALUES('g@chatroom',2);
+        CREATE TABLE chat_room(username TEXT, owner TEXT, ext_buffer BLOB);
+        INSERT INTO chat_room VALUES('g@chatroom','peer',
+            X'0A060A04706565720A0A0A0571756965741881100A050A03626F620A070A03616E6E18094A04706565724A03626F624A04616E6E61');").unwrap();
+    directory::replace(&state, "me", Some(&[path])).unwrap();
+    let roster = |q: Value| {
+        tables::collect(&state, "me", &serde_json::from_value(q).unwrap()).unwrap().rows
+    };
+    let all = roster(json!({"dataset":"roster"}));
+    let roles: Vec<_> = all.iter().map(|r| (r.values[1].as_str(), r.values[3].as_str())).collect();
+    assert_eq!(roles, [("peer","群主"),("bob","管理员"),("quiet","管理员"),("ann","成员")]);
+    assert_eq!(roster(json!({"dataset":"roster","kind":"管理员","offset":1})), all[2..3]);
+    assert_eq!(roster(json!({"dataset":"roster","kind":"管理员","format":"json","offset":1})), all[1..3]);
+    assert_eq!(roster(json!({"dataset":"roster","kind":"成员","keyword":"ann"})), all[3..]);
+    assert!(roster(json!({"dataset":"roster","kind":"管理员","memberId":"ann"})).is_empty());
+}
+
+#[test]
 fn directory_is_opt_in_and_keeps_silent_members_separate_from_speakers() {
     let (state, home, _) = fixture();
     let path = home.0.join("test-contacts.db");
