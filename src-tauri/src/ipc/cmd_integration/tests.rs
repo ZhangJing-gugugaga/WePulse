@@ -429,6 +429,7 @@ fn media_permissions_and_message_recheck_cover_http_and_mcp() {
             "media":[{"handle":handle,"size":3,"mime":"image/png"}]});
         db.execute("INSERT INTO library_archive VALUES('acct','media','photo',?1,'小周','a@chatroom','图片',?2)",rusqlite::params![stamp,entry.to_string()])?;
         db.execute("INSERT INTO library_media VALUES('acct','media','photo',?1,X'010203')",[&handle])?;
+        crate::store::schema::index_image(db, &handle, &[1, 2, 3])?;
         Ok(())
     }).unwrap();
     let q = json!({"username":"a@chatroom","media":true});
@@ -453,6 +454,9 @@ fn media_permissions_and_message_recheck_cover_http_and_mcp() {
         Ok(bytes)
     };
     let path = format!("/api/v1/media/chat-{handle}");
+    let md5 = "5289df737df57326fcdd22597afb1fac";
+    let by_md5 = format!("/api/v1/media/by-md5/{}", md5.to_ascii_uppercase());
+    let image_tool = "wechat.media.get_decrypted_resource_url";
     let tools = |api: &Service| {
         mcp::dispatch(
             &state,
@@ -462,7 +466,11 @@ fn media_permissions_and_message_recheck_cover_http_and_mcp() {
         .unwrap()
         .to_string()
     };
+    assert!(!tools(&api).contains(image_tool));
+    assert_eq!(download(&api, &by_md5), Err(DENIED));
     api.archives = true;
+    assert!(tools(&api).contains(image_tool));
+    assert_eq!(download(&api, &by_md5), Err(NOT_FOUND));
     assert_eq!(load(&api), Err(DENIED));
     assert_eq!(download(&api, &path), Err(DENIED));
     assert!(!tools(&api).contains("wechat.media.get_chat_image_url"));
@@ -471,6 +479,9 @@ fn media_permissions_and_message_recheck_cover_http_and_mcp() {
     assert!(tools(&api).contains("wechat.media.get_chat_image_url"));
     let data = load(&api).unwrap();
     assert!(data.to_string().contains(&path));
+    assert!(data.to_string().contains(md5));
+    assert!(download(&api, &by_md5).unwrap().ends_with(&[1, 2, 3]));
+    assert_eq!(download(&api, &format!("{by_md5}/x")), Err(INVALID));
     assert!(download(&api, &path).unwrap().ends_with(&[1, 2, 3]));
     let get = |tool: &str, args: Value| {
         mcp::dispatch(
@@ -484,6 +495,32 @@ fn media_permissions_and_message_recheck_cover_http_and_mcp() {
     };
     let params = json!({"username":"a@chatroom","server_id":"71001"});
     let tool = "wechat.media.get_chat_image_url";
+    let resolved = get(image_tool, json!({"md5":md5.to_ascii_uppercase()}));
+    assert!(resolved["structuredContent"]["url"]
+        .as_str()
+        .unwrap()
+        .ends_with(&path));
+    for args in [
+        json!({"md5":md5,"account":"other"}),
+        json!({"md5":"G".repeat(32)}),
+        json!({"md5":0}),
+        json!({}),
+    ] {
+        assert_eq!(get(image_tool, args)["isError"], true);
+    }
+    for paused in [true, false] {
+        state
+            .db
+            .with(|db| {
+                db.execute(
+                    "UPDATE chat_group SET paused=?1 WHERE account_id='acct'",
+                    [paused],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(download(&api, &by_md5).is_err(), paused);
+    }
     let links = get("wechat.mobile.get_media_links", params.clone());
     assert!(links["structuredContent"]["media"][0]["url"]
         .as_str()
@@ -528,6 +565,8 @@ fn media_permissions_and_message_recheck_cover_http_and_mcp() {
         })
         .unwrap();
     assert_eq!(download(&api, &path), Err(NOT_FOUND));
+    assert_eq!(download(&api, &by_md5), Err(NOT_FOUND));
+    assert_eq!(get(image_tool, json!({"md5":md5}))["isError"], true);
     assert!(!load(&api).unwrap().to_string().contains(&path));
     assert_eq!(get(thumb, params.clone())["isError"], true);
     state
@@ -538,6 +577,45 @@ fn media_permissions_and_message_recheck_cover_http_and_mcp() {
         })
         .unwrap();
     assert_eq!(get(tool, params)["isError"], true);
+}
+
+#[test]
+fn duplicate_image_respects_account_and_section_after_a_copy_is_removed() {
+    let (state, mut api) = sample();
+    let digest = "5289df737df57326fcdd22597afb1fac";
+    state.db.with(|db| {
+        for (owner, section) in [("other","favorites"), ("acct","moments"), ("acct","favorites")] {
+            let id = Uuid::new_v4().to_string();
+            let record = json!({"id":"photo","username":"alice","author":"A","timestamp":1700000000,
+                "day":"2023-11-15","text":"","kind":"image","comments":[],"likes":[],"missing":0,
+                "media":[{"handle":id,"size":3,"mime":"image/png"}]});
+            db.execute("INSERT INTO library_archive VALUES(?1,?2,'photo',1700000000,'A','alice','',?3)",
+                (owner,section,record.to_string()))?;
+            db.execute("INSERT INTO library_media VALUES(?1,?2,'photo',?3,X'010203')",(owner,section,&id))?;
+            crate::store::schema::index_image(db,&id,&[1,2,3])?;
+        }
+        Ok(())
+    }).unwrap();
+    api.chat_media = true;
+    assert_eq!(archive::image(&state, &api, digest), Err(NOT_FOUND));
+    api.archives = true;
+    for _ in 0..2 {
+        let (id, _) = archive::image(&state, &api, digest).unwrap();
+        state
+            .db
+            .with(|db| {
+                assert_eq!(
+                    db.execute(
+                        "DELETE FROM library_media WHERE account_id='acct' AND handle=?1",
+                        [&id]
+                    )?,
+                    1
+                );
+                Ok(())
+            })
+            .unwrap();
+    }
+    assert_eq!(archive::image(&state, &api, digest), Err(NOT_FOUND));
 }
 
 #[test]
@@ -557,6 +635,8 @@ fn archived_moments_require_explicit_scope_and_filter_by_author_time_and_content
             db.execute("INSERT INTO library_archive(account_id,section,entry_id,stamp,author,username,search,record) VALUES(?1,'moments',?2,1700000000,?2,?2,'样书',?3)",rusqlite::params![owner,author,record.to_string()])?;
         }
         db.execute("INSERT INTO library_media VALUES('acct','moments','alice',?1,X'010203')",[&id])?;
+        db.execute_batch("PRAGMA user_version=7")?;
+        crate::store::schema::migrate(db)?;
         Ok(())
     }).unwrap();
     api.archives = true;
@@ -564,6 +644,8 @@ fn archived_moments_require_explicit_scope_and_filter_by_author_time_and_content
     assert_eq!(data["count"], 1);
     assert_eq!(data["items"][0]["author"], "alice");
     let file = &data["items"][0]["media"][0];
+    let digest = "5289df737df57326fcdd22597afb1fac";
+    assert_eq!(file["md5"], digest);
     assert!(file["url"].as_str().unwrap().ends_with(&id));
     assert!(file.get("handle").is_none());
     assert_eq!(
@@ -628,6 +710,7 @@ fn archived_moments_require_explicit_scope_and_filter_by_author_time_and_content
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     for (url, method, body) in [
         (format!("/api/v1/media/{id}"), "GET", json!({})),
+        (format!("/api/v1/media/by-md5/{digest}"), "GET", json!({})),
         (
             "/api/v1/sns/export".into(),
             "POST",
@@ -657,4 +740,17 @@ fn archived_moments_require_explicit_scope_and_filter_by_author_time_and_content
             assert!(data.contains("样书") && !data.contains("bob") && !data.contains(&id));
         }
     }
+    state
+        .db
+        .with(|db| {
+            db.execute("DELETE FROM library_archive WHERE account_id='acct'", [])?;
+            assert_eq!(
+                db.query_row("SELECT COUNT(*) FROM library_image", [], |row| row
+                    .get::<_, usize>(0))?,
+                0
+            );
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(archive::image(&state, &api, digest), Err(NOT_FOUND));
 }

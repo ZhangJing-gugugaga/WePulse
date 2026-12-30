@@ -126,7 +126,10 @@ fn rows(state: &AppState, api: &Service, path: &str, args: &Value) -> ResultApi<
                     for (i,f) in files.iter_mut().enumerate(){
                         let id=f["handle"].as_str().unwrap_or_default().to_owned();
                         *f=json!({"idx":i,"type":f["mime"],"size":f["size"]});
-                        if media{f["url"]=json!(format!("http://127.0.0.1:{}/api/v1/media/{id}",api.port));}
+                        if media{
+                            f["url"]=json!(format!("http://127.0.0.1:{}/api/v1/media/{id}",api.port));
+                            cmd_export::archive::links::api_image_id(db,&id,f)?;
+                        }
                     }
                 }
             }
@@ -164,6 +167,30 @@ pub(super) fn list(state: &AppState, api: &Service, path: &str, args: &Value) ->
     }
     rows(state, api, path, args)
 }
+pub(super) fn image(state: &AppState, api: &Service, md5: &str) -> ResultApi<(String, String)> {
+    api.check(state)?;
+    if !api.archives && !api.chat_media {
+        return Err(DENIED);
+    }
+    if md5.len() != 32 || !md5.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(INVALID);
+    }
+    let file = state
+        .db
+        .with(|db| {
+            cmd_export::archive::links::image_by_md5(
+                db,
+                &api.account,
+                &md5.to_ascii_lowercase(),
+                api.chat_media,
+                api.archives,
+            )
+        })
+        .map_err(|_| NOT_FOUND)?;
+    api.check(state)?;
+    file.ok_or(NOT_FOUND)
+}
+
 fn attachment(state: &AppState, api: &Service, id: &str) -> ResultApi<(String, Vec<u8>)> {
     api.check(state)?;
     if let Some(handle) = id.strip_prefix("chat-") {
@@ -206,6 +233,13 @@ pub(super) fn download(
         if req.method != "GET" {
             return Err(METHOD);
         }
+        let bound;
+        let id = if let Some(md5) = id.strip_prefix("by-md5/") {
+            bound = image(state, api, md5)?.0;
+            &bound
+        } else {
+            id
+        };
         let (mime, data) = attachment(state, api, id)?;
         if !matches!(
             mime.as_str(),

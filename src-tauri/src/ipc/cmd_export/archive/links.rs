@@ -216,6 +216,68 @@ pub(in crate::ipc) fn attach(
     Ok(())
 }
 
+pub(in crate::ipc) fn api_image_id(
+    conn: &Connection,
+    handle: &str,
+    file: &mut Value,
+) -> AppResult<()> {
+    if file["type"]
+        .as_str()
+        .is_some_and(|s| s.starts_with("image/"))
+    {
+        let md5: Option<String> = conn
+            .prepare_cached("SELECT md5 FROM library_image WHERE handle=?1")?
+            .query_row([handle], |r| r.get(0))
+            .optional()?;
+        if let Some(md5) = md5 {
+            file["md5"] = json!(md5);
+        }
+    }
+    Ok(())
+}
+
+// 重复图片可能同时来自已撤回的消息和可见记录。逐条核对，返回绑定具体附件的地址。
+pub(in crate::ipc) fn image_by_md5(
+    conn: &Connection,
+    account: &str,
+    md5: &str,
+    chat: bool,
+    archives: bool,
+) -> AppResult<Option<(String, String)>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT i.handle,m.section,a.record FROM library_image i
+         JOIN library_media m USING(handle) JOIN library_archive a USING(account_id,section,entry_id)
+         WHERE i.md5=?1 AND m.account_id=?2
+           AND ((?3 AND m.section='media') OR (?4 AND m.section IN ('moments','favorites')))",
+    )?;
+    let mut rows = stmt.query(params![md5, account, chat, archives])?;
+    while let Some(row) = rows.next()? {
+        let handle: String = row.get(0)?;
+        let section: String = row.get(1)?;
+        let entry: Entry = serde_json::from_str(&row.get::<_, String>(2)?)?;
+        let Some(file) = entry
+            .media
+            .iter()
+            .find(|f| f.handle == handle && f.mime.starts_with("image/"))
+        else {
+            continue;
+        };
+        let id = if section == "media" {
+            let Some(id) = message(conn, account, &entry)? else {
+                continue;
+            };
+            if !linked(conn, account, id)?.is_some_and(|e| e.id == entry.id) {
+                continue;
+            }
+            format!("chat-{handle}")
+        } else {
+            handle
+        };
+        return Ok(Some((id, file.mime.clone())));
+    }
+    Ok(None)
+}
+
 pub(in crate::ipc) fn api_files(
     conn: &Connection,
     account: &str,
@@ -225,18 +287,20 @@ pub(in crate::ipc) fn api_files(
     let Some(entry) = linked(conn, account, id)? else {
         return Ok(Vec::new());
     };
-    Ok(entry
+    entry
         .media
         .iter()
         .filter(|f| !f.is_document())
         .enumerate()
         .map(|(index, file)| {
-            json!({
+            let mut data = json!({
                 "idx":index,"type":file.mime,"size":file.size,
                 "url":format!("http://127.0.0.1:{port}/api/v1/media/chat-{}",file.handle)
-            })
+            });
+            api_image_id(conn, &file.handle, &mut data)?;
+            Ok(data)
         })
-        .collect())
+        .collect()
 }
 
 // 下载时再次检查原话、账号、会话和归档关联，旧链接不得穿透撤回或范围变化。

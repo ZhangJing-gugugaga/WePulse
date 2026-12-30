@@ -310,6 +310,13 @@ const TOOLS: &[Tool] = &[
         "username"
     ),
     tool!(
+        "wechat.media.get_decrypted_resource_url",
+        "按 MD5 查找已授权的本机明文图片",
+        "image-by-md5",
+        "md5",
+        "md5"
+    ),
+    tool!(
         "wechat.media.get_chat_image_url",
         "查找与本机已授权原话匹配的图片",
         "chat-media/image",
@@ -398,7 +405,9 @@ fn available(api: &Service) -> impl Iterator<Item = &'static Tool> + '_ {
     TOOLS
         .iter()
         .filter(|t| api.chat_media || !t.path.starts_with("chat-media/"))
-        .filter(|t| api.chat_media || api.archives || t.path != "media-links")
+        .filter(|t| {
+            api.chat_media || api.archives || !matches!(t.path, "media-links" | "image-by-md5")
+        })
         .filter(|t| api.archives || !(t.path.starts_with("sns/") || t.path.starts_with("archive/")))
 }
 fn schema(tool: &Tool) -> Value {
@@ -418,6 +427,9 @@ fn schema(tool: &Tool) -> Value {
     }
     if fields.get("username").is_some() {
         fields["session_id"] = json!({"type":"string"});
+    }
+    if fields.get("md5").is_some() {
+        fields["md5"]["pattern"] = json!("^[a-fA-F0-9]{32}$");
     }
     for (k, alias) in [("start", "start_time"), ("end", "end_time")] {
         if fields.get(k).is_some() {
@@ -493,6 +505,12 @@ fn call(state: &AppState, api: &Service, params: &Value) -> ResultApi<Value> {
         path => path,
     };
     match path {
+        "image-by-md5" => {
+            let md5 = args["md5"].as_str().ok_or(INVALID)?;
+            let (id, mime) = archive::image(state, api, md5)?;
+            Ok(json!({"type":mime,"md5":md5.to_ascii_lowercase(),
+                "url":format!("http://127.0.0.1:{}/api/v1/media/{id}",api.port)}))
+        }
         "sns/self" => archive::self_info(state, api),
         "sns/article-thumb" => {
             let post = archive::post_with_media(state, api, args)?;

@@ -37,6 +37,7 @@
 
 - GET `/sns/timeline`、`/sns/usernames`、`/sns/export/stats` 分别查询动态、发布者和导出统计。支持 usernames、keyword、start、end。时间线每页 1 至 200 条，可用 offset 翻页。GET `/archive/favorites` 返回微信收藏档案。
 - 指定 `media=1` 可以获取附件的本机下载地址。下载 `/media/{id}` 仍需 Bearer 令牌。
+- 已缓存的图片在请求媒体时另带 `md5`。GET `/media/by-md5/{md5}` 或 MCP `wechat.media.get_decrypted_resource_url` 接受 32 位十六进制编号，大小写均可。前者返回图片，后者返回指向具体附件的本机地址。只在已授权的聊天媒体、朋友圈和收藏档案中查找。下载时仍需令牌，并重新核对可见范围。编号来自本机明文文件，不包含原始加密资源、文档或音视频。
 - POST `/sns/export` 接受 json、html、markdown、txt 四种 format，直接返回文档正文。打包媒体请走桌面导出中心。
 - `wechat.moments.list_timeline`、`search_moments`、`list_users`、`get_media_url` 查询[本机档案](LOCAL-ARCHIVE.md)。微信收藏档案用 `wechat.favorites.list_items`，本机标星用 `wepulse.list_stars`。
 

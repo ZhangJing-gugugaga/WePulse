@@ -471,6 +471,9 @@ pub(super) fn save_batch(
             missing+=e.missing;
             for (m,bytes) in e.media.iter().zip(content.iter()){
                 tx.execute("INSERT INTO library_media(account_id,section,entry_id,handle,content) VALUES(?1,?2,?3,?4,?5)",params![account,section.key(),e.id,m.handle,bytes])?;
+                if m.mime.starts_with("image/") {
+                    crate::store::schema::index_image(tx, &m.handle, bytes)?;
+                }
             }
         }
         Ok(())

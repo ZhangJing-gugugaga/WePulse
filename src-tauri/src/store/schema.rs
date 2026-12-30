@@ -5,7 +5,15 @@
 use rusqlite::Connection;
 
 /// 当前迁移版本。
-pub const SCHEMA_VERSION: i64 = 7;
+pub const SCHEMA_VERSION: i64 = 8;
+
+// MD5 只用于兼容图片缓存的文件编号。权限和可见性始终通过原记录校验。
+pub(crate) fn index_image(conn: &Connection, handle: &str, bytes: &[u8]) -> rusqlite::Result<()> {
+    use md5::Digest;
+    conn.prepare_cached("INSERT INTO library_image(handle,md5) VALUES(?1,?2)")?
+        .execute((handle, format!("{:x}", md5::Md5::digest(bytes))))?;
+    Ok(())
+}
 
 /// 执行迁移（幂等）。
 pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
@@ -109,6 +117,10 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
            handle TEXT NOT NULL PRIMARY KEY, content BLOB NOT NULL,
            FOREIGN KEY(account_id,section,entry_id) REFERENCES library_archive(account_id,section,entry_id) ON DELETE CASCADE);
          CREATE INDEX IF NOT EXISTS idx_archive_media ON library_media(account_id,section,entry_id);
+         CREATE TABLE IF NOT EXISTS library_image (
+           handle TEXT PRIMARY KEY REFERENCES library_media(handle) ON DELETE CASCADE,
+           md5 TEXT NOT NULL);
+         CREATE INDEX IF NOT EXISTS idx_image_md5 ON library_image(md5);
          CREATE TABLE IF NOT EXISTS library_star (
            account_id TEXT NOT NULL, msg_id INTEGER NOT NULL REFERENCES msg(id) ON DELETE CASCADE,
            created_at TEXT NOT NULL, PRIMARY KEY(account_id, msg_id));
@@ -260,6 +272,19 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     if !tx.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('msg') WHERE name='reply_ignored')", [], |r| r.get::<_,bool>(0))? {
         tx.execute_batch("ALTER TABLE msg ADD COLUMN reply_ignored INTEGER NOT NULL DEFAULT 0")?;
     }
+    if current < 8 {
+        let mut images = tx.prepare(
+            "SELECT m.handle,m.content FROM library_media m
+             JOIN library_archive a USING(account_id,section,entry_id)
+             WHERE NOT EXISTS (SELECT 1 FROM library_image i WHERE i.handle=m.handle)
+               AND EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(a.record) THEN a.record END,'$.media') f
+                 WHERE f.value->>'handle'=m.handle AND f.value->>'mime' LIKE 'image/%')",
+        )?;
+        let mut rows = images.query([])?;
+        while let Some(row) = rows.next()? {
+            index_image(&tx, &row.get::<_, String>(0)?, &row.get::<_, Vec<u8>>(1)?)?;
+        }
+    }
     if current < SCHEMA_VERSION {
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
@@ -268,7 +293,7 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
 
 /// 表数量（测试断言用，sqlite 内部表不计）。
 pub fn business_table_count(conn: &Connection) -> rusqlite::Result<i64> {
-    const TABLES: [&str; 23] = [
+    const TABLES: [&str; 24] = [
         "meta",
         "setting",
         "account",
@@ -290,6 +315,7 @@ pub fn business_table_count(conn: &Connection) -> rusqlite::Result<i64> {
         "library_star",
         "library_archive",
         "library_media",
+        "library_image",
         "library_directory",
         "library_search",
     ];
@@ -314,7 +340,7 @@ mod tests {
         let conn = Connection::open_in_memory().expect("内存库");
         migrate(&conn).expect("第一次迁移");
         migrate(&conn).expect("第二次迁移（幂等）");
-        assert_eq!(business_table_count(&conn).expect("统计表数"), 23);
+        assert_eq!(business_table_count(&conn).expect("统计表数"), 24);
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .expect("读版本");

@@ -121,6 +121,7 @@ fn choose_attachments_without_dropping_messages_or_extending_api_access() {
     z.finish().unwrap();
     input::save_batch(&state, "a", Section::Media, input::read(&path, Section::Media, "a").unwrap()).unwrap();
     let (id, handle) = state.db.with(|db| {
+        assert_eq!(db.query_row("SELECT COUNT(*) FROM library_image", [], |r|r.get::<_,usize>(0))?, 2);
         let (id, handle):(i64,String) = db.query_row(
             "SELECT msg.id,m.handle FROM msg,library_media m WHERE msg.server_id='504' AND substr(content,1,4)=X'25504446'",
             [],|r| Ok((r.get(0)?,r.get(1)?)))?;
