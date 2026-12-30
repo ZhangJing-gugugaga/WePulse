@@ -2342,7 +2342,7 @@ const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K>
     if(!visibleMessages().some(m=>m.id===id&&!m.withdrawn)) throw makeAppError('NOT_FOUND');
     if(enabled) savedLibraryMessages.add(id); else savedLibraryMessages.delete(id);
   },
-  library_page: ({query:q}) => {
+  library_page: ({query:q,includePins}) => {
     const allowed=visibleMessages();
     const target=q.around??q.before??q.after;
     const anchor=allowed.find(m=>m.id===target);
@@ -2361,7 +2361,11 @@ const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K>
     const n=q.limit??60;
     const start=q.around?Math.max(0,pos-Math.floor(n/2)):q.after?Math.max(0,pos-n):q.before?pos+1:0;
     const end=q.after?pos:start+n;
-    return {older:end<list.length,newer:start>0,items:list.slice(start,end).map(m=>({
+    const pins=hasDirectory&&includePins&&groups.some(g=>g.id===group&&g.kind==='group')
+      ?allowed.filter(m=>m.groupId===group&&!m.withdrawn&&!m.isSystem&&m.textDecoded).slice(0,2)
+        .map(m=>({id:m.id,groupId:m.groupId,sender:m.senderName,text:m.text.split('\n[引用]')[0]!.slice(0,120),updatedAt:'2026-12-22T09:30:00'}))
+      :undefined;
+    return {pins,older:end<list.length,newer:start>0,items:list.slice(start,end).map(m=>({
       ...m,text:m.withdrawn?'':m.text,mine:m.senderName==='阿远',senderId:m.senderId||m.senderName,
       quotedId:m.id===25&&!m.withdrawn&&allowed.some(x=>x.id===24&&!x.withdrawn)?24:undefined,
       starred:!m.withdrawn&&savedLibraryMessages.has(m.id),

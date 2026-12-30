@@ -21,9 +21,9 @@ pub(super) fn replace(
 ) -> AppResult<Value> {
     authorize(state, account)?;
     let allowed = state.db.with(|db| rooms(db, account))?;
-    let entries = match files {
+    let directory::Snapshot { entries, pins } = match files {
         Some(paths) => directory::read(paths, &allowed)?,
-        None => directory::Directory::new(),
+        None => directory::Snapshot::default(),
     };
     let updated = now_utc();
     let mut contacts = 0;
@@ -37,6 +37,14 @@ pub(super) fn replace(
             Ok(())
         };
         valid()?;
+        tx.execute("DELETE FROM library_room_pin WHERE account_id=?1",[account])?;
+        let mut pin = tx.prepare("INSERT INTO library_room_pin(account_id,room,server_id,position,updated_at)
+            VALUES (?1,?2,?3,?4,?5)")?;
+        for (room, ids) in pins {
+            for (position, id) in ids.iter().enumerate() {
+                pin.execute((account,&room,id,position,&updated))?;
+            }
+        }
         tx.execute("DELETE FROM library_directory WHERE account_id=?1",[account])?;
         let mut insert=tx.prepare("INSERT INTO library_directory(account_id,room,username,display_name,kind,nickname,remark,alias,room_name,updated_at)
             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)")?;

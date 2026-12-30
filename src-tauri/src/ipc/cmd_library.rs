@@ -111,10 +111,46 @@ pub struct PageQuery {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct RoomPin {
+    pub id: i64,
+    pub group_id: String,
+    pub sender: Option<String>,
+    pub text: String,
+    pub updated_at: String,
+}
+
+// 先找群置顶编号，再通过唯一键查本机消息。只取当前可读正文，不使用快照中的消息副本。
+pub(super) fn room_pins(db: &Db, account: &str, group: &str) -> AppResult<Vec<RoomPin>> {
+    db.with(|conn| {
+        let mut stmt = conn.prepare_cached(&format!(
+            "SELECT msg.id,msg.group_id,msg.sender_name,
+                    CASE WHEN msg.text_decoded THEN substr(msg.body,1,120) ELSE '' END,p.updated_at
+             FROM library_room_pin p
+             CROSS JOIN (SELECT {HISTORY_COLUMNS},account_id,server_id FROM msg) msg
+             WHERE p.account_id=?1 AND p.room=?2 AND msg.dedupe_key='s:'||p.server_id
+               AND msg.server_id=p.server_id AND msg.group_id=p.room AND msg.source='builtin'
+               AND msg.withdraw_at IS NULL AND msg.is_system=0 AND {HISTORY_SCOPE}
+             ORDER BY p.position"
+        ))?;
+        let rows = stmt.query_map((account,group), |r| Ok(RoomPin {
+            id: r.get(0)?,
+            group_id: r.get(1)?,
+            sender: r.get(2)?,
+            text: r.get(3)?,
+            updated_at: crate::util::to_local_string(&r.get::<_,String>(4)?),
+        }))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    })
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Page {
     pub items: Vec<Entry>,
     pub older: bool,
     pub newer: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pins: Vec<RoomPin>,
 }
 
 fn invalid() -> AppError {
@@ -122,13 +158,18 @@ fn invalid() -> AppError {
 }
 
 #[tauri::command(async)]
-pub fn library_page(window: tauri::WebviewWindow, state: State<'_, AppState>, query: PageQuery) -> AppResult<Page> {
+pub fn library_page(window: tauri::WebviewWindow, state: State<'_, AppState>, query: PageQuery, include_pins: Option<bool>) -> AppResult<Page> {
     ensure_unlocked(&state)?;
     let account = state.account();
     ensure_access(&state)?;
     let mut result = page(&state.db, &account, &query)?;
     if window.label() == "library" {
         state.db.with(|conn| super::cmd_export::archive::links::attach(conn, &account, &mut result.items))?;
+        if include_pins == Some(true) {
+            if let Some(group) = query.group_id.as_deref().filter(|id| id.ends_with("@chatroom")) {
+                result.pins = room_pins(&state.db, &account, group)?;
+            }
+        }
     }
     ensure_access(&state)?;
     if account != state.account() {
@@ -321,11 +362,11 @@ pub(super) fn page(db: &Db, account: &str, q: &PageQuery) -> AppResult<Page> {
             let (prev,older)=fetch("<=",limit-next.len(),false)?;
             if prev.first().map(|v|v.item.id)!=Some(id) { return Err(AppError::new(ErrCode::NotFound)); }
             next.extend(prev);
-            return Ok(Page {items:next,older,newer});
+            return Ok(Page {items:next,older,newer,pins:Vec::new()});
         }
         let forward=q.after.is_some();
         let (items,more)=fetch(if forward {">"} else {"<"},limit,forward)?;
-        Ok(Page{items,older:forward||more,newer:q.before.is_some() || (forward&&more)})
+        Ok(Page{items,pins:Vec::new(),older:forward||more,newer:q.before.is_some() || (forward&&more)})
     })
 }
 

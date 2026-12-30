@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { AppWindow, ArrowDown, ArrowLeft, BookmarkPlus, CalendarDays, ChartNoAxesCombined, ChevronRight, Copy, Download, FileText, History, Image, Link2, ListChecks, ListPlus, LocateFixed, MessageCircle, MessagesSquare, RefreshCw, Search, SlidersHorizontal, Sparkles, Star, UsersRound, X } from 'lucide-react';
+import { AppWindow, ArrowDown, ArrowLeft, BookmarkPlus, CalendarDays, ChartNoAxesCombined, ChevronDown, ChevronRight, Copy, Download, FileText, History, Image, Link2, ListChecks, ListPlus, LocateFixed, MessageCircle, MessagesSquare, Pin, RefreshCw, Search, SlidersHorizontal, Sparkles, Star, UsersRound, X } from 'lucide-react';
 import { invokeCmd } from '../ipc/client';
-import type { GroupView, LibraryConversation, LibraryMessage, LibraryPage, LibraryQuery } from '../ipc/contract';
+import type { GroupView, LibraryConversation, LibraryMessage, LibraryPage, LibraryQuery, RoomPin } from '../ipc/contract';
 import { categories, filterRange, localStamp, mergeMessages, messageTitle, readableError, type LibraryArea } from './libraryModel';
 import { MessageActions } from './MessageActions';
 import { Avatar } from './Avatar';
@@ -40,6 +40,35 @@ function ChatCard({card,query,copy}:{card:NonNullable<LibraryMessage['card']>;qu
     </details>:title}
   </div>;
 }
+function GroupPins({pins,locate,scroller}:{pins:RoomPin[];locate:(id:number)=>void;scroller:React.RefObject<HTMLDivElement|null>}) {
+  const [open,expand]=useState(false);
+  const toggle=useRef<HTMLButtonElement>(null);
+  const atBottom=useRef(false);
+  const change=(next:boolean)=>{
+    const box=scroller.current;
+    atBottom.current=!!box&&box.scrollHeight-box.clientHeight-box.scrollTop<2;
+    expand(next);
+  };
+  useLayoutEffect(()=>{
+    const box=scroller.current;
+    if(atBottom.current&&box)box.scrollTop=box.scrollHeight;
+  },[open,scroller]);
+  const first=pins[0];
+  if(!first)return null;
+  return <section className="lb-pins" aria-label="群置顶消息" onKeyDown={e=>{
+    if(e.key==='Escape'&&open){change(false);toggle.current?.focus();}
+  }}>
+    <button ref={toggle} aria-expanded={open} aria-label="置顶消息" onClick={()=>change(!open)}>
+      <Pin size={15}/><b>置顶消息 · {pins.length}</b>
+      <span>{open?'更新于 '+localStamp(first.updatedAt):first.text||'查看原消息'}</span>
+      <ChevronDown size={16}/>
+    </button>
+    {open&&<div>{pins.map(pin=><button key={pin.id} onClick={()=>locate(pin.id)}>
+      <small>{pin.sender||'未署名'}</small><span>{pin.text||'查看原消息'}</span><LocateFixed size={15}/>
+    </button>)}</div>}
+  </section>;
+}
+
 export function Chat({area,group,anchor,go,notify,catalog,groups,revision,busy,refresh,settings,initialKeyword,history,media}:Props) {
   const {quoteAbove}=useAppearance();
   const chat=area==='chats', gallery=area==='media';
@@ -84,14 +113,14 @@ export function Chat({area,group,anchor,go,notify,catalog,groups,revision,busy,r
     setPending(true);setError('');
     if(start&&end&&start>end){setError('请选择早于结束日期的开始日期');setPending(false);return;}
     try{
-      const next=await invokeCmd('library_page',{query:{...query,...(side?{[side]:cursor}:{around:focus})}});
+      const next=await invokeCmd('library_page',{includePins:flow&&!!selected,query:{...query,...(side?{[side]:cursor}:{around:focus})}});
       if(turn!==req.current)return;
       const box=scroller.current;
       scroll.current=side&&box?{mode:side==='before'&&flow?'older':'stay',height:box.scrollHeight,top:box.scrollTop}:{mode:'init'};
       setPage(previous=>side?mergeMessages(previous,next,side):next);
     }catch(e){if(turn===req.current)setError(readableError(e));}
     finally{if(turn===req.current)setPending(false);}
-  },[query,focus,flow,start,end,catalog.length]);
+  },[query,focus,flow,selected,start,end,catalog.length]);
   useEffect(()=>{
     setPage(emptyPage);setError('');setPending(true);
     const timer=window.setTimeout(()=>void load(),query.keyword?190:0);
@@ -156,6 +185,8 @@ export function Chat({area,group,anchor,go,notify,catalog,groups,revision,busy,r
         <button className="lb-icon" aria-label="总结会话" title="总结会话" onClick={()=>go('assistant',resolved)}><Sparkles/></button>
         <button className="lb-icon" aria-label="导出记录" title="导出记录" onClick={()=>go('export',resolved)}><Download/></button>
       </header>
+      {flow&&!showFilters&&current?.kind==='group'&&page.pins?.[0]?.groupId===current.id&&
+        <GroupPins key={current.id} pins={page.pins} scroller={scroller} locate={id=>go('chats',current.id,id)}/>}
       {showFilters&&<div className="lb-filters">
         <label className="lb-find"><Search/><input autoFocus aria-label="检索正文" placeholder={chat?'搜索当前会话':'输入消息关键词'} value={keyword} onChange={e=>search(e.target.value)}/></label>
         {(chat||area==='search')&&keyword.trim()&&<button className="lb-icon" aria-label="保存搜索" title="保存关键词和会话范围" onClick={()=>void saveSearch()}><BookmarkPlus/></button>}

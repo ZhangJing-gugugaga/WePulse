@@ -474,6 +474,53 @@ fn directory_names_follow_selected_chat_and_refresh_incremental_exports() {
 }
 
 #[test]
+fn group_pins_match_only_visible_originals_and_follow_snapshot_lifetime() {
+    let (state, home, _) = fixture();
+    let path = home.0.join("pins.db");
+    let source = rusqlite::Connection::open(&path).unwrap();
+    // 置顶 5、4、1。1 属于另一个会话，4 是含撤回引用的回复。
+    source.execute_batch("CREATE TABLE contact(username TEXT,local_type INTEGER);
+        INSERT INTO contact VALUES('g@chatroom',2);
+        CREATE TABLE chat_room_info_detail(username_ TEXT,ext_buffer_ BLOB);
+        INSERT INTO chat_room_info_detail VALUES('g@chatroom',X'0A0C0A0218050A0218040A021801'),
+            ('hidden',X'0A040A021801');").unwrap();
+    let apply = || directory::replace(&state, "me", Some(std::slice::from_ref(&path))).unwrap();
+    let change = |sql: &str| state.db.with(|db| { db.execute_batch(sql)?; Ok(()) }).unwrap();
+    let pins = || crate::ipc::cmd_library::room_pins(&state.db, "me", "g@chatroom").unwrap();
+    let count = || state.db.with(|db| {
+        Ok(db.query_row("SELECT count(*) FROM library_room_pin", [], |r| r.get::<_,usize>(0))?)
+    }).unwrap();
+    change("UPDATE msg SET server_id=substr(dedupe_key,3);
+        UPDATE msg SET group_id='g@chatroom' WHERE dedupe_key='s:4';");
+    assert!(pins().is_empty());
+    apply();
+    assert_eq!(count(), 3);
+    let list = pins();
+    assert_eq!(list.len(), 2);
+    assert_eq!(list[0].text, "小组会议");
+    assert_eq!(list[1].text, "这条引用");
+    assert!(crate::ipc::cmd_library::room_pins(&state.db, "another", "g@chatroom").unwrap().is_empty());
+    change("UPDATE msg SET withdraw_at='now' WHERE dedupe_key='s:5';
+        UPDATE msg SET source='import' WHERE dedupe_key='s:4';");
+    assert!(pins().is_empty());
+    change("UPDATE chat_group SET paused=1 WHERE id='g@chatroom';
+        UPDATE chat_group SET paused=0 WHERE id='g@chatroom';");
+    assert_eq!(count(), 0);
+    apply();
+    assert_eq!(count(), 3);
+    for blob in ["0A00", "FF", "0A080A0218050A021805", "0A040A021800"] {
+        source.execute_batch(&format!("UPDATE chat_room_info_detail SET ext_buffer_=X'{blob}'")).unwrap();
+        apply();
+        assert_eq!(count(), 0);
+    }
+    source.execute_batch("UPDATE chat_room_info_detail SET ext_buffer_=X'0A040A021805'").unwrap();
+    apply();
+    assert_eq!(count(), 1);
+    directory::replace(&state, "me", None).unwrap();
+    assert_eq!(count(), 0);
+}
+
+#[test]
 fn roster_roles_use_explicit_ids_and_flags_before_pagination_and_export() {
     let (state, home, _) = fixture();
     let path = home.0.join("roles.db");

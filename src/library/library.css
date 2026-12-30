@@ -110,6 +110,17 @@ html[data-pale=false] .library-root{--lib-soft:color-mix(in oklab,var(--lib-bg) 
 .lb-filters .lb-find{flex:1;min-width:160px}
 .lb-filters select{max-width:180px}
 .lb-dates{font-size:12px;color:var(--lib-muted)}
+.lb-pins{margin:0 22px 10px;background:var(--lb-over);border-radius:var(--lb-radius);font-size:13px;min-width:0}
+.lb-pins button{width:100%;padding:9px 12px;gap:10px;text-align:left;border-radius:var(--lb-radius)}
+.lb-pins button:hover{background:var(--lb-over)}
+.lb-pins button>span,.lb-pins button>small{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.lb-pins button>span{flex:1}
+.lb-pins button>small{max-width:28%}
+.lb-pins button>b,.lb-pins button>svg:first-child{color:var(--lib-accent)}
+.lb-pins button>svg:last-child{color:var(--lib-muted)}
+.lb-pins button[aria-expanded=true] svg:last-child{transform:rotate(180deg)}
+.lb-pins>div{max-height:min(24vh,180px);overflow:auto;padding:0 3px 3px}
+@media(prefers-reduced-motion:no-preference){.library-root[data-still=false] .lb-pins button>svg:last-child{transition:transform .16s ease-out}}
 .lb-scroll{flex:1;min-height:0;overflow:auto;overflow-anchor:none;padding:4px 24px 24px;overscroll-behavior:contain}
 .lb-scroll .lb-empty{height:88%}
 .lb-gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(205px,1fr));gap:12px;align-content:start}

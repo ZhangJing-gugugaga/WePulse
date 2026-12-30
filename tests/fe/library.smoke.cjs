@@ -176,7 +176,18 @@ async function run(){
     const common=dlg.getByRole('region',{name:'共同群聊'});
     await common.getByRole('button',{name:/开发群/}).waitFor();
     assert.equal(await common.getByText(/群主/).count(),0);
+    await common.getByRole('button',{name:/开发群/}).click();
+    const pins=p.getByRole('region',{name:'群置顶消息'});
+    const toggle=pins.getByRole('button',{name:'置顶消息'});
+    await toggle.click();
+    await pins.locator('div button').first().focus();
     await p.keyboard.press('Escape');
+    assert.equal(await toggle.getAttribute('aria-expanded'),'false');
+    assert(await toggle.evaluate(el=>el===document.activeElement));
+    await p.keyboard.press('Enter');
+    await pins.locator('div button').first().click();
+    await p.locator('.lb-message[data-focused=true]').waitFor();
+    await nav('通讯录');
     await click('微信通讯录');
     await p.getByLabel('联系人类型').selectOption('公众号');
     await click('读书简报');

@@ -162,7 +162,7 @@ export function Directory({groups,initial,records,embedded,revision,locate,notif
             <CommonGroups key={revision} memberId={profile.values[1]} locate={locate}/>}
           {canLocate?<button className="lib-btn primary" onClick={()=>locate(profile.group)}>{dataset==='roster'?'查看群聊':'打开聊天记录'}</button>:<small>当前没有授权查看这个会话的聊天记录。</small>}
           {canLocate&&dataset==='directory'&&profile.values[2]==='群聊'&&<button className="lib-btn" onClick={()=>{dialog.current?.close();select('roster');change({dataset:'roster',groupId:profile.group});setFormat('xlsx');}}>查看群名单</button>}
-        </>:<><p>{history?'清除当前账号保存的全部搜索关键词和会话范围，包括筛选条件以外的记录。聊天和待办都会保留。':action==='refresh'?'读取当前微信账号的联系人资料（含未勾选会话的联系人）和已选群的名单，替换本机副本。不会勾选新会话、读取额外的聊天正文或发送给 AI。':'将移除这个账号保存在 WePulse 的全部联系人资料和群名单。已选会话、聊天、待办、导出的文件和微信原始资料都会保留。'}</p>
+        </>:<><p>{history?'清除当前账号保存的全部搜索关键词和会话范围，包括筛选条件以外的记录。聊天和待办都会保留。':action==='refresh'?'读取当前微信账号的联系人资料（含未勾选会话的联系人）和已选群的名单、置顶消息编号，替换本机副本。不会勾选新会话、读取额外的聊天正文或发送给 AI。':'将移除这个账号保存在 WePulse 的全部联系人资料、群名单和置顶消息编号。已选会话、聊天、待办、导出的文件和微信原始资料都会保留。'}</p>
           {problem&&<p className="lb-error" role="alert">{problem}</p>}
           <footer><button className="lib-btn" disabled={busy} onClick={()=>dialog.current?.close()}>取消</button>
           <button className="lib-btn primary" disabled={busy} onClick={()=>void (history?removeSearch():sync())}>{busy?'正在处理…':action==='refresh'?'确认更新':'确认清除'}</button></footer></>}

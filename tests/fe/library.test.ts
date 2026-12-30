@@ -10,6 +10,12 @@ test('跨页去重并保留未翻动一侧的加载状态和更正内容',()=>{
  const fresh={items:[m(4),m(3)],older:true,newer:false};
  assert.deepEqual(mergeMessages(prev,fresh,'after'),{items:[m(4),m(3),m(2)],older:true,newer:false});
 });
+test('聊天翻页采用新的置顶列表，清除或撤回后不沿用旧预览',()=>{
+ const next={items:[m(1)],older:false,newer:true};
+ const pinned={...next,pins:[{id:1,groupId:'chat',text:'原话',updatedAt:'2026-01-01T00:00:00+08:00'}]};
+ assert.equal(mergeMessages(pinned,next,'before').pins,undefined);
+ assert.deepEqual(mergeMessages(next,pinned,'after').pins,pinned.pins);
+});
 test('撤回标记优先于正文，日期包含所选当日最后一秒',()=>{
  assert.equal(messageTitle({...m(1),withdrawn:true}),'消息已撤回');
  assert.deepEqual(filterRange('2026-01-03','2026-01-03'),{from:'2026-01-03T00:00:00',to:'2026-01-03T23:59:59'});

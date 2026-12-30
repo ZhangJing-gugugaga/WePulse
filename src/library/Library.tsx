@@ -40,6 +40,10 @@ export default function Library(){
   const [busy,setBusy]=useState(false);
   const request=useRef(0);
   const timer=useRef<number|undefined>(undefined);
+  useEffect(()=>{
+    window.clearTimeout(timer.current);
+    setNotice('');
+  },[destination]);
   const notify=useCallback((s:string)=>{
     setNotice(s); window.clearTimeout(timer.current);
     timer.current=window.setTimeout(()=>setNotice(''),3500);

@@ -37,6 +37,72 @@ struct Member {
 
 pub(crate) type Directory = BTreeMap<(String, String), Entry>;
 
+#[derive(Default)]
+pub(crate) struct Snapshot {
+    pub entries: Directory,
+    pub pins: BTreeMap<String, Vec<String>>,
+}
+
+// chat_room_info_detail 的 1.1.3 是原消息的服务端编号。忽略置顶人和快照内的文本。
+#[derive(Message)]
+struct RoomDetail {
+    #[prost(message, repeated, tag = "1")]
+    lists: Vec<PinList>,
+}
+
+#[derive(Message)]
+struct PinList {
+    #[prost(message, repeated, tag = "1")]
+    items: Vec<Pin>,
+}
+
+#[derive(Message)]
+struct Pin {
+    #[prost(uint64, repeated, packed = "false", tag = "3")]
+    ids: Vec<u64>,
+}
+
+fn pin_ids(bytes: &[u8]) -> Option<Vec<String>> {
+    let detail = RoomDetail::decode(bytes).ok()?;
+    let [list] = detail.lists.as_slice() else { return None };
+    let mut ids = Vec::new();
+    let mut unique = HashSet::new();
+    for item in &list.items {
+        let [id] = item.ids.as_slice() else { return None };
+        if *id == 0 || !unique.insert(*id) {
+            return None;
+        }
+        ids.push(id.to_string());
+    }
+    Some(ids)
+}
+
+fn read_pins(db: &Connection, selected: &HashSet<String>, snapshot: &mut Snapshot) -> AppResult<()> {
+    if selected.is_empty() || !has_table(db, "chat_room_info_detail")? {
+        return Ok(());
+    }
+    let columns = columns_of(db, "chat_room_info_detail")?;
+    if !["username_", "ext_buffer_"].iter().all(|key| columns.iter().any(|c| c == *key)) {
+        return Ok(());
+    }
+    let mut stmt = db.prepare(
+        "SELECT username_, ext_buffer_ FROM chat_room_info_detail
+         WHERE typeof(username_)='text' AND typeof(ext_buffer_)='blob'
+         AND length(ext_buffer_) BETWEEN 1 AND 65536",
+    )?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        let room: String = row.get(0)?;
+        if !selected.contains(&room) {
+            continue;
+        }
+        if let Some(ids) = row.get_ref(1)?.as_blob().ok().and_then(pin_ids) {
+            snapshot.pins.insert(room, ids);
+        }
+    }
+    Ok(())
+}
+
 fn unsupported() -> AppError {
     AppError::new(ErrCode::WxSchemaUnsupported)
         .detail("联系人或群名单格式暂不支持，已保留上次的本机资料")
@@ -134,12 +200,14 @@ fn contacts(db: &Connection, people: &mut BTreeMap<String, Entry>) -> AppResult<
     Ok(())
 }
 
-pub(crate) fn read(files: &[PathBuf], selected: &HashSet<String>) -> AppResult<Directory> {
+pub(crate) fn read(files: &[PathBuf], selected: &HashSet<String>) -> AppResult<Snapshot> {
+    let mut snapshot = Snapshot::default();
     let mut people = BTreeMap::new();
     let mut members = Vec::new();
     for path in files {
         let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         contacts(&db, &mut people)?;
+        read_pins(&db, selected, &mut snapshot)?;
         if selected.is_empty() || !has_table(&db, "chat_room")? {
             continue;
         }
@@ -181,7 +249,7 @@ pub(crate) fn read(files: &[PathBuf], selected: &HashSet<String>) -> AppResult<D
             }
         }
     }
-    let mut out = Directory::new();
+    let out = &mut snapshot.entries;
     for (room, member, role) in members {
         let mut entry = people.get(&member.username).cloned().unwrap_or_default();
         entry.kind = role;
@@ -202,5 +270,5 @@ pub(crate) fn read(files: &[PathBuf], selected: &HashSet<String>) -> AppResult<D
             out.insert((String::new(), username), entry);
         }
     }
-    Ok(out)
+    Ok(snapshot)
 }

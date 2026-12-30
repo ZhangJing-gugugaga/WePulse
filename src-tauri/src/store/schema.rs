@@ -5,7 +5,7 @@
 use rusqlite::Connection;
 
 /// 当前迁移版本。
-pub const SCHEMA_VERSION: i64 = 9;
+pub const SCHEMA_VERSION: i64 = 10;
 
 // MD5 只用于兼容图片缓存的文件编号。权限和可见性始终通过原记录校验。
 pub(crate) fn index_image(conn: &Connection, handle: &str, bytes: &[u8]) -> rusqlite::Result<()> {
@@ -105,6 +105,16 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
          WHEN NEW.selected=0 OR NEW.paused=1 OR NEW.policy IN ('paused','intelOnly')
          BEGIN
            DELETE FROM library_directory WHERE account_id=OLD.account_id AND room=OLD.id AND room<>'';
+         END;
+         CREATE TABLE IF NOT EXISTS library_room_pin (
+           account_id TEXT NOT NULL, room TEXT NOT NULL, server_id TEXT NOT NULL,
+           position INTEGER NOT NULL, updated_at TEXT NOT NULL,
+           PRIMARY KEY(account_id,room,server_id),
+           FOREIGN KEY(account_id,room) REFERENCES chat_group(account_id,id) ON DELETE CASCADE);
+         CREATE TRIGGER IF NOT EXISTS revoke_room_pins AFTER UPDATE OF selected,paused,policy ON chat_group
+         WHEN NEW.selected=0 OR NEW.paused=1 OR NEW.policy IN ('paused','intelOnly')
+         BEGIN
+           DELETE FROM library_room_pin WHERE account_id=OLD.account_id AND room=OLD.id;
          END;
          CREATE TABLE IF NOT EXISTS library_archive (
            account_id TEXT NOT NULL, section TEXT NOT NULL, entry_id TEXT NOT NULL,
@@ -303,7 +313,7 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
 
 /// 表数量（测试断言用，sqlite 内部表不计）。
 pub fn business_table_count(conn: &Connection) -> rusqlite::Result<i64> {
-    const TABLES: [&str; 25] = [
+    const TABLES: [&str; 26] = [
         "meta",
         "setting",
         "account",
@@ -328,6 +338,7 @@ pub fn business_table_count(conn: &Connection) -> rusqlite::Result<i64> {
         "library_image",
         "library_avatar",
         "library_directory",
+        "library_room_pin",
         "library_search",
     ];
     let mut count = 0;
@@ -351,7 +362,7 @@ mod tests {
         let conn = Connection::open_in_memory().expect("内存库");
         migrate(&conn).expect("第一次迁移");
         migrate(&conn).expect("第二次迁移（幂等）");
-        assert_eq!(business_table_count(&conn).expect("统计表数"), 25);
+        assert_eq!(business_table_count(&conn).expect("统计表数"), 26);
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .expect("读版本");

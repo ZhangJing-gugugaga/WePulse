@@ -551,8 +551,16 @@ export interface LibraryConversation {
   latestId?: number | null;
   mine: boolean;
 }
+export interface RoomPin {
+  id: number;
+  groupId: string;
+  sender?: string | null;
+  text: string;
+  updatedAt: string;
+}
 export interface LibraryPage {
   items: LibraryMessage[];
+  pins?: RoomPin[];
   older: boolean;
   newer: boolean;
 }
@@ -906,7 +914,7 @@ export interface CommandMap {
   library_open: { args: Record<string, never>; result: void };
   library_catalog: { args: Record<string, never>; result: LibraryConversation[] };
   library_calendar: { args: { groupId: string; month: string }; result: LibraryCalendar };
-  library_page: { args: {query: LibraryQuery}; result: LibraryPage };
+  library_page: { args: {query: LibraryQuery; includePins?: boolean}; result: LibraryPage };
   library_star: { args: {id: number; enabled: boolean}; result: void };
   analytics_report: { args: {query: import('../library/analyticsTypes').AnalyticsQuery}; result: import('../library/analyticsTypes').AnalyticsReport };
   analytics_save: { args: {file: import('../library/analyticsTypes').AnalyticsSave}; result: boolean };

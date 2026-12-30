@@ -12,8 +12,8 @@ export function mergeMessages(prev: LibraryPage, next: LibraryPage, side: 'befor
   const ids = new Set(next.items.map(m=>m.id));
   const kept = prev.items.filter(m=>!ids.has(m.id));
   return side === 'before'
-    ? { items: [...kept,...next.items], older: next.older, newer: prev.newer }
-    : { items: [...next.items,...kept], older: prev.older, newer: next.newer };
+    ? { ...next, items: [...kept,...next.items], newer: prev.newer }
+    : { ...next, items: [...next.items,...kept], older: prev.older };
 }
 
 export function localStamp(iso?: string|null, short=false) {

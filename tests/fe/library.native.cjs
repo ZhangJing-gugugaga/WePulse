@@ -202,6 +202,10 @@ d.executemany("INSERT INTO library_directory(account_id,room,username,display_na
   ('trial@chatroom','quiet','未发言成员','管理员','演示昵称','未发言成员',time(-4))])
 sql="INSERT INTO msg(account_id,group_id,source,dedupe_key,sent_at,sent_at_utc,sender_id,sender_name,type_code,text,inserted_at) VALUES(?,?,'builtin',?,?,?,?,?,1,?,?)"
 d.executemany(sql,(('sample-a','trial@chatroom','candidate-'+str(i),time(i-12000),time(i-12000),'sample-a' if i%2 else 'peer','我' if i%2 else '项目组','演示归档 '+str(i),time(-2)) for i in range(12000)))
+for pos,i,body in [(0,20,'周五前提交排期表，标明每个里程碑的负责人'),(1,5200,'确认第二轮校对时间')]:
+ sid=str(9007199254740993+i)
+ d.execute("UPDATE msg SET server_id=?,dedupe_key=?,text=? WHERE dedupe_key=?",(sid,'s:'+sid,body,'candidate-'+str(i)))
+ d.execute("INSERT INTO library_room_pin VALUES('sample-a','trial@chatroom',?,?,?)",(sid,pos,time(-4)))
 d.execute("UPDATE msg SET server_id='70111',type_code=3,text='[图片]' WHERE dedupe_key='candidate-11990'")
 for i,(sub,body) in enumerate([(19,'[聊天记录] 小陈：样书发去校对了\\n小周：明天反馈'),(6,'[文件] 样书终版.pdf (256 B)'),(5,'[文章] 样书阅读 — 出版社 https://example.org/book'),(33,'样书预约')]):
  d.execute("UPDATE msg SET server_id=?,type_code=49,type_full=?,text=? WHERE dedupe_key=?",(str(86000+i),(sub<<32)+49,body,'candidate-'+str(11980+i)))
@@ -339,6 +343,38 @@ d.commit()`);
     await details.getByText('对方先开口').waitFor();
     await p.keyboard.press('Escape');
     await session('交付计划群');
+    const panelPins=p.getByRole('region',{name:'群置顶消息'});
+    const chatScroll=p.locator('.lb-scroll');
+    const bottomGap=()=>chatScroll.evaluate(el=>el.scrollHeight-el.scrollTop-el.clientHeight);
+    assert.equal(await p.locator('.lb-notice').count(),0);
+    await panelPins.waitFor();
+    assert((await bottomGap())<2);
+    await click(panelPins,'置顶消息');
+    assert.equal(await panelPins.getByRole('button').count(),3);
+    assert((await bottomGap())<2);
+    await p.waitForFunction(()=>!document.querySelector('.lb-pins button>svg:last-child').getAnimations().length);
+    if(process.env.WEPULSE_SCREEN_DIR)await p.screenshot({path:path.join(process.env.WEPULSE_SCREEN_DIR,'group-pins.png')});
+    await panelPins.getByText('确认第二轮校对时间').click();
+    const original=p.locator('.lb-message[data-focused=true]').filter({hasText:'确认第二轮校对时间'});
+    await original.hover();
+    const reading=await chatScroll.evaluate(el=>el.scrollTop);
+    assert(reading>0&&(await bottomGap())>10);
+    await click(panelPins,'置顶消息');
+    assert.equal(await chatScroll.evaluate(el=>el.scrollTop),reading);
+    await p.keyboard.press('Escape');
+    assert.equal(await chatScroll.evaluate(el=>el.scrollTop),reading);
+    await original.hover();
+    await click(original,'转为待办');
+    const pinnedDialog=p.getByRole('dialog',{name:'原话与待办'});
+    assert.equal(await pinnedDialog.getByLabel('待办标题').inputValue(),'确认第二轮校对时间');
+    await click(pinnedDialog,'加入待办');
+    await pinnedDialog.getByText('已关联的待办').waitFor();
+    await p.keyboard.press('Escape');
+    await nav('待办清单');
+    await p.locator('.lb-tasks .wp-row').filter({hasText:'确认第二轮校对时间'}).waitFor();
+    await nav('聊天记录');await session('交付计划群');
+    await panelPins.waitFor();
+    console.log('PASS native group pins → original message beyond first page → linked task');
     const calendar=p.getByRole('dialog',{name:'聊天日历'});
     const dateStart=Date.now();
     await click(p,'按日期跳转');
@@ -724,6 +760,7 @@ with zipfile.ZipFile(file) as z:
     await nav('账号与消息通知');
     await p.locator('.lb-account:not(:disabled)').click();
     await p.getByText('仅第二个账号可见',{exact:true}).first().waitFor();
+    assert.equal(await panelPins.count(),0);
     await nav('通讯录');await click(p,'群名单');
     await p.getByText('没有匹配的群名单').waitFor();
     await nav('其他资料');await click(p,'搜索记录');
