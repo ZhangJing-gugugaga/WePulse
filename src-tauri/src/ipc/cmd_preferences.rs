@@ -50,6 +50,17 @@ fn flags(state: &AppState, account: &str) -> AppResult<BTreeMap<String, bool>> {
 }
 
 impl Mute {
+    fn known(&self, state: &AppState, account: &str) -> AppResult<BTreeMap<String, bool>> {
+        Ok(flags(state, account)?.into_iter().filter_map(|(id, flag)| {
+            let muted = if id.ends_with("@chatroom") {
+                self.group_value? == flag
+            } else {
+                flag
+            };
+            Some((id, muted))
+        }).collect())
+    }
+
     fn excluded(&self, state: &AppState, account: &str, push: bool) -> AppResult<HashSet<String>> {
         let (include, exceptions) = if push {
             (self.push_muted, &self.push_exceptions)
@@ -59,15 +70,15 @@ impl Mute {
         if include {
             return Ok(HashSet::new());
         }
-        Ok(flags(state, account)?.into_iter().filter_map(|(id, flag)| {
-            let muted = if id.ends_with("@chatroom") {
-                self.group_value == Some(flag)
-            } else {
-                flag
-            };
-            (muted && !exceptions.contains(&id)).then_some(id)
-        }).collect())
+        Ok(self.known(state, account)?.into_iter()
+            .filter_map(|(id, muted)| (muted && !exceptions.contains(&id)).then_some(id))
+            .collect())
     }
+}
+
+// 微信原始状态不随 WePulse 例外名单或通知开关变化。
+pub(super) fn known_mutes(state: &AppState, account: &str) -> AppResult<BTreeMap<String, bool>> {
+    read_alerts(state, account)?.mute.known(state, account)
 }
 
 pub(super) fn muted_for_push(state: &AppState, account: &str) -> AppResult<HashSet<String>> {

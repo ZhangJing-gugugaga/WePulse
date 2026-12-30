@@ -834,8 +834,62 @@ fn official_python_mcp_client() {
     state.db.with(|db| {
         let id = Uuid::new_v4().to_string();
         db.execute("INSERT INTO library_avatar VALUES('acct','a@chatroom','user',?1,'image/png',X'010203')", [&id])?;
+        db.execute_batch("INSERT INTO chat_group(account_id,id,name,selected,first_seen_at,updated_at)
+            VALUES('acct','gh_pay','微信支付',1,'','');
+            UPDATE msg SET type_code=49,type_full=(19 << 32)+49,server_id='802',text='[聊天记录] 会议纪要' WHERE id=2;
+            INSERT INTO library_star VALUES('acct',3,'now');
+            INSERT INTO library_directory(account_id,room,username,display_name,kind,nickname,remark,alias,room_name,updated_at,notice_flag)
+              VALUES ('acct','','a@chatroom','甲','群聊','','','','','',1),
+                ('acct','','gh_pay','微信支付','公众号','','','','','',NULL),
+                ('acct','a@chatroom','user','小周','成员','','','','','',NULL);")?;
+        let stamp: i64 = db.query_row("SELECT unixepoch('2025-11-04T10:00:00Z')", [], |r| r.get(0))?;
+        for (key, code, types) in [
+            ("901", 3, &["image/png"][..]),
+            ("902", 47, &["image/gif"]),
+            ("903", 34, &["audio/wav"]),
+            ("904", 43, &["video/mp4", "image/png"]),
+            ("post", 0, &["image/png", "video/mp4"]),
+            ("saved", 0, &[]),
+        ] {
+            let (section, owner) = match key {
+                "post" => ("moments", "acct"),
+                "saved" => ("favorites", "user"),
+                _ => ("media", "gh_pay"),
+            };
+            let attachments: Vec<_> = types.iter().map(|mime|
+                json!({"handle":Uuid::new_v4().to_string(),"mime":mime,"size":3})
+            ).collect();
+            let mut entry = json!({"id":key,"username":owner,"author":"示例","timestamp":stamp,
+                "day":"2025-11-04","text":"样书","kind":"article","comments":[],"likes":[],
+                "missing":0,"media":attachments});
+            if code != 0 {
+                db.execute("INSERT INTO msg(account_id,group_id,source,dedupe_key,sent_at,sent_at_utc,
+                    sender_id,sender_name,type_code,text,inserted_at,server_id)
+                    VALUES('acct','gh_pay','builtin',?1,'2025-11-04T10:00:00Z','2025-11-04T10:00:00Z',
+                    'user','示例',?2,'收款通知','',?1)", (key,code))?;
+                entry["origin"] = json!({"message":key,"sender":"user"});
+            }
+            db.execute("INSERT INTO library_archive VALUES('acct',?1,?2,?3,'示例',?4,'样书',?5)",
+                (section,key,stamp,owner,entry.to_string()))?;
+            for file in attachments {
+                let handle = file["handle"].as_str().unwrap();
+                db.execute("INSERT INTO library_media VALUES('acct',?1,?2,?3,X'010203')",
+                    (section,key,handle))?;
+                if key == "901" {
+                    crate::store::schema::index_image(db,handle,&[1,2,3])?;
+                }
+            }
+        }
         Ok(())
     }).unwrap();
+    let sessions = |api: &Service| query::dispatch(&state, api, "/api/v1/sessions", "GET", &json!({"keyword":"甲"})).unwrap();
+    api.directory = true;
+    assert_eq!(sessions(&api)["items"][0]["isMuted"], Value::Null);
+    api.directory = false;
+    let key = format!("message.alert.{}", crate::ipc::cmd_preferences::token("acct"));
+    let preferences = json!({"enabled":false,"only":false,"groups":[],
+        "mute":{"groupValue":true,"pushExceptions":["a@chatroom"]}});
+    settings_repo::set(&state.db, &key, &preferences.to_string()).unwrap();
     probe_official_client(&state, &mut api, "default");
     api.chat_media = true;
     api.archives = true;

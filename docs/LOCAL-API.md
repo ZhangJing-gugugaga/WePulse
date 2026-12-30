@@ -14,7 +14,7 @@
 |路径|用途|
 |---|---|
 |/accounts|当前账号|
-|/sessions、/contacts|按 keyword、order、offset 和 limit 筛选会话与联系人。contacts 默认查询已选会话，单独允许通讯录后改查本机联系人资料，支持 usernames 批量精确匹配，最多 2000 个|
+|/sessions、/contacts|按 keyword、order、offset 和 limit 筛选会话与联系人。sessions 的 isMuted 需额外允许通讯录，返回上次更新时识别到的微信免打扰状态。无授权、没有资料或群聊尚未核对时为 null，通知例外不改变原始状态。contacts 默认查询已选会话，单独允许通讯录后改查本机联系人资料，支持 usernames 批量精确匹配，最多 2000 个|
 |/sessions/{session_id}/messages|ChatLab 0.0.2 增量同步。since 不含该秒，end 包含该秒。依据 sync.nextSince 和 sync.hasMore 继续，同秒不拆页|
 |/messages、/search|前者需要 username 或 talker，后者需要 query 或 keyword。支持 start、end、sender_id、limit 和 offset|
 |/context、/anchor、/item|按 anchor_id 查看上下文、按日期定位、按本地 id 查单条消息|
@@ -74,6 +74,6 @@
 cargo test --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc -j 1 --lib -- official_python_mcp_client --ignored --nocapture
 ```
 
-测试以合成资料分别启动默认权限和额外授权的回环服务，临时令牌通过标准输入传给客户端，不经过剪贴板。核对初始化、工具清单、只读声明、会话列表、群名单来源、搜索分页、年度卡片、会话摘要、未选会话、跨账号拒绝以及头像授权与下载。测试只覆盖其中一部分工具的实际调用。
+测试以合成资料分别启动默认权限和额外授权的回环服务，临时令牌通过标准输入传给客户端，不经过剪贴板。核对初始化、工具清单、只读声明、会话列表、群名单来源、搜索分页、年度卡片、会话摘要、未选会话、跨账号拒绝以及头像授权与下载。两种模式分别实际调用全部 37 和 55 个公开工具，检查目录与调用集合相等。覆盖合并转发标题、标星和收藏分离、公众号、朋友圈、图片与音视频附件的类型及下载内容等合成案例。附件使用测试字节，不代表真实文件解码或所有参数组合都已验证。
 
 暂未开放局域网、微信消息发送、任意路径导出或远端媒体代理。需要 HTTP 客户端联调的参数及实际覆盖以本机版本为准。

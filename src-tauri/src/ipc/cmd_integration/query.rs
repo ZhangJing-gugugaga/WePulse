@@ -151,6 +151,11 @@ fn session_values(
         None | Some("desc") => {}
         _ => return Err(INVALID),
     }
+    let mutes = if !contacts && api.directory {
+        crate::ipc::cmd_preferences::known_mutes(state, &api.account).map_err(|_| DENIED)?
+    } else {
+        Default::default()
+    };
     let total = rows.len();
     let items:Vec<_>=rows.into_iter().skip(offset).take(limit).map(|s|{
         let kind=if s.id.starts_with("gh_"){"official"}else{conversation_type(&s.id)};
@@ -163,7 +168,7 @@ fn session_values(
             item["preview"]=json!(s.preview);
             item["lastTimestamp"]=json!(timestamp);
             item["unreadCount"]=Value::Null;
-            item["isMuted"]=Value::Null;
+            item["isMuted"]=json!(mutes.get(&s.id));
         }
         item
     }).collect();
