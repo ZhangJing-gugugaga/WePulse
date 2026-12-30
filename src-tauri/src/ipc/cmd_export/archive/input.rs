@@ -23,6 +23,32 @@ fn field(item: &Value, keys: &[&str]) -> String {
         })
         .unwrap_or_default()
 }
+// 只保留收藏条目中的可展示文字。子项不能授权读取文件、链接或其他聊天。
+fn favorite_parts(row: &Value) -> AppResult<Vec<FavoritePart>> {
+    let Some(list) = ["parts", "messages", "dataItems", "items"].iter()
+        .find_map(|&key| row[key].as_array()) else { return Ok(vec![]); };
+    if list.len() > 500 {
+        return Err(invalid("单条收藏最多包含 500 条明细。"));
+    }
+    let mut parts = Vec::new();
+    for item in list {
+        if ["withdrawn", "revoked", "isRevoked", "deleted"].iter()
+            .any(|&key| item[key] == true || item[key] == 1 || item[key] == "1" || item[key] == "true")
+            || !field(item, &["withdrawAt", "withdraw_at"]).is_empty()
+        {
+            continue;
+        }
+        let author = field(item, &["author", "senderName", "sourceName", "from", "sender"]);
+        let text = item.as_str().map(|s| s.trim().to_owned()).unwrap_or_else(||
+            field(item, &["text", "content", "description", "dataDesc", "title", "summary"]));
+        if author.len() > 512 { return Err(invalid_archive()); }
+        if !text.is_empty() {
+            parts.push(FavoritePart { author, text });
+        }
+    }
+    Ok(parts)
+}
+
 fn interactions(row: &Value, key: &str) -> Vec<String> {
     row[key]
         .as_array()
@@ -298,7 +324,13 @@ fn parse(root: Value, section: Section, account: &str, mut zip: Option<Zip>) -> 
                 "contentDesc",
             ],
         );
+        let mut parts = vec![];
+        let mut source_chat = String::new();
         if section == Section::Favorites {
+            parts = favorite_parts(row)?;
+            source_chat = field(row, &["sourceChat", "source_chat", "chatName"]);
+            if source_chat.len() > 512 { return Err(invalid_archive()); }
+            if text.is_empty() { text = field(row, &["summary"]); }
             let link = field(row, &["url", "link"]);
             if (link.starts_with("https://") || link.starts_with("http://"))
                 && !text.contains(&link)
@@ -330,6 +362,7 @@ fn parse(root: Value, section: Section, account: &str, mut zip: Option<Zip>) -> 
             })
             .or_else(|| {
                 chrono::NaiveDateTime::parse_from_str(&date, "%Y-%m-%d %H:%M:%S")
+                    .or_else(|_| chrono::NaiveDateTime::parse_from_str(&date, "%Y-%m-%d %H:%M"))
                     .ok()?
                     .and_local_timezone(Local)
                     .earliest()
@@ -384,6 +417,9 @@ fn parse(root: Value, section: Section, account: &str, mut zip: Option<Zip>) -> 
                 chat_id.clone()
             };
         }
+        if section == Section::Favorites && author.is_empty() {
+            author = field(row, &["from"]);
+        }
         if author.is_empty() {
             author = username.clone();
         }
@@ -396,7 +432,7 @@ fn parse(root: Value, section: Section, account: &str, mut zip: Option<Zip>) -> 
         if username.is_empty()
             || author.len() > 512
             || username.len() > 512
-            || (text.is_empty() && paths.is_empty() && transcript.is_empty())
+            || (text.is_empty() && paths.is_empty() && transcript.is_empty() && parts.is_empty())
         {
             return Err(invalid_archive());
         }
@@ -410,6 +446,11 @@ fn parse(root: Value, section: Section, account: &str, mut zip: Option<Zip>) -> 
                 text.clone()
             } else {
                 format!("{text}\n[语音转写] {transcript}")
+            };
+            let identity = if parts.is_empty() && source_chat.is_empty() {
+                identity
+            } else {
+                serde_json::to_string(&(&identity, &source_chat, &parts))?
             };
             id = digest(
                 serde_json::to_string(&(&username, timestamp, &identity, &paths))?.as_bytes(),
@@ -489,6 +530,8 @@ fn parse(root: Value, section: Section, account: &str, mut zip: Option<Zip>) -> 
             day,
             kind,
             text,
+            source_chat,
+            parts,
             likes: interactions(row, "likes"),
             comments: interactions(row, "comments"),
             origin,
@@ -529,6 +572,14 @@ pub(super) fn save_batch(
             let key=params![account,section.key(),e.id];
             let existing:Option<String>=tx.query_row("SELECT MAX(username) FROM library_archive WHERE account_id=?1 AND section=?2 AND entry_id=?3",key,|r|r.get(0))?;
             if existing.as_ref().is_some_and(|name|*name!=e.username){return Err(invalid("档案中的记录编号和已有作者冲突。"));}
+            if existing.is_some() && section == Section::Favorites {
+                let (count,source):(usize,String)=tx.query_row("SELECT COALESCE(json_array_length(record,'$.parts'),0),
+                    COALESCE(json_extract(record,'$.sourceChat'),'') FROM library_archive
+                    WHERE account_id=?1 AND section=?2 AND entry_id=?3",key,|r|Ok((r.get(0)?,r.get(1)?)))?;
+                if count>e.parts.len() || (!source.is_empty() && source!=e.source_chat) {
+                    return Err(invalid("同编号收藏的来源不同或明细减少，已保留原有资料。请核对后再导入。"));
+                }
+            }
             added+=usize::from(existing.is_none());
             let old:usize=tx.query_row("SELECT COUNT(*) FROM library_media WHERE account_id=?1 AND section=?2 AND entry_id=?3",key,|r|r.get(0))?;
             if old>e.media.len(){return Err(invalid("此次档案缺少此前保存的附件，已保留原有资料。请选择含完整附件的 ZIP。"));}

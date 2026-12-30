@@ -141,7 +141,7 @@ pub(super) fn render(
                 w,
                 r#"<article class="post"><header><strong>{}</strong><time>{at}</time></header><p>{}</p>"#,
                 escaped(&e.author),
-                escaped(&e.text_with_voice())
+                escaped(&e.display_text())
             )?;
             reader::attachments(&mut w, e.media.iter().zip(&paths).map(|(file, path)| {
                 (path.as_str(), file.mime.as_str(), file.live, "")
@@ -168,7 +168,7 @@ pub(super) fn render(
                 "{}{} · {at}\n\n{}\n",
                 if md { "## " } else { "" },
                 clean(&e.author),
-                clean(&e.text_with_voice())
+                clean(&e.display_text())
             )?;
             for (m, p) in e.media.iter().zip(paths) {
                 if md {

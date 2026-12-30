@@ -525,6 +525,55 @@ fn voice_review_is_scoped_persistent_and_searchable_in_all_exports() {
     assert!(list(&query).is_empty());
 }
 #[test]
+fn favorite_parts_keep_source_order_search_export_and_author_boundaries() {
+    let (dir, state, _) = fixture();
+    let path = dir.0.join("stars.json");
+    let section = Section::Favorites;
+    let load = |data: Value| {
+        fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+        let batch = input::read(&path, section, "a")?;
+        input::save_batch(&state, "a", section, batch)
+    };
+    let record = json!({"id":"f","time":"2026-10-01 10:30","from":"小林","type":"聊天记录",
+        "summary":"讨论纪要","source_chat":"样书组","messages":[
+           {"senderName":"小田","content":"请确认纸张 <script>"},
+           {"senderName":"小吴","text":"撤回原话","withdrawn":true},
+           {"author":"小周","text":"周三回复"}]});
+    load(json!({"favorites":[record]})).unwrap();
+    let find = |term:&str| read_feed(&state, "a", section, &Query{
+        keyword:Some(term.into()), ..Default::default()
+    }, true).unwrap();
+    assert_eq!(find("样书组").count, 1);
+    assert_eq!(find("撤回原话").count, 0);
+    let feed = find("纸张");
+    assert_eq!(feed.count, 1);
+    let row = json!(feed.items[0]);
+    assert_eq!(row["author"], "小林");
+    assert_eq!(row["sourceChat"], "样书组");
+    assert_eq!(row["parts"][1]["author"], "小周");
+    assert_eq!(row["parts"].as_array().unwrap().len(), 2);
+    for format in ["html","txt","md","json"] {
+        let mut out = vec![];
+        output::render(&mut out,section,&feed.items,format,false).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("样书组") && text.contains("小田") && text.contains("周三回复"));
+        assert!(!text.contains("撤回原话"));
+        if format == "html" { assert!(text.contains("&lt;script&gt;")); }
+        if format == "json" {
+            let data = serde_json::from_str(&text).unwrap();
+            assert_eq!(load(data).unwrap()["added"], 0);
+            assert_eq!(json!(find("纸张").items[0]), row);
+        }
+    }
+    let mut less = record.clone();
+    less["messages"] = json!([]);
+    assert!(load(json!([less])).is_err());
+    assert_eq!(find("纸张").count, 1);
+    state.set_account("b");
+    assert_eq!(read_feed(&state,"b",section,&Query::default(),false).unwrap().count,0);
+}
+
+#[test]
 fn archive_is_scoped_searchable_and_deduplicated() {
     let (_dir, state, path) = fixture();
     assert!(input::read(&path, SNS, "b").is_err());

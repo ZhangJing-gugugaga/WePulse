@@ -237,7 +237,16 @@ async function run(){
     await nav('图片与视频');await click('本机媒体档案');
     await p.locator('.arc-entry').first().waitFor();
     await nav('收藏');await click('微信收藏档案');
-    await p.locator('.arc-entry').first().waitFor();
+    const parts=p.locator('.arc-parts');
+    await parts.locator('summary').waitFor();
+    assert.equal(await parts.getAttribute('open'),null);
+    await p.getByLabel('检索档案').fill('校样');
+    await parts.locator('mark').filter({hasText:'校样'}).waitFor();
+    await click('将第 2 条明细转为待办');
+    assert.equal(await dlg.getByLabel('待办标题').inputValue(),'周五前把校样寄给印厂。');
+    await p.keyboard.press('Escape');
+    await p.getByLabel('检索档案').fill('编辑部');
+    await p.locator('.arc-entry small mark').waitFor();
     await nav('导出中心');await click('朋友圈与档案');
     await p.locator('.arc-head').getByRole('button',{name:/导出/}).click();
     await dlg.getByLabel('文件格式').selectOption('json');

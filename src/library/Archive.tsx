@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Aperture, ArrowLeft, CalendarDays, ChevronLeft, ChevronRight, Download, FolderOpen, Heart, Image, ListPlus, LocateFixed, MessageCircle, Search, Star, Trash2 } from 'lucide-react';
 import { invokeCmd, USE_MOCK } from '../ipc/client';
 import { readableError } from './libraryModel';
+import { Match } from './Match';
 import { VoiceReview, type Clip } from './VoiceReview';
 import { archiveTitles, monthDays, shiftMonth, type ArchiveQuery, type ArchiveSection, type Feed } from './archiveModel';
 import { Dialog, MediaGrid, Preview } from './MediaGrid';
@@ -72,6 +73,8 @@ function Timeline({section,onMediaChanged,back,notify,embedded,entryId,locate}:P
     finally{setBusy(false);}
   }
   const action=(name:typeof dialog)=>{fail('');show(name);};
+  const task=(value:string)=>{edit(value.slice(0,100));action('task');};
+  const term=query.keyword?.trim()??'';
   const controls=<>
     {pendingVoices.length>1&&<button className="lib-btn" disabled={pending} title="本页未转写语音，每次最多 8 段" onClick={()=>review(pendingVoices)}>批量转写 {pendingVoices.length} 段</button>}
     <button className="lib-btn" onClick={()=>action('import')}><FolderOpen/>添加档案</button>
@@ -84,7 +87,7 @@ function Timeline({section,onMediaChanged,back,notify,embedded,entryId,locate}:P
       {!!(feed?.total||feed?.avatars)&&controls}
     </header>
     {!!feed?.total&&<div className="lb-filters">
-      <label className="lb-find"><Search/><input aria-label="检索档案" placeholder={moments?'搜索动态、点赞或评论':'搜索档案'} value={query.keyword||''} onChange={e=>patch({keyword:e.target.value})}/></label>
+      <label className="lb-find"><Search/><input aria-label="检索档案" placeholder={moments?'搜索动态、点赞或评论':section==='favorites'?'搜索收藏、来源或明细':'搜索档案'} value={query.keyword||''} onChange={e=>patch({keyword:e.target.value})}/></label>
       <select aria-label="筛选作者" value={query.username||''} onChange={e=>{setMonth('');patch({username:e.target.value,from:'',to:''});}}><option value="">全部{section==='media'?'来源':'作者'}</option>{Object.entries(feed.authors).map(([id,name])=><option value={id} key={id}>{name}</option>)}</select>
       <div className="lb-dates"><input type="date" aria-label="档案起始日" value={query.from||''} onChange={e=>{patch({from:e.target.value});setMonth(e.target.value.slice(0,7));}}/>至<input aria-label="档案结束日" type="date" value={query.to||''} onChange={e=>patch({to:e.target.value})}/></div>
       {active&&<button className="lb-link" onClick={()=>{setQuery({});setMonth('');}}>{query.entryId?(moments?'查看全部动态':'查看全部媒体'):'重置'}</button>}
@@ -110,8 +113,18 @@ function Timeline({section,onMediaChanged,back,notify,embedded,entryId,locate}:P
             <header><i className="lb-avatar">{Array.from(e.author)[0]}</i>
               <div><button className="arc-author" onClick={()=>patch({username:e.username})}>{e.author}</button>
                 <small>{e.day} · {new Date(e.timestamp*1000).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})}{e.kind&&!/^\d+$/.test(e.kind)?' · '+e.kind:''}</small></div>
-              <button title="转为待办" className="lb-icon" aria-label="从档案添加待办" onClick={()=>{edit((e.media.find(m=>m.transcript)?.transcript||e.text||'查看'+e.author+'的'+label).slice(0,100));action('task');}}><ListPlus/></button></header>
-            {e.text&&<p>{e.text}</p>}
+              <button title="转为待办" className="lb-icon" aria-label="从档案添加待办" onClick={()=>task(e.media.find(m=>m.transcript)?.transcript||e.text||e.parts?.[0]?.text||'查看'+e.author+'的'+label)}><ListPlus/></button></header>
+            {e.text&&<p><Match text={e.text} query={term}/></p>}
+            {e.sourceChat&&<small>来自 <Match text={e.sourceChat} query={term}/></small>}
+            {!!e.parts?.length&&<details className="arc-parts" open={!!term&&e.parts.some(part=>
+              [part.author,part.text].some(s=>s.toLowerCase().includes(term.toLowerCase())))}>
+              <summary><ChevronRight size={15}/>收藏明细 · {e.parts.length} 条</summary>
+              <ol>{e.parts.map((part,index)=><li key={index}>
+                <div>{part.author&&<b><Match text={part.author} query={term}/></b>}
+                  <p><Match text={part.text} query={term}/></p></div>
+                <button className="lb-icon" aria-label={'将第 '+(index+1)+' 条明细转为待办'} title="转为待办" onClick={()=>task(part.text)}><ListPlus/></button>
+              </li>)}</ol>
+            </details>}
             {e.media.length>0&&<MediaGrid files={e.media} section={section}/>}
             {locate&&feed.links?.[e.id]&&<button className="lb-link" onClick={()=>locate(feed.links![e.id]!)}><LocateFixed size={15}/>定位聊天原话</button>}
             {e.media.map((file,i)=>file.mime.startsWith('audio/')&&<div className="arc-written" key={file.handle}>
@@ -130,7 +143,7 @@ function Timeline({section,onMediaChanged,back,notify,embedded,entryId,locate}:P
         {dialog==='import'?<>
           <p>所选资料将保存在当前账号下。相同编号会更新，其他记录保留。仅选择自己有权处理的文件。</p>
           <small>{section==='media'?'选择 ChatLab JSON、JSONL 或含一份记录的 ZIP。包内可附图片、音视频、PDF 和 UTF-8 文本。已选会话的内嵌头像用于聊天和通讯录，清除聊天媒体时一并移除。':
-            '一份 JSON 或根目录含一份 JSON 的 ZIP。每条需包含时间、'+(section==='favorites'?'':'作者、')+'正文或媒体。'}只读取包内附件，不访问外部链接。档案不进入 AI 或待办备份。</small>
+            '一份 JSON 或根目录含一份 JSON 的 ZIP。每条需包含时间、'+(section==='favorites'?'正文、收藏明细或媒体。':'作者、正文或媒体。')}只读取包内附件，不访问外部链接。档案不进入 AI 或待办备份。</small>
         </>:dialog==='clear'?<p>将移除当前账号下全部 {feed?.total} 条{label}档案和所附媒体{feed?.avatars?'及 '+feed.avatars+' 张头像':''}，包含筛选范围以外的记录。原文件、微信和已建待办不受影响。</p>:
           dialog==='task'?<label>待办标题<input autoFocus value={title} maxLength={100} onChange={e=>edit(e.target.value)}/></label>:<>
             <p>保存当前筛选结果，共 {feed?.count} 条，包含所有分页。</p>

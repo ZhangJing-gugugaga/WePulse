@@ -5,6 +5,7 @@ import type { GroupView, LibraryConversation, LibraryMessage, LibraryPage, Libra
 import { categories, filterRange, localStamp, mergeMessages, messageTitle, readableError, type LibraryArea } from './libraryModel';
 import { MessageActions } from './MessageActions';
 import { Avatar } from './Avatar';
+import { Match } from './Match';
 import { ChatCalendar } from './ChatCalendar';
 import { useAppearance } from '../skins/appearance';
 
@@ -20,10 +21,6 @@ const emptyPage:LibraryPage={items:[],older:false,newer:false};
 const ConversationDetails=lazy(()=>import('./ConversationDetails'));
 const MediaGrid=lazy(()=>import('./MediaGrid').then(m=>({default:m.MediaGrid})));
 
-function Match({text,query}:{text:string;query:string}){
-  const i=query?text.toLowerCase().indexOf(query.toLowerCase()):-1;
-  return i<0?<>{text}</>:<>{text.slice(0,i)}<mark>{text.slice(i,i+query.length)}</mark>{text.slice(i+query.length)}</>;
-}
 const cards={file:['文件',FileText],applet:['小程序',AppWindow],history:['聊天记录',MessagesSquare],link:['链接',Link2]} as const;
 function ChatCard({card,query,copy}:{card:NonNullable<LibraryMessage['card']>;query:string;copy:(text:string)=>void}){
   const [name,Icon]=cards[card.kind];

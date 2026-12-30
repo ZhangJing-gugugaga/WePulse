@@ -60,6 +60,12 @@ impl Media {
     }
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+struct FavoritePart {
+    author: String,
+    text: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 struct Entry {
     id: String,
@@ -69,6 +75,10 @@ struct Entry {
     day: String,
     kind: String,
     text: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    source_chat: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    parts: Vec<FavoritePart>,
     likes: Vec<String>,
     comments: Vec<String>,
     media: Vec<Media>,
@@ -87,13 +97,29 @@ impl Entry {
         }
         value
     }
+    fn display_text(&self) -> String {
+        let mut value = self.text_with_voice();
+        if !self.source_chat.is_empty() {
+            value.push_str("\n来源会话：");
+            value.push_str(&self.source_chat);
+        }
+        for item in &self.parts {
+            value.push('\n');
+            if !item.author.is_empty() {
+                value.push_str(&item.author);
+                value.push('：');
+            }
+            value.push_str(&item.text);
+        }
+        value
+    }
     fn search_text(&self) -> String {
         format!(
             "{}\n{}\n{}\n{}\n{}\n{}",
             self.author,
             self.username,
             self.kind,
-            self.text_with_voice(),
+            self.display_text(),
             self.likes.join("\n"),
             self.comments.join("\n")
         )

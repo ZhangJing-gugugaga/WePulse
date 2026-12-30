@@ -462,6 +462,40 @@ d.commit()`);
     await p.locator('.lb-task').filter({hasText:'核对合同日期'}).waitFor();
     await p.locator('.lb-task').filter({hasText:manual}).waitFor();
     await nav('聊天分析');await p.locator('.an-page').waitFor();
+    const favoritesFile=path.join(profile,'favorites.json');
+    const favoritesDir=path.join(profile,'favorites-output');
+    fs.mkdirSync(favoritesDir);
+    fs.writeFileSync(favoritesFile,JSON.stringify({accountId:'sample-a',favorites:[
+      {id:'book',type:'聊天记录',from:'项目组',source_chat:'编辑部',summary:'样书交付安排',time:'2026-12-17 09:35',
+        messages:[{senderName:'校对组',content:'扉页还有两处标点要检查。'},{text:'撤回原话',withdrawn:true},{senderName:'印务组',text:'周五前把校样寄给印厂。'}]},
+      {id:'other',from:'示例',time:'2026-12-16 12:10',summary:'另一条收藏'}
+    ]}));
+    await nav('收藏');await click(p,'微信收藏档案');
+    await click(p,'添加档案');await click(p,'选择文件并添加');
+    pick('添加微信收藏档案到本机',favoritesFile);
+    const parts=p.locator('.arc-parts');
+    await parts.locator('summary').waitFor();
+    await p.getByLabel('检索档案').fill('校样');
+    await parts.locator('mark').waitFor();
+    await p.waitForFunction(()=>document.querySelectorAll('.arc-entry').length===1);
+    assert.equal(await parts.locator('li').count(),2);
+    if(process.env.WEPULSE_SCREEN_DIR)await p.screenshot({path:path.join(process.env.WEPULSE_SCREEN_DIR,'favorite-parts.png')});
+    await click(p,'将第 2 条明细转为待办');
+    assert.equal(await modal.getByLabel('待办标题').inputValue(),'周五前把校样寄给印厂。');
+    await click(p,'加入待办');
+    await click(p,'导出 1 条');
+    await modal.getByLabel('文件格式').selectOption('json');
+    await click(p,'选择导出目录');
+    pick('选择导出目录',favoritesDir);
+    await modal.waitFor({state:'hidden'});
+    const savedFavorites=JSON.parse(fs.readFileSync(path.join(favoritesDir,fs.readdirSync(favoritesDir)[0]),'utf8'));
+    assert.equal(savedFavorites.items.length,1);
+    assert.equal(savedFavorites.items[0].sourceChat,'编辑部');
+    assert.deepEqual(savedFavorites.items[0].parts.map(x=>x.author),['校对组','印务组']);
+    assert(!JSON.stringify(savedFavorites).includes('撤回原话'));
+    await nav('待办清单');
+    await p.locator('.lb-task').filter({hasText:'周五前把校样寄给印厂。'}).waitFor();
+    console.log('PASS native nested favorites, search, selective task, filtered JSON and source');
     const inputZip=path.join(profile,'moments.zip');
     const exported=path.join(profile,'archive-output');
     fs.mkdirSync(exported);
