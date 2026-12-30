@@ -187,6 +187,30 @@ async function run(){
     await p.keyboard.press('Enter');
     await pins.locator('div button').first().click();
     await p.locator('.lb-message[data-focused=true]').waitFor();
+    await nav('账号与消息通知');
+    const mutes=p.getByRole('region',{name:'微信免打扰'});
+    const knownMuted=mutes.getByLabel('选择已在微信设为免打扰的群');
+    await knownMuted.selectOption('g-dev');
+    await mutes.getByText(/识别到 1 个免打扰会话/).waitFor();
+    await mutes.getByText('桌面通知例外 · 0').click();
+    await mutes.locator('details[open]').getByLabel('开发群',{exact:true}).check();
+    await mutes.getByText('桌面通知例外 · 1').waitFor();
+    for(const [width,height] of [[760,520],[1180,768]]){
+      await p.setViewportSize({width,height});
+      const columns=await p.locator('.lb-alert-options').evaluate(el=>{
+        if(el.scrollWidth>el.clientWidth+2)throw Error('通知设置超出可见范围');
+        return getComputedStyle(el).gridTemplateColumns.split(' ').length;
+      });
+      assert.equal(columns,width===760?1:2);
+    }
+    await click('重新核对');
+    await mutes.getByText(/识别到 0 个免打扰会话/).waitFor();
+    await knownMuted.selectOption('g-dev');
+    await mutes.getByText('桌面通知例外 · 0').waitFor();
+    await mutes.getByLabel('接口推送跳过免打扰会话').uncheck();
+    assert.equal(await mutes.getByText('接口推送例外 · 0').count(),0);
+    await click('保存通知设置');
+    await p.getByText('新消息通知设置已保存').first().waitFor();
     await nav('通讯录');
     await click('微信通讯录');
     await p.getByLabel('联系人类型').selectOption('公众号');
@@ -237,7 +261,7 @@ async function run(){
     await p.getByText('启用应用锁').waitFor();
     for(const [width,height] of [[760,520],[1180,768]]){
       await p.setViewportSize({width,height});
-      for(const name of ['聊天记录','全局搜索','通讯录','收藏','图片与视频','朋友圈','其他资料','聊天分析','年度报告','AI 助手','导出中心','应用锁','待办清单']){
+      for(const name of ['聊天记录','全局搜索','通讯录','收藏','图片与视频','朋友圈','其他资料','聊天分析','年度报告','AI 助手','导出中心','应用锁','待办清单','账号与消息通知']){
         await nav(name);
         await p.waitForFunction(()=>document.querySelector('.lb-main')?.innerText.length>2&&!document.querySelector('.lb-spinning'));
         await p.waitForTimeout(100);

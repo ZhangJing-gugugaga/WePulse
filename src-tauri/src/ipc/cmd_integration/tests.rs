@@ -349,7 +349,7 @@ fn directory_permission_distinguishes_roster_from_speakers_and_scopes_counts() {
         .db
         .with(|db| {
             db.execute_batch(
-                "INSERT INTO library_directory VALUES
+                "INSERT INTO library_directory(account_id,room,username,display_name,kind,nickname,remark,alias,room_name,updated_at) VALUES
             ('acct','','quiet','未发言','好友','同学','项目组','example','',''),
             ('acct','','a@chatroom','甲','群聊','','','','',''),
             ('acct','','gh_demo','示例资讯','公众号','','','','',''),
@@ -383,7 +383,7 @@ fn directory_permission_distinguishes_roster_from_speakers_and_scopes_counts() {
     assert_eq!(speaker["items"][0]["messageCount"], 3);
     assert!(speaker["items"][0].get("isAdmin").is_none());
     state.db.with(|db| {
-        db.execute("INSERT INTO library_directory VALUES('acct','a@chatroom','mod','高同学','管理员','','','','','')", [])?;
+        db.execute("INSERT INTO library_directory(account_id,room,username,display_name,kind,nickname,remark,alias,room_name,updated_at) VALUES('acct','a@chatroom','mod','高同学','管理员','','','','','')", [])?;
         Ok(())
     }).unwrap();
     let admins = run(&api, "group-members", json!({"chatroomId":"a@chatroom","offset":1})).unwrap();
@@ -484,7 +484,7 @@ fn avatar_links_require_media_grant_and_visible_member_on_each_download() {
     }
     state.db.with(|db|{
         db.execute("UPDATE msg SET withdraw_at='now' WHERE account_id='acct'",[])?;
-        db.execute("INSERT INTO library_directory VALUES('acct','a@chatroom','user','小周','成员','','','','','')",[])?;
+        db.execute("INSERT INTO library_directory(account_id,room,username,display_name,kind,nickname,remark,alias,room_name,updated_at) VALUES('acct','a@chatroom','user','小周','成员','','','','','')",[])?;
         Ok(())
     }).unwrap();
     assert_eq!(get_media(&state, &api, &path), Err(NOT_FOUND));

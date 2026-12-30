@@ -5,7 +5,7 @@
 use rusqlite::Connection;
 
 /// 当前迁移版本。
-pub const SCHEMA_VERSION: i64 = 10;
+pub const SCHEMA_VERSION: i64 = 11;
 
 // MD5 只用于兼容图片缓存的文件编号。权限和可见性始终通过原记录校验。
 pub(crate) fn index_image(conn: &Connection, handle: &str, bytes: &[u8]) -> rusqlite::Result<()> {
@@ -291,6 +291,9 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     tx.execute_batch("CREATE INDEX IF NOT EXISTS idx_gap_account_group ON coverage_gap(account_id,group_id,resolved_at)")?;
     if !tx.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('msg') WHERE name='reply_ignored')", [], |r| r.get::<_,bool>(0))? {
         tx.execute_batch("ALTER TABLE msg ADD COLUMN reply_ignored INTEGER NOT NULL DEFAULT 0")?;
+    }
+    if !tx.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('library_directory') WHERE name='notice_flag')", [], |r| r.get::<_,bool>(0))? {
+        tx.execute_batch("ALTER TABLE library_directory ADD COLUMN notice_flag INTEGER CHECK(notice_flag IN (0,1))")?;
     }
     if current < 8 {
         let mut images = tx.prepare(

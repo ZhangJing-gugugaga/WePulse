@@ -21,6 +21,24 @@ fn 迁移可重复执行且表齐全() {
 }
 
 #[test]
+fn v10_directory_keeps_contacts_without_guessing_notification_flags() {
+    let db = Db::in_memory().unwrap();
+    db.with(|conn| {
+        conn.execute_batch("ALTER TABLE library_directory DROP COLUMN notice_flag;
+            PRAGMA user_version=10;
+            INSERT INTO library_directory(account_id,room,username,display_name,kind,nickname,remark,alias,room_name,updated_at)
+            VALUES ('me','','peer','示例好友','好友','','','','','now');")?;
+        schema::migrate(conn)?;
+        schema::migrate(conn)?;
+        let contact: (String, Option<bool>) = conn.query_row(
+            "SELECT display_name, notice_flag FROM library_directory WHERE username='peer'",
+            [], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        assert_eq!(contact, ("示例好友".to_string(), None));
+        Ok(())
+    }).unwrap();
+}
+
+#[test]
 fn reply_ignore_survives_migration_restart_and_replay() {
     let path = std::env::temp_dir().join(format!("wepulse-review-{}.db", uuid::Uuid::new_v4()));
     {

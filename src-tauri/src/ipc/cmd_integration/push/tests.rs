@@ -16,6 +16,35 @@ fn sql(s: &AppState, statement: &str) {
 }
 
 #[test]
+fn muted_group_rejects_direct_subscriptions_and_skips_events_until_reconnect() {
+    let (s, mut service) = sample();
+    service.push = true;
+    let api = Arc::new(service);
+    *s.integration.lock().unwrap() = Some(api.clone());
+    let args = json!({"accountId":"acct"});
+    let direct = json!({"accountId":"acct","sessionId":"a@chatroom"});
+    let old = Subscription::open(&api, &s, &args).unwrap();
+    sql(&s,"INSERT INTO library_directory(account_id,room,username,display_name,kind,nickname,remark,alias,room_name,updated_at,notice_flag)
+        VALUES('acct','','a@chatroom','甲','群聊','','','','','',1)");
+    let set = |exceptions: Vec<&str>| {
+        let key = format!("message.alert.{}", crate::ipc::cmd_preferences::token("acct"));
+        let settings = json!({"enabled":false,"only":false,"groups":[],
+            "mute":{"groupValue":true,"pushExceptions":exceptions}});
+        settings_repo::set(&s.db, &key, &settings.to_string()).unwrap();
+        crate::ipc::cmd_integration::refresh_push_scope(&s, "acct");
+    };
+    set(vec![]);
+    assert_eq!(old.check(), Err((409, "push.filter_changed")));
+    assert_eq!(Subscription::open(&api, &s, &direct).err(), Some(FILTERED));
+    let sub = Subscription::open(&api, &s, &args).unwrap();
+    insert(&s, 1);
+    assert_eq!(sub.payload(&sub.batch().unwrap()[0]), Ok(None));
+    set(vec!["a@chatroom"]);
+    assert!(sub.check().is_err());
+    assert!(Subscription::open(&api, &s, &direct).is_ok());
+}
+
+#[test]
 fn legacy_alias_observes_committed_changes_only() {
     let (s, api) = sample();
     let args = json!({"account_id":"acct","session_id":"a@chatroom"});

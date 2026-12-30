@@ -29,6 +29,7 @@ struct Subscription<'a> {
     api: &'a Service,
     state: &'a AppState,
     filter: Arc<Filter>,
+    muted: std::collections::HashSet<String>,
     reader: i64,
     cursor: i64,
     session: Option<&'a str>,
@@ -61,8 +62,10 @@ impl<'a> Subscription<'a> {
         };
         let session = query::group(args)?;
         let filter = api.filter.lock().map_err(|_| UNAVAILABLE)?.clone();
+        let muted = crate::ipc::cmd_preferences::muted_for_push(state, &api.account)
+            .map_err(|_| UNAVAILABLE)?;
         if let Some(id) = session {
-            if !filter.allows(id)
+            if !filter.allows(id) || muted.contains(id)
                 || !group_repo::selected_for(&state.db, &api.account)
                     .map_err(|_| UNAVAILABLE)?
                     .iter()
@@ -99,6 +102,7 @@ impl<'a> Subscription<'a> {
                 api,
                 state,
                 filter,
+                muted,
                 reader,
                 cursor,
                 session,
@@ -174,7 +178,7 @@ impl<'a> Subscription<'a> {
                 let Some((m, server, name)) = row else {
                     return Ok(None);
                 };
-                if !self.filter.allows(&m.group_id) {
+                if !self.filter.allows(&m.group_id) || self.muted.contains(&m.group_id) {
                     return Ok(None);
                 }
                 let mine = is_account_sender(&api.account, m.sender_id.as_deref().unwrap_or(""));

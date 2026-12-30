@@ -200,6 +200,8 @@ d.executemany("INSERT INTO library_directory(account_id,room,username,display_na
   ('other','quiet','未选群成员','成员','演示昵称','未选群成员',time(-4)),
   ('trial@chatroom','owner','演示群主','群主','群主昵称','群主',time(-4)),
   ('trial@chatroom','quiet','未发言成员','管理员','演示昵称','未发言成员',time(-4))])
+d.execute("UPDATE library_directory SET notice_flag=0 WHERE account_id='sample-a' AND room='' AND username='trial@chatroom'")
+d.execute("INSERT INTO library_directory(account_id,room,username,display_name,kind,nickname,remark,alias,room_name,updated_at,notice_flag) VALUES ('sample-a','','trial-peer','项目设计','好友','项目设计','','','',?,1)",(time(-4),))
 sql="INSERT INTO msg(account_id,group_id,source,dedupe_key,sent_at,sent_at_utc,sender_id,sender_name,type_code,text,inserted_at) VALUES(?,?,'builtin',?,?,?,?,?,1,?,?)"
 d.executemany(sql,(('sample-a','trial@chatroom','candidate-'+str(i),time(i-12000),time(i-12000),'sample-a' if i%2 else 'peer','我' if i%2 else '项目组','演示归档 '+str(i),time(-2)) for i in range(12000)))
 for pos,i,body in [(0,20,'周五前提交排期表，标明每个里程碑的负责人'),(1,5200,'确认第二轮校对时间')]:
@@ -758,6 +760,22 @@ with zipfile.ZipFile(file) as z:
     }
     await nav('导出中心');await p.locator('.ex-page').waitFor();
     await nav('账号与消息通知');
+    const readMute=page=>page.evaluate(async()=>(await window.__TAURI_INTERNALS__.invoke('library_preferences',{})).alerts.mute);
+    const savedMute={groupValue:false,notifyMuted:false,pushMuted:false,notifyExceptions:['trial@chatroom'],pushExceptions:['trial-peer']};
+    const mutes=p.getByRole('region',{name:'微信免打扰'});
+    await mutes.getByText(/识别到 1 个免打扰会话/).waitFor();
+    await mutes.getByLabel('选择已在微信设为免打扰的群').selectOption('trial@chatroom');
+    await mutes.getByText(/识别到 2 个免打扰会话/).waitFor();
+    for(const [channel,name] of [['桌面通知','交付计划群'],['接口推送','项目设计']]){
+      const list=mutes.locator('details').filter({hasText:channel+'例外'});
+      await list.locator('summary').click();
+      await list.getByLabel(name,{exact:true}).check();
+      await list.getByText(channel+'例外 · 1').click();
+    }
+    await click(p,'保存通知设置');
+    await p.getByText('新消息通知设置已保存').first().waitFor();
+    assert.deepEqual(await readMute(p),savedMute);
+    if(process.env.WEPULSE_SCREEN_DIR)await p.screenshot({path:path.join(process.env.WEPULSE_SCREEN_DIR,'mute-settings.png')});
     await p.locator('.lb-account:not(:disabled)').click();
     await p.getByText('仅第二个账号可见',{exact:true}).first().waitFor();
     assert.equal(await panelPins.count(),0);
@@ -769,11 +787,15 @@ with zipfile.ZipFile(file) as z:
     await p.getByText('还没有收藏').waitFor();
     await nav('朋友圈');await p.locator('.arc-blank').waitFor();
     await nav('账号与消息通知');
+    await mutes.getByText(/还没有可用的免打扰信息/).waitFor();
+    assert.equal((await readMute(p)).groupValue,null);
     await p.locator('.lb-account:not(:disabled)').click();
     await nav('收藏');
     await hit.waitFor();
     console.log('PASS native 12000-message query '+elapsed+'ms (including debounce), create, profile isolation and star');
     await nav('账号与消息通知');
+    await mutes.getByText('桌面通知例外 · 1').waitFor();
+    assert.deepEqual(await readMute(p),savedMute);
     await click(p,'接口与集成');
     const api=net.createServer();
     api.listen(0,'127.0.0.1');await once(api,'listening');
@@ -815,6 +837,7 @@ with zipfile.ZipFile(file) as z:
     const scopeButton=p.getByRole('button',{name:/订阅范围/});
     await scopeButton.click();
     const scopeDialog=p.getByRole('dialog',{name:'订阅范围'});
+    await scopeDialog.getByText(/免打扰名单共 1 个会话/).waitFor();
     await click(p,'仅推送');
     await scopeDialog.getByLabel('筛选订阅会话').fill('交付');
     await scopeDialog.getByLabel('交付计划群',{exact:true}).check();
@@ -879,6 +902,8 @@ with zipfile.ZipFile(file) as z:
     for(const page of [lock,await third.win('panel'),await third.win('island')])
       assert.equal(await checkInk(page),savedInk);
     console.log('PASS native dark ink palette restored after restart across three windows');
+    assert.deepEqual(await readMute(lock),savedMute);
+    console.log('PASS native independent mute rules, separate account, push scope and restart');
     const modelSettings=await lock.evaluate(async()=>{
       const cfg=await window.__TAURI_INTERNALS__.invoke('cfg_get');
       return [cfg.advanced.protocol,cfg.advanced.keySource,cfg.privacy.modelNoticeAccepted];

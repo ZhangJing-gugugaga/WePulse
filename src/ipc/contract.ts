@@ -504,8 +504,15 @@ export interface MsgDetail extends MsgItem {
 }
 
 export type PushFilter={mode:'all'}|{mode:'only'|'except';groups:string[]};
-export type MessageAlerts={enabled:boolean;only:boolean;groups:string[]};
-export type ProfileState={accounts:{key:string;label:string;lastAt?:string;current:boolean}[];alerts:MessageAlerts};
+export type MuteSettings={
+  groupValue:boolean|null;
+  notifyMuted:boolean;
+  pushMuted:boolean;
+  notifyExceptions:string[];
+  pushExceptions:string[];
+};
+export type MessageAlerts={enabled:boolean;only:boolean;groups:string[];mute:MuteSettings};
+export type ProfileState={accounts:{key:string;label:string;lastAt?:string;current:boolean}[];alerts:MessageAlerts;noticeFlags:Record<string,boolean>};
 export type LockState={initializing?:boolean;locked:boolean;enabled:boolean;hello:boolean};
 export type LockRequest={action:'status'|'set'|'disable'|'lock'|'password'|'hello';password?:string;newPassword?:string;hello?:boolean};
 
@@ -904,7 +911,7 @@ export interface CommandMap {
   library_preferences: {args:{selected?:string;alerts?:MessageAlerts;current?:string};result:ProfileState};
   library_integration: {
     args:{action:'status'|'start'|'stop'|'copy'|'rotate'|'filter'|'copyPush';current?:string;filter?:PushFilter;port?:number;push?:boolean;archives?:boolean;directory?:boolean;chatMedia?:boolean};
-    result:{running:boolean;port:number;push:boolean;archives:boolean;directory:boolean;chatMedia:boolean;connections:number;current:string;filter:PushFilter};
+    result:{running:boolean;port:number;push:boolean;archives:boolean;directory:boolean;chatMedia:boolean;connections:number;current:string;filter:PushFilter;mutedCount:number};
   };
   app_lock: { args: LockRequest; result: LockState };
   library_archive: {args:import('../library/archiveModel').ArchiveRequest;result:import('../library/archiveModel').ArchiveResult};

@@ -37,6 +37,9 @@ pub(super) fn replace(
             Ok(())
         };
         valid()?;
+        if files.is_none() {
+            crate::ipc::cmd_preferences::clear_mute(tx, account, &updated)?;
+        }
         tx.execute("DELETE FROM library_room_pin WHERE account_id=?1",[account])?;
         let mut pin = tx.prepare("INSERT INTO library_room_pin(account_id,room,server_id,position,updated_at)
             VALUES (?1,?2,?3,?4,?5)")?;
@@ -46,14 +49,15 @@ pub(super) fn replace(
             }
         }
         tx.execute("DELETE FROM library_directory WHERE account_id=?1",[account])?;
-        let mut insert=tx.prepare("INSERT INTO library_directory(account_id,room,username,display_name,kind,nickname,remark,alias,room_name,updated_at)
-            VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)")?;
+        let mut insert=tx.prepare("INSERT INTO library_directory(account_id,room,username,display_name,kind,nickname,remark,alias,room_name,updated_at,notice_flag)
+            VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)")?;
         for ((room,id),e) in &entries{
             if room.is_empty(){contacts+=1;}else{groups.insert(room);}
-            insert.execute(rusqlite::params![account,room,id,e.name,e.kind,e.nickname,e.remark,e.alias,e.room_name,updated])?;
+            insert.execute(rusqlite::params![account,room,id,e.name,e.kind,e.nickname,e.remark,e.alias,e.room_name,updated,e.notice_flag])?;
         }
         valid()
     })?;
+    crate::ipc::cmd_integration::refresh_push_scope(state, account);
     Ok(json!({"contacts":contacts,"members":entries.len()-contacts,"groups":groups.len()}))
 }
 

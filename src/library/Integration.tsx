@@ -96,6 +96,7 @@ export function Integration({groups,notify}:{groups:GroupView[];notify:(s:string
     {draft&&<Dialog label="订阅范围" close={()=>{if(!busy){edit(undefined);fail('');}}}>
       <div className="lb-push-filter">
         <p>只影响本机推送，不改变桌面通知和普通查询。</p>
+        {!!service?.mutedCount&&<p>免打扰名单共 {service.mutedCount} 个会话，即使选中也不会推送。可到「账号与消息通知」设置例外。</p>}
         <div className="lb-tabs" role="group" aria-label="推送方式">
           {(['all','only','except'] as const).map((mode,i)=><button key={mode} disabled={busy}
             aria-pressed={draft.mode===mode}

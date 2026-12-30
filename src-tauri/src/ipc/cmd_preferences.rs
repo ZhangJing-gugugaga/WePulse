@@ -12,6 +12,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use tauri::{Emitter, Manager, State};
 
 #[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
@@ -20,6 +21,57 @@ pub struct Alerts {
     enabled: bool,
     only: bool,
     groups: Vec<String>,
+    #[serde(default)]
+    mute: Mute,
+}
+
+#[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+struct Mute {
+    group_value: Option<bool>,
+    notify_muted: bool,
+    push_muted: bool,
+    notify_exceptions: BTreeSet<String>,
+    push_exceptions: BTreeSet<String>,
+}
+
+fn flags(state: &AppState, account: &str) -> AppResult<BTreeMap<String, bool>> {
+    if account.is_empty() || !settings_repo::get_bool_or(&state.db, keys::NOTICE_WX, false)? {
+        return Ok(BTreeMap::new());
+    }
+    state.db.with(|db| {
+        let mut stmt = db.prepare("SELECT d.username,d.notice_flag FROM library_directory d
+            JOIN chat_group g ON g.id=d.username AND g.account_id=d.account_id
+            WHERE d.account_id=?1 AND d.room='' AND d.notice_flag IS NOT NULL
+            AND g.selected=1 AND g.paused=0 AND g.policy NOT IN ('paused','intelOnly')")?;
+        let rows = stmt.query_map([account], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    })
+}
+
+impl Mute {
+    fn excluded(&self, state: &AppState, account: &str, push: bool) -> AppResult<HashSet<String>> {
+        let (include, exceptions) = if push {
+            (self.push_muted, &self.push_exceptions)
+        } else {
+            (self.notify_muted, &self.notify_exceptions)
+        };
+        if include {
+            return Ok(HashSet::new());
+        }
+        Ok(flags(state, account)?.into_iter().filter_map(|(id, flag)| {
+            let muted = if id.ends_with("@chatroom") {
+                self.group_value == Some(flag)
+            } else {
+                flag
+            };
+            (muted && !exceptions.contains(&id)).then_some(id)
+        }).collect())
+    }
+}
+
+pub(super) fn muted_for_push(state: &AppState, account: &str) -> AppResult<HashSet<String>> {
+    read_alerts(state, account)?.mute.excluded(state, account, true)
 }
 
 pub(super) fn select_known(state: &AppState, id: &str) -> AppResult<()> {
@@ -59,6 +111,11 @@ pub(super) fn token(id: &str) -> String {
 fn key(id: &str) -> String {
     format!("message.alert.{}", token(id))
 }
+pub(super) fn clear_mute(tx: &rusqlite::Transaction<'_>, account: &str, updated: &str) -> AppResult<()> {
+    tx.execute("UPDATE setting SET value=json_remove(value,'$.mute'),updated_at=?2
+        WHERE key=?1 AND json_valid(value)", (key(account), updated))?;
+    Ok(())
+}
 fn read_alerts(state: &AppState, id: &str) -> AppResult<Alerts> {
     let Some(value) = settings_repo::get(&state.db, &key(id))? else {
         return Ok(Alerts::default());
@@ -87,10 +144,13 @@ fn preferences(
         .collect();
     let mut config = read_alerts(state, &account)?;
     config.groups.retain(|id| allowed.contains(id));
+    config.mute.notify_exceptions.retain(|id| allowed.contains(id));
+    config.mute.push_exceptions.retain(|id| allowed.contains(id));
     if let Some(mut a) = alerts {
         if account.is_empty()
             || current.as_deref() != Some(token(&account).as_str())
-            || a.groups.iter().any(|g| !allowed.contains(g))
+            || a.groups.iter().chain(&a.mute.notify_exceptions)
+                .chain(&a.mute.push_exceptions).any(|g| !allowed.contains(g))
         {
             return Err(invalid("账号或会话范围已变化，请重新选择"));
         }
@@ -100,6 +160,12 @@ fn preferences(
             return Err(invalid("请至少选择一个接收通知的会话"));
         }
         settings_repo::set(&state.db, &key(&account), &serde_json::to_string(&a)?)?;
+        if a.mute.group_value != config.mute.group_value
+            || a.mute.push_muted != config.mute.push_muted
+            || a.mute.push_exceptions != config.mute.push_exceptions
+        {
+            super::cmd_integration::refresh_push_scope(state, &account);
+        }
         config = a;
     }
     let accounts: Vec<_> = profiles
@@ -111,11 +177,12 @@ fn preferences(
             })
         })
         .collect();
+    let notice_flags = flags(state, &account)?;
     super::cmd_library::ensure_unlocked(state)?;
     if account != state.account() {
         return Err(invalid("账号已切换，请重新打开"));
     }
-    Ok(json!({"accounts":accounts,"alerts":config}))
+    Ok(json!({"accounts":accounts,"alerts":config,"noticeFlags":notice_flags}))
 }
 #[tauri::command(async)]
 pub fn library_preferences(
@@ -163,7 +230,8 @@ fn incoming(state: &AppState, account: &str, cursor: i64) -> AppResult<(usize, u
     {
         return Ok((0, 0));
     }
-    let set: std::collections::HashSet<_> = config.groups.into_iter().collect();
+    let muted = config.mute.excluded(state, account, false)?;
+    let set: HashSet<_> = config.groups.into_iter().collect();
     db.with(|c|{
         let mut stmt=c.prepare(&format!("SELECT group_id,sender_id FROM msg WHERE {HISTORY_SCOPE} AND id>?2
             AND source='builtin' AND is_system=0 AND is_pat=0 AND withdraw_at IS NULL AND sender_id IS NOT NULL AND sender_id!=''"))?;
@@ -172,7 +240,7 @@ fn incoming(state: &AppState, account: &str, cursor: i64) -> AppResult<(usize, u
         let mut total=0;
         for item in rows{
             let (group,sender)=item?;
-            if set.contains(&group)==config.only && !is_account_sender(account,&sender){
+            if set.contains(&group)==config.only && !muted.contains(&group) && !is_account_sender(account,&sender){
                 chats.insert(group);total+=1;
             }
         }
@@ -198,6 +266,53 @@ pub(crate) fn notify_new(state: &AppState, account: &str, cursor: i64) -> AppRes
 mod tests {
     use super::*;
     #[test]
+    fn mute_preferences_are_account_local_and_do_not_override_explicit_scope() {
+        let state = AppState::new(crate::store::Db::in_memory().unwrap(),
+            crate::config::Preset::load().unwrap(), std::env::temp_dir());
+        state.set_account("me");
+        settings_repo::set_bool(&state.db, keys::NOTICE_WX, true).unwrap();
+        state.db.with(|db| {
+            db.execute_batch("INSERT INTO chat_group(id,account_id,name,selected,first_seen_at,updated_at)
+                VALUES('p','me','好友',1,'',''),('r@chatroom','me','群聊',1,'',''),('h','me','未选',0,'','');
+                INSERT INTO library_directory(account_id,room,username,display_name,kind,nickname,remark,alias,room_name,updated_at,notice_flag)
+                VALUES('me','','p','好友','好友','','','','','',1),
+                ('me','','r@chatroom','群聊','群聊','','','','','',0),
+                ('me','','h','未选','好友','','','','','',1);
+                INSERT INTO msg(account_id,group_id,source,dedupe_key,sent_at,sent_at_utc,sender_id,type_code,text,inserted_at)
+                SELECT 'me',id,'builtin',id,'','','other',1,'合成消息','' FROM chat_group;")?;
+            Ok(())
+        }).unwrap();
+        settings_repo::set(&state.db, &key("me"), r#"{"enabled":true,"only":false,"groups":[]}"#).unwrap();
+        let count = || incoming(&state, "me", 0).unwrap().0;
+        let save = |a: &Alerts| preferences(&state, None, Some(a.clone()), Some(token("me")));
+        let mut a = read_alerts(&state, "me").unwrap();
+        assert_eq!(count(), 1);
+        a.mute.group_value = Some(false);
+        assert_eq!(save(&a).unwrap()["noticeFlags"], json!({"p":true,"r@chatroom":false}));
+        assert_eq!(count(), 0);
+        a.mute.notify_exceptions.insert("p".into());
+        save(&a).unwrap();
+        assert_eq!(count(), 1);
+        assert_eq!(muted_for_push(&state, "me").unwrap().len(), 2);
+        a.mute.group_value = Some(true);
+        a.mute.push_muted = true;
+        save(&a).unwrap();
+        assert_eq!(count(), 2);
+        assert!(muted_for_push(&state, "me").unwrap().is_empty());
+        a.groups.push("p".into());
+        save(&a).unwrap();
+        assert_eq!(count(), 1);
+        a.mute.push_exceptions.insert("h".into());
+        assert!(save(&a).is_err());
+        assert_eq!(read_alerts(&state, "other").unwrap(), Alerts::default());
+        state.db.transaction(|tx| clear_mute(tx, "me", "now")).unwrap();
+        let cleared = read_alerts(&state, "me").unwrap();
+        assert_eq!(cleared.mute, Mute::default());
+        assert!(cleared.enabled);
+        assert_eq!(cleared.groups, ["p"]);
+    }
+
+    #[test]
     fn profiles_reopen_and_notifications_follow_current_scope() {
         let state = AppState::new(
             crate::store::Db::in_memory().unwrap(),
@@ -213,6 +328,7 @@ mod tests {
             enabled: true,
             only: true,
             groups: vec!["a".into()],
+            ..Default::default()
         };
         select_known(&state, first).unwrap();
         assert!(preferences(&state, None, Some(config.clone()), Some(token(first))).is_err());

@@ -1508,7 +1508,8 @@ function findArticle(url: string) {
   return item;
 }
 
-let demoAlerts:import('./contract').MessageAlerts={enabled:false,only:false,groups:[]};
+let demoAlerts:import('./contract').MessageAlerts={enabled:false,only:false,groups:[],
+  mute:{groupValue:null,notifyMuted:false,pushMuted:false,notifyExceptions:[],pushExceptions:[]}};
 let demoLocked=false;
 let demoPassword='';
 const savedLibraryMessages = new Set<number>();
@@ -2224,6 +2225,7 @@ const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K>
   analytics_save: async ({file}) => (await import('../library/analyticsDemo')).saveDemo(file),
   library_directory: ({action})=>{
     hasDirectory=action==='refresh';
+    if(!hasDirectory)demoAlerts={...demoAlerts,mute:{groupValue:null,notifyMuted:false,pushMuted:false,notifyExceptions:[],pushExceptions:[]}};
     const available=groups.filter(g=>g.selected&&!g.paused&&!['paused','intelOnly'].includes(g.policy));
     const rooms=available.filter(g=>g.kind==='group').length;
     return hasDirectory?{contacts:available.length+1,groups:rooms,members:rooms*3}:{contacts:0,groups:0,members:0};
@@ -2299,13 +2301,14 @@ const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K>
   assistant_forget: async args => (await import('../library/assistantMock')).mockAssistant('assistant_forget',args,groups,messages),
   library_preferences: ({alerts})=>{
     if(alerts)demoAlerts=alerts;
-    return {accounts:[{key:'demo',label:'演示账号',lastAt:nowIso(),current:true}],alerts:demoAlerts};
+    return {accounts:[{key:'demo',label:'演示账号',lastAt:nowIso(),current:true}],alerts:demoAlerts,noticeFlags:hasDirectory?{'g-dev':false}:{} as Record<string,boolean>};
   },
   library_glass: ()=>false,
   library_archive: async args=>(await import('../library/archiveMock')).archiveMock(args),
   library_media: ()=>new ArrayBuffer(0),
   library_transcribe: ()=>{throw makeAppError('INVALID_ARG','离线听写需要 Windows 客户端');},
-  library_integration: ({filter})=>({current:'demo',filter:filter??{mode:'all'},running:false,port:5031,push:false,archives:false,directory:false,chatMedia:false,connections:0}),
+  library_integration: ({filter})=>({current:'demo',filter:filter??{mode:'all'},mutedCount:Number(hasDirectory&&demoAlerts.mute.groupValue===false
+    &&!demoAlerts.mute.pushMuted&&!demoAlerts.mute.pushExceptions.includes('g-dev')),running:false,port:5031,push:false,archives:false,directory:false,chatMedia:false,connections:0}),
   app_lock: ({action,password,newPassword})=>{
     if(action==='set'||action==='disable'||action==='password'){
       if(demoPassword&&password!==demoPassword)throw makeAppError('INVALID_ARG','密码不正确');

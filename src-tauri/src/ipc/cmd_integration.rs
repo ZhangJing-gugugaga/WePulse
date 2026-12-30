@@ -334,6 +334,17 @@ pub fn disconnect(state: &AppState) {
         }
     }
 }
+// 订阅按连接固定范围。通讯录或免打扰设置变更时沿用范围调整的重连规则。
+pub(super) fn refresh_push_scope(state: &AppState, account: &str) {
+    if let Ok(slot) = state.integration.lock() {
+        if let Some(api) = slot.as_ref().filter(|s| s.push && s.account == account) {
+            if let Ok(mut filter) = api.filter.lock() {
+                *filter = Arc::new((**filter).clone());
+            }
+        }
+    }
+}
+
 pub fn stop(state: &AppState) {
     if let Ok(mut slot) = state.integration.lock() {
         if let Some(api) = slot.take() {
@@ -460,6 +471,7 @@ pub fn library_integration(
         json!({"running":false,"port":5031,"push":false,"archives":false,"directory":false,"chatMedia":false,"connections":0})
     };
     result["filter"] = json!(push::Filter::load(&state, &account)?);
+    result["mutedCount"] = json!(super::cmd_preferences::muted_for_push(&state, &account)?.len());
     result["current"] = json!(profile);
     super::cmd_library::ensure_unlocked(&state)?;
     if account != state.account() {

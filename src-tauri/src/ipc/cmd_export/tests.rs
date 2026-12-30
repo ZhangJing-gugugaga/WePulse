@@ -474,6 +474,32 @@ fn directory_names_follow_selected_chat_and_refresh_incremental_exports() {
 }
 
 #[test]
+fn mute_columns_are_optional_and_do_not_turn_unknown_values_into_decisions() {
+    let (state, home, _) = fixture();
+    let path = home.0.join("mute.db");
+    let source = rusqlite::Connection::open(&path).unwrap();
+    source.execute_batch("CREATE TABLE contact(username TEXT,local_type INTEGER,flag INTEGER,chat_room_notify INTEGER);
+        INSERT INTO contact VALUES('g@chatroom',2,512,0),('peer',1,513,0),
+        ('unknown@chatroom',2,512,7),('gh_test',1,512,1),('none',1,NULL,0);").unwrap();
+    let refresh = || directory::replace(&state, "me", Some(std::slice::from_ref(&path))).unwrap();
+    let flags = || state.db.with(|db| {
+        let mut q = db.prepare("SELECT username,notice_flag FROM library_directory
+            WHERE notice_flag IS NOT NULL ORDER BY username")?;
+        let rows = q.query_map([], |row| Ok((row.get::<_,String>(0)?,row.get::<_,bool>(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }).unwrap();
+    refresh();
+    assert_eq!(flags(), [("g@chatroom".into(), false), ("peer".into(), true)]);
+    source.execute_batch("UPDATE contact SET flag=1,chat_room_notify=1 WHERE username IN ('peer','g@chatroom')").unwrap();
+    refresh();
+    assert_eq!(flags(), [("g@chatroom".into(), true), ("peer".into(), false)]);
+    source.execute_batch("ALTER TABLE contact DROP COLUMN flag;
+        ALTER TABLE contact DROP COLUMN chat_room_notify;").unwrap();
+    refresh();
+    assert!(flags().is_empty());
+}
+
+#[test]
 fn group_pins_match_only_visible_originals_and_follow_snapshot_lifetime() {
     let (state, home, _) = fixture();
     let path = home.0.join("pins.db");

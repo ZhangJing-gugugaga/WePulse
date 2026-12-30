@@ -14,6 +14,7 @@ pub(crate) struct Entry {
     pub remark: String,
     pub alias: String,
     pub room_name: String,
+    pub notice_flag: Option<bool>,
 }
 
 // 兼容 imldy/chatlog a7162bc 的 RoomData 字段编号。忽略邀请人等非展示资料。
@@ -125,6 +126,8 @@ fn contacts(db: &Connection, people: &mut BTreeMap<String, Entry>) -> AppResult<
         "local_type",
         "delete_flag",
         "verify_flag",
+        "chat_room_notify",
+        "flag",
     ]
     .into_iter()
     .map(|f| if has(f) { f } else { "NULL" })
@@ -180,6 +183,16 @@ fn contacts(db: &Connection, people: &mut BTreeMap<String, Entry>) -> AppResult<
         } else {
             ""
         }; // 仅在群内认识的人不能归为好友。
+        // 群通知字段在不同版本含义相反，保留原值，按账号核对后使用。私聊只取免打扰位。
+        let notice_flag = match kind {
+            "群聊" => match row.get::<_, i64>(7) {
+                Ok(0) => Some(false),
+                Ok(1) => Some(true),
+                _ => None,
+            },
+            "好友" => row.get::<_, i64>(8).ok().map(|flag| flag & 0x200 != 0),
+            _ => None,
+        };
         let name = [&remark, &nickname, &alias]
             .into_iter()
             .find(|s| !s.trim().is_empty())
@@ -193,6 +206,7 @@ fn contacts(db: &Connection, people: &mut BTreeMap<String, Entry>) -> AppResult<
                 nickname,
                 remark,
                 alias,
+                notice_flag,
                 ..Default::default()
             },
         );
@@ -253,6 +267,7 @@ pub(crate) fn read(files: &[PathBuf], selected: &HashSet<String>) -> AppResult<S
     for (room, member, role) in members {
         let mut entry = people.get(&member.username).cloned().unwrap_or_default();
         entry.kind = role;
+        entry.notice_flag = None;
         entry.room_name = member.name;
         if entry.remark.is_empty() && !entry.room_name.is_empty() {
             entry.name = entry.room_name.clone();
