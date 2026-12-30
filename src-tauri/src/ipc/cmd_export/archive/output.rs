@@ -89,11 +89,9 @@ pub(super) fn render(
     if format == "json" {
         write!(w, "{{\"section\":\"{}\",\"items\":[", section.key())?;
     }
+    let mut document = reader::Reader::default();
     if format == "html" {
-        write!(
-            w,
-            r#"<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; media-src 'self'"><title>{title}</title><style>body{{font:16px/1.7 system-ui;max-width:680px;margin:5% auto;padding:0 5%;color:#193839}}article{{margin:2.8em 0;overflow-wrap:anywhere}}h2{{font-size:1.1em;color:#22675f;margin:0}}time,small{{font-size:.84em;color:#587373}}p{{white-space:pre-wrap;margin:8px 0}}aside{{padding:10px 16px;background:#eef6f5;border-radius:12px}}img,video,audio{{max-width:100%;max-height:70vh;border-radius:10px}}</style><h1>{title}</h1>"#
-        )?;
+        document.start(&mut w, title, attachments)?;
     }
     if format == "md" {
         writeln!(w, "# {title}\n")?;
@@ -138,33 +136,23 @@ pub(super) fn render(
             record["missing"] = json!(missing);
             serde_json::to_writer(&mut w, &record)?;
         } else if format == "html" {
+            document.day(&mut w, at.get(..10).unwrap_or("日期未知"))?;
             write!(
                 w,
-                "<article><h2>{}</h2><time>{at}</time><p>{}</p>",
+                r#"<article class="post"><header><strong>{}</strong><time>{at}</time></header><p>{}</p>"#,
                 escaped(&e.author),
                 escaped(&e.text_with_voice())
             )?;
-            for (m, p) in e.media.iter().zip(paths) {
-                if m.is_document() {
-                    write!(w, r#"<a download href="{p}">保存附件 {p}</a>"#)?;
-                } else if m.mime.starts_with("image/") {
-                    write!(w, "<img loading=lazy alt=\"图片\" src=\"{p}\">")?;
-                } else {
-                    let tag = if m.mime.starts_with("audio/") {
-                        "audio"
-                    } else {
-                        "video"
-                    };
-                    write!(w, "<{tag} controls preload=none src=\"{p}\"></{tag}>")?;
-                }
-            }
+            reader::attachments(&mut w, e.media.iter().zip(&paths).map(|(file, path)| {
+                (path.as_str(), file.mime.as_str(), file.live, "")
+            }))?;
             if missing > 0 {
                 write!(w, "<small>{missing} 件媒体未随附</small>")?;
             }
             if !e.likes.is_empty() || !e.comments.is_empty() {
                 write!(w, "<aside>")?;
                 if !e.likes.is_empty() {
-                    write!(w, "<p>♡ {}</p>", escaped(&e.likes.join("、")))?;
+                    write!(w, "<p><strong>♡ 赞</strong>　{}</p>", escaped(&e.likes.join("、")))?;
                 }
                 for c in &e.comments {
                     write!(w, "<p>{}</p>", escaped(c))?;
@@ -211,7 +199,7 @@ pub(super) fn render(
     }
     match format {
         "json" => write!(w, "]}}")?,
-        "html" => write!(w, "</html>")?,
+        "html" => document.end(&mut w, items.len() as u64)?,
         _ => {}
     }
     Ok(())

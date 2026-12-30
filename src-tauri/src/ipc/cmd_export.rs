@@ -39,6 +39,7 @@ pub fn library_table(
 }
 mod files;
 mod formats;
+mod reader;
 pub(crate) mod searches;
 #[cfg(test)]
 mod tests;

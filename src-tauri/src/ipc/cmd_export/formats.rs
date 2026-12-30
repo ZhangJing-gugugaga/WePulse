@@ -82,13 +82,9 @@ pub(super) fn text(
     } else if options.include_media {
         meta["peerId"] = json!(identity.group);
     }
+    let mut document = reader::Reader::default();
     match format {
-        Format::Html=>{
-            let label=escaped(title);
-            let assets=if options.include_media {"; img-src 'self'; media-src 'self'"}else{""};
-            writeln!(out,r#"<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'{assets}"><title>{label}</title>
-<style>body{{margin:36px auto;max-width:760px;padding:0 18px;color:#173437;background:#f8faf9;font:16px/1.6 system-ui,sans-serif;overflow-wrap:anywhere}}h1{{font-size:24px}}article{{margin:22px 0}}header,small{{color:#55716d;font-size:13px}}time{{margin-inline:10px}}p{{margin:6px 0;white-space:pre-wrap}}.mine{{padding:12px 18px;background:#e9f5ef;border-radius:14px}}</style></head><body><h1>{label}</h1>"#)?;
-        }
+        Format::Html=>document.start(&mut out,title,options.include_media)?,
         Format::Txt=>writeln!(out,"{title}\n")?,
         Format::Markdown=>writeln!(out,"# {}\n",markdown(title))?,
         Format::Json=>write!(out,"{{\"conversation\":{},\"messages\":[",serde_json::to_string(identity)?)?,
@@ -117,35 +113,16 @@ CREATE TABLE IF NOT EXISTS messages (conversation_id TEXT, conversation_name TEX
         let kind = type_name(msg.kind);
         match format {
             Format::Html => {
+                let stamp = escaped(&stamp);
+                document.day(&mut out, msg.time.get(..10).unwrap_or("日期未知"))?;
                 let class = if msg.mine { "mine" } else { "peer" };
                 write!(out,"<article class=\"{class}\"><header><strong>{}</strong><time>{stamp}</time>{kind}</header><p>{}</p>",escaped(&msg.name),escaped(&msg.content))?;
                 if !msg.todos.is_empty() {
                     write!(out, "<small>待办 · {}</small>", escaped(&msg.todos))?;
                 }
-                for file in &msg.media {
-                    let path = &file.path;
-                    if matches!(file.mime.as_str(), "application/pdf" | "text/plain") {
-                        writeln!(out, r#"<a download href="{path}">保存附件 {path}</a>"#)?;
-                    } else if file.mime.starts_with("image/") {
-                        writeln!(
-                            out,
-                            r#"<img loading="lazy" style="max-width:100%" alt="图片" src="{path}">"#
-                        )?;
-                    } else {
-                        let tag = if file.mime.starts_with("audio/") {
-                            "audio"
-                        } else {
-                            "video"
-                        };
-                        writeln!(
-                            out,
-                            r#"<{tag} preload="none" controls style="max-width:100%" src="{path}"></{tag}>"#
-                        )?;
-                    }
-                    if !file.transcription.is_empty() {
-                        writeln!(out, "<p>语音转写 · {}</p>", escaped(&file.transcription))?;
-                    }
-                }
+                reader::attachments(&mut out, msg.media.iter().map(|file| {
+                    (file.path.as_str(), file.mime.as_str(), file.live, file.transcription.as_str())
+                }))?;
                 writeln!(out, "</article>")?;
             }
             Format::Txt => {
@@ -225,7 +202,7 @@ CREATE TABLE IF NOT EXISTS messages (conversation_id TEXT, conversation_name TEX
         Ok(())
     })?;
     match format {
-        Format::Html => writeln!(out, "</body></html>")?,
+        Format::Html => document.end(&mut out, index)?,
         Format::Json | Format::ChatlabJson => writeln!(out, "]}}")?,
         Format::Sql => writeln!(out, "COMMIT;")?,
         _ => {}

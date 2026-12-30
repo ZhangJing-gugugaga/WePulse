@@ -620,6 +620,12 @@ fn offline_document_and_json_attachments_roundtrip() {
         if format == "html" {
             assert!(!data.contains("<script>"));
             assert!(data.contains("video controls"));
+            assert!(data.contains("poster=\"media/1-1.png\""));
+            assert!(data.contains("src=\"media/1-2.mp4\""));
+            assert!(data.contains("href=\"media/1-1.png\">查看静图"));
+            assert!(data.contains("1 条记录 · 1 天"));
+            assert_eq!(data.matches("<video ").count(), 1);
+            assert_eq!(data.matches("<img ").count(), 0);
         }
         if format == "json" {
             let batch = input::read(&file, SNS, "a").unwrap();

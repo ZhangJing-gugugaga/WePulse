@@ -435,6 +435,48 @@ with zipfile.ZipFile(os.path.join(os.path.dirname(sys.argv[1]),'moments.zip'),'w
       await p.getByRole('button',{name:'播放实况'}).waitFor();
       await p.keyboard.press('Escape');
       console.log('PASS native live photo, muted MP4 playback, still image and next/previous');
+      const archiveHtml=path.join(profile,'offline-html');
+      fs.mkdirSync(archiveHtml);
+      await click(p,'导出 2 条');
+      await modal.getByLabel('文件格式').selectOption('html');
+      await click(p,'选择导出目录');
+      pick('选择导出目录',archiveHtml);
+      await modal.waitFor({state:'hidden'});
+      python(`import pathlib,sys,zipfile
+root=pathlib.Path(sys.argv[1]).parent/'offline-html'
+file,=root.glob('*.zip')
+with zipfile.ZipFile(file) as z:
+ for name in z.namelist():
+  assert not name.startswith('/') and '..' not in pathlib.PurePath(name).parts
+  assert name.endswith('.html') or name.startswith('media/')
+  target=root/('reader.html' if name.endswith('.html') else name)
+  target.parent.mkdir(exist_ok=True)
+  target.write_bytes(z.read(name))`);
+      const offline=await chromium.launch({channel:'msedge',headless:true});
+      try{
+        const page=await offline.newPage({viewport:{width:425,height:660}});
+        const external=[];
+        page.on('request',req=>{if(!req.url().startsWith('file:'))external.push(req.resourceType());});
+        await page.context().setOffline(true);
+        await page.goto(require('node:url').pathToFileURL(path.join(archiveHtml,'reader.html')).href);
+        await page.getByText('请整理至相册',{exact:true}).waitFor();
+        assert.equal(await page.locator('article').count(),2);
+        assert.equal(await page.locator('figure video[poster]').count(),1);
+        await page.getByRole('link',{name:'日期索引',exact:true}).click();
+        assert.equal(await page.locator('#dates:target nav a').count(),2);
+        await page.locator('#dates nav a').first().click();
+        assert.equal(await page.locator('h2:target').count(),1);
+        assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+        await page.locator('video').evaluate(async v=>{await v.play();});
+        await page.waitForFunction(()=>document.querySelector('video').currentTime>0);
+        await page.locator('video').evaluate(v=>v.pause());
+        await page.emulateMedia({colorScheme:'dark'});
+        if(process.env.WEPULSE_SCREEN_DIR)await page.screenshot({path:path.join(process.env.WEPULSE_SCREEN_DIR,'offline-reader.png'),fullPage:true});
+        await page.getByRole('link',{name:'查看静图'}).click();
+        await page.waitForFunction(()=>document.contentType==='image/png');
+        assert.deepEqual(external,[]);
+      }finally{await offline.close();}
+      console.log('PASS native HTML export, offline Edge index, live photo, full still, comments, no network');
     }
     await p.getByLabel('检索档案').fill('请整理');
     await p.waitForFunction(()=>document.querySelectorAll('.arc-entry').length===1);
