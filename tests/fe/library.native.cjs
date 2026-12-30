@@ -439,13 +439,15 @@ with zipfile.ZipFile(file) as z:
     await p.locator('.arc-entry').filter({hasText:'合成图片记录'}).waitFor();
     assert.equal(await p.locator('.arc-entry').count(),1);
     console.log('PASS native saved search, JSON interaction export and exact archive navigation');
-    python(`import sys,os,json,zipfile,sqlite3,datetime
+    python(`import sys,os,json,zipfile,sqlite3,datetime,base64
 root=os.path.dirname(sys.argv[1])
 db=sqlite3.connect('file:'+sys.argv[1]+'?mode=ro',uri=True)
 at,=db.execute("SELECT sent_at_utc FROM msg WHERE server_id='70111'").fetchone()
 with zipfile.ZipFile(os.path.join(root,'moments.zip')) as source,zipfile.ZipFile(os.path.join(root,'chat.zip'),'w') as z:
+ avatar='data:image/png;base64,'+base64.b64encode(source.read('images/demo.png')).decode()
  z.writestr('chat.json',json.dumps({'chatlab':{'version':'0.0.2'},
-  'meta':{'platform':'wechat','ownerId':'sample-a','groupId':'trial@chatroom','name':'交付计划群','type':'group'},
+  'meta':{'platform':'wechat','ownerId':'sample-a','groupId':'trial@chatroom','name':'交付计划群','type':'group','groupAvatar':avatar},
+  'members':[{'platformId':'peer','accountName':'合成成员','avatar':avatar}],
   'messages':[{'platformMessageId':'70111','sender':'peer','timestamp':int(datetime.datetime.fromisoformat(at.replace('Z','+00:00')).timestamp()),'mediaPath':'image.png'}]}))
  z.writestr('image.png',source.read('images/demo.png'))`);
     await nav('图片与视频');
@@ -455,6 +457,8 @@ with zipfile.ZipFile(os.path.join(root,'moments.zip')) as source,zipfile.ZipFile
     await click(p,'定位聊天原话');
     const photo=p.locator('.lb-message[data-focused=true] .lb-attachment');
     await photo.locator('img').waitFor();
+    await p.waitForFunction(()=>['.lb-session-list','.lb-message[data-focused=true]']
+      .every(s=>document.querySelector(s+' .lb-avatar img')?.naturalWidth===1));
     await click(photo,'查看图片');
     await p.waitForFunction(()=>document.querySelector('.arc-wide img')?.naturalWidth===1);
     const single=path.join(profile,'one-attachment');
@@ -475,6 +479,9 @@ with zipfile.ZipFile(os.path.join(root,'moments.zip')) as source,zipfile.ZipFile
     await photo.waitFor();
     await click(p,'导出记录');
     await p.getByLabel('文件格式').selectOption('chatlab-json');
+    const avatars=p.getByLabel('附上本机会话和成员头像');
+    assert.equal(await avatars.isChecked(),false);
+    await avatars.check();
     const packMedia=p.getByLabel('打包已关联的本机媒体');
     assert.equal(await packMedia.isChecked(),false);
     await packMedia.check();
@@ -496,17 +503,41 @@ file,=(pathlib.Path(sys.argv[1]).parent/'packed-chat').glob('*.zip')
 with zipfile.ZipFile(file) as z:
  data=json.loads(z.read('messages.chatlab.json'))
  assert data['meta']['groupId']=='trial@chatroom' and len(data['messages'])==12001
+ assert data['meta']['groupAvatar'].startswith('data:image/png;base64,')
+ assert next(m for m in data['members'] if m['platformId']=='peer')['avatar']==data['meta']['groupAvatar']
  photo,=[r for r in data['messages'] if r.get('mediaPath')]
  assert photo['platformMessageId']=='70111' and z.read(photo['mediaPath'])[1:4]==b'PNG' and len(z.namelist())==2`);
-    console.log('PASS native ChatLab 12001 messages packed with exactly one matched local PNG');
+    console.log('PASS native ChatLab group and member avatars, 12001 messages and one matched local PNG');
     await nav('图片与视频');
     await click(p,'查看媒体档案');
     await click(p,'清除本机档案');await click(p,'确认清除');
     await p.locator('.arc-blank').waitFor();
+    await nav('聊天记录');
+    await p.locator('.lb-session-list button').first().waitFor();
+    assert.equal(await p.locator('.lb-avatar img').count(),0);
     await nav('图片与视频');
     await p.locator('.lb-gallery .lb-message .lb-text').waitFor();
     assert.equal(await p.locator('.lb-attachment').count(),0);
     console.log('PASS native ChatLab ZIP → visible message → media wall → original archive → cleared attachment');
+    const avatarFile=path.join(profile,'members.jsonl');
+    const avatarUri='data:image/png;base64,'+fs.readFileSync(path.join(single,saved[0])).toString('base64');
+    fs.writeFileSync(avatarFile,[
+      {_type:'header',chatlab:{version:'0.0.2'},meta:{platform:'wechat',ownerId:'sample-a',groupId:'trial@chatroom',name:'交付计划群',type:'group',groupAvatar:avatarUri}},
+      {_type:'member',platformId:'peer',accountName:'合成成员',avatar:avatarUri},
+    ].map(row=>JSON.stringify(row)).join('\r\n'));
+    await click(p,'本机媒体档案');
+    await click(p,'添加档案');await click(p,'选择文件并添加');
+    pick('添加聊天媒体档案到本机',avatarFile);
+    await p.locator('.arc-head').getByText(/2 张头像/).waitFor();
+    await nav('通讯录');
+    await p.waitForFunction(()=>document.querySelector('.lb-data .lb-avatar img')?.naturalWidth===1);
+    await click(p,'发言成员');
+    await p.waitForFunction(()=>document.querySelector('.lb-data .lb-avatar img')?.naturalWidth===1);
+    await nav('图片与视频');await click(p,'本机媒体档案');
+    await click(p,'清除本机档案');await click(p,'确认清除');
+    await p.locator('.arc-blank').getByRole('button',{name:'添加档案'}).waitFor();
+    assert.equal(await p.getByRole('button',{name:'清除本机档案'}).count(),0);
+    console.log('PASS native standalone ChatLab JSONL avatars → contact and speaker lists → clear');
     if(process.env.WEPULSE_TEST_SPEECH==='1'){
       // 只在启用简体中文语音包的 Windows 上跑。用系统合成语音，不连接麦克风。
       const source=path.join(profile,'voice.wav');
@@ -599,7 +630,7 @@ with zipfile.ZipFile(file) as z:
     await click(p,'启动本机服务');
     await p.getByText('正在本机运行',{exact:true}).waitFor();
     await p.getByText(/已授权读取当前账号保存的整份微信通讯录/).waitFor();
-    await p.getByText(/已授权下载和打包/).waitFor();
+    await p.getByText(/已授权读取已选会话的本机头像，下载和打包/).waitFor();
     const grants=await p.evaluate(async()=>{
       const s=await window.__TAURI_INTERNALS__.invoke('library_integration',{action:'status'});
       return [s.directory,s.chatMedia,s.archives,s.push];

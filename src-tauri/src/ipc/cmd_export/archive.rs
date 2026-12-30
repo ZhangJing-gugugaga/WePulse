@@ -12,6 +12,7 @@ use std::{
 };
 use tauri::{State, WebviewWindow};
 
+pub(in crate::ipc) mod avatar;
 mod input;
 pub(in crate::ipc) mod links;
 mod output;
@@ -116,6 +117,7 @@ pub(crate) struct Query {
 }
 #[derive(Serialize, PartialEq)]
 struct Feed {
+    avatars: usize,
     total: usize,
     count: usize,
     days: BTreeMap<String, usize>,
@@ -161,6 +163,9 @@ fn read_feed(
     }
     let result = state.db.with(|conn| {
         let mut feed = Feed {
+            avatars: if section == Section::Media && !full {
+                conn.query_row("SELECT COUNT(*) FROM library_avatar WHERE account_id=?1", [account], |r|r.get(0))?
+            } else {0},
             total: 0,
             count: 0,
             days: BTreeMap::new(),
@@ -227,6 +232,9 @@ fn local_day(timestamp: i64) -> AppResult<String> {
 fn media_bytes(state: &AppState, account: &str, handle: &str) -> AppResult<Vec<u8>> {
     authorize(state, account)?;
     let bytes = state.db.with(|db| {
+        if let Some(id) = handle.strip_prefix("avatar-") {
+            return Ok(avatar::bytes(db, account, id)?.1);
+        }
         Ok(db.query_row(
             "SELECT content FROM library_media WHERE account_id=?1 AND handle=?2",
             (account, handle),
@@ -282,12 +290,17 @@ pub fn library_archive(
         }
         "list" => Ok(json!(read_feed(&state, &account, section, &q, false)?)),
         "import" => {
+            let (filter, extensions): (&str, &[&str]) = if section == Section::Media {
+                ("JSON、JSONL 或 ZIP", &["json", "jsonl", "zip"])
+            } else {
+                ("JSON 或 ZIP", &["json", "zip"])
+            };
             let Some(file) = window
                 .dialog()
                 .file()
                 .set_parent(&window)
                 .set_title(format!("添加{}档案到本机", section.title()))
-                .add_filter("JSON 或 ZIP", &["json", "zip"])
+                .add_filter(filter, extensions)
                 .blocking_pick_file()
             else {
                 return Ok(Value::Null);
@@ -303,6 +316,9 @@ pub fn library_archive(
             let _slot = coord.0.lock().map_err(|_| invalid("请稍后再试"))?;
             authorize(&state, &account)?;
             let count = state.db.transaction(|tx| {
+                if section == Section::Media {
+                    tx.execute("DELETE FROM library_avatar WHERE account_id=?1", [&account])?;
+                }
                 Ok(tx.execute(
                     "DELETE FROM library_archive WHERE account_id=?1 AND section=?2",
                     (&account, section.key()),

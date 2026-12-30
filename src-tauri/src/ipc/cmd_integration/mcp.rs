@@ -310,6 +310,13 @@ const TOOLS: &[Tool] = &[
         "username"
     ),
     tool!(
+        "wechat.media.get_avatar_url",
+        "获取已选会话或成员的本机头像，多群同名编号可指定 group_id",
+        "chat-media/avatar",
+        "username group_id",
+        "username"
+    ),
+    tool!(
         "wechat.media.get_decrypted_resource_url",
         "按 MD5 查找已授权的本机明文图片",
         "image-by-md5",
@@ -505,6 +512,7 @@ fn call(state: &AppState, api: &Service, params: &Value) -> ResultApi<Value> {
         path => path,
     };
     match path {
+        "chat-media/avatar" => archive::avatar(state, api, args),
         "image-by-md5" => {
             let md5 = args["md5"].as_str().ok_or(INVALID)?;
             let (id, mime) = archive::image(state, api, md5)?;

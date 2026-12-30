@@ -1,9 +1,10 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { AppWindow, ArrowDown, ArrowLeft, BookmarkPlus, CalendarDays, ChartNoAxesCombined, ChevronRight, CircleUserRound, Copy, Download, FileText, History, Image, Link2, ListChecks, ListPlus, LocateFixed, MessageCircle, MessagesSquare, RefreshCw, Search, SlidersHorizontal, Sparkles, Star, UsersRound, X } from 'lucide-react';
+import { AppWindow, ArrowDown, ArrowLeft, BookmarkPlus, CalendarDays, ChartNoAxesCombined, ChevronRight, Copy, Download, FileText, History, Image, Link2, ListChecks, ListPlus, LocateFixed, MessageCircle, MessagesSquare, RefreshCw, Search, SlidersHorizontal, Sparkles, Star, UsersRound, X } from 'lucide-react';
 import { invokeCmd } from '../ipc/client';
 import type { GroupView, LibraryConversation, LibraryMessage, LibraryPage, LibraryQuery } from '../ipc/contract';
 import { categories, filterRange, localStamp, mergeMessages, messageTitle, readableError, type LibraryArea } from './libraryModel';
 import { MessageActions } from './MessageActions';
+import { Avatar } from './Avatar';
 import { ChatCalendar } from './ChatCalendar';
 import { useAppearance } from '../skins/appearance';
 
@@ -19,10 +20,6 @@ const emptyPage:LibraryPage={items:[],older:false,newer:false};
 const ConversationDetails=lazy(()=>import('./ConversationDetails'));
 const MediaGrid=lazy(()=>import('./MediaGrid').then(m=>({default:m.MediaGrid})));
 
-function Avatar({name,group}:{name:string;group?:boolean}){
-  const seed=Array.from(name).reduce((a,c)=>a+c.charCodeAt(0),0);
-  return <i aria-hidden className={'lb-avatar tone-'+seed%6}>{group?<UsersRound size={19}/>:Array.from(name)[0]||<CircleUserRound/>}</i>;
-}
 function Match({text,query}:{text:string;query:string}){
   const i=query?text.toLowerCase().indexOf(query.toLowerCase()):-1;
   return i<0?<>{text}</>:<>{text.slice(0,i)}<mark>{text.slice(i,i+query.length)}</mark>{text.slice(i+query.length)}</>;
@@ -136,7 +133,7 @@ export function Chat({area,group,anchor,go,notify,catalog,groups,revision,busy,r
       <header><h1>{title}</h1><button title="刷新本机记录" aria-label="刷新本机记录" className="lb-icon" onClick={refresh}><RefreshCw className={busy?'lb-spinning':''}/></button></header>
       <label className="lb-find"><Search/><input aria-label="搜索会话" placeholder="搜索会话" value={session} onChange={e=>setSession(e.target.value)}/></label>
       <div className="lb-session-list">{sessions.map(g=><button key={g.id} data-selected={resolved===g.id} onClick={()=>jump(g.id)}>
-        <Avatar group={names.get(g.id)?.kind==='group'} name={g.name}/>
+        <Avatar group={names.get(g.id)?.kind==='group'} name={g.name} handle={g.avatar}/>
         <span><b>{g.name}</b><time>{localStamp(g.lastAt,true)}</time><small>{g.mine?'我：':''}{g.preview||'暂无消息'}</small></span>
       </button>)}{!sessions.length&&<p>没有找到此会话</p>}</div>
       <button className="lb-link" onClick={settings}>管理已选会话 <ChevronRight size={14}/></button>
@@ -186,7 +183,7 @@ export function Chat({area,group,anchor,go,notify,catalog,groups,revision,busy,r
             <ChevronRight size={13}/>
           </button>;
           return <article key={m.id} data-mine={flow&&m.mine} data-focused={focus===m.id} className="lb-message">
-            {flow&&<Avatar name={label}/>}
+            {flow&&<Avatar name={label} handle={m.avatar}/>}
             <div className="lb-body"><header>
               {!chat&&<b>{names.get(m.groupId)?.name}</b>}
               <button disabled={!m.senderId||m.withdrawn} title="只看此人" onClick={()=>{if(focus)jump(m.groupId);setFilter(true);setSender({id:m.senderId!,name:label});}}>{label}</button>

@@ -78,6 +78,8 @@ pub struct Entry {
     #[serde(flatten)]
     pub item: super::dto::MsgItemView,
     pub sender_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<String>,
     pub mine: bool,
     pub type_code: i64,
     pub subtype: Option<i64>,
@@ -139,6 +141,8 @@ pub fn library_page(window: tauri::WebviewWindow, state: State<'_, AppState>, qu
 #[serde(rename_all = "camelCase")]
 pub struct Conversation {
     pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<String>,
     pub name: String,
     pub member_count: Option<i64>,
     pub last_at: Option<String>,
@@ -169,7 +173,8 @@ pub(super) fn catalog(db: &Db, account: &str) -> AppResult<Vec<Conversation>> {
             "SELECT g.id,g.name,g.member_count,m.sent_at,
             CASE WHEN m.withdraw_at IS NOT NULL THEN '消息已撤回'
                  WHEN instr(m.text,char(10)||'[引用] ')>0 THEN substr(m.text,1,min(120,instr(m.text,char(10)||'[引用] ')-1))
-                 ELSE substr(m.text,1,120) END,m.id,m.sender_id
+                 ELSE substr(m.text,1,120) END,m.id,m.sender_id,
+            (SELECT handle FROM library_avatar WHERE account_id=g.account_id AND room=g.id AND username=g.id)
             FROM chat_group g LEFT JOIN msg m ON m.id=(
                 SELECT id FROM msg WHERE account_id=g.account_id AND group_id=g.id
                 ORDER BY sent_at_utc DESC,id DESC LIMIT 1)
@@ -177,7 +182,7 @@ pub(super) fn catalog(db: &Db, account: &str) -> AppResult<Vec<Conversation>> {
                 AND g.policy NOT IN ('paused','intelOnly')
             ORDER BY m.sent_at_utc DESC,m.id DESC,g.name,g.id")?;
         let rows = st.query_map([account], |r| Ok(Conversation {
-            id:r.get(0)?,name:r.get(1)?,member_count:r.get(2)?,
+            id:r.get(0)?,name:r.get(1)?,member_count:r.get(2)?,avatar:r.get(7)?,
             last_at:r.get::<_,Option<String>>(3)?.as_deref().map(crate::util::to_local_string),
             preview:r.get::<_,Option<String>>(4)?.unwrap_or_default(),latest_id:r.get(5)?,
             mine: crate::domain::attribution::is_account_sender(account,&r.get::<_,Option<String>>(6)?.unwrap_or_default())
@@ -302,7 +307,7 @@ pub(super) fn page(db: &Db, account: &str, q: &PageQuery) -> AppResult<Page> {
                     quoted_id:r.get(18)?,
                     quote:r.get::<_,Option<String>>(20)?.map(|text| super::dto::MsgQuote{sender_name,text}),
                     starred:visible && r.get::<_,bool>(17)?,
-                    attachment:None,
+                    attachment:None,avatar:None,
                 })
             })?;
             let mut items=rows.collect::<Result<Vec<_>,_>>()?;

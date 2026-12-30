@@ -74,7 +74,10 @@ html[data-pale=false] .library-root{--lib-soft:color-mix(in oklab,var(--lib-bg) 
 .lb-session-list b{font-weight:600;font-size:14px}
 .lb-session-list small{grid-column:1/-1}
 .lb-session-list time,.lb-message time{font-size:11px;color:var(--lib-muted);font-variant-numeric:tabular-nums}
-.lb-avatar{width:38px;height:38px;border-radius:13px;display:grid;place-items:center;font-size:15px;font-weight:650;font-style:normal;flex:none}
+.lb-avatar{position:relative;overflow:hidden;width:38px;height:38px;border-radius:13px;display:grid;place-items:center;font-size:15px;font-weight:650;font-style:normal;flex:none}
+.lb-avatar img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:inherit}
+.lb-data button .lb-avatar{display:inline-grid;width:26px;height:26px;font-size:12px;vertical-align:middle;margin-right:8px}
+.lb-profile header .lb-avatar{margin-right:10px}
 .lb-avatar.tone-0{background:#dbe9fc;color:#304e7b}.lb-avatar.tone-1{background:#e7e3fb;color:#54447d}
 .lb-avatar.tone-2{background:#cdebe0;color:#205b56}.lb-avatar.tone-3{background:#f9e6d6;color:#93462e}
 .lb-avatar.tone-4{background:#eee5cc;color:#73501b}.lb-avatar.tone-5{background:#f4e2e8;color:#88425a}

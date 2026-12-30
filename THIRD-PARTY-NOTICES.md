@@ -19,6 +19,7 @@
 | `tauri-plugin-dialog` | 2.9.0 | MIT 或 Apache-2.0 | 选择导出目录（系统目录选择器） |
 | `tauri-plugin-clipboard-manager` | 2.5.0 | MIT 或 Apache-2.0 | 写入剪贴板（诊断信息、群内回复文案） |
 | `serde` / `serde_json` | 1.0.230 / 1.0.157 | MIT 或 Apache-2.0 | 序列化（IPC DTO、预置配置） |
+| [base64](https://docs.rs/base64/0.22.1/base64/) | 0.22.1 | MIT 或 Apache-2.0 | 读取及导出 ChatLab 内嵌头像，沿用当前 Cargo.lock 已解析版本 |
 | `chrono` | 0.4.46 | MIT 或 Apache-2.0 | 时间换算（UTC / 本地 ISO） |
 | `rusqlite`（`bundled`） | 0.32.1 | MIT | 本地 SQLite；`bundled` 免装系统 SQLite |
 | `aes` / `cbc` / `hmac` / `sha2` / `pbkdf2` | 0.8.4 / 0.1.2 / 0.12.1 / 0.10.9 / 0.12.2 | MIT 或 Apache-2.0 | 微信 4.x 数据库页解密与消息认证（RustCrypto） |

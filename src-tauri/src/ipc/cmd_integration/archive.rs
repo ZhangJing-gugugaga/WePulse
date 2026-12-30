@@ -191,8 +191,63 @@ pub(super) fn image(state: &AppState, api: &Service, md5: &str) -> ResultApi<(St
     file.ok_or(NOT_FOUND)
 }
 
+pub(super) fn avatar_url(api: &Service, handle: &str) -> String {
+    format!("http://127.0.0.1:{}/api/v1/media/avatar-{handle}", api.port)
+}
+
+// 只有发过可见消息的群成员或另行授权的群名单成员才可由接口定位。
+const VISIBLE_AVATAR: &str = "FROM library_avatar a JOIN chat_group g ON a.account_id=g.account_id AND a.room=g.id
+    WHERE a.account_id=?1 AND g.selected=1 AND g.paused=0 AND g.policy NOT IN ('paused','intelOnly')
+    AND (a.username IN (a.room,a.account_id)
+        OR (?2 AND EXISTS (SELECT 1 FROM library_directory d WHERE d.account_id=a.account_id AND d.room=a.room AND d.username=a.username))
+        OR EXISTS (SELECT 1 FROM msg WHERE account_id=a.account_id AND group_id=a.room AND sender_id=a.username
+                   AND withdraw_at IS NULL AND is_system=0))";
+
+pub(super) fn avatar(state: &AppState, api: &Service, args: &Value) -> ResultApi<Value> {
+    api.check(state)?;
+    if !api.chat_media {
+        return Err(DENIED);
+    }
+    let user = param(args, &["username"])?.ok_or(INVALID)?;
+    let room = param(args, &["group_id"])?;
+    let (id, mime): (String, String) = state
+        .db
+        .with(|db| {
+            let mut stmt = db.prepare(&format!(
+                "SELECT a.handle,a.mime,a.room {VISIBLE_AVATAR} AND a.username=?3
+             AND (?4 IS NULL OR a.room=?4) ORDER BY (a.room=?3) DESC LIMIT 2"
+            ))?;
+            let mut rows = stmt.query(params![api.account, api.directory, user, room])?;
+            let row = rows.next()?.ok_or_else(|| invalid("没有对应头像"))?;
+            let direct = row.get::<_, String>(2)? == user;
+            let result = (row.get(0)?, row.get(1)?);
+            if !direct && rows.next()?.is_some() {
+                return Err(invalid("请指定头像来源会话"));
+            }
+            Ok(result)
+        })
+        .map_err(|_| NOT_FOUND)?;
+    api.check(state)?;
+    Ok(json!({"type":mime,"url":avatar_url(api,&id)}))
+}
+
 fn attachment(state: &AppState, api: &Service, id: &str) -> ResultApi<(String, Vec<u8>)> {
     api.check(state)?;
+    if let Some(handle) = id.strip_prefix("avatar-") {
+        if !api.chat_media {
+            return Err(DENIED);
+        }
+        return state
+            .db
+            .with(|db| {
+                Ok(db.query_row(
+                    &format!("SELECT a.mime,a.content {VISIBLE_AVATAR} AND a.handle=?3"),
+                    params![api.account, api.directory, handle],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )?)
+            })
+            .map_err(|_| NOT_FOUND);
+    }
     if let Some(handle) = id.strip_prefix("chat-") {
         if !api.chat_media {
             return Err(DENIED);

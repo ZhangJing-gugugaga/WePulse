@@ -52,6 +52,7 @@
 - `wechat.biz` 查询本机已有的公众号与消息。`get_pay_records` 与 payment-notices 同范围，source 为 notification，不可作为实际到账凭据。`wechat.mobile` 支持账号概览、会话加消息、搜索加联系人等组合查询。
 - `wechat.mobile.get_media_links` 用 username 和 message_id 或 server_id 查询聊天附件，或单独用 post_id 查询朋友圈附件。两类授权分开检查。视频附有同一条记录的图片时，`wechat.media.get_chat_video_thumb_url` 可返回随附图片。缺少图片时返回未找到。
 - 允许本机档案查询后，`wechat.moments.get_self_info` 只返回当前账号和档案中匹配的本人资料。无匹配时 profile 为空。`get_local_video_url` 需 post_id 和 idx，`get_article_thumb_url` 需 post_id，可选 idx。它们仅返回本机视频或文章、链接档案中的随附图片。
+- 开启聊天媒体后，`wechat.media.get_avatar_url` 用 `username` 查找当前账号已选会话或成员的内嵌头像。优先采用直接会话的头像。同一人在多个群里有头像时可用 `group_id` 指定来源。无可见发言的群成员需要额外开启通讯录权限且仍在已选群名单中。会话及请求媒体的消息可带 `avatarUrl`，下载仍需令牌。
 - 额外允许聊天媒体后，`wechat.media` 的图片、表情、视频与语音查询可用 username 加 message_id 或 server_id 定位。结果为需鉴权的本机链接。原文件必须已关联到可见消息，不下载远端资源。
 
 暂未开放局域网、微信消息发送、任意路径导出或远端媒体代理。需要 HTTP 客户端联调的参数及实际覆盖以本机版本为准。

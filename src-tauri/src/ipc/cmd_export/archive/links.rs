@@ -199,6 +199,12 @@ pub(in crate::ipc) fn attach(
     rows: &mut [cmd_library::Entry],
 ) -> AppResult<()> {
     for row in rows {
+        if !row.item.withdrawn {
+            let sender = if row.mine { Some(account) } else { row.sender_id.as_deref() };
+            if let Some(user) = sender {
+                row.avatar = avatar::handle(conn, account, &row.item.group_id, user)?;
+            }
+        }
         if row.item.withdrawn
             || !(matches!(row.type_code, 3 | 34 | 43 | 47 | 62)
                 || (row.type_code == 49

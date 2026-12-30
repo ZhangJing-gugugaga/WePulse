@@ -34,6 +34,7 @@ export interface Options {
   includeMedia?: boolean;
   mediaTypes?: number[];
   includeTranscripts?: boolean;
+  includeAvatars?: boolean;
 }
 
 export function includedAttachments(options:Options){
@@ -72,6 +73,9 @@ export function initialOptions(group?:string):Options {
     columns:['time','name','type','content'],linkedTodos:false,includeMedia:false};
 }
 
+export function canExportAvatars(options:Options){
+  return options.names!=='anonymous'&&['chatlab-json','chatlab-jsonl'].includes(options.format);
+}
 export function canPackMedia(options:Options){
   return options.names!=='anonymous' && !['weclone','sql','xlsx'].includes(options.format);
 }
@@ -82,7 +86,7 @@ export function effectiveOptions(options:Options, available:GroupView[]):Options
   const linkedTodos=options.linkedTodos && options.names!=='anonymous' &&
     !['weclone','chatlab-json','chatlab-jsonl'].includes(options.format);
   const includeMedia=!!options.includeMedia && canPackMedia(options);
-  return {...options,groups,linkedTodos,includeMedia,mode:options.layout==='job'?'copy':options.mode};
+  return {...options,groups,linkedTodos,includeMedia,includeAvatars:!!options.includeAvatars&&canExportAvatars(options),mode:options.layout==='job'?'copy':options.mode};
 }
 
 // 仅供 mockInvoke 使用。演示状态保存在页面内存中，不调用本机文件接口。

@@ -36,6 +36,8 @@ pub struct Query {
 
 #[derive(Serialize, PartialEq, Debug)]
 pub(super) struct Row {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) avatar: Option<String>,
     pub(super) message: Option<i64>,
     pub(super) group: String,
     pub(super) values: Vec<String>,
@@ -242,9 +244,16 @@ pub(super) fn collect(state: &AppState, account: &str, q: &Query) -> AppResult<T
             if bytes > 64 * 1024 * 1024 {
                 return Err(invalid("资料超过 64 MB，请缩小时间或会话范围"));
             }
+            let group: String = row.get(1)?;
+            let avatar = if !full && matches!(q.dataset,Dataset::Contacts|Dataset::Directory|Dataset::Roster|Dataset::Members) {
+                archive::avatar::handle(conn, account, &group, &values[1])?
+            } else {
+                None
+            };
             rows.push(Row {
                 message: row.get(0)?,
-                group: row.get(1)?,
+                group,
+                avatar,
                 values,
             });
         }

@@ -21,6 +21,17 @@ test('只向原生导出传递已选中且当前授权的会话，保护类型�
   assert.equal(Object.keys(formats).length,9);
 });
 
+test('只有 ChatLab 明确勾选且不使用代称时可带出头像，和打包媒体独立',()=>{
+  for(const format of Object.keys(formats) as Array<keyof typeof formats>){
+    const base={...initialOptions('group'),format};
+    assert.equal(effectiveOptions(base,[enabled]).includeAvatars,false);
+    const requested={...base,includeAvatars:true};
+    assert.equal(effectiveOptions(requested,[enabled]).includeAvatars,format.startsWith('chatlab-'));
+    assert.equal(effectiveOptions(requested,[enabled]).includeMedia,false);
+    assert.equal(effectiveOptions({...requested,names:'anonymous'},[enabled]).includeAvatars,false);
+  }
+});
+
 test('导出媒体须显式勾选，代称和纯表格格式始终不打包',()=>{
   const base=initialOptions('group');
   assert.equal(effectiveOptions(base,[enabled]).includeMedia,false);

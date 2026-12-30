@@ -5553,6 +5553,7 @@ name = "wepulse"
 version = "0.2.1"
 dependencies = [
  "aes",
+ "base64 0.22.1",
  "cbc",
  "chrono",
  "hmac",

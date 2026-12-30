@@ -40,7 +40,7 @@ export function Integration({notify}:{notify:(s:string)=>void}){
       <p>只监听本机。锁定时暂停访问，退出、切换账号或更改会话授权后自动停止。再次启动会生成新的令牌。</p>
       {service?.running&&service.archives&&<p>已授权读取当前账号的朋友圈和微信收藏档案，包含附件。</p>}
       {service?.running&&service.directory&&<p>已授权读取当前账号保存的整份微信通讯录和已选群名单。</p>}
-      {service?.running&&service.chatMedia&&<p>已授权下载和打包已选会话中匹配到原话的本机媒体。</p>}
+      {service?.running&&service.chatMedia&&<p>已授权读取已选会话的本机头像，下载和打包与原话匹配的媒体。</p>}
       {service?.running?<div className="lb-tabs">
           <button className="lib-btn primary" disabled={busy} onClick={()=>void act('copy')}><Clipboard/>复制访问令牌</button>
           <button className="lib-btn" disabled={busy} onClick={()=>rotate?void act('rotate'):confirm(true)}><RefreshCw/>{rotate?'确认断开并更换':'更换令牌'}</button>
@@ -51,7 +51,7 @@ export function Integration({notify}:{notify:(s:string)=>void}){
             <strong>额外权限</strong>
             <label><input type="checkbox" checked={push} disabled={busy} onChange={e=>setPush(e.target.checked)}/>订阅新消息和撤回事件</label>
             <label><input type="checkbox" checked={directory} disabled={busy} onChange={e=>allowDirectory(e.target.checked)}/>读取本机微信通讯录（含未选联系人）和已选群名单</label>
-            <label><input type="checkbox" checked={chatMedia} disabled={busy} onChange={e=>allowChatMedia(e.target.checked)}/>下载、导出已选会话关联的本机图片、视频和语音</label>
+            <label><input type="checkbox" checked={chatMedia} disabled={busy} onChange={e=>allowChatMedia(e.target.checked)}/>读取已选会话头像，下载、导出关联的本机图片、视频和语音</label>
             <label><input type="checkbox" checked={archives} disabled={busy} onChange={e=>allowArchives(e.target.checked)}/>读取本机朋友圈和微信收藏档案，包含附件</label>
           </div>
           {USE_MOCK?<p>演示模式不会开放本机端口。请在 Windows 正式窗口中操作。</p>:

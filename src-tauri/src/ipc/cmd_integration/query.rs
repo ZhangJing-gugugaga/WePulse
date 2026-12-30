@@ -155,6 +155,9 @@ fn session_values(
         let kind=if s.id.starts_with("gh_"){"official"}else{conversation_type(&s.id)};
         let timestamp=s.last_at.as_deref().and_then(parse_iso_utc).map(|d|d.timestamp());
         let mut item=json!({"id":s.id,"username":s.id,"session_id":s.id,"displayName":s.name,"name":s.name,"sessionType":kind,"type":kind,"memberCount":s.member_count});
+        if api.chat_media {
+            if let Some(handle)=s.avatar {item["avatarUrl"]=json!(archive::avatar_url(api,&handle));}
+        }
         if !contacts{
             item["preview"]=json!(s.preview);
             item["lastTimestamp"]=json!(timestamp);
@@ -320,6 +323,13 @@ fn lookup(state: &AppState, api: &Service, args: &Value, kind: &str) -> ResultAp
                 if let Some(card)=cmd_library::cards::decode(&m){item["card"]=json!(card);}
             }
             if collapsed{item["match_count"]=json!(r.get::<_,i64>(18)?);}
+            if include_media {
+                if let Some(user) = if mine {Some(api.account.as_str())} else {m.sender_id.as_deref()} {
+                    if let Some(handle) = cmd_export::archive::avatar::handle(conn,&api.account,&m.group_id,user)? {
+                        item["avatarUrl"]=json!(archive::avatar_url(api,&handle));
+                    }
+                }
+            }
             if include_media && matches!(m.type_code,3|34|43|47|62) {
                 let files=cmd_export::archive::links::api_files(conn,&api.account,m.id,api.port)?;
                 if let Some(first)=files.first(){ item["mediaUrl"]=first["url"].clone(); }

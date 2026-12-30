@@ -114,6 +114,8 @@ pub(super) fn stats(
 
 #[derive(Serialize, PartialEq, Eq, Debug)]
 pub(super) struct Identity {
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub avatars: BTreeMap<String,String>,
     pub name: String,
     pub group: String,
     pub owner: String,
@@ -245,6 +247,11 @@ impl<'a> Chat<'a> {
             name
         };
         let identity = Identity {
+            avatars: if self.options.include_avatars {
+                archive::avatar::export(conn,self.account,self.group)?
+            } else {
+                BTreeMap::new()
+            },
             name,
             group: self.alias(self.group),
             owner: self.alias(self.account),

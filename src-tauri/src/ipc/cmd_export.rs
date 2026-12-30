@@ -104,6 +104,8 @@ pub struct Options {
     linked_todos: bool,
     #[serde(default)]
     include_media: bool,
+    #[serde(default)]
+    include_avatars: bool,
     #[serde(default = "legacy_media_types")]
     media_types: Vec<u8>,
     #[serde(default = "with_transcripts")]
@@ -156,6 +158,11 @@ impl Options {
         }
         if self.names == Names::Anonymous && self.linked_todos {
             return Err(invalid("使用代称时请关闭关联待办。"));
+        }
+        if self.include_avatars && (self.names == Names::Anonymous
+            || !matches!(self.format, Format::ChatlabJson | Format::ChatlabJsonl))
+        {
+            return Err(invalid("只可在未使用代称的 ChatLab 导出中附带头像。"));
         }
         if self.include_media
             && (self.names == Names::Anonymous

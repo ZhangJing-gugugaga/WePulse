@@ -6,7 +6,7 @@ import { chatKind, filterChats, type ChatFilter } from '../lib/conversations';
 import { toIsoLocal } from '../lib/format';
 import { readableError } from './libraryModel';
 import {
-  attachmentNames, canPackMedia, categories, columns, defaultMediaTypes, effectiveOptions, eligibleGroups, formats, includedAttachments, initialOptions, periods,
+  attachmentNames, canExportAvatars, canPackMedia, categories, columns, defaultMediaTypes, effectiveOptions, eligibleGroups, formats, includedAttachments, initialOptions, periods,
   type ExportRequest, type ExportStatus, type Options, type Report, type Stats,
 } from './exportApi';
 import { Archive } from './Archive';
@@ -101,7 +101,7 @@ function HistoryItem({report:r,open}:{report:Report;open:()=>void}) {
   </article>;
 }
 
-export function ExportCenter({groups,initialGroup,revision,notify,locate,openRecord}:{groups:GroupView[];initialGroup?:string;revision:number;notify:(s:string)=>void;locate:(group:string,id?:number)=>void;openRecord:OpenRecord}) {
+export function ExportCenter({onMediaChanged,groups,initialGroup,revision,notify,locate,openRecord}:{onMediaChanged:()=>void;groups:GroupView[];initialGroup?:string;revision:number;notify:(s:string)=>void;locate:(group:string,id?:number)=>void;openRecord:OpenRecord}) {
   const available=useMemo(()=>eligibleGroups(groups),[groups]);
   const [tab,setTab]=useState<keyof typeof tabs>('edit');
   const [draft,setDraft]=useState<Options>(()=>initialOptions(initialGroup));
@@ -122,6 +122,7 @@ export function ExportCenter({groups,initialGroup,revision,notify,locate,openRec
   const patch=(changes:Partial<Options>)=>setDraft(prev=>{
     const next={...prev,...changes};
     if(!canPackMedia(next))next.includeMedia=false;
+    if(!canExportAvatars(next))next.includeAvatars=false;
     return next;
   });
   const {format,types,from,to,days,mediaTypes=defaultMediaTypes}=options;
@@ -204,7 +205,7 @@ export function ExportCenter({groups,initialGroup,revision,notify,locate,openRec
       <progress aria-label="已处理会话" value={active.processed||undefined} max={active.total}/>
       <small>取消会保留已完成的文件。</small>
     </section>}
-    {tab==='archive'&&<Archive section="moments" embedded notify={notify}/>}
+    {tab==='archive'&&<Archive onMediaChanged={onMediaChanged} section="moments" embedded notify={notify}/>}
     {tab==='tables'&&<Directory embedded groups={available} revision={revision} notify={notify} locate={locate} openRecord={openRecord}/>}
     {tab==='edit'&&<div className="ex-grid">
       <ConversationPicker groups={available} selected={options.groups} change={groups=>patch({groups})} stats={stats} loading={loading}/>
@@ -232,6 +233,8 @@ export function ExportCenter({groups,initialGroup,revision,notify,locate,openRec
           {Object.entries(categories).map(([key,label])=><label key={key}><input type="checkbox" checked={types.includes(Number(key))}
             onChange={()=>patch({types:toggle(types,Number(key))})}/>{label}</label>)}
         </div>}
+        {canExportAvatars(options)&&<label className="ex-check"><input type="checkbox" checked={!!options.includeAvatars}
+          onChange={e=>patch({includeAvatars:e.target.checked})}/>附上本机会话和成员头像</label>}
         {canPackMedia(options)&&<label className="ex-check"><input type="checkbox" checked={!!options.includeMedia}
           onChange={e=>patch({includeMedia:e.target.checked})}/>打包已关联的本机媒体</label>}
         {options.includeMedia?<div className="ex-attachments">
@@ -301,6 +304,7 @@ export function ExportCenter({groups,initialGroup,revision,notify,locate,openRec
             :<button className="lib-btn" aria-label="删除计划" onClick={()=>setRemove(p.id)}><Trash2 size={15}/></button>}
         </div>
         <p>{p.spec.options.groups.map(id=>available.find(g=>g.id===id)?.name??'已停用会话').join('、')}</p>
+        {p.spec.options.includeAvatars&&<small>附上本机会话和成员头像</small>}
         {p.spec.options.includeMedia&&<small>随附 {includedAttachments(p.spec.options)}</small>}
         <small>下次 {time(p.next*1000)} · {p.spec.folder}</small>
       </article>)}

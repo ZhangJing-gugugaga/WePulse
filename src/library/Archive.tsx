@@ -6,7 +6,7 @@ import { VoiceReview, type Clip } from './VoiceReview';
 import { archiveTitles, monthDays, shiftMonth, type ArchiveQuery, type ArchiveSection, type Feed } from './archiveModel';
 import { Dialog, MediaGrid, Preview } from './MediaGrid';
 
-interface Props{section:ArchiveSection;back?:()=>void;notify:(s:string)=>void;embedded?:boolean;entryId?:string;locate?:(id:number)=>void}
+interface Props{onMediaChanged?:()=>void;section:ArchiveSection;back?:()=>void;notify:(s:string)=>void;embedded?:boolean;entryId?:string;locate?:(id:number)=>void}
 const icons={favorites:Star,moments:Aperture,media:Image};
 
 export function Archive(props:Props){
@@ -16,7 +16,7 @@ export function Archive(props:Props){
     <Timeline {...props} key={section} section={section}/>
   </>;
 }
-function Timeline({section,back,notify,embedded,entryId,locate}:Props){
+function Timeline({section,onMediaChanged,back,notify,embedded,entryId,locate}:Props){
   const [query,setQuery]=useState<ArchiveQuery>({entryId});
   const [feed,setFeed]=useState<Feed>();
   const [month,setMonth]=useState('');
@@ -64,8 +64,8 @@ function Timeline({section,back,notify,embedded,entryId,locate}:Props){
       }else{
         const r=await invokeCmd('library_archive',{section,action:dialog,query:{...query,format,includeMedia}},600000);
         if(!r||'items' in r)return;
-        notify(USE_MOCK?'演示操作，未读写本机文件':dialog==='export'?'已导出 '+r.count+' 条 · '+r.name:dialog==='clear'?'已清除本机档案':'已添加 '+r.added+' 条，更新 '+(r.count-(r.added??0))+' 条'+(r.missing?' · '+r.missing+' 件媒体未随附或格式不支持':''));
-        if(dialog!=='export'){setQuery({});setMonth('');reload(n=>n+1);}
+        notify(USE_MOCK?'演示操作，未读写本机文件':dialog==='export'?'已导出 '+r.count+' 条 · '+r.name:dialog==='clear'?'已清除本机档案':'已添加 '+r.added+' 条，更新 '+(r.count-(r.added??0))+' 条'+(r.avatars?' · '+r.avatars+' 张头像':'')+(r.skippedAvatars?' · '+r.skippedAvatars+' 张头像未匹配或不支持':'')+(r.missing?' · '+r.missing+' 件媒体未随附或格式不支持':''));
+        if(dialog!=='export'){if(section==='media')onMediaChanged?.();setQuery({});setMonth('');reload(n=>n+1);}
       }
       show(undefined);
     }catch(e){fail(readableError(e));}
@@ -76,12 +76,12 @@ function Timeline({section,back,notify,embedded,entryId,locate}:Props){
     {pendingVoices.length>1&&<button className="lib-btn" disabled={pending} title="本页未转写语音，每次最多 8 段" onClick={()=>review(pendingVoices)}>批量转写 {pendingVoices.length} 段</button>}
     <button className="lib-btn" onClick={()=>action('import')}><FolderOpen/>添加档案</button>
     <button className="lib-btn primary" disabled={!feed?.count||invalid||pending} onClick={()=>action('export')}><Download/>导出{feed?.count?' '+feed.count+' 条':''}</button>
-    {!!feed?.total&&<button aria-label="清除本机档案" title="清除本机档案" className="lb-icon" onClick={()=>action('clear')}><Trash2/></button>}
+    {!!(feed?.total||feed?.avatars)&&<button aria-label="清除本机档案" title="清除本机档案" className="lb-icon" onClick={()=>action('clear')}><Trash2/></button>}
   </>;
   return <section ref={page} className={embedded?'arc':'lib-page arc'}>
     <header className="arc-head">{back&&<button aria-label="返回" onClick={back} className="lb-icon"><ArrowLeft/></button>}
-      <div>{!embedded&&<h1>{label}</h1>}<small>本机档案{feed?.total?' · 共 '+feed.total+' 条':''} · 仅显示主动添加的内容</small></div>
-      {!!feed?.total&&controls}
+      <div>{!embedded&&<h1>{label}</h1>}<small>本机档案{feed?.total?' · 共 '+feed.total+' 条':''}{feed?.avatars?' · '+feed.avatars+' 张头像':''} · 仅显示主动添加的内容</small></div>
+      {!!(feed?.total||feed?.avatars)&&controls}
     </header>
     {!!feed?.total&&<div className="lb-filters">
       <label className="lb-find"><Search/><input aria-label="检索档案" placeholder={moments?'搜索动态、点赞或评论':'搜索档案'} value={query.keyword||''} onChange={e=>patch({keyword:e.target.value})}/></label>
@@ -93,7 +93,7 @@ function Timeline({section,back,notify,embedded,entryId,locate}:Props){
     {invalid?<p role="alert">开始日期不能晚于结束日期</p>:!feed?pending&&<p role="status">正在读取…</p>:!feed.total?
       <div className="lb-empty arc-blank"><Icon size={40}/><h2>在这里整理{label}</h2>
         <p>{moments?'按日期重温动态，搜索好友、点赞和评论。':section==='favorites'?'把笔记、链接和聊天收藏留在本机。':'一起浏览照片、视频和语音，查看随附的转写文字。'}</p>
-        <button className="lib-btn primary" onClick={()=>action('import')}><FolderOpen/>添加档案</button>
+        {feed.avatars?<p>头像已应用到聊天和通讯录，导出 ChatLab 时可勾选附带头像。</p>:<button className="lib-btn primary" onClick={()=>action('import')}><FolderOpen/>添加档案</button>}
         <small>支持 JSON 和含媒体的 ZIP，不会改动微信。</small>
       </div>:
       <div className={'arc-layout'+(moments?'':' arc-single')} aria-busy={pending}>
@@ -129,8 +129,9 @@ function Timeline({section,back,notify,embedded,entryId,locate}:Props){
       <form onSubmit={e=>{e.preventDefault();void confirm();}}>
         {dialog==='import'?<>
           <p>所选资料将保存在当前账号下。相同编号会更新，其他记录保留。仅选择自己有权处理的文件。</p>
-          <small>一份 JSON 或根目录含一份 JSON 的 ZIP。每条需包含时间、{section==='favorites'?'':'作者、'}正文或媒体。{section==='media'?'支持含 mediaPath 的 ChatLab JSON，文件消息可附 PDF 或 UTF-8 文本。':''}只读取包内附件，不访问外部链接。档案不进入 AI 或待办备份。</small>
-        </>:dialog==='clear'?<p>将移除当前账号下全部 {feed?.total} 条{label}档案和所附媒体，包含筛选范围以外的记录。原文件、微信和已建待办不受影响。</p>:
+          <small>{section==='media'?'选择 ChatLab JSON、JSONL 或含一份记录的 ZIP。包内可附图片、音视频、PDF 和 UTF-8 文本。已选会话的内嵌头像用于聊天和通讯录，清除聊天媒体时一并移除。':
+            '一份 JSON 或根目录含一份 JSON 的 ZIP。每条需包含时间、'+(section==='favorites'?'':'作者、')+'正文或媒体。'}只读取包内附件，不访问外部链接。档案不进入 AI 或待办备份。</small>
+        </>:dialog==='clear'?<p>将移除当前账号下全部 {feed?.total} 条{label}档案和所附媒体{feed?.avatars?'及 '+feed.avatars+' 张头像':''}，包含筛选范围以外的记录。原文件、微信和已建待办不受影响。</p>:
           dialog==='task'?<label>待办标题<input autoFocus value={title} maxLength={100} onChange={e=>edit(e.target.value)}/></label>:<>
             <p>保存当前筛选结果，共 {feed?.count} 条，包含所有分页。</p>
             <label>文件格式<select value={format} onChange={e=>choose(e.target.value)}><option value="html">HTML 网页</option><option value="json">JSON</option><option value="md">Markdown</option><option value="txt">TXT 纯文本</option></select></label>

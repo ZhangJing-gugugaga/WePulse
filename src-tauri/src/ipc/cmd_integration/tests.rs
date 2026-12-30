@@ -417,6 +417,87 @@ fn directory_permission_distinguishes_roster_from_speakers_and_scopes_counts() {
         .contains("a@chatroom"));
 }
 
+fn get_media(state: &AppState, api: &Service, path: &str) -> ResultApi<Vec<u8>> {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let (mut server, _) = listener.accept().unwrap();
+    archive::download(
+        state,
+        api,
+        &mut server,
+        Request {
+            method: "GET".into(),
+            path: path.into(),
+            args: json!({}),
+        },
+    )?;
+    drop(server);
+    let mut bytes = vec![];
+    client.read_to_end(&mut bytes).unwrap();
+    Ok(bytes)
+}
+
+#[test]
+fn avatar_links_require_media_grant_and_visible_member_on_each_download() {
+    let (state, mut api) = sample();
+    let id = Uuid::new_v4().to_string();
+    let path = format!("/api/v1/media/avatar-{id}");
+    state.db.with(|db|{
+        db.execute("INSERT INTO library_avatar VALUES('acct','a@chatroom','user',?1,'image/png',X'010203')",[&id])?;
+        Ok(())
+    }).unwrap();
+    let avatar = |api: &Service, args: Value| {
+        mcp::dispatch(
+            &state,
+            api,
+            json!({"id":1,"jsonrpc":"2.0","method":"tools/call",
+            "params":{"name":"wechat.media.get_avatar_url","arguments":args}}),
+        )
+        .unwrap()["result"]
+            .clone()
+    };
+    let user = json!({"username":"user"});
+    api.archives = true;
+    assert_eq!(get_media(&state, &api, &path), Err(DENIED));
+    assert_eq!(avatar(&api, user.clone())["isError"], true);
+    api.chat_media = true;
+    assert!(avatar(&api, user.clone())["structuredContent"]["url"]
+        .as_str()
+        .unwrap()
+        .ends_with(&path));
+    assert!(get_media(&state, &api, &path)
+        .unwrap()
+        .ends_with(&[1, 2, 3]));
+    for args in [
+        json!({"username":"user","group_id":"b"}),
+        json!({"username":"user","account":"other"}),
+    ] {
+        assert_eq!(avatar(&api, args)["isError"], true);
+    }
+    state.db.with(|db|{
+        db.execute("UPDATE msg SET withdraw_at='now' WHERE account_id='acct'",[])?;
+        db.execute("INSERT INTO library_directory VALUES('acct','a@chatroom','user','小周','成员','','','','','')",[])?;
+        Ok(())
+    }).unwrap();
+    assert_eq!(get_media(&state, &api, &path), Err(NOT_FOUND));
+    assert_eq!(avatar(&api, user.clone())["isError"], true);
+    api.directory = true;
+    assert!(get_media(&state, &api, &path)
+        .unwrap()
+        .ends_with(&[1, 2, 3]));
+    state.locked.store(true, Ordering::Release);
+    assert_eq!(get_media(&state, &api, &path), Err(PAUSED));
+    state.locked.store(false, Ordering::Release);
+    state
+        .db
+        .with(|db| {
+            db.execute("DELETE FROM chat_group WHERE account_id='acct'", [])?;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(get_media(&state, &api, &path), Err(NOT_FOUND));
+}
+
 #[test]
 fn media_permissions_and_message_recheck_cover_http_and_mcp() {
     let (state, mut api) = sample();
@@ -434,25 +515,7 @@ fn media_permissions_and_message_recheck_cover_http_and_mcp() {
     }).unwrap();
     let q = json!({"username":"a@chatroom","media":true});
     let load = |api: &Service| query::dispatch(&state, api, "/api/v1/messages", "GET", &q);
-    let download = |api: &Service, path: &str| {
-        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-        let (mut server, _) = listener.accept().unwrap();
-        archive::download(
-            &state,
-            api,
-            &mut server,
-            Request {
-                method: "GET".into(),
-                path: path.into(),
-                args: json!({}),
-            },
-        )?;
-        drop(server);
-        let mut bytes = vec![];
-        client.read_to_end(&mut bytes).unwrap();
-        Ok(bytes)
-    };
+    let download = |api: &Service, path: &str| get_media(&state,api,path);
     let path = format!("/api/v1/media/chat-{handle}");
     let md5 = "5289df737df57326fcdd22597afb1fac";
     let by_md5 = format!("/api/v1/media/by-md5/{}", md5.to_ascii_uppercase());

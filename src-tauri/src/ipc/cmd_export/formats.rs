@@ -76,6 +76,9 @@ pub(super) fn text(
         "type":if identity.private{"private"}else{"group"}});
     if !identity.private {
         meta["groupId"] = json!(identity.group);
+        if let Some(avatar) = identity.avatars.get(&identity.group) {
+            meta["groupAvatar"] = json!(avatar);
+        }
     } else if options.include_media {
         meta["peerId"] = json!(identity.group);
     }
@@ -95,6 +98,7 @@ pub(super) fn text(
             else {write!(out,"{{\"chatlab\":{chatlab},\"meta\":{meta},\"members\":[")?;}
             for (n,(id,name)) in members.into_iter().enumerate() {
                 let mut item=json!({"platformId":id,"accountName":name});
+                if let Some(avatar)=identity.avatars.get(&id) {item["avatar"]=json!(avatar);}
                 if lines {item["_type"]=json!("member");writeln!(out,"{item}")?;}
                 else {write!(out,"{}{item}",if n==0{""}else{","})?;}
             }

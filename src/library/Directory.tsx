@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, ChevronRight, Download, RefreshCw, Search, Trash2, UsersRound, X } from 'lucide-react';
 import { invokeCmd, USE_MOCK } from '../ipc/client';
 import type { GroupView } from '../ipc/contract';
+import { Avatar } from './Avatar';
 import { filterRange, readableError } from './libraryModel';
 
 const labels={contacts:'已选会话',directory:'微信通讯录',roster:'群名单',members:'发言成员',payments:'转账与红包',calls:'通话记录',withdrawals:'撤回记录',verifications:'好友验证',interactions:'朋友圈互动',searches:'搜索记录'};
@@ -11,7 +12,7 @@ export type Dataset=keyof typeof labels;
 const fileLabels={xlsx:'Excel',csv:'CSV',json:'JSON',vcf:'vCard',html:'HTML'};
 type Format=keyof typeof fileLabels;
 export type TableRequest={dataset:Dataset;from?:string;to?:string;groupId?:string;memberId?:string;offset?:number;format?:Format;keyword?:string;kind?:string};
-export type TableData={name:string;columns:string[];more:boolean;rows:{message?:number;group:string;values:string[]}[]};
+export type TableData={name:string;columns:string[];more:boolean;rows:{avatar?:string;message?:number;group:string;values:string[]}[]};
 type Saved={name:string;rows:number};
 interface Props {
   groups:GroupView[];initial?:string;records?:boolean;embedded?:boolean;revision:number;
@@ -146,12 +147,12 @@ export function Directory({groups,initial,records,embedded,revision,locate,notif
     {!data&&!error?<p role="status">正在读取…</p>:data?.rows.length===0?<div className="lb-empty"><UsersRound size={28}/><h3>没有匹配的{labels[dataset]}</h3>
       {synced&&!query.keyword&&!query.kind&&<small>点击「从微信更新」读取本机可用资料。{dataset==='roster'&&'缺少名单时可切到「发言成员」查看聊天统计。'}</small>}</div>:
       <div className="lb-data"><table><thead><tr>{visible.map(i=><th key={i}>{data?.columns[i]}</th>)}<th/></tr></thead><tbody>{data?.rows.map((r,i)=><tr key={i} onClick={()=>open(r)}>
-        {visible.map(j=><td key={j}>{j===0?<button onClick={e=>{e.stopPropagation();open(r);}}>{r.values[j]||'查看会话'}</button>:r.values[j]||'—'}</td>)}<td>{history?<button className="lb-icon" aria-label="移除搜索记录" title="移除搜索记录" disabled={busy} onClick={e=>{e.stopPropagation();if(r.message)void removeSearch(r.message);}}><Trash2/></button>:<ChevronRight size={14}/>}</td>
+        {visible.map(j=><td key={j}>{j===0?<button onClick={e=>{e.stopPropagation();open(r);}}>{r.avatar&&<Avatar handle={r.avatar} name={r.values[0]||''}/>}{r.values[j]||'查看会话'}</button>:r.values[j]||'—'}</td>)}<td>{history?<button className="lb-icon" aria-label="移除搜索记录" title="移除搜索记录" disabled={busy} onClick={e=>{e.stopPropagation();if(r.message)void removeSearch(r.message);}}><Trash2/></button>:<ChevronRight size={14}/>}</td>
       </tr>)}</tbody></table></div>}
     {(offset>0||data?.more)&&<div className="lb-dates"><button className="lib-btn" disabled={!offset} onClick={()=>update({offset:offset-80})}><ArrowLeft/>上一页</button>
       第 {offset/80+1} 页<button className="lib-btn" disabled={!data?.more} onClick={()=>update({offset:offset+80})}>下一页<ArrowRight/></button></div>}
     <dialog ref={dialog} className="lb-dialog lb-profile" aria-label={heading} onCancel={e=>{if(busy)e.preventDefault();}} onClose={()=>{inspect(undefined);setAction(undefined);}}>
-      <div><header><h2>{heading}</h2><button className="lb-icon" disabled={busy} aria-label="关闭" onClick={()=>dialog.current?.close()}><X/></button></header>
+      <div><header>{profile?.avatar&&<Avatar handle={profile.avatar} name={heading}/>}<h2>{heading}</h2><button className="lb-icon" disabled={busy} aria-label="关闭" onClick={()=>dialog.current?.close()}><X/></button></header>
         {profile?<><dl>{data?.columns.map((name,i)=>i>0&&profile.values[i]?<div key={name}><dt>{name}</dt><dd>{profile.values[i]}</dd></div>:null)}</dl>
           {profile.values[1]&&(dataset==='roster'||(dataset==='directory'&&!['群聊','公众号'].includes(profile.values[2]!)))&&
             <CommonGroups key={revision} memberId={profile.values[1]} locate={locate}/>}

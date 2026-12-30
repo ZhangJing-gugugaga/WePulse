@@ -75,6 +75,127 @@ fn fixture() -> (Tmp, AppState, PathBuf) {
 const SNS: Section = Section::Moments;
 
 #[test]
+fn chatlab_line_import_rejects_mixed_headers_and_record_types() {
+    let (dir, _, _) = fixture();
+    let file = dir.0.join("mixed.jsonl");
+    let header = json!({"_type":"header","chatlab":{"version":"0.0.2"},
+        "meta":{"ownerId":"a","platform":"wechat","groupId":"room@chatroom","type":"group"}});
+    for extra in [
+        header.clone(),
+        json!({"_type":"other"}),
+        json!({"sender":"peer"}),
+    ] {
+        fs::write(&file, format!("{header}\n{extra}\n")).unwrap();
+        assert!(input::read(&file, Section::Media, "a").is_err());
+    }
+    let mut two = header;
+    two["meta"]["peerId"] = json!("peer");
+    fs::write(&file, format!("{two}\n")).unwrap();
+    assert!(input::read(&file, Section::Media, "a").is_err());
+}
+
+#[test]
+fn chatlab_inline_avatars_follow_contact_scope_and_export_choice() {
+    let (dir, state, _) = fixture();
+    state.db.with(|db| {
+        db.execute_batch("INSERT INTO chat_group(id,account_id,name,selected,first_seen_at,updated_at)
+            VALUES ('peer','a','同名联系人',1,'','');
+            INSERT INTO msg (account_id,group_id,source,dedupe_key,server_id,sent_at,sent_at_utc,sender_id,type_code,text,inserted_at)
+            VALUES ('a','peer','builtin','one','501','2023-11-14T22:13:20Z','2023-11-14T22:13:20Z','peer',1,'测试','');")?;
+        Ok(())
+    }).unwrap();
+    let path = dir.0.join("people.json");
+    let png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
+    let mut doc = json!({"chatlab":{"version":"0.0.2"},
+        "meta":{"ownerId":"a","platform":"wechat","peerId":"peer","type":"private"},
+        "members":[{"platformId":"a","avatar":"https://example.invalid/avatar.png"},
+                   {"platformId":"peer","avatar":png},{"platformId":"other","avatar":png},
+                   {"platformId":"invalid","avatar":"data:image/jpeg;base64,iVBORw0KGgo="}],
+        "messages":[{"sender":"peer","timestamp":1700000000,"content":"测试"}]});
+    let load = |value: &Value| {
+        fs::write(&path, value.to_string()).unwrap();
+        let batch = input::read(&path, Section::Media, "a")?;
+        input::save_batch(&state, "a", Section::Media, batch)
+    };
+    let result = load(&doc).unwrap();
+    assert_eq!(result["avatars"], 1);
+    assert_eq!(result["skippedAvatars"], 3);
+    assert_eq!(result["count"], 0);
+    let handles = || {
+        state
+            .db
+            .with(|db| avatar::handle(db, "a", "peer", "peer"))
+            .unwrap()
+    };
+    let id = handles().unwrap();
+    assert!(media_bytes(&state, "a", &format!("avatar-{id}"))
+        .unwrap()
+        .starts_with(b"\x89PNG"));
+    assert!(state.db.with(|db| avatar::bytes(db, "b", &id)).is_err());
+    load(&doc).unwrap();
+    assert_eq!(handles().as_deref(), Some(id.as_str()));
+    assert_eq!(
+        read_feed(&state, "a", Section::Media, &Query::default(), false)
+            .unwrap()
+            .avatars,
+        1
+    );
+    let contacts = tables::collect(
+        &state,
+        "a",
+        &serde_json::from_value(json!({"dataset":"contacts"})).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(contacts.rows[0].avatar.as_deref(), Some(id.as_str()));
+    let run = |format: &str, include: bool| {
+        let spec=Spec{folder:dir.0.clone(),options:serde_json::from_value(json!({
+            "groups":["peer"],"format":format,"mode":"incremental","layout":"fixed","includeAvatars":include
+        })).unwrap()};
+        let report = run_job(&state, &spec, &Task::new("a", &spec, false));
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        fs::read_to_string(dir.0.join(&report.files[0])).unwrap()
+    };
+    for format in ["chatlab-json", "chatlab-jsonl"] {
+        let data = run(format, true);
+        assert!(data.contains(png) && !data.contains("example.invalid") && !data.contains(&id));
+        let exported = dir.0.join(if format == "chatlab-json" {
+            "copy.json"
+        } else {
+            "copy.jsonl"
+        });
+        fs::write(&exported, data).unwrap();
+        let again = input::read(&exported, Section::Media, "a").unwrap();
+        assert_eq!(
+            input::save_batch(&state, "a", Section::Media, again).unwrap()["avatars"],
+            1
+        );
+        assert!(!run(format, false).contains("avatar"));
+    }
+    for (names, format) in [("anonymous", "chatlab-json"), ("display", "json")] {
+        let options: Options = serde_json::from_value(json!({"groups":["peer"],"format":format,
+            "mode":"copy","layout":"fixed","includeAvatars":true,"names":names}))
+        .unwrap();
+        assert!(options.validate().is_err());
+    }
+    doc["members"][0]["platformId"] = json!("peer");
+    assert!(load(&doc).is_err());
+    doc["members"][0]["platformId"] = json!("a");
+    doc["meta"]["ownerId"] = json!("b");
+    assert!(load(&doc).is_err());
+    doc["meta"]["ownerId"] = json!("a");
+    state
+        .db
+        .with(|db| {
+            db.execute("UPDATE chat_group SET paused=1 WHERE account_id='a'", [])?;
+            Ok(())
+        })
+        .unwrap();
+    assert!(handles().is_none());
+    assert!(load(&doc).is_err());
+    assert!(media_bytes(&state, "a", &format!("avatar-{id}")).is_err());
+}
+
+#[test]
 fn choose_attachments_without_dropping_messages_or_extending_api_access() {
     let (dir, state, _) = fixture();
     let path = dir.0.join("mixed.zip");
@@ -228,7 +349,7 @@ fn packed_exports_apply_filters_and_refresh_after_withdrawal() {
         if kind == "html" {
             assert!(body.contains("audio preload") && !body.contains("<script>"));
         }
-        if kind == "chatlab-json" {
+        if kind.starts_with("chatlab-") {
             assert!(input::read(&file, Section::Media, "a").is_ok());
         }
         assert_eq!(run(kind, vec![]).unchanged, 1);

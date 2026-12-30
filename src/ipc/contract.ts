@@ -509,6 +509,7 @@ export type LockState={initializing?:boolean;locked:boolean;enabled:boolean;hell
 export type LockRequest={action:'status'|'set'|'disable'|'lock'|'password'|'hello';password?:string;newPassword?:string;hello?:boolean};
 
 export interface LibraryMessage extends MsgItem {
+  avatar?: string;
   card?: {kind:'file'|'link'|'applet'|'history';title:string;url?:string;bytes?:number;lines?:string[]};
   attachment?: {entryId:string;files:import('../library/archiveModel').ArchiveMedia[]};
   senderId?: string | null;
@@ -540,6 +541,7 @@ export interface LibraryCalendar {
 }
 
 export interface LibraryConversation {
+  avatar?: string;
   id: string;
   name: string;
   memberCount?: number | null;

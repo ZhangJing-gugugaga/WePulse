@@ -61,7 +61,7 @@ fn interactions(row: &Value, key: &str) -> Vec<String> {
         })
         .collect()
 }
-fn mime(data: &[u8]) -> Option<&'static str> {
+pub(super) fn mime(data: &[u8]) -> Option<&'static str> {
     Some(if data.starts_with(b"\x89PNG\r\n\x1a\n") {
         "image/png"
     } else if data.starts_with(&[255, 216, 255]) {
@@ -98,7 +98,46 @@ fn document_mime(name: &str, data: &[u8]) -> Option<&'static str> {
     }
 }
 
-pub(super) struct Batch(Vec<(Entry, Vec<Vec<u8>>)>);
+pub(super) struct Batch {
+    entries: Vec<(Entry, Vec<Vec<u8>>)>,
+    avatars: avatar::Import,
+}
+
+// 沿用手记导入的 ChatLab 行类型，保留成员头像与附件字段交给同一套校验。
+fn chatlab_lines(raw: &[u8]) -> AppResult<Value> {
+    let mut lines = raw
+        .split(|b| *b == b'\n')
+        .filter(|s| !s.trim_ascii().is_empty())
+        .map(|s| serde_json::from_slice::<Value>(s).map_err(|_| invalid_archive()));
+    let mut root = lines.next().ok_or_else(invalid_archive)??;
+    if root["_type"] != "header"
+        || !root["chatlab"].is_object()
+        || !root["meta"].is_object()
+        || ["members", "messages", "items", "data", "media"]
+            .iter()
+            .any(|k| root.get(k).is_some())
+    {
+        return Err(invalid_archive());
+    }
+    let mut messages = Vec::new();
+    let mut members = Vec::new();
+    for item in lines {
+        let row = item?;
+        match row["_type"].as_str() {
+            Some("member") if members.len() < 20_000 => members.push(row),
+            Some("message") if messages.len() < 20_000 => messages.push(row),
+            _ => {
+                return Err(invalid(
+                    "请使用单会话 ChatLab JSONL，每份最多两万条消息和两万名成员。",
+                ))
+            }
+        }
+    }
+    root["members"] = Value::Array(members);
+    root["messages"] = Value::Array(messages);
+    Ok(root)
+}
+
 pub(super) fn read(path: &Path, section: Section, account: &str) -> AppResult<Batch> {
     files::check_folder(path.parent().ok_or_else(invalid_archive)?)?;
     let info = std::fs::symlink_metadata(path)?;
@@ -116,8 +155,10 @@ pub(super) fn read(path: &Path, section: Section, account: &str) -> AppResult<Ba
         .to_lowercase();
     let file = File::open(path)?;
     let mut zip = None;
+    let mut lines = section == Section::Media && ext == "jsonl";
     let raw = match ext.as_str() {
         "json" => bounded(file, 16 * MB)?,
+        "jsonl" if lines => bounded(file, 16 * MB)?,
         "zip" => {
             let mut z = ZipArchive::new(Cursor::new(bounded(file, 128 * MB)?))
                 .map_err(|_| invalid_archive())?;
@@ -126,12 +167,14 @@ pub(super) fn read(path: &Path, section: Section, account: &str) -> AppResult<Ba
             }
             let names: Vec<String> = z
                 .file_names()
-                .filter(|s| !s.contains(['/', '\\']) && s.to_lowercase().ends_with(".json"))
+                .filter(|s| !s.contains(['/', '\\']) && (s.to_lowercase().ends_with(".json")
+                    || (section == Section::Media && s.to_lowercase().ends_with(".jsonl"))))
                 .map(str::to_owned)
                 .collect();
             if names.len() != 1 {
-                return Err(invalid("ZIP 根目录需要且只能有一份 JSON 资料文件。"));
+                return Err(invalid("ZIP 根目录需要且只能有一份资料文件。"));
             }
+            lines = names[0].to_lowercase().ends_with(".jsonl");
             let json = bounded(
                 z.by_name(&names[0]).map_err(|_| invalid_archive())?,
                 16 * MB,
@@ -141,8 +184,10 @@ pub(super) fn read(path: &Path, section: Section, account: &str) -> AppResult<Ba
         }
         _ => return Err(invalid_archive()),
     };
-    let root: Value = serde_json::from_slice(raw.strip_prefix(&[239, 187, 191]).unwrap_or(&raw))
-        .map_err(|_| invalid_archive())?;
+    let raw = raw.strip_prefix(&[239, 187, 191]).unwrap_or(&raw);
+    let root = if lines {chatlab_lines(raw)?} else {
+        serde_json::from_slice(raw).map_err(|_| invalid_archive())?
+    };
     parse(root, section, account, zip)
 }
 
@@ -163,6 +208,9 @@ fn parse(root: Value, section: Section, account: &str, mut zip: Option<Zip>) -> 
         return Err(invalid("ChatLab 附件请从「图片与视频」打开。"));
     }
     let meta = &root["meta"];
+    if chatlab && !field(meta, &["groupId"]).is_empty() && !field(meta, &["peerId"]).is_empty() {
+        return Err(invalid("档案同时标记了群聊和私聊，请按单个会话重新导出。"));
+    }
     let mut chat_id = field(meta, &["groupId", "peerId"]);
     if chatlab && chat_id.is_empty() && meta["type"] == "private" {
         // 私聊不一定有 groupId，只认成员表中唯一的对方编号，不按昵称推断。
@@ -195,7 +243,7 @@ fn parse(root: Value, section: Section, account: &str, mut zip: Option<Zip>) -> 
             }
         })
         .ok_or_else(invalid_archive)?;
-    if rows.is_empty() || rows.len() > 20_000 {
+    if (!can_link && rows.is_empty()) || rows.len() > 20_000 {
         return Err(invalid("请按时段选择包含 1 至 20000 条记录的文件。"));
     }
     let mut entries = vec![];
@@ -438,10 +486,15 @@ fn parse(root: Value, section: Section, account: &str, mut zip: Option<Zip>) -> 
         }
         entries.push((entry, content));
     }
-    if entries.is_empty() {
+    let avatars = if can_link {
+        avatar::Import::parse(&root, &chat_id)?
+    } else {
+        avatar::Import::default()
+    };
+    if entries.is_empty() && avatars.missing(0) == 0 {
         return Err(invalid("没有可读取的资料。媒体档案需要明确的附件字段。"));
     }
-    Ok(Batch(entries))
+    Ok(Batch { entries, avatars })
 }
 pub(super) fn save_batch(
     state: &AppState,
@@ -452,11 +505,11 @@ pub(super) fn save_batch(
     authorize(state, account)?;
     let mut missing = 0;
     let mut added = 0;
-    state.db.transaction(|tx|{
+    let avatars = state.db.transaction(|tx|{
         let mut insert=tx.prepare("INSERT INTO library_archive(account_id,section,entry_id,stamp,author,username,search,record)
           VALUES(?1,?2,?3,?4,?5,?6,?7,?8) ON CONFLICT(account_id,section,entry_id) DO UPDATE SET
           stamp=excluded.stamp,author=excluded.author,username=excluded.username,search=excluded.search,record=excluded.record")?;
-        for (e,content) in &mut batch.0{
+        for (e,content) in &mut batch.entries{
             if state.account()!=account||state.locked.load(Ordering::Acquire){return Err(invalid("账号或锁定状态已变化，导入已取消。"));}
             let key=params![account,section.key(),e.id];
             let existing:Option<String>=tx.query_row("SELECT MAX(username) FROM library_archive WHERE account_id=?1 AND section=?2 AND entry_id=?3",key,|r|r.get(0))?;
@@ -476,7 +529,15 @@ pub(super) fn save_batch(
                 }
             }
         }
-        Ok(())
+        let saved = batch.avatars.save(tx, account)?;
+        if saved == 0 && batch.entries.is_empty() {
+            return Err(invalid("未找到可用头像。请确认已勾选对应会话，头像是档案内嵌的图片。"));
+        }
+        if state.account()!=account || state.locked.load(Ordering::Acquire) {
+            return Err(invalid("账号或锁定状态已变化，导入已取消。"));
+        }
+        Ok(saved)
     })?;
-    Ok(json!({"count":batch.0.len(),"added":added,"missing":missing}))
+    Ok(json!({"count":batch.entries.len(),"added":added,"missing":missing,
+        "avatars":avatars,"skippedAvatars":batch.avatars.missing(avatars)}))
 }

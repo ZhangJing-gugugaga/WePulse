@@ -14,7 +14,7 @@ fn 迁移可重复执行且表齐全() {
         schema::migrate(conn)?;
         schema::migrate(conn)?;
         let tables = schema::business_table_count(conn)?;
-        assert_eq!(tables, 24, "业务表应为 24 张");
+        assert_eq!(tables, 25, "业务表应为 25 张");
         Ok(())
     })
     .expect("迁移");
