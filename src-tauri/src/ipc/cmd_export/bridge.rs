@@ -84,12 +84,42 @@ pub(in crate::ipc) fn records(state: &AppState, account: &str, q: Value) -> AppR
     Ok(json!({"items":rows,"count":rows.len(),"hasMore":data.more}))
 }
 
-pub(in crate::ipc) fn api_export(
-    state: &AppState,
-    account: &str,
+pub(in crate::ipc) fn api_options(
     group: &str,
     format: &str,
     include_media: bool,
+    start_ms: Option<i64>,
+    end_ms: Option<i64>,
+) -> AppResult<Options> {
+    let mut options = options(group, format)?;
+    options.include_media = include_media;
+    if start_ms.is_some() || end_ms.is_some() {
+        let bad = || invalid("请检查导出的起止时间。");
+        // 结束边界必须仍能表示为四位年份的 UTC 时间。
+        const MAX_MS: i64 = 253_402_300_798_999;
+        let first = start_ms.unwrap_or(0);
+        let last = end_ms.unwrap_or(MAX_MS);
+        if first < 0 || first > last || last > MAX_MS {
+            return Err(bad());
+        }
+        // 本机消息时间为整秒。起点向上取整，终点包含所在秒。两个边界相等表示没有命中。
+        let utc = |sec: i64| {
+            chrono::DateTime::<Utc>::from_timestamp(sec, 0)
+                .map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+                .ok_or_else(bad)
+        };
+        let start = utc((first + 999) / 1000)?;
+        let end = utc(last / 1000 + 1)?;
+        options.api_range = Some((start, end));
+    }
+    options.validate()?;
+    Ok(options)
+}
+
+pub(in crate::ipc) fn api_export(
+    state: &AppState,
+    account: &str,
+    options: Options,
 ) -> AppResult<Value> {
     authorize(state, account)?;
     let app = state.app().ok_or_else(|| invalid("导出中心不可用"))?;
@@ -98,9 +128,6 @@ pub(in crate::ipc) fn api_export(
     let folder = load(state, account)?
         .folder
         .ok_or_else(|| invalid("请先选择导出目录"))?;
-    let mut options = options(group, format)?;
-    options.include_media = include_media;
-    options.validate()?;
     let spec = Spec { folder, options };
     launch(&app, &mut active, account, spec, false)?;
     let report = active

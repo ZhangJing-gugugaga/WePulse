@@ -177,6 +177,14 @@ async def probe():
                         assert (await client.call_tool(tool, {"url": source})).isError
                     for args in [{"url": "https://other.example/"}, {"url": source, "account": "other"}]:
                         assert (await client.call_tool(tool, args)).isError
+                exports = url.removesuffix("/mcp") + "/api/v1/exports"
+                malformed = await http.post(exports, json={"conversation_id": chat, "format": "json",
+                    "start_time_unix_ms": "1793786400001", "end_time_unix_ms": "1793786400000"})
+                assert malformed.status_code == 400 and "INVALID_ARGUMENT" in malformed.text
+                if granted:
+                    for invalid in [{"usernames": []}, {"author": "user"}, {"offset": 1}]:
+                        response = await http.post(url.removesuffix("/mcp") + "/api/v1/sns/export", json=invalid)
+                        assert response.status_code == 400 and "INVALID_ARGUMENT" in response.text
                 args = {"query": "会议", "limit": 2}
                 first = await client.call_tool("wechat.chat.search_messages", args)
                 assert not first.isError and first.structuredContent["count"] == 2

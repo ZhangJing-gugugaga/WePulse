@@ -23,6 +23,29 @@ pub(super) fn sample() -> (AppState, Service) {
 }
 
 #[test]
+fn invalid_export_limits_are_rejected_before_starting_the_job() {
+    let (state, api) = sample();
+    for fields in [
+        json!({"start_time_unix_ms":"1234","end_time_unix_ms":"1233"}),
+        json!({"start_time_unix_ms":"not-a-number"}),
+        json!({"end_time_unix_ms":-1}),
+        json!({"end_time_unix_ms":"9223372036854775807"}),
+        json!({"start_time_unix_ms":null}),
+        json!({"start_time_unix_ms":1.5}),
+        json!({"start_time":1234}),
+        json!({"destination_path":"other.json"}),
+        json!({"unknown_filter":true}),
+    ] {
+        let mut args = fields;
+        args["conversation_id"] = json!("a@chatroom");
+        assert_eq!(
+            query::dispatch(&state, &api, "/api/v1/exports", "POST", &args),
+            Err(INVALID)
+        );
+    }
+}
+
+#[test]
 fn pages_close_on_seconds_and_match_local_visibility() {
     let (state, api) = sample();
     let run =
@@ -779,6 +802,22 @@ fn archived_moments_require_explicit_scope_and_filter_by_author_time_and_content
         "video/mp4"
     );
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    for args in [
+        json!({"usernames":[]}),
+        json!({"author":"alice"}),
+        json!({"start_time_unix_ms":"1700000000000"}),
+        json!({"offset":10}),
+        json!({"outputDir":"other"}),
+    ] {
+        let _client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (mut server, _) = listener.accept().unwrap();
+        let request = Request {
+            method: "POST".into(),
+            path: "/api/v1/sns/export".into(),
+            args,
+        };
+        assert_eq!(archive::download(&state, &api, &mut server, request), Err(INVALID));
+    }
     for (url, method, body) in [
         (format!("/api/v1/media/{id}"), "GET", json!({})),
         (format!("/api/v1/media/by-md5/{digest}"), "GET", json!({})),

@@ -28,7 +28,7 @@ mod bridge;
 mod data;
 pub(crate) mod directory;
 mod tables;
-pub(super) use bridge::{api_export, chatlab_sync, records};
+pub(super) use bridge::{api_export, api_options, chatlab_sync, records};
 #[tauri::command(async)]
 pub fn library_table(
     window: tauri::WebviewWindow,
@@ -99,6 +99,9 @@ pub struct Options {
     to: Option<String>,
     #[serde(default)]
     days: Option<u16>,
+    // 仅本机接口即时任务使用精确时刻，不允许桌面请求或已保存计划写入。
+    #[serde(skip)]
+    api_range: Option<(String, String)>,
     #[serde(default)]
     columns: Vec<String>,
     #[serde(default)]
@@ -191,6 +194,9 @@ impl Options {
     }
     /// 自选起止日按本地自然日，SQL 区间左闭右开，覆盖整秒和夏令时。
     fn range(&self) -> AppResult<(String, String)> {
+        if let Some(range) = &self.api_range {
+            return Ok(range.clone());
+        }
         let bad = || invalid("请选择有效日期，开始时间不能晚于结束时间。");
         let date = |s: &str| NaiveDate::parse_from_str(s, "%Y-%m-%d").map_err(|_| bad());
         let boundary = |d| {

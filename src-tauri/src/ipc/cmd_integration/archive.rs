@@ -323,20 +323,13 @@ pub(super) fn download(
         if req.method != "POST" {
             return Err(METHOD);
         }
-        for key in [
-            "outputDir",
-            "output_dir",
-            "limit",
-            "offset",
-            "cursor",
-            "exportMedia",
-            "exportImages",
-            "exportLivePhotos",
-            "exportVideos",
-        ] {
-            if req.args.get(key).is_some() {
-                return Err(INVALID);
-            }
+        query::export_fields(
+            &req.args,
+            &["username", "usernames", "keyword", "query", "post_id", "start", "end"],
+            false,
+        )?;
+        if req.args["usernames"].as_array().is_some_and(Vec::is_empty) {
+            return Err(INVALID);
         }
         let format = param(&req.args, &["format"])?.unwrap_or("json");
         let mime = match format {

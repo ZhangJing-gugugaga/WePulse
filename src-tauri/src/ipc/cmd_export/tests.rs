@@ -76,6 +76,35 @@ fn applet_and_forward_preview_keep_their_export_types_with_legacy_type_codes() {
 }
 
 #[test]
+fn api_millisecond_range_limits_files_without_widening_partial_seconds() {
+    let (state, _home, mut spec) = fixture();
+    let t = chrono::DateTime::parse_from_rfc3339("2026-12-01T10:00:00Z")
+        .unwrap()
+        .timestamp_millis();
+    for (start, end, expected) in [
+        (None, None, 3),
+        (Some(t), Some(t), 2),
+        (None, Some(t - 1), 0),
+        (Some(t + 1), Some(t + 999), 0),
+        (Some(t + 1), Some(t + 1999), 0),
+        (Some(t + 1), Some(t + 2000), 1),
+        (Some(t + 2001), None, 0),
+    ] {
+        spec.options = api_options("peer", "json", false, start, end).unwrap();
+        let report = run(&state, &spec);
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert_eq!(report.rows, expected, "{start:?} {end:?}");
+        if expected > 0 {
+            let body =
+                fs::read_to_string(PathBuf::from(&report.folder).join(&report.files[0])).unwrap();
+            assert_eq!(body.contains("你好"), expected >= 2);
+            assert_eq!(body.contains("这条引用"), expected == 1 || expected == 3);
+            assert!(!body.contains("withdrawn-body") && !body.contains("other-account"));
+        }
+    }
+}
+
+#[test]
 fn nine_formats_roundtrip_private_and_never_export_withdrawn_or_other_accounts() {
     let (state, _root, mut spec) = fixture();
     for kind in [

@@ -72,19 +72,24 @@ pub(super) fn bounds(args: &Value, cap: usize) -> ResultApi<(usize, usize)> {
     }
     Ok((offset as usize, limit as usize))
 }
+const GROUP_NAMES: &[&str] = &[
+    "username", "talker", "session_id", "sessionId", "conversation_id", "chatroomId", "groupId",
+];
 pub(super) fn group(args: &Value) -> ResultApi<Option<&str>> {
-    param(
-        args,
-        &[
-            "username",
-            "talker",
-            "session_id",
-            "sessionId",
-            "conversation_id",
-            "chatroomId",
-            "groupId",
-        ],
-    )
+    param(args, GROUP_NAMES)
+}
+
+// 导出不能忽略未知筛选条件，否则可能意外导出全部资料。
+pub(super) fn export_fields(args: &Value, allowed: &[&str], allow_group: bool) -> ResultApi<()> {
+    for key in args.as_object().ok_or(INVALID)?.keys().map(String::as_str) {
+        if !matches!(key, "account" | "account_id" | "accountId" | "format")
+            && !allowed.contains(&key)
+            && !(allow_group && GROUP_NAMES.contains(&key))
+        {
+            return Err(INVALID);
+        }
+    }
+    Ok(())
 }
 pub(super) fn keyword(args: &Value) -> ResultApi<Option<&str>> {
     param(args, &["query", "keyword"])
@@ -407,9 +412,11 @@ pub(super) fn dispatch(
             if media && !api.chat_media {
                 return Err(DENIED);
             }
-            if args.get("destination_path").is_some() {
-                return Err(INVALID);
-            }
+            export_fields(
+                args,
+                &["include_media", "start_time_unix_ms", "end_time_unix_ms"],
+                true,
+            )?;
             let chat = group(args)?.ok_or(INVALID)?;
             if !group_repo::selected_for(&state.db, &api.account)
                 .map_err(|_| DENIED)?
@@ -418,14 +425,16 @@ pub(super) fn dispatch(
             {
                 return Err(DENIED);
             }
-            cmd_export::api_export(
-                state,
-                &api.account,
+            let options = cmd_export::api_options(
                 chat,
                 param(args, &["format"])?.unwrap_or("json"),
                 media,
+                integer(args, "start_time_unix_ms")?,
+                integer(args, "end_time_unix_ms")?,
             )
-            .map_err(|_| (409, "EXPORT_UNAVAILABLE"))
+            .map_err(|_| INVALID)?;
+            cmd_export::api_export(state, &api.account, options)
+                .map_err(|_| (409, "EXPORT_UNAVAILABLE"))
         }
         "/api/v1/exports" => Err(METHOD),
         "/api/v1/analytics" => {

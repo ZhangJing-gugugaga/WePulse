@@ -23,8 +23,10 @@
 |/favorites、/records|本机标星、其他资料。dataset 可选 payments、calls、withdrawals、verifications|
 |/biz/payment-notices|已选且名称为「微信支付」的公众号中的转账和收付款通知。根据消息类型和文字筛选，可能漏掉改名的公众号或误收含相关字样的通知，仅供定位原话|
 |/analytics|scope 可选 private、group、footprint 或 work|
-|/exports/formats、/exports|查询格式或 POST 提交单会话导出。参数为 conversation_id、format 和可选的 include_media。结果为排队中的任务，进度在导出中心查看。拒绝指定任意磁盘路径|
+|/exports/formats、/exports|查询格式或 POST 提交单会话导出。参数为 conversation_id、format 和可选的 include_media、start_time_unix_ms、end_time_unix_ms。结果为排队中的任务，进度在导出中心查看。拒绝指定任意磁盘路径|
 |/push/status、/push/messages|可选的本机 SSE 订阅。需手动启用并传 accountId，事件来自本机读取完成后的数据库变更|
+
+聊天导出起止时间均为 Unix 毫秒，可传整数或十进制整数字符串，包含两端。原话仅精确到秒，起点比整秒多 1 毫秒就不会包含该秒的消息。不传某一端时，该方向不限。起止颠倒、超出时间范围或参数无法识别时返回 400，不创建任务。桌面导出仍按本机自然日筛选。
 
 ## 新消息与撤回订阅
 
@@ -49,7 +51,7 @@
 - 指定 `media=1` 可以获取附件的本机下载地址。下载 `/media/{id}` 仍需 Bearer 令牌。
 - 返回媒体列表时，实况照片的图片项带有 `live: true`，下一项是对应短片，仍可单独下载。
 - 已缓存的图片在请求媒体时另带 `md5`。GET `/media/by-md5/{md5}` 或 MCP `wechat.media.get_decrypted_resource_url` 接受 32 位十六进制编号，大小写均可。前者返回图片，后者返回指向具体附件的本机地址。只在已授权的聊天媒体、朋友圈和收藏档案中查找。下载时仍需令牌，并重新核对可见范围。编号来自本机明文文件，不包含原始加密资源、文档或音视频。
-- POST `/sns/export` 接受 json、html、markdown、txt 四种 format，直接返回文档正文。打包媒体请走桌面导出中心。
+- POST `/sns/export` 接受 json、html、markdown、txt 四种 format，直接返回文档正文。支持 username 或 usernames、keyword 或 query、post_id、start 和 end。筛选作者时名单不能为空，省略作者参数才表示全部作者。拒绝未识别字段和分页参数。打包媒体请走桌面导出中心。
 - `wechat.moments.list_timeline`、`search_moments`、`list_users`、`get_media_url` 查询[本机档案](LOCAL-ARCHIVE.md)。微信收藏档案用 `wechat.favorites.list_items`，本机标星用 `wepulse.list_stars`。
 
 ## MCP
