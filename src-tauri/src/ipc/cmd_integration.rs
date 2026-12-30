@@ -26,6 +26,7 @@ use uuid::Uuid;
 mod archive;
 mod directory;
 mod mcp;
+mod push;
 mod query;
 #[cfg(test)]
 mod tests;
@@ -50,6 +51,8 @@ pub(crate) struct Service {
     token: Mutex<String>,
     active: AtomicBool,
     serial: AtomicU64,
+    subscribers: std::sync::atomic::AtomicUsize,
+    filter: Mutex<Arc<push::Filter>>,
     clients: Mutex<HashMap<u64, TcpStream>>,
 }
 fn secret() -> String {
@@ -67,6 +70,8 @@ impl Service {
             token: Mutex::new(secret()),
             active: AtomicBool::new(true),
             serial: AtomicU64::new(0),
+            subscribers: Default::default(),
+            filter: Default::default(),
             clients: Mutex::default(),
         }
     }
@@ -110,8 +115,12 @@ impl Service {
             // Windows 接受的连接会继承监听端的非阻塞模式。工作线程需要等到分段请求到齐。
             if !addr.ip().is_loopback()
                 || stream.set_nonblocking(false).is_err()
-                || stream.set_read_timeout(Some(Duration::from_secs(4))).is_err()
-                || stream.set_write_timeout(Some(Duration::from_secs(8))).is_err()
+                || stream
+                    .set_read_timeout(Some(Duration::from_secs(4)))
+                    .is_err()
+                || stream
+                    .set_write_timeout(Some(Duration::from_secs(8)))
+                    .is_err()
             {
                 continue;
             }
@@ -123,7 +132,8 @@ impl Service {
                 let Ok(mut clients) = self.clients.lock() else {
                     break;
                 };
-                if clients.len() >= 8 {
+                // 即使订阅已满，仍可查状态或补拉消息。
+                if clients.len() >= 8 + push::LIMIT {
                     continue;
                 }
                 clients.insert(id, copy);
@@ -160,7 +170,7 @@ impl Service {
             if !self.push {
                 return Err((409, "HTTP_API_PUSH_DISABLED"));
             }
-            return query::subscribe(self, state, stream, req.args);
+            return push::subscribe(self, state, stream, req.args);
         }
         if req.path.starts_with("/api/v1/media/") || req.path == "/api/v1/sns/export" {
             return archive::download(state, self, stream, req);
@@ -342,6 +352,8 @@ pub fn library_integration(
     archives: Option<bool>,
     directory: Option<bool>,
     chat_media: Option<bool>,
+    filter: Option<push::Filter>,
+    current: Option<String>,
 ) -> AppResult<Value> {
     if window.label() != "library" {
         return Err(invalid("请从主窗口管理本机接口"));
@@ -357,8 +369,36 @@ pub fn library_integration(
     {
         *slot = None;
     }
+    let account = state.account();
+    let profile = super::cmd_preferences::token(&account);
     match action.as_str() {
         "status" => {}
+        "filter" => {
+            filter.ok_or_else(|| invalid("请选择订阅范围"))?.save(
+                &state,
+                current.as_deref(),
+                slot.as_deref(),
+            )?;
+        }
+        "copyPush" => {
+            let api = slot
+                .as_ref()
+                .filter(|a| a.push)
+                .ok_or_else(|| invalid("请先启用事件订阅"))?;
+            api.check(&state)
+                .map_err(|_| invalid("当前会话无法使用接口"))?;
+            let query = url::form_urlencoded::Serializer::new(String::new())
+                .append_pair("accountId", &api.account)
+                .finish();
+            window
+                .app_handle()
+                .clipboard()
+                .write_text(format!(
+                    "http://127.0.0.1:{}/api/v1/push/messages?{query}",
+                    api.port
+                ))
+                .map_err(|_| invalid("无法写入剪贴板"))?;
+        }
         "stop" => {
             if let Some(api) = slot.take() {
                 api.close();
@@ -370,6 +410,12 @@ pub fn library_integration(
                 return Err(invalid("端口应在 1024 到 65535 之间"));
             }
             let mut service = Service::new(state.account(), port, push.unwrap_or(false));
+            if service.push {
+                if current.as_deref() != Some(profile.as_str()) || service.account != account {
+                    return Err(invalid("请重新打开接口设置并核对当前账号的订阅范围"));
+                }
+                service.filter = Mutex::new(Arc::new(push::Filter::load(&state, &account)?));
+            }
             service.archives = archives.unwrap_or(false);
             service.directory = directory.unwrap_or(false);
             service.chat_media = chat_media.unwrap_or(false);
@@ -407,10 +453,17 @@ pub fn library_integration(
         }
         _ => return Err(invalid("请先停止正在运行的服务")),
     }
-    Ok(if let Some(a) = slot.as_ref() {
+    let mut result = if let Some(a) = slot.as_ref() {
         json!({"running":true,"port":a.port,"push":a.push,"archives":a.archives,"directory":a.directory,
             "chatMedia":a.chat_media,"connections":a.clients.lock().map(|m|m.len()).unwrap_or(0)})
     } else {
         json!({"running":false,"port":5031,"push":false,"archives":false,"directory":false,"chatMedia":false,"connections":0})
-    })
+    };
+    result["filter"] = json!(push::Filter::load(&state, &account)?);
+    result["current"] = json!(profile);
+    super::cmd_library::ensure_unlocked(&state)?;
+    if account != state.account() {
+        return Err(invalid("账号已变化，请重新打开接口设置"));
+    }
+    Ok(result)
 }

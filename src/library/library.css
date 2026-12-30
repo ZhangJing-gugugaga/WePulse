@@ -231,7 +231,7 @@ html[data-pale=false] .library-root{--lib-soft:color-mix(in oklab,var(--lib-bg) 
 .lb-undo button{flex:none}
 .lb-profiles p{color:var(--lib-muted);margin:8px 0 18px;max-width:670px}
 .lb-profiles h2,.lb-profiles label,.lb-account{display:flex;align-items:center;gap:9px}
-.lb-profiles h2{margin-top:32px}
+.lb-profiles>.lb-server>h2,.lb-profiles>h2{margin-top:32px}
 .lb-profiles .lb-account{width:min(100%,560px);padding:12px 16px;background:var(--lib-soft);margin-bottom:9px;border-radius:12px;color:var(--lib-accent)}
 .lb-profiles .lb-account:disabled{opacity:1;background:var(--lb-tint)}
 .lb-account span{flex:1;text-align:left;color:var(--lib-ink)}
@@ -240,10 +240,23 @@ html[data-pale=false] .library-root{--lib-soft:color-mix(in oklab,var(--lib-bg) 
 .lb-choices{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));max-height:245px;overflow:auto;gap:8px;padding:12px 0}
 .lb-choices label{font-size:13px;overflow-wrap:anywhere}
 .lb-choices input,.lb-profiles>label input{width:16px;height:16px;flex:none}
+.lb-integration{overflow-anchor:none}
 .lb-server form{display:grid;justify-items:start;gap:18px;max-width:720px}
 .lb-permissions{display:grid;gap:4px;width:100%;background:var(--lib-soft);padding:16px 20px;border-radius:14px}
 .lb-permissions strong{margin-bottom:4px}
 .lb-permissions label{min-height:32px;cursor:pointer;line-height:1.5}
+.lb-server .lb-push-scope{margin:0 0 10px;gap:10px;flex-wrap:wrap;font-size:13px}
+.lb-push-line{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0 12px}
+.lb-push-line .lb-push-scope{margin:0 0 0 18px;justify-content:flex-start}
+.lb-push-filter .lb-tabs{margin-bottom:14px}
+.lb-push-filter .lb-choices{max-height:196px;grid-template-columns:repeat(auto-fill,minmax(min(100%,174px),1fr));gap:4px 8px;padding:10px 0}
+.lb-push-filter .lb-choices label:has(:checked){background:var(--lb-tint);color:var(--lib-accent)}
+.lb-push-filter footer{margin-top:12px;gap:10px;flex-wrap:wrap}
+@media(max-height:615px){.lb-push-filter .lb-choices{max-height:124px}}
+.lb-push-filter .lb-choices label{line-height:20px;padding:6px;border-radius:8px;cursor:pointer}
+.lb-push-filter .lb-choices label:hover{background:var(--lb-over)}
+.lb-push-filter input:not([type]){width:100%}
+.lb-push-filter footer small{color:var(--lib-muted)}
 .lb-server form input[type=number]{width:105px}
 .lb-server form input[type=checkbox]{width:16px;height:16px;flex:none;margin:0;accent-color:var(--lib-accent)}
 .lb-endpoints{display:grid;grid-template-columns:auto 1fr;gap:10px 18px;max-width:720px;padding:20px;background:var(--lib-soft);border-radius:14px}

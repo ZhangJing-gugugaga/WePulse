@@ -104,6 +104,9 @@ else:
     return {win,ctx};
   }
   try{
+    const livePhoto=process.env.WEPULSE_TEST_LIVE==='1';
+    if(livePhoto)execFileSync('ffmpeg',['-nostdin','-v','error','-f','lavfi','-i','testsrc2=size=160x120:rate=12',
+      '-t','1.5','-c:v','libx264','-threads','1','-pix_fmt','yuv420p','-an',path.join(profile,'live.mp4')],{windowsHide:true,timeout:90000});
     await server.listen();
     const fresh=await start();
     const winStatus=(page,command)=>page.evaluate(command=>window.__TAURI_INTERNALS__.invoke('plugin:window|'+command),command);
@@ -389,9 +392,6 @@ d.commit()`);
     const inputZip=path.join(profile,'moments.zip');
     const exported=path.join(profile,'archive-output');
     fs.mkdirSync(exported);
-    const livePhoto=process.env.WEPULSE_TEST_LIVE==='1';
-    if(livePhoto)execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','testsrc2=size=160x120:rate=12',
-      '-t','1.5','-c:v','libx264','-pix_fmt','yuv420p','-an',path.join(profile,'live.mp4')],{windowsHide:true,timeout:20000});
     python(`import sys,os,json,zipfile,base64
 clip=os.path.join(os.path.dirname(sys.argv[1]),'live.mp4')
 with zipfile.ZipFile(os.path.join(os.path.dirname(sys.argv[1]),'moments.zip'),'w') as z:
@@ -697,6 +697,32 @@ with zipfile.ZipFile(file) as z:
     await sleep(250);
     await assert.rejects(fetch(origin+'/health'));
     console.log('PASS native start, unauthenticated read denied, stop closes port');
+    await permissions.getByLabel('订阅新消息和撤回事件').check();
+    const scopeButton=p.getByRole('button',{name:/订阅范围/});
+    await scopeButton.click();
+    const scopeDialog=p.getByRole('dialog',{name:'订阅范围'});
+    await click(p,'仅推送');
+    await scopeDialog.getByLabel('筛选订阅会话').fill('交付');
+    await scopeDialog.getByLabel('交付计划群',{exact:true}).check();
+    await click(p,'保存范围');
+    await scopeButton.getByText('仅推送 1 个会话').waitFor();
+    await click(p,'启动本机服务');
+    await p.getByRole('button',{name:'复制本账号订阅地址'}).waitFor();
+    const checkScope=()=>p.evaluate(async()=>{
+      const result=await window.__TAURI_INTERNALS__.invoke('library_integration',{action:'status'});
+      return {push:result.push,filter:result.filter};
+    });
+    assert.deepEqual(await checkScope(),{push:true,filter:{mode:'only',groups:['trial@chatroom']}});
+    await scopeButton.click();
+    await click(p,'排除');
+    await scopeDialog.getByLabel('交付计划群',{exact:true}).check();
+    await click(p,'保存范围');
+    await scopeButton.getByText('已排除 1 个会话').waitFor();
+    assert.deepEqual(await checkScope(),{push:true,filter:{mode:'except',groups:['trial@chatroom']}});
+    await click(p,'停止服务');
+    await p.getByText('本机服务已关闭',{exact:true}).waitFor();
+    assert.deepEqual(await checkScope(),{push:false,filter:{mode:'except',groups:['trial@chatroom']}});
+    console.log('PASS native per-account subscription scope saved, changed during service and retained on stop');
     await require('./model.native.cjs')({p,nav,click,win:second.win});
     await nav('切换皮肤');
     await picker.locator('[data-sample=ink]').click();

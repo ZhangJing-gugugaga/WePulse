@@ -6,7 +6,7 @@ use crate::{
     util::{parse_iso_utc, to_local_string},
 };
 use chrono::{DateTime, Local, NaiveDate, TimeZone, Utc};
-use rusqlite::{params, types::Value as Sql};
+use rusqlite::types::Value as Sql;
 use serde_json::json;
 
 pub(super) fn param<'a>(args: &'a Value, names: &[&str]) -> ResultApi<Option<&'a str>> {
@@ -79,6 +79,7 @@ pub(super) fn group(args: &Value) -> ResultApi<Option<&str>> {
             "username",
             "talker",
             "session_id",
+            "sessionId",
             "conversation_id",
             "chatroomId",
             "groupId",
@@ -188,6 +189,25 @@ fn records(state: &AppState, api: &Service, args: &Value, dataset: &str) -> Resu
     )
     .map_err(|_| INVALID)
 }
+pub(super) fn message_item(m: &message_repo::MsgRow, server: Option<&str>, mine: bool, detail: bool) -> Value {
+    let timestamp=parse_iso_utc(&m.sent_at_utc).map(|t|t.timestamp_millis().to_string());
+    // 旧库可能把整段 XML 标成已解码。文本消息允许用户原样讨论标签。
+    let decoded=m.text_decoded && (m.type_code==1 || !m.text.trim_start().starts_with('<'));
+    let mut item=json!({"id":m.id.to_string(),"conversation_id":m.group_id,"time":to_local_string(&m.sent_at),
+        "sent_at_unix_ms":timestamp,"sender_id":m.sender_id,"sender":if mine{Some("我")}else{m.sender_name.as_deref()},
+        "from_me":mine,"text":if decoded{m.text.as_str()}else{""},"source_type":m.type_code,"type":m.type_code});
+    if let Some(server)=server {item["server_id"]=json!(server);}
+    if detail {
+        item["source"]=json!(m.source);
+        item["type_full"]=json!(m.type_full.map(|v|v.to_string()));
+        item["subtype"]=json!(m.type_full.map(|v|v>>32));
+        item["text_decoded"]=json!(decoded);
+        item["is_system"]=json!(m.is_system);
+        if let Some(card)=cmd_library::cards::decode(m){item["card"]=json!(card);}
+    }
+    item
+}
+
 fn lookup(state: &AppState, api: &Service, args: &Value, kind: &str) -> ResultApi<Value> {
     let id = group(args)?;
     let needle = keyword(args)?;
@@ -304,24 +324,11 @@ fn lookup(state: &AppState, api: &Service, args: &Value, kind: &str) -> ResultAp
         let mut size=0;
         while let Some(r)=rows.next()?{
             let m=message_repo::map_row(r)?;
-            let timestamp=parse_iso_utc(&m.sent_at_utc).map(|t|t.timestamp_millis().to_string());
-            let mine=is_account_sender(&api.account,m.sender_id.as_deref().unwrap_or(""));
             size+=m.text.len();
             if size>12*1024*1024{return Err(invalid("结果过大"));}
-            // 旧库可能把整段 XML 标成已解码。文本消息允许用户原样讨论标签。
-            let decoded=m.text_decoded && (m.type_code==1 || !m.text.trim_start().starts_with('<'));
-            let mut item=json!({"id":m.id.to_string(),"conversation_id":m.group_id,"time":to_local_string(&m.sent_at),
-                "sent_at_unix_ms":timestamp,"sender_id":m.sender_id,"sender":if mine{Some("我")}else{m.sender_name.as_deref()},
-                "from_me":mine,"text":if decoded{m.text.as_str()}else{""},"source_type":m.type_code,"type":m.type_code});
-            if let Some(server)=r.get::<_,Option<String>>(17)? {item["server_id"]=json!(server);}
-            if kind=="single" {
-                item["source"]=json!(m.source);
-                item["type_full"]=json!(m.type_full.map(|v|v.to_string()));
-                item["subtype"]=json!(m.type_full.map(|v|v>>32));
-                item["text_decoded"]=json!(decoded);
-                item["is_system"]=json!(m.is_system);
-                if let Some(card)=cmd_library::cards::decode(&m){item["card"]=json!(card);}
-            }
+            let mine=is_account_sender(&api.account,m.sender_id.as_deref().unwrap_or(""));
+            let server=r.get::<_,Option<String>>(17)?;
+            let mut item=message_item(&m,server.as_deref(),mine,kind=="single");
             if collapsed{item["match_count"]=json!(r.get::<_,i64>(18)?);}
             if include_media {
                 if let Some(user) = if mine {Some(api.account.as_str())} else {m.sender_id.as_deref()} {
@@ -386,7 +393,7 @@ pub(super) fn dispatch(
         }
         "/api/v1/messages" => lookup(state, api, args, "messages"),
         "/api/v1/search" => lookup(state, api, args, "search"),
-        "/api/v1/push/status" => Ok(json!({"enabled":api.push})),
+        "/api/v1/push/status" => Ok(push::status(api)),
         "/api/v1/exports/formats" => Ok(
             json!({"formats":["html","xlsx","json","chatlab-json","chatlab-jsonl","weclone","sql","txt","markdown"]}),
         ),
@@ -484,78 +491,4 @@ pub(super) fn dispatch(
             .map_err(|_| INVALID)
         }
     }
-}
-
-pub(super) fn subscribe(
-    api: &Service,
-    state: &AppState,
-    stream: &mut TcpStream,
-    args: Value,
-) -> ResultApi<()> {
-    if param(&args, &["accountId", "account_id"])?.ok_or((400, "HTTP_API_PUSH_ACCOUNT_REQUIRED"))?
-        != api.account
-    {
-        return Err(DENIED);
-    }
-    let selected = group(&args)?;
-    let mut cursor = state
-        .db
-        .with(|c| {
-            Ok(c.query_row("SELECT COALESCE(MAX(id),0) FROM msg", [], |r| {
-                r.get::<_, i64>(0)
-            })?)
-        })
-        .map_err(|_| DENIED)?;
-    let mut since = crate::util::now_utc();
-    let mut revoked = std::collections::HashSet::new();
-    write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n: connected\n\n").map_err(|_|INVALID)?;
-    let mut beat = Instant::now();
-    while api.check(state).is_ok() {
-        let new_since = crate::util::now_utc();
-        let result=state.db.with(|c|{
-            let mut st=c.prepare_cached(&format!("SELECT id,group_id,withdraw_at FROM msg WHERE {HISTORY_SCOPE} AND (?2 IS NULL OR group_id=?2)
-                AND (id>?3 OR withdraw_at>=?4) ORDER BY id LIMIT 500"))?;
-            let rows=st.query_map(params![api.account,selected,cursor,since],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?,r.get::<_,Option<String>>(2)?)))?;
-            Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
-        });
-        let Ok(events) = result else { break };
-        for (id, group, withdrawn) in events {
-            if api.check(state).is_err() {
-                return Ok(());
-            }
-            let (event, value) = if let Some(t) = withdrawn {
-                if !revoked.insert((id, t)) {
-                    continue;
-                }
-                (
-                    "revoke",
-                    json!({"id":id.to_string(),"conversation_id":group}),
-                )
-            } else {
-                let Ok(data) = lookup(state, api, &json!({"id":id}), "single") else {
-                    continue;
-                };
-                if data["count"] == 0 {
-                    continue;
-                }
-                ("message", data["items"][0].clone())
-            };
-            cursor = cursor.max(id);
-            if write!(stream, "event: {event}\ndata: {value}\n\n").is_err() {
-                return Ok(());
-            }
-        }
-        if since != new_since {
-            revoked.retain(|(_, stamp)| stamp >= &new_since);
-        }
-        since = new_since;
-        if beat.elapsed() > Duration::from_secs(15) {
-            if write!(stream, ": alive\n\n").is_err() {
-                break;
-            }
-            beat = Instant::now();
-        }
-        std::thread::sleep(Duration::from_secs(2));
-    }
-    Ok(())
 }

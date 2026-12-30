@@ -26,6 +26,16 @@
 |/exports/formats、/exports|查询格式或 POST 提交单会话导出。参数为 conversation_id、format 和可选的 include_media。结果为排队中的任务，进度在导出中心查看。拒绝指定任意磁盘路径|
 |/push/status、/push/messages|可选的本机 SSE 订阅。需手动启用并传 accountId，事件来自本机读取完成后的数据库变更|
 
+## 新消息与撤回订阅
+
+在启动服务前勾选「订阅新消息和撤回事件」，按账号选择全部已选会话、仅推送名单中的会话或排除名单中的会话。仅推送名单为空时保持连接，暂不发送消息。过滤只影响事件流，不改变普通接口、MCP 和桌面通知的访问范围。当前未接入微信自身的免打扰标记。
+
+- 启动后点击「复制本账号订阅地址」。使用 GET 或 POST 连接 `/push/messages`，传当前 `accountId`，可用 `sessionId` 指定单个会话。访问令牌仍放在请求头。指定不可见或被排除的会话返回 403，提交 `filterMode` 或 `filterSessions` 返回 400。
+- 连接成功后先收到 `stream.ready`。随后 `message.new` 和 `message.revoke` 的数据含 `event`、`eventId`、`accountId`、`sessionId`、`sessionType`、`rawid`、`avatarUrl`、`sourceName`、`content` 和 Unix 秒 `timestamp`。群聊另有 `groupName`，此时 `sourceName` 为发言人编号，私聊和公众号为会话名称。头像需要聊天媒体权限且已在本机保存。消息编号以字符串传输，优先使用来源编号，缺失时使用本机行号。撤回不含原文。
+- 老客户端可传 `events=legacy` 使用 `message` 和 `revoke`，账号参数写作 `account_id` 时默认使用旧格式。显式指定 `events=v1` 可切回上述新格式。
+- 只推送连接后写入 WePulse 的新记录和首次撤回，内容可能来自补读。不会回放连接前的记录，也不支持 Last-Event-ID 续传。按账号和会话内的事件类型、消息编号去重。断线后用 `/messages` 和 `/records?dataset=withdrawals` 核对变化。
+- `/push/status` 返回开关、订阅数、容量和剩余名额。最多 8 条订阅。有订阅时，WePulse 在自己的数据库连接中临时保留最新 32,768 个变更的序号、行号和事件类型，不复制消息正文。最后一个订阅退出时清理。消费落后超过容量时发送 `stream.error` 和 `push.resync_required`，调整范围后发送 `push.filter_changed`，随后断开。两种情况都需要重新连接。锁定、停用和更换令牌会直接断开。
+
 ## 通讯录和聊天附件
 
 - 通讯录权限包括当前账号保存的整份联系人资料，可能包含未勾选的联系人。它不扩大可读消息范围。按 username 查询时可返回已有昵称、备注、微信号与共同群。只涉及已选且未暂停的群，群主只在名单有记录时标记。成员发言数按最近 10 万条有效发言计算，超过时 countsTruncated 为 true。无名单时返回空列表。

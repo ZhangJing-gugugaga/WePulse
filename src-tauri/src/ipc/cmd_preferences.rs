@@ -53,7 +53,7 @@ pub(super) fn select_known(state: &AppState, id: &str) -> AppResult<()> {
     }
     Ok(())
 }
-fn token(id: &str) -> String {
+pub(super) fn token(id: &str) -> String {
     digest(format!("profile:{id}").as_bytes())
 }
 fn key(id: &str) -> String {

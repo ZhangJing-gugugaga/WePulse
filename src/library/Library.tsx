@@ -129,7 +129,7 @@ export default function Library(){
             snapshot.config.usage.capDailyCalls, snapshot.config.usage.capMonthlyCalls])}
             groups={groups} initialGroup={group} onMessage={locate}/>:
           area==='contacts'||area==='records'?<Directory revision={revision} initial={group} records={area==='records'} searches={destination.searches} openRecord={openRecord} groups={groups} notify={notify} locate={(g,id)=>go('chats',g,id)}/>:
-          area==='integration'?<Integration notify={notify}/>:
+          area==='integration'?<Integration groups={groups} notify={notify}/>:
           area==='profiles'?<Profiles integration={()=>go('integration')} groups={groups} notify={notify} settings={()=>openSettings('wechat')}/>:
           area==='security'?<Security notify={notify}/>:
           area==='export'?<ExportCenter onMediaChanged={()=>void reload()} groups={groups} initialGroup={group} revision={revision} notify={notify} openRecord={openRecord} locate={(g,id)=>go('chats',g,id)}/>:

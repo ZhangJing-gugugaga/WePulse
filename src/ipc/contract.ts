@@ -503,6 +503,7 @@ export interface MsgDetail extends MsgItem {
   todos: { id: string; title: string }[];
 }
 
+export type PushFilter={mode:'all'}|{mode:'only'|'except';groups:string[]};
 export type MessageAlerts={enabled:boolean;only:boolean;groups:string[]};
 export type ProfileState={accounts:{key:string;label:string;lastAt?:string;current:boolean}[];alerts:MessageAlerts};
 export type LockState={initializing?:boolean;locked:boolean;enabled:boolean;hello:boolean};
@@ -894,8 +895,8 @@ export interface CommandMap {
   // 消息
   library_preferences: {args:{selected?:string;alerts?:MessageAlerts;current?:string};result:ProfileState};
   library_integration: {
-    args:{action:'status'|'start'|'stop'|'copy'|'rotate';port?:number;push?:boolean;archives?:boolean;directory?:boolean;chatMedia?:boolean};
-    result:{running:boolean;port:number;push:boolean;archives:boolean;directory:boolean;chatMedia:boolean;connections:number};
+    args:{action:'status'|'start'|'stop'|'copy'|'rotate'|'filter'|'copyPush';current?:string;filter?:PushFilter;port?:number;push?:boolean;archives?:boolean;directory?:boolean;chatMedia?:boolean};
+    result:{running:boolean;port:number;push:boolean;archives:boolean;directory:boolean;chatMedia:boolean;connections:number;current:string;filter:PushFilter};
   };
   app_lock: { args: LockRequest; result: LockState };
   library_archive: {args:import('../library/archiveModel').ArchiveRequest;result:import('../library/archiveModel').ArchiveResult};

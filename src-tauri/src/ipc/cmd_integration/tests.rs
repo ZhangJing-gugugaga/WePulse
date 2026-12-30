@@ -1,7 +1,7 @@
 use super::*;
 use crate::{config::Preset, ipc::cmd_library, store::Db};
 
-fn sample() -> (AppState, Service) {
+pub(super) fn sample() -> (AppState, Service) {
     let s = AppState::new(
         Db::in_memory().unwrap(),
         Preset::load().unwrap(),
