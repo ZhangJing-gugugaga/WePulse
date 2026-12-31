@@ -333,6 +333,7 @@ fn packed_exports_apply_filters_and_refresh_after_withdrawal() {
         "json",
         "chatlab-jsonl",
         "chatlab-json",
+        "arkme-json",
     ] {
         let r = run(kind, vec![]);
         assert_eq!(r.attachments, Some(1));

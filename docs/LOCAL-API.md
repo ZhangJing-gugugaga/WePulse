@@ -26,6 +26,8 @@
 |/exports/formats、/exports|查询格式或 POST 提交单会话导出。参数为 conversation_id、format 和可选的 include_media、start_time_unix_ms、end_time_unix_ms。结果为排队中的任务，进度在导出中心查看。拒绝指定任意磁盘路径|
 |/push/status、/push/messages|可选的本机 SSE 订阅。需手动启用并传 accountId，事件来自本机读取完成后的数据库变更|
 
+聊天导出的十种格式可用 `/exports/formats` 查询。`arkme-json` 按单个会话生成 `.arkme.json`，`senderID` 指向同文件的发言人，`localId` 是本次导出的顺序号，原消息编号用字符串 `platformMessageId` 保存。引用目标也在本次可见范围时才保留 `replyToMessageId`。不含关联待办和头像。
+
 聊天导出起止时间均为 Unix 毫秒，可传整数或十进制整数字符串，包含两端。原话仅精确到秒，起点比整秒多 1 毫秒就不会包含该秒的消息。不传某一端时，该方向不限。起止颠倒、超出时间范围或参数无法识别时返回 400，不创建任务。桌面导出仍按本机自然日筛选。
 
 ## 新消息与撤回订阅
@@ -41,7 +43,7 @@
 ## 通讯录和聊天附件
 
 - 通讯录权限包括当前账号保存的整份联系人资料，可能包含未勾选的联系人。它不扩大可读消息范围。按 username 查询时可返回已有昵称、备注、微信号与共同群。只涉及已选且未暂停的群，群主和管理员只在名单有记录时标记。群成员列表依次显示群主、管理员、其他成员。`isOwner` 与 `isAdmin` 只在身份明确时返回 true。成员发言数按最近 10 万条有效发言计算，超过时 countsTruncated 为 true。无名单时返回空列表。
-- 额外开启聊天媒体权限后，消息或搜索查询可加 `media=true`，按关键词检索时 limit 最多 128。仅匹配到可见原话的本机附件有下载地址。用相同的 Bearer 令牌请求附件。撤回、停用会话、切换账号或清除档案后重新访问会失败。聊天导出可加 `include_media=true`，适用于 HTML、Markdown、TXT、JSON 和两种 ChatLab 格式。
+- 额外开启聊天媒体权限后，消息或搜索查询可加 `media=true`，按关键词检索时 limit 最多 128。仅匹配到可见原话的本机附件有下载地址。用相同的 Bearer 令牌请求附件。撤回、停用会话、切换账号或清除档案后重新访问会失败。聊天导出可加 `include_media=true`，适用于 HTML、Markdown、TXT、JSON、Arkme JSON 和两种 ChatLab 格式。
 
 ## 可选的本机档案查询
 

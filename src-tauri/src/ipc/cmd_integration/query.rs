@@ -405,7 +405,7 @@ pub(super) fn dispatch(
         "/api/v1/search" => lookup(state, api, args, "search"),
         "/api/v1/push/status" => Ok(push::status(api)),
         "/api/v1/exports/formats" => Ok(
-            json!({"formats":["html","xlsx","json","chatlab-json","chatlab-jsonl","weclone","sql","txt","markdown"]}),
+            json!({"formats":["html","xlsx","json","chatlab-json","chatlab-jsonl","arkme-json","weclone","sql","txt","markdown"]}),
         ),
         "/api/v1/exports" if method == "POST" => {
             let media = flag(args, "include_media")?.unwrap_or(false);

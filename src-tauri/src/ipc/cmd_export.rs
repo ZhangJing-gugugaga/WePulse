@@ -53,6 +53,7 @@ enum Format {
     Json,
     ChatlabJson,
     ChatlabJsonl,
+    ArkmeJson,
     Xlsx,
     Weclone,
     Sql,
@@ -184,7 +185,7 @@ impl Options {
         if self.linked_todos
             && matches!(
                 self.format,
-                Format::ChatlabJson | Format::ChatlabJsonl | Format::Weclone
+                Format::ChatlabJson | Format::ChatlabJsonl | Format::ArkmeJson | Format::Weclone
             )
         {
             return Err(invalid("此交换格式不包含关联待办。"));

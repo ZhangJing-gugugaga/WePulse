@@ -131,6 +131,8 @@ pub(super) struct Message {
     pub name: String,
     pub mine: bool,
     pub kind: u8,
+    #[serde(skip)]
+    pub local_type: i64,
     pub content: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reply_to: Option<String>,
@@ -388,6 +390,7 @@ impl<'a> Chat<'a> {
                 name,
                 mine,
                 kind,
+                local_type: row.get::<_, Option<i64>>(15)?.unwrap_or(row.get(7)?),
                 content,
                 timestamp,
                 time: to_local_string(&time),

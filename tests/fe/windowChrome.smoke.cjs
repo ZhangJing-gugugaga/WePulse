@@ -53,7 +53,7 @@ async function run(){
           return r.height>=28&&r.width>=30&&r.right<=innerWidth&&r.top>=0&&r.bottom<=document.querySelector('.lb-main').getBoundingClientRect().top+1;
         }));
         assert.deepEqual(bounds,[true,true,true]);
-        await verifyMenu(format,9);
+        await verifyMenu(format,10);
         await shot(mode+'-'+name);
         await p.keyboard.press('Escape');
         assert.equal(await format.inputValue(),'html');

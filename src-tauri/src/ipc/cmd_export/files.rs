@@ -87,6 +87,7 @@ fn extension(format: Format) -> &'static str {
         Format::Json => "json",
         Format::ChatlabJson => "chatlab.json",
         Format::ChatlabJsonl => "chatlab.jsonl",
+        Format::ArkmeJson => "arkme.json",
         Format::Weclone => "csv",
         Format::Sql => "sql",
         Format::Xlsx => "xlsx",
@@ -242,7 +243,7 @@ pub(super) fn write_chat(
             ));
         }
     }
-    let members = if matches!(options.format, Format::ChatlabJson | Format::ChatlabJsonl) {
+    let members = if matches!(options.format, Format::ChatlabJson | Format::ChatlabJsonl | Format::ArkmeJson) {
         state.db.with(|c| chat.members(c, &version))?
     } else {
         Default::default()

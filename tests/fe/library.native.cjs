@@ -726,6 +726,40 @@ with zipfile.ZipFile(file) as z:
  photo,=[r for r in data['messages'] if r.get('mediaPath')]
  assert photo['platformMessageId']=='70111' and z.read(photo['mediaPath'])[1:4]==b'PNG' and len(z.namelist())==2`);
     console.log('PASS native ChatLab group and member avatars, 12001 messages and one matched local PNG');
+    await p.locator('.ex-nav').getByRole('button',{name:'聊天记录',exact:true}).click();
+    await p.getByLabel('文件格式').selectOption('arkme-json');
+    assert.equal(await avatars.count(),0);
+    assert.equal(await packMedia.isChecked(),true);
+    await click(p,'开始导出');
+    await p.locator('.ex-entry').filter({hasText:'Arkme JSON · 已完成'}).waitFor({timeout:30000});
+    python(`import sys,json,pathlib,zipfile
+folder=pathlib.Path(sys.argv[1]).parent/'packed-chat'
+files=list(folder.glob('*.zip'))
+assert len(files)==2
+seen=0
+for file in files:
+ with zipfile.ZipFile(file) as z:
+  if 'messages.arkme.json' not in z.namelist():continue
+  seen+=1
+  data=json.loads(z.read('messages.arkme.json'))
+  assert data['session']['wxid']=='trial@chatroom' and data['session']['type']=='群聊'
+  assert data['session']['messageCount']==len(data['messages'])==12001
+  senders={s['senderID']:s['wxid'] for s in data['senders']}
+  assert set(senders.values())=={'sample-a','peer'}
+  assert all(senders[m['senderID']]==('sample-a' if m['isSend'] else 'peer') for m in data['messages'])
+  ids={m['platformMessageId'] for m in data['messages']}
+  assert {str(9007199254740993+i) for i in (20,5200)}<=ids
+  assert not any(m['content'] in ('仅第二个账号可见','未选中的测试原话') for m in data['messages'])
+  photo,=[r for r in data['messages'] if r.get('mediaPath')]
+  assert photo['platformMessageId']=='70111' and z.read(photo['mediaPath'])[1:4]==b'PNG' and len(z.namelist())==2
+assert seen==1`);
+    if(process.env.WEPULSE_TEST_ARKME_DIR){
+      for(const name of fs.readdirSync(chatFolder)){
+        if(name.endsWith('.zip'))fs.copyFileSync(path.join(chatFolder,name),
+          path.join(process.env.WEPULSE_TEST_ARKME_DIR,name),fs.constants.COPYFILE_EXCL);
+      }
+    }
+    console.log('PASS native Arkme JSON group senders, 12001 messages, long IDs and one matched PNG');
     await nav('图片与视频');
     await click(p,'查看媒体档案');
     await click(p,'清除本机档案');await click(p,'确认清除');

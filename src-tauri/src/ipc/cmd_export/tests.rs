@@ -105,11 +105,42 @@ fn api_millisecond_range_limits_files_without_widening_partial_seconds() {
 }
 
 #[test]
-fn nine_formats_roundtrip_private_and_never_export_withdrawn_or_other_accounts() {
+fn arkme_anonymous_export_keeps_only_visible_reply_ids_under_aliases() {
+    let (state, _root, mut spec) = fixture();
+    state
+        .db
+        .with(|conn| {
+            conn.execute_batch(
+                "UPDATE msg SET quote_msg_key='s:1',text='已确认'
+            WHERE account_id='me' AND dedupe_key='s:4';",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    spec.options = api_options("peer", "arkme-json", false, None, None).unwrap();
+    spec.options.names = Names::Anonymous;
+    let report = run(&state, &spec);
+    assert_eq!(report.written, 1, "{:?}", report.errors);
+    let body = fs::read_to_string(PathBuf::from(&report.folder).join(&report.files[0])).unwrap();
+    let doc: Value = serde_json::from_str(&body).unwrap();
+    let messages = &doc["messages"];
+    assert!(messages[0]["platformMessageId"].is_string());
+    assert_eq!(
+        messages[2]["replyToMessageId"],
+        messages[0]["platformMessageId"]
+    );
+    for hidden in ["peer", "小张", "s:1", "s:4", "withdrawn-body"] {
+        assert!(!body.contains(hidden), "{hidden}");
+    }
+}
+
+#[test]
+fn ten_formats_roundtrip_private_and_never_export_withdrawn_or_other_accounts() {
     let (state, _root, mut spec) = fixture();
     for kind in [
         "chatlab-json",
         "chatlab-jsonl",
+        "arkme-json",
         "html",
         "markdown",
         "txt",
@@ -146,6 +177,29 @@ fn nine_formats_roundtrip_private_and_never_export_withdrawn_or_other_accounts()
                 assert!(chat.private_chat);
                 assert_eq!(chat.messages.len(), 2);
                 assert!(chat.messages.iter().any(|m| m.text == "ok 'hello'"));
+            }
+            "arkme-json" => {
+                let doc: Value = serde_json::from_str(&body).unwrap();
+                assert_eq!(doc["weflow"]["format"], "arkme-json");
+                assert_eq!(doc["weflow"]["generator"], "WePulse");
+                assert_eq!(doc["session"]["type"], "私聊");
+                assert_eq!(doc["session"]["messageCount"], 3);
+                assert_eq!(doc["senders"].as_array().unwrap().len(), 2);
+                let messages = doc["messages"].as_array().unwrap();
+                assert_eq!(messages.len(), 3);
+                assert_eq!(messages[0]["isSend"], 0);
+                assert_eq!(messages[1]["isSend"], 1);
+                assert_eq!(messages[2]["localType"], (57_i64 << 32) | 49);
+                assert_eq!(messages[2]["type"], "引用消息");
+                assert!(messages[2].get("replyToMessageId").is_none());
+                assert_eq!(doc["session"]["lastTimestamp"], messages[2]["createTime"]);
+                for m in messages {
+                    let sender = m["senderID"].as_u64().unwrap() as usize;
+                    assert_eq!(
+                        doc["senders"][sender - 1]["wxid"],
+                        if m["isSend"] == 1 { "me" } else { "peer" }
+                    );
+                }
             }
             "weclone" => {
                 assert!(body.contains("MsgSvrID"));

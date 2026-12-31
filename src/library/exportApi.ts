@@ -8,6 +8,7 @@ export const formats = {
   json: ['JSON', '按消息保存字段与关联信息'],
   'chatlab-json': ['ChatLab JSON', '单会话交换，含成员和引用关系'],
   'chatlab-jsonl': ['ChatLab JSONL', '逐行保存，适合大体量会话'],
+  'arkme-json': ['Arkme JSON', '供兼容 Arkme 的工具读取，保留发送人、消息编号和可见引用'],
   sql: ['SQL 脚本', '可导入 SQLite 的 messages 表'],
   weclone: ['WeClone CSV', '每个会话单独建目录，公式开头的单元格加单引号'],
 } as const;
@@ -84,7 +85,7 @@ export function effectiveOptions(options:Options, available:GroupView[]):Options
   const allowed=new Set(eligibleGroups(available).map(g=>g.id));
   const groups=options.groups.filter(id=>allowed.has(id));
   const linkedTodos=options.linkedTodos && options.names!=='anonymous' &&
-    !['weclone','chatlab-json','chatlab-jsonl'].includes(options.format);
+    !['weclone','chatlab-json','chatlab-jsonl','arkme-json'].includes(options.format);
   const includeMedia=!!options.includeMedia && canPackMedia(options);
   return {...options,groups,linkedTodos,includeMedia,includeAvatars:!!options.includeAvatars&&canExportAvatars(options),mode:options.layout==='job'?'copy':options.mode};
 }

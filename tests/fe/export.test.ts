@@ -15,10 +15,10 @@ test('只向原生导出传递已选中且当前授权的会话，保护类型�
   assert.deepEqual(effectiveOptions(initialOptions('private'),groups).groups,[]);
   assert.equal(effectiveOptions({...raw,layout:'job',mode:'overwrite'},groups).mode,'copy');
   assert.equal(effectiveOptions({...raw,names:'anonymous'},groups).linkedTodos,false);
-  for(const format of ['chatlab-json','chatlab-jsonl','weclone'] as const){
+  for(const format of ['chatlab-json','chatlab-jsonl','arkme-json','weclone'] as const){
     assert.equal(effectiveOptions({...raw,format},groups).linkedTodos,false);
   }
-  assert.equal(Object.keys(formats).length,9);
+  assert.equal(Object.keys(formats).length,10);
 });
 
 test('只有 ChatLab 明确勾选且不使用代称时可带出头像，和打包媒体独立',()=>{

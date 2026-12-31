@@ -83,11 +83,23 @@ pub(super) fn text(
         meta["peerId"] = json!(identity.group);
     }
     let mut document = reader::Reader::default();
+    let mut sender_ids = BTreeMap::new();
+    let mut last_timestamp = None;
     match format {
         Format::Html=>document.start(&mut out,title,options.include_media)?,
         Format::Txt=>writeln!(out,"{title}\n")?,
         Format::Markdown=>writeln!(out,"# {}\n",markdown(title))?,
         Format::Json=>write!(out,"{{\"conversation\":{},\"messages\":[",serde_json::to_string(identity)?)?,
+        Format::ArkmeJson=>{
+            let header=json!({"version":"1.0.3","generator":"WePulse","format":"arkme-json","exportedAt":Utc::now().timestamp()});
+            write!(out,"{{\"weflow\":{header},\"senders\":[")?;
+            for (n,(id,name)) in members.into_iter().enumerate() {
+                let sender=json!({"senderID":n+1,"wxid":id,"displayName":name});
+                write!(out,"{}{sender}",if n==0{""}else{","})?;
+                sender_ids.insert(id,n+1);
+            }
+            write!(out,"],\"messages\":[")?;
+        }
         Format::ChatlabJson|Format::ChatlabJsonl=>{
             let lines=format==Format::ChatlabJsonl;
             if lines {writeln!(out,"{}",json!({"_type":"header","chatlab":chatlab,"meta":meta}))?;}
@@ -159,6 +171,32 @@ CREATE TABLE IF NOT EXISTS messages (conversation_id TEXT, conversation_name TEX
                 write!(out, "{comma}")?;
                 serde_json::to_writer(&mut out, msg)?;
             }
+            Format::ArkmeJson => {
+                let sender = sender_ids.get(&msg.sender).ok_or_else(|| invalid("发送人信息已变化，请重试。"))?;
+                let label = match msg.kind {
+                    0 => "文本消息",
+                    1 => "图片消息",
+                    2 => "语音消息",
+                    3 => "视频消息",
+                    4 => "文件消息",
+                    5 => "动画表情",
+                    7 => "链接消息",
+                    8 => "位置消息",
+                    20 => "红包消息",
+                    21 => "转账消息",
+                    23 => "通话消息",
+                    24 => "小程序消息",
+                    25 => "引用消息",
+                    27 => "名片消息",
+                    _ => kind,
+                };
+                let mut row = json!({"localId":index,"createTime":msg.timestamp,"formattedTime":stamp,
+                    "type":label,"localType":msg.local_type,"content":msg.content,
+                    "isSend":u8::from(msg.mine),"senderID":sender,"platformMessageId":msg.id});
+                add_references(&mut row, msg);
+                last_timestamp = Some(msg.timestamp);
+                write!(out, "{comma}{row}")?;
+            }
             Format::ChatlabJson | Format::ChatlabJsonl => {
                 let mut row = chatlab_message(msg);
                 if format == Format::ChatlabJsonl {
@@ -203,6 +241,12 @@ CREATE TABLE IF NOT EXISTS messages (conversation_id TEXT, conversation_name TEX
     })?;
     match format {
         Format::Html => document.end(&mut out, index)?,
+        Format::ArkmeJson => {
+            let session=json!({"wxid":identity.group,"displayName":title,
+                "type":if identity.private{"私聊"}else{"群聊"},
+                "messageCount":index,"lastTimestamp":last_timestamp});
+            writeln!(out, "],\"session\":{session}}}")?;
+        }
         Format::Json | Format::ChatlabJson => writeln!(out, "]}}")?,
         Format::Sql => writeln!(out, "COMMIT;")?,
         _ => {}
@@ -231,6 +275,11 @@ fn markdown(s: &str) -> String {
 pub(super) fn chatlab_message(msg: &Message) -> Value {
     let mut row = json!({"platformMessageId":msg.id,"sender":msg.sender,"accountName":msg.name,
         "timestamp":msg.timestamp,"type":msg.kind,"content":msg.content});
+    add_references(&mut row, msg);
+    row
+}
+
+fn add_references(row: &mut Value, msg: &Message) {
     if let Some(reply) = &msg.reply_to {
         row["replyToMessageId"] = json!(reply);
     }
@@ -243,5 +292,4 @@ pub(super) fn chatlab_message(msg: &Message) -> Value {
             row["media"] = json!(msg.media);
         }
     }
-    row
 }

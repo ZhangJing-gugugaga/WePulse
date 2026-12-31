@@ -90,7 +90,7 @@
     box-sizing: border-box;
     padding: 6px;
     margin-block: 6px;
-    max-height: min(372px,calc(round(down,48vh - 12px,36px) + 12px));
+    max-height: min(372px,calc(round(down,52vh - 12px,36px) + 12px));
     min-width: max(154px,anchor-size(width));
     max-width: min(420px,calc(100vw - 20px));
     overscroll-behavior: contain;

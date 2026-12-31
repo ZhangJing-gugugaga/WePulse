@@ -88,7 +88,7 @@
 
 ## 聊天记录一起导出
 
-在「导出中心 → 聊天记录」勾选「打包已关联的本机媒体」。支持 HTML、Markdown、TXT、JSON、ChatLab JSON 和 ChatLab JSONL，每个会话生成一份 ZIP，解压后打开主文档。只带入筛选结果中能唯一匹配原话的档案附件及其转写。使用代称、Excel、SQL 或 WeClone 时不提供此选项。文件内容可能包含个人信息。
+在「导出中心 → 聊天记录」勾选「打包已关联的本机媒体」。支持 HTML、Markdown、TXT、JSON、Arkme JSON、ChatLab JSON 和 ChatLab JSONL，每个会话生成一份 ZIP，解压后打开主文档。只带入筛选结果中能唯一匹配原话的档案附件及其转写。使用代称、Excel、SQL 或 WeClone 时不提供此选项。文件内容可能包含个人信息。
 
 附件类型和消息类型分开选择。可分别选择图片、视频、语音、表情以及 PDF 和 TXT 文件。旧计划默认不附文件。取消音频转写时，已经写入原话的文字仍保留。
 
