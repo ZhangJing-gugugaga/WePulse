@@ -10,13 +10,14 @@ import { useAppearance } from '../skins/appearance';
 type Props = {
   id: number;
   direction?: ReplyDirection;
+  transcript?: string;
   close: () => void;
   notify: (message:string) => void;
   changed: () => void;
   locate?: (id:number) => void;
 };
 
-export function MessageActions({id,direction,close,notify,changed,locate}:Props) {
+export function MessageActions({id,direction,transcript,close,notify,changed,locate}:Props) {
   const {quoteAbove}=useAppearance();
   const dialog=useRef<HTMLDialogElement>(null);
   const [detail,setDetail]=useState<MsgDetail>();
@@ -32,10 +33,11 @@ export function MessageActions({id,direction,close,notify,changed,locate}:Props)
     invokeCmd('msg_get',{id}).then(value=>{
       if(disposed) return;
       setDetail(value);
-      setTitle(value.text.split('\n[引用]')[0]!.trim().slice(0,120));
+      const draft=!value.withdrawn&&transcript?transcript:value.text.split('\n[引用]')[0]!;
+      setTitle(draft.trim().slice(0,120));
     }).catch(e=>{if(!disposed)setError(readableError(e));});
     return ()=>{disposed=true;el.close();};
-  },[id]);
+  },[id,transcript]);
   const save=async()=>{
     if(busy||!title.trim()) return;
     setBusy(true);setError('');

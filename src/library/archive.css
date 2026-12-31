@@ -37,6 +37,13 @@
 .arc-entry aside p{display:flex;gap:8px;white-space:pre-wrap}
 .arc-entry aside svg{width:14px;height:14px;color:var(--lib-accent);flex:none;margin-top:4px}
 .arc-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:5px;max-width:500px;margin:12px 0}
+.arc-audio{display:grid;grid-template-columns:minmax(0,1fr) 36px;grid-column:1/-1;width:min(100%,260px);background:var(--lib-soft);border-radius:var(--lb-radius);font-size:14px}
+.arc-audio button{min-height:40px;border-radius:inherit}
+.arc-audio button:first-of-type{justify-content:flex-start;padding-inline:12px;gap:9px}
+.arc-audio button:first-of-type svg{color:var(--lib-accent);fill:currentColor}
+.arc-audio button:hover{background:var(--lb-over)}
+.arc-audio button small{margin-inline-start:auto;font-variant-numeric:tabular-nums}
+.arc-audio>small{grid-column:1/-1;padding:0 12px 10px}
 .arc-preview{display:grid;place-items:center;overflow:hidden}
 .arc-preview button{background:var(--lib-soft);border-radius:12px;aspect-ratio:1;width:100%;overflow:hidden;position:relative}
 .arc-preview button img{position:absolute;inset:0;height:100%;width:100%;object-fit:cover;transition:transform .24s ease}

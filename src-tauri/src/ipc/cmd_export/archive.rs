@@ -264,9 +264,20 @@ fn local_day(timestamp: i64) -> AppResult<String> {
 }
 
 fn media_bytes(state: &AppState, account: &str, handle: &str) -> AppResult<Vec<u8>> {
+    read_media(state, account, handle, None)
+}
+
+fn read_media(
+    state: &AppState,
+    account: &str,
+    handle: &str,
+    message_id: Option<i64>,
+) -> AppResult<Vec<u8>> {
     authorize(state, account)?;
     let bytes = state.db.with(|db| {
-        if let Some(id) = handle.strip_prefix("avatar-") {
+        if message_id.is_some() {
+            links::resolve_entry(db, account, Section::Media, handle, message_id)?;
+        } else if let Some(id) = handle.strip_prefix("avatar-") {
             return Ok(avatar::bytes(db, account, id)?.1);
         }
         Ok(db.query_row(
@@ -284,14 +295,16 @@ pub fn library_media(
     window: WebviewWindow,
     state: State<'_, AppState>,
     handle: String,
+    message_id: Option<i64>,
 ) -> AppResult<tauri::ipc::Response> {
     if window.label() != "library" {
         return Err(invalid("请在主窗口中查看附件"));
     }
-    Ok(tauri::ipc::Response::new(media_bytes(
+    Ok(tauri::ipc::Response::new(read_media(
         &state,
         &state.account(),
         &handle,
+        message_id,
     )?))
 }
 
@@ -319,6 +332,7 @@ pub fn library_archive(
                 section,
                 q.voice_handle.as_deref().ok_or_else(invalid_archive)?,
                 q.transcript.as_deref().ok_or_else(invalid_archive)?,
+                q.message_id,
             )?;
             Ok(json!({"count":1}))
         }

@@ -196,6 +196,32 @@ pub(super) fn linked(conn: &Connection, account: &str, id: i64) -> AppResult<Opt
     Ok((message(conn, account, &item)? == Some(id)).then_some(item))
 }
 
+// 聊天里的预览、转写与另存都要核验同一条仍可见的原话，档案入口独立按账号和类别查找。
+pub(super) fn resolve_entry(
+    conn: &Connection,
+    account: &str,
+    section: Section,
+    handle: &str,
+    message_id: Option<i64>,
+) -> AppResult<Entry> {
+    if let Some(id) = message_id {
+        if section != Section::Media {
+            return Err(invalid_archive());
+        }
+        return linked(conn, account, id)?
+            .filter(|entry| entry.media.iter().any(|file| file.handle == handle))
+            .ok_or_else(|| invalid("原话或附件已不可用。"));
+    }
+    let raw: Option<String> = conn.query_row(
+        "SELECT a.record FROM library_media m JOIN library_archive a USING(account_id,section,entry_id)
+         WHERE m.account_id=?1 AND m.section=?2 AND m.handle=?3",
+        params![account, section.key(), handle], |row| row.get(0),
+    ).optional()?;
+    Ok(serde_json::from_str(
+        &raw.ok_or_else(|| invalid("附件已变更，请重新打开"))?,
+    )?)
+}
+
 pub(in crate::ipc) fn attach(
     conn: &Connection,
     account: &str,

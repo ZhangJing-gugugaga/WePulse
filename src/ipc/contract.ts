@@ -915,7 +915,7 @@ export interface CommandMap {
   };
   app_lock: { args: LockRequest; result: LockState };
   library_archive: {args:import('../library/archiveModel').ArchiveRequest;result:import('../library/archiveModel').ArchiveResult};
-  library_media: {args:{handle:string};result:ArrayBuffer};
+  library_media: {args:{handle:string;messageId?:number};result:ArrayBuffer};
   library_transcribe: {args:Uint8Array;result:string};
   library_glass: {args:{enabled:boolean};result:boolean};
   library_open: { args: Record<string, never>; result: void };

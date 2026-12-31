@@ -209,6 +209,7 @@ for pos,i,body in [(0,20,'周五前提交排期表，标明每个里程碑的负
  d.execute("UPDATE msg SET server_id=?,dedupe_key=?,text=? WHERE dedupe_key=?",(sid,'s:'+sid,body,'candidate-'+str(i)))
  d.execute("INSERT INTO library_room_pin VALUES('sample-a','trial@chatroom',?,?,?)",(sid,pos,time(-4)))
 d.execute("UPDATE msg SET server_id='70111',type_code=3,text='[图片]' WHERE dedupe_key='candidate-11990'")
+d.execute("UPDATE msg SET server_id='70112',type_code=34,text='[语音]' WHERE dedupe_key='candidate-11988'")
 for i,(sub,body) in enumerate([(19,'[聊天记录] 小陈：样书发去校对了\\n小周：明天反馈'),(6,'[文件] 样书终版.pdf (256 B)'),(5,'[文章] 样书阅读 — 出版社 https://example.org/book'),(33,'样书预约')]):
  d.execute("UPDATE msg SET server_id=?,type_code=49,type_full=?,text=? WHERE dedupe_key=?",(str(86000+i),(sub<<32)+49,body,'candidate-'+str(11980+i)))
 for a,g,key,content in [('sample-a','trial@chatroom','work','下周请核对合同日期'),('sample-a','trial-peer','design','下周二交付设计图'),('sample-b','trial@chatroom','work','仅第二个账号可见'),('sample-a','other','secret','未选中的测试原话')]:
@@ -879,12 +880,14 @@ assert seen==1`);
           $s.Speak('你好，今天是星期五。明天下午三点开会。')
         } finally { $s.Dispose() }
       `],{windowsHide:true,timeout:20000,env:{...process.env,WE_TEST_VOICE:source}});
-      python(`import sys,json,pathlib,zipfile
+      python(`import sys,json,pathlib,zipfile,sqlite3
 folder=pathlib.Path(sys.argv[1]).parent
+db=sqlite3.connect('file:'+sys.argv[1]+'?mode=ro',uri=True)
+at,=db.execute("SELECT unixepoch(sent_at_utc) FROM msg WHERE server_id='70112'").fetchone()
 with zipfile.ZipFile(folder/'voice.zip','w') as z:
- z.writestr('media.json',json.dumps({'section':'media','items':[
-  {'id':str(i),'username':'sample','author':'语音演示','timestamp':1797926300+i,'media':['voice.wav']} for i in [1,2]
- ]}))
+ z.writestr('media.json',json.dumps({'chatlab':{'version':'0.0.2'},
+  'meta':{'platform':'wechat','ownerId':'sample-a','groupId':'trial@chatroom','name':'交付计划群','type':'group'},
+  'messages':[{'platformMessageId':str(70112-i),'sender':'peer','timestamp':at-i,'mediaPath':'voice.wav'} for i in [0,1]]}))
  z.write(folder/'voice.wav','voice.wav')`);
       await nav('图片与视频');
       await click(p,'本机媒体档案');await click(p,'添加档案');await click(p,'选择文件并添加');
@@ -926,6 +929,32 @@ with zipfile.ZipFile(file) as z:
  assert audio['transcription']=='明天下午三点开会，准备周报'
  assert z.read(audio['path'])==(folder/'voice.wav').read_bytes()`);
       console.log('PASS native offline Chinese dictation, batch review, search, task title and original WAV export');
+      await click(p,'定位聊天原话');
+      const spoken=p.locator('.lb-message[data-focused=true]');
+      await spoken.getByText(corrected,{exact:true}).waitFor();
+      await spoken.locator('audio').evaluate(el=>{el.muted=true;});
+      await click(spoken,'播放语音');
+      await p.waitForFunction(()=>document.querySelector('.lb-message[data-focused=true] audio')?.currentTime>0);
+      await click(spoken,'暂停语音');
+      assert(await spoken.locator('audio').evaluate(el=>el.paused));
+      await click(spoken,'查看语音');
+      await modal.getByRole('button',{name:'另存附件'}).waitFor();
+      await p.keyboard.press('Escape');
+      await click(spoken,'校对转写');
+      await modal.locator('audio').waitFor();
+      assert.equal(await modal.getByLabel('核对第 1 段文字').inputValue(),corrected);
+      const revision=corrected+'和样稿';
+      await modal.getByLabel('核对第 1 段文字').fill(revision);
+      await click(modal,'保存转写');
+      await modal.getByText('已保存',{exact:true}).waitFor();
+      await p.keyboard.press('Escape');
+      await spoken.getByText(revision,{exact:true}).waitFor();
+      if(process.env.WEPULSE_SCREEN_DIR)await p.screenshot({path:path.join(process.env.WEPULSE_SCREEN_DIR,'chat-voice.png')});
+      await spoken.hover();
+      await click(spoken,'转为待办');
+      assert.equal(await modal.getByLabel('待办标题').inputValue(),revision);
+      await p.keyboard.press('Escape');
+      console.log('PASS native linked voice → chat correction → updated message and task title');
     }
     await nav('导出中心');await p.locator('.ex-page').waitFor();
     await nav('账号与消息通知');
@@ -1110,7 +1139,7 @@ with zipfile.ZipFile(file) as z:
     if(process.env.WEPULSE_TEST_SPEECH==='1'){
       await lock.locator('.lb-rail').getByRole('button',{name:'图片与视频',exact:true}).click();
       await click(lock,'本机媒体档案');
-      await lock.getByText('明天下午三点开会，准备周报',{exact:true}).waitFor();
+      await lock.getByText('明天下午三点开会，准备周报和样稿',{exact:true}).waitFor();
       assert.equal(await lock.getByRole('button',{name:'校对转写'}).count(),1);
     }
     console.log('PASS native app lock, IPC guard, restart, unlock and persistence');

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { CircleDot, Download, FileText, Image, Play, X } from 'lucide-react';
+import { CircleDot, Download, Ellipsis, FileText, Image, Pause, Play, X } from 'lucide-react';
 import { mediaSlides } from './archiveModel';
 import { invokeCmd } from '../ipc/client';
 import type { ArchiveMedia, ArchiveSection } from './archiveModel';
@@ -8,7 +8,12 @@ import './archive.css';
 
 export function Dialog({label,children,close,large,step}:{label:string;children:ReactNode;close:()=>void;large?:boolean;step?:(dir:number)=>void}){
   const ref=useRef<HTMLDialogElement>(null);
-  useEffect(()=>{const d=ref.current!;d.showModal();return ()=>d.close();},[]);
+  useEffect(()=>{
+    const d=ref.current!;
+    document.querySelectorAll<HTMLAudioElement>('.arc-audio audio').forEach(el=>el.pause());
+    d.showModal();
+    return ()=>d.close();
+  },[]);
   useEffect(()=>{
     if(!step)return;
     // 切换媒体后原按钮可能随之卸载，焦点暂时落到页面也应能继续翻页。
@@ -26,7 +31,51 @@ export function Dialog({label,children,close,large,step}:{label:string;children:
     <div><header><h2>{label}</h2><button aria-label="关闭" className="lb-icon" onClick={close}><X/></button></header>{children}</div>
   </dialog>;
 }
-export function Preview({file,open,live,play}:{file:ArchiveMedia;open?:()=>void;live?:boolean;play?:boolean}){
+function VoiceButton({file,open,messageId}:{file:ArchiveMedia;open:()=>void;messageId?:number}){
+  const audio=useRef<HTMLAudioElement>(null);
+  const [loading,wait]=useState(false);
+  const [playing,play]=useState(false);
+  const [seconds,time]=useState(0);
+  const [error,fail]=useState('');
+  useEffect(()=>{
+    const el=audio.current!;
+    const stop=()=>el.pause();
+    document.addEventListener('visibilitychange',stop);
+    return ()=>{
+      document.removeEventListener('visibilitychange',stop);
+      el.pause();
+      if(el.src)URL.revokeObjectURL(el.src);
+    };
+  },[]);
+  const toggle=async()=>{
+    const el=audio.current;
+    if(!el||loading)return;
+    if(!el.paused){el.pause();return;}
+    wait(true);fail('');
+    try{
+      if(!el.src){
+        const bytes=await invokeCmd('library_media',{handle:file.handle,messageId});
+        if(!el.isConnected||document.hidden||document.querySelector('dialog[open]'))return;
+        el.src=URL.createObjectURL(new Blob([bytes],{type:file.mime}));
+      }
+      document.querySelectorAll('audio').forEach(other=>{if(other!==el)other.pause();});
+      await el.play();
+    }catch(e){fail(e instanceof Error?'无法播放这段语音，请查看附件。':readableError(e));}
+    finally{wait(false);}
+  };
+  return <div className="arc-audio">
+    <audio hidden ref={audio} onPlaying={()=>play(true)} onPause={()=>play(false)}
+      onTimeUpdate={e=>time(Math.ceil(e.currentTarget.duration-e.currentTarget.currentTime))}/>
+    <button disabled={loading} aria-label={playing?'暂停语音':'播放语音'} onClick={()=>void toggle()}>
+      {playing?<Pause size={17}/>:<Play size={17}/>}
+      {loading?'读取中…':playing?'播放中':'语音'}{seconds>0&&Number.isFinite(seconds)&&<small>剩余 {seconds} 秒</small>}
+    </button>
+    <button aria-label="查看语音" title="查看语音与另存" onClick={()=>{audio.current?.pause();open();}}><Ellipsis size={17}/></button>
+    {error&&<small role="alert">{error}</small>}
+  </div>;
+}
+
+export function Preview({file,open,live,play,messageId}:{file:ArchiveMedia;open?:()=>void;live?:boolean;play?:boolean;messageId?:number}){
   const [url,setUrl]=useState('');
   const [failure,fail]=useState(false);
   const box=useRef<HTMLDivElement>(null);
@@ -40,14 +89,14 @@ export function Preview({file,open,live,play}:{file:ArchiveMedia;open?:()=>void;
     const observer=new IntersectionObserver(([e])=>{
       if(!e?.isIntersecting||disposed)return;
       observer.disconnect();
-      void invokeCmd('library_media',{handle:file.handle}).then(data=>{
+      void invokeCmd('library_media',{handle:file.handle,messageId}).then(data=>{
         if(disposed)return;
         link=URL.createObjectURL(new Blob([data],{type:file.mime}));setUrl(link);
       }).catch(()=>{if(!disposed)fail(true);});
     });
     observer.observe(box.current!);
     return ()=>{disposed=true;observer.disconnect();if(link)URL.revokeObjectURL(link);};
-  },[file.handle,file.mime,file.size,picture,thumb,doc]);
+  },[file.handle,file.mime,file.size,picture,thumb,doc,messageId]);
   if(doc)return <div className="arc-preview">{thumb?<button onClick={open} aria-label={'查看'+doc+'附件'}><FileText/>{doc}</button>:
     <p><FileText size={18}/> {doc} 文件 · {file.size.toLocaleString('zh-CN')} 字节<br/>仅在本机保存。请确认来源可信后再打开。</p>}</div>;
   const label=live?'实况照片':picture?'图片':audio?'语音':'视频';
@@ -86,9 +135,11 @@ export function MediaGrid({files,section,messageId}:{files:ArchiveMedia[];sectio
   const view=(item?:string)=>{setMoving(false);select(item);};
   const step=(dir:number)=>{const next=slides[index+dir];if(next)view(next.still.handle);};
   return <>
-    <div className="arc-grid">{slides.map(({still,clip})=><Preview file={still} key={still.handle} live={!!clip} open={()=>view(still.handle)}/>)}</div>
+    <div className="arc-grid">{slides.map(({still,clip})=>still.mime.startsWith('audio/')
+      ?<VoiceButton file={still} key={still.handle} messageId={messageId} open={()=>view(still.handle)}/>
+      :<Preview file={still} key={still.handle} live={!!clip} messageId={messageId} open={()=>view(still.handle)}/>)}</div>
     {file&&slide&&<Dialog large step={slides.length>1?step:undefined} label={(slide.clip?'实况照片':'媒体预览')+' · '+(index+1)+' / '+slides.length} close={()=>view()}>
-      <Preview file={file} key={file.handle} play={moving}/>
+      <Preview file={file} key={file.handle} play={moving} messageId={messageId}/>
       {file.transcript&&<p className="arc-written">{file.transcript}</p>}
       <footer>
         {slide.clip&&<button className="lib-btn" onClick={()=>setMoving(!moving)}>

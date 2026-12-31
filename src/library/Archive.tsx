@@ -4,9 +4,9 @@ import { Aperture, ArrowLeft, CalendarDays, ChevronLeft, ChevronRight, Download,
 import { invokeCmd, USE_MOCK } from '../ipc/client';
 import { readableError } from './libraryModel';
 import { Match } from './Match';
-import { VoiceReview, type Clip } from './VoiceReview';
+import VoiceReview, { type Clip } from './VoiceReview';
 import { archiveTitles, monthDays, shiftMonth, type ArchiveQuery, type ArchiveSection, type Feed } from './archiveModel';
-import { Dialog, MediaGrid, Preview } from './MediaGrid';
+import { Dialog, MediaGrid } from './MediaGrid';
 
 interface Props{onMediaChanged?:()=>void;section:ArchiveSection;back?:()=>void;notify:(s:string)=>void;embedded?:boolean;entryId?:string;locate?:(id:number)=>void}
 const icons={favorites:Star,moments:Aperture,media:Image};
@@ -155,8 +155,6 @@ function Timeline({section,onMediaChanged,back,notify,embedded,entryId,locate}:P
         <button type="submit" className="lib-btn primary" disabled={busy||dialog==='task'&&!title.trim()}>{busy?'处理中…':dialog==='export'?'选择导出目录':dialog==='task'?'加入待办':dialog==='clear'?'确认清除':'选择文件并添加'}</button>
       </form>
     </Dialog>}
-    {voices&&<Dialog label="语音转文字" close={()=>review(undefined)}>
-      <VoiceReview clips={voices} section={section} changed={()=>reload(n=>n+1)} player={file=><Preview file={file}/>}/>
-    </Dialog>}
+    {voices&&<VoiceReview clips={voices} section={section} changed={()=>reload(n=>n+1)} close={()=>review(undefined)}/>}
   </section>;
 }

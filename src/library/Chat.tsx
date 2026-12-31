@@ -21,6 +21,7 @@ const titles:Partial<Record<LibraryArea,string>>={search:'全局搜索',saved:'�
 const emptyPage:LibraryPage={items:[],older:false,newer:false};
 const ConversationDetails=lazy(()=>import('./ConversationDetails'));
 const MediaGrid=lazy(()=>import('./MediaGrid').then(m=>({default:m.MediaGrid})));
+const VoiceReview=lazy(()=>import('./VoiceReview'));
 
 const cards={file:['文件',FileText],applet:['小程序',AppWindow],history:['聊天记录',MessagesSquare],link:['链接',Link2]} as const;
 function ChatCard({card,query,copy}:{card:NonNullable<LibraryMessage['card']>;query:string;copy:(text:string)=>void}){
@@ -91,7 +92,12 @@ export function Chat({area,group,anchor,go,notify,catalog,groups,revision,busy,r
   const [page,setPage]=useState(emptyPage);
   const [pending,setPending]=useState(false);
   const [error,setError]=useState('');
-  const [action,setAction]=useState<number>();
+  const [action,setAction]=useState<{id:number;transcript?:string}>();
+  const openActions=(m:LibraryMessage)=>setAction({id:m.id,transcript:!m.withdrawn&&m.typeCode===34
+    ?m.attachment?.files.find(f=>f.transcript)?.transcript:undefined});
+  const [voice,review]=useState<{id:number;handle:string}>();
+  const speaking=voice&&page.items.find(m=>m.id===voice.id&&!m.withdrawn);
+  const audio=speaking?.attachment?.files.find(f=>f.handle===voice?.handle);
   const [details,showDetails]=useState<string>();
   const [update,setUpdate]=useState(0);
   const req=useRef(0);
@@ -217,13 +223,18 @@ export function Chat({area,group,anchor,go,notify,catalog,groups,revision,busy,r
               {!chat&&<b>{names.get(m.groupId)?.name}</b>}
               <button disabled={!m.senderId||m.withdrawn} title="只看此人" onClick={()=>{if(focus)jump(m.groupId);setFilter(true);setSender({id:m.senderId!,name:label});}}>{label}</button>
               <time title={new Date(m.sentAtLocal).toLocaleString()}>{localStamp(m.sentAtLocal)}</time>
-              {m.hasTodo&&<button className="lb-linked-flag" onClick={()=>setAction(m.id)}><ListChecks size={14}/>已关联</button>}
+              {m.hasTodo&&<button className="lb-linked-flag" onClick={()=>openActions(m)}><ListChecks size={14}/>已关联</button>}
               {m.starred&&<Star className="lb-star" size={13} fill="currentColor"/>}
             </header>
             {quoteAbove&&quote}
             {m.attachment&&!m.withdrawn&&<div className="lb-attachment">
               <Suspense fallback={<small>正在加载附件…</small>}><MediaGrid files={m.attachment.files} section="media" messageId={m.id}/></Suspense>
-              {m.attachment.files.map(file=>file.transcript&&<p key={file.handle}>{file.transcript}</p>)}
+              {m.attachment.files.map((file,i)=>file.mime.startsWith('audio/')&&<div key={file.handle}>
+                {file.transcript&&<p>{file.transcript}</p>}
+                <button className="lb-link" onClick={()=>review({id:m.id,handle:file.handle})}>
+                  {file.transcript?'校对转写':'语音转文字'}{m.attachment!.files.length>1?' · 附件 '+(i+1):''}
+                </button>
+              </div>)}
               <button className="lb-link" onClick={()=>media(m.attachment!.entryId)}>查看媒体档案 <ChevronRight size={13}/></button>
             </div>}
             {!m.withdrawn&&m.textDecoded&&m.card?<ChatCard card={m.card} query={keyword.trim()} copy={text=>copy(text,'链接')}/>:
@@ -237,7 +248,7 @@ export function Chat({area,group,anchor,go,notify,catalog,groups,revision,busy,r
               {!m.withdrawn&&<>
                 {m.textDecoded&&<button className="lb-icon" aria-label="复制正文" title="复制正文" onClick={()=>copy(m.text)}><Copy/></button>}
                 <button className="lb-icon" aria-label={m.starred?'取消收藏':'收藏原话'} title={m.starred?'取消收藏':'收藏原话'} onClick={()=>void star(m)}><Star fill={m.starred?'currentColor':'none'}/></button>
-                {(m.hasTodo||!m.isSystem&&m.textDecoded)&&<button className="lb-icon" aria-label={m.hasTodo?'查看待办':'转为待办'} title={m.hasTodo?'查看待办':'转为待办'} onClick={()=>setAction(m.id)}><ListPlus/></button>}
+                {(m.hasTodo||!m.isSystem&&m.textDecoded)&&<button className="lb-icon" aria-label={m.hasTodo?'查看待办':'转为待办'} title={m.hasTodo?'查看待办':'转为待办'} onClick={()=>openActions(m)}><ListPlus/></button>}
               </>}
             </div>
           </article>;
@@ -245,7 +256,14 @@ export function Chat({area,group,anchor,go,notify,catalog,groups,revision,busy,r
         {!flow&&older}{newer}
       </div>
     </section>
-    {action!==undefined&&<MessageActions id={action} close={()=>setAction(undefined)} changed={()=>setUpdate(n=>n+1)} notify={notify}/>}
+    {speaking&&audio&&<Suspense fallback={<small role="status">正在打开语音…</small>}>
+      <VoiceReview key={audio.handle} section="media" messageId={speaking.id} close={()=>review(undefined)}
+        clips={[{file:audio,label:(speaking.mine?'我':speaking.senderName||'未署名')+' · '+localStamp(speaking.sentAtLocal)}]}
+        changed={file=>setPage(prev=>({...prev,items:prev.items.map(m=>
+          m.id===speaking.id&&m.attachment?{...m,attachment:{...m.attachment,
+            files:m.attachment.files.map(f=>f.handle===file.handle?file:f)}}:m)}))}/>
+    </Suspense>}
+    {action&&<MessageActions id={action.id} transcript={action.transcript} close={()=>setAction(undefined)} changed={()=>setUpdate(n=>n+1)} notify={notify}/>}
     {current&&details===current.id&&<Suspense fallback={<p role="status">正在打开会话详情…</p>}>
       <ConversationDetails key={revision} group={current} close={()=>showDetails(undefined)}
         locate={id=>go('chats',current.id,id)} analyze={()=>go('analytics',current.id)}/>

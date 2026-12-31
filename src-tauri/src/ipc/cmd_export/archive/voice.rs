@@ -1,5 +1,5 @@
 use super::*;
-use rusqlite::{OptionalExtension, Transaction};
+use rusqlite::Transaction;
 use tauri::ipc::{InvokeBody, Request};
 
 // WebView2 在本机解码并降采样。只接受 16 kHz、16 位单声道音频，最长两分钟。
@@ -53,17 +53,14 @@ pub(super) fn save(
     section: Section,
     handle: &str,
     text: &str,
+    message_id: Option<i64>,
 ) -> AppResult<()> {
     authorize(state, account)?;
     if text.chars().count() > 4000 || handle.len() > 64 {
         return Err(invalid("转写文字最多 4000 字"));
     }
     state.db.transaction(|tx| {
-        let raw:Option<String> = tx.query_row(
-            "SELECT a.record FROM library_media m JOIN library_archive a USING(account_id,section,entry_id)
-             WHERE m.account_id=?1 AND m.section=?2 AND m.handle=?3",
-             params![account,section.key(),handle],|r|r.get(0)).optional()?;
-        let mut item:Entry = serde_json::from_str(&raw.ok_or_else(||invalid("附件已变更，请重新打开"))?)?;
+        let mut item = links::resolve_entry(tx, account, section, handle, message_id)?;
         let file = item.media.iter_mut()
             .find(|m|m.handle==handle && m.mime.starts_with("audio/"))
             .ok_or_else(invalid_archive)?;

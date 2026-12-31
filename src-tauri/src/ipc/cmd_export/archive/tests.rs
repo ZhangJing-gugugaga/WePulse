@@ -362,6 +362,17 @@ fn packed_exports_apply_filters_and_refresh_after_withdrawal() {
         assert_eq!(r.rows, 0);
     };
     check_no_media(run("json", vec![1]));
+    let (id, handle) = state.db.with(|db| {
+        let id: i64 = db.query_row("SELECT id FROM msg WHERE server_id='501'", [], |r| r.get(0))?;
+        let entry = links::linked(db, "a", id)?.unwrap();
+        Ok((id, entry.media[0].handle.clone()))
+    }).unwrap();
+    let correct = |msg| voice::save(&state, "a", Section::Media, &handle, "校对后", Some(msg));
+    assert!(read_media(&state, "a", &handle, Some(id)).is_ok());
+    assert!(read_media(&state, "a", &handle, Some(id + 1)).is_err());
+    assert!(correct(id + 1).is_err());
+    correct(id).unwrap();
+    assert_eq!(run("html", vec![]).attachments, Some(1));
     state
         .db
         .with(|db| {
@@ -369,6 +380,8 @@ fn packed_exports_apply_filters_and_refresh_after_withdrawal() {
             Ok(())
         })
         .unwrap();
+    assert!(read_media(&state, "a", &handle, Some(id)).is_err());
+    assert!(correct(id).is_err());
     check_no_media(run("html", vec![]));
 }
 #[test]
@@ -485,19 +498,19 @@ fn voice_review_is_scoped_persistent_and_searchable_in_all_exports() {
     let list = |q: &Query| read_feed(&state, "a", section, q, true).unwrap().items;
     let id = list(&Query::default())[0].media[0].handle.clone();
     state.locked.store(true, Ordering::Release);
-    assert!(voice::save(&state, "a", section, &id, "不能保存").is_err());
+    assert!(voice::save(&state, "a", section, &id, "不能保存", None).is_err());
     state.locked.store(false, Ordering::Release);
-    assert!(voice::save(&state, "b", section, &id, "不能跨账号").is_err());
-    assert!(voice::save(&state, "a", SNS, &id, "不能跨类别").is_err());
-    assert!(voice::save(&state, "a", section, &id, &"甲".repeat(4001)).is_err());
-    voice::save(&state, "a", section, &id, "下午三点开会 <script>").unwrap();
+    assert!(voice::save(&state, "b", section, &id, "不能跨账号", None).is_err());
+    assert!(voice::save(&state, "a", SNS, &id, "不能跨类别", None).is_err());
+    assert!(voice::save(&state, "a", section, &id, &"甲".repeat(4001), None).is_err());
+    voice::save(&state, "a", section, &id, "下午三点开会 <script>", None).unwrap();
     let query = Query {
         keyword: Some("三点开会".into()),
         ..Default::default()
     };
     make(["b.wav", "a.wav"]);
     add().unwrap();
-    assert!(voice::save(&state, "a", section, &id, "旧句柄无效").is_err());
+    assert!(voice::save(&state, "a", section, &id, "旧句柄无效", None).is_err());
     make(["b.wav", "c.wav"]);
     assert!(add().is_err());
     let rows = list(&query);
@@ -522,7 +535,7 @@ fn voice_review_is_scoped_persistent_and_searchable_in_all_exports() {
             }
         }
     }
-    voice::save(&state, "a", section, &rows[0].media[1].handle, "").unwrap();
+    voice::save(&state, "a", section, &rows[0].media[1].handle, "", None).unwrap();
     assert!(list(&query).is_empty());
 }
 #[test]

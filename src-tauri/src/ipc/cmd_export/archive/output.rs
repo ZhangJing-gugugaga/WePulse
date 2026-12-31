@@ -33,17 +33,7 @@ pub(super) fn save_attachment(
     let resolve = || {
         authorize(state, account)?;
         state.db.with(|db| {
-            let entry = if let Some(id) = query.message_id {
-                if section != Section::Media { return Err(invalid_archive()); }
-                links::linked(db, account, id)?.ok_or_else(|| invalid("原话或附件已不可用。"))?
-            } else {
-                let raw: String = db.query_row(
-                    "SELECT record FROM library_archive JOIN library_media USING(account_id,section,entry_id)
-                     WHERE account_id=?1 AND section=?2 AND handle=?3",
-                    (account,section.key(),handle), |r| r.get(0),
-                )?;
-                serde_json::from_str(&raw)?
-            };
+            let entry = links::resolve_entry(db, account, section, handle, query.message_id)?;
             entry.media.into_iter().find(|m| m.handle == handle).ok_or_else(invalid_archive)
         })
     };
