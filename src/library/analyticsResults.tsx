@@ -163,6 +163,29 @@ function Timeline({data,summary,onMessage,save,disabled}:DataProps & {save:(item
   </section>;
 }
 
+function YearInChats({data,pair,onMessage}:Pick<Props,'data'|'pair'|'onMessage'>) {
+  const review=data.annual;
+  if(!review?.months.length)return null;
+  return <section className="an-block an-year-chats">
+    <h2>{pair?'每月聊天':'每月聊得最多的朋友'}</h2>
+    <small>按可辨别收发方向的私聊统计。选择月份，回看当月与这位朋友的第一条有效消息。</small>
+    <div className="an-month-list">
+      {review.months.map(m=><button key={m.month} onClick={()=>onMessage(m.firstId)}
+        aria-label={m.month+' 月与'+m.name+'的第一条私聊'} title={m.name+' · '+count(m.messages)+' 条'}>
+        <time>{m.month} 月</time>
+        <strong>{m.name}</strong>
+        <span>{count(m.messages)} 条</span>
+        <ArrowUpRight size={14}/>
+      </button>)}
+    </div>
+    {review.posts>0&&<>
+      <h2>朋友圈互动 <small>本机档案</small></h2>
+      <Figures items={[['动态',review.posts],['收到的赞',review.likes],['收到的评论',review.comments]]}/>
+      <small>仅统计能按账号匹配到本年私聊好友的动态。点赞和评论来自所有人，按动态发布日归入本年。</small>
+    </>}
+  </section>;
+}
+
 function Highlights({data,summary,onMessage}:DataProps) {
   const { first,last,peakDay,activeDays } = summary;
   return <div className="an-highlights">
@@ -267,6 +290,7 @@ export function AnalyticsResults({data,query,year,pair,onMessage}:Props) {
     <small>仅统计本机已读取且仍授权的会话，略过系统消息、拍一拍和已撤回记录。
       {!!data.unknown && count(data.unknown)+' 条无法判断方向，仅计入总量、时间和类型。'}
       {!!data.invalidTime && count(data.invalidTime)+' 条时间无效，已略过。'}</small>
+    {year&&<YearInChats data={data} pair={pair} onMessage={onMessage}/>}
     {!!sessions && <section className="an-block">
       <h2>私聊互动 <small>{count(sessions)} 段 · {count(summary.privateChats.length)} 人</small></h2>
       <Figures items={[['我先开口',data.openedMine],['对方先开口',data.openedPeer],
@@ -301,7 +325,7 @@ export function AnalyticsResults({data,query,year,pair,onMessage}:Props) {
         <button className="lib-btn" disabled={!!saving} onClick={()=>save('csv')}><Download size={14}/>汇总 CSV</button>
         <button className="lib-btn" disabled={!!saving} onClick={()=>save('json')}><Download size={14}/>完整 JSON</button>
       </div>
-      <small>汇总含会话名称、群成员和常用短句。JSON 另含本次分析的时间线明细与本机记录标识，忽略页面内搜索。</small>
+      <small>汇总含会话名称、群成员和常用短句。{data.annual&&'年报另含每月私聊与匹配的朋友圈互动统计。'}JSON 另含本次分析的时间线明细与本机记录标识，忽略页面内搜索。</small>
       {!showOnPoster && state}
     </section>
   </>;

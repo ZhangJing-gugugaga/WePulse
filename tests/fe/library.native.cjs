@@ -524,13 +524,14 @@ d.commit()`);
     const inputZip=path.join(profile,'moments.zip');
     const exported=path.join(profile,'archive-output');
     fs.mkdirSync(exported);
-    python(`import sys,os,json,zipfile,base64
+    python(`import sys,os,json,zipfile,base64,datetime
+year=datetime.date.today().year
 clip=os.path.join(os.path.dirname(sys.argv[1]),'live.mp4')
 with zipfile.ZipFile(os.path.join(os.path.dirname(sys.argv[1]),'moments.zip'),'w') as z:
  if os.path.isfile(clip):z.write(clip,'images/live.mp4')
  z.writestr('timeline.json',json.dumps({'accountId':'sample-a','items':[
-  {'id':'sample-1','username':'example','nickname':'示例作者','timestamp':1797926300,'content':'合成图片记录','media':['images/demo.png'],'likes':['小雨'],'comments':['请整理至相册']},
-  {'id':'sample-2','username':'example','nickname':'示例作者','timestamp':1797426300,'content':'不在导出范围',
+  {'id':'sample-1','username':'trial-peer','nickname':'示例作者','timestamp':int(datetime.datetime(year,12,22,12).timestamp()),'content':'合成图片记录','media':['images/demo.png'],'likes':['小雨'],'comments':['请整理至相册']},
+  {'id':'sample-2','username':'example','nickname':'示例作者','timestamp':int(datetime.datetime(year,12,16,12).timestamp()),'content':'不在导出范围',
    'media':[{'path':'images/demo.png','liveVideoPath':'images/live.mp4'},'images/demo.png'] if os.path.isfile(clip) else []}
  ]},ensure_ascii=False))
  z.writestr('images/demo.png',base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='))`);
@@ -626,7 +627,7 @@ with zipfile.ZipFile(file) as z,zipfile.ZipFile(root/'moments.zip') as original:
  doc=json.loads(z.read(name))
  assert doc['format']=='arkmejson' and doc['totalPosts']==len(doc['posts'])==2
  one,two=doc['posts']
- assert one['username']=='example' and one['likes']==['小雨']
+ assert one['username']=='trial-peer' and one['likes']==['小雨']
  assert one['comments'][0]['content']=='请整理至相册'
  still,ordinary=two['media']
  assert 'livePhoto' not in ordinary
@@ -680,6 +681,40 @@ with zipfile.ZipFile(file) as z:
     await p.locator('.arc-entry').filter({hasText:'合成图片记录'}).waitFor();
     assert.equal(await p.locator('.arc-entry').count(),1);
     console.log('PASS native saved search, JSON interaction export and exact archive navigation');
+    await nav('年度报告');
+    const annual=p.locator('.an-year-chats');
+    const month=annual.locator('.an-month-list button');
+    await month.waitFor();
+    assert.match(await month.innerText(),/项目设计/);
+    assert.deepEqual(await annual.locator('dd').allTextContents(),['1','1','1']);
+    assert.equal(await p.getByLabel('包含群聊').isChecked(),false);
+    await annual.scrollIntoViewIfNeeded();
+    if(process.env.WEPULSE_SCREEN_DIR)await p.screenshot({path:path.join(process.env.WEPULSE_SCREEN_DIR,'annual-friends.png')});
+    const saveAnnual=async (label,format)=>{
+      const target=path.join(profile,'annual.'+format);
+      await click(p,label);
+      pick('保存分析结果',target);
+      await p.getByText(format.toUpperCase()+' 已保存',{exact:true}).waitFor();
+      return fs.readFileSync(target,'utf8');
+    };
+    const stats=JSON.parse(await saveAnnual('完整 JSON','json'));
+    assert.equal(stats.people.length,1);
+    assert.equal(stats.annual.months[0].name,'项目设计');
+    assert.equal(stats.annual.months[0].messages,1);
+    assert.deepEqual([stats.annual.posts,stats.annual.likes,stats.annual.comments],[1,1,1]);
+    const annualCsv=await saveAnnual('汇总 CSV','csv');
+    assert(annualCsv.includes('"好友动态","收到的赞","收到的评论"\r\n"1","1","1"'));
+    assert(annualCsv.includes('"项目设计","1"')&&!annualCsv.includes('交付计划群'));
+    await p.getByLabel('包含群聊').check();
+    await p.locator('.an-person').filter({hasText:'交付计划群'}).waitFor();
+    assert.match(await month.innerText(),/项目设计/);
+    await click(p,'双人报告');
+    await p.getByLabel('选择朋友').selectOption('trial-peer');
+    await annual.getByText('每月聊天',{exact:true}).waitFor();
+    assert.deepEqual(await annual.locator('dd').allTextContents(),['1','1','1']);
+    await month.click();
+    await p.locator('.lb-message[data-focused=true]').filter({hasText:'下周二交付设计图'}).waitFor();
+    console.log('PASS native annual CSV and JSON, group opt-in, pair, matched moments only, first message navigation');
     python(`import sys,os,json,zipfile,sqlite3,datetime,base64
 root=os.path.dirname(sys.argv[1])
 db=sqlite3.connect('file:'+sys.argv[1]+'?mode=ro',uri=True)

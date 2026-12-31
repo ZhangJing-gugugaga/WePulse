@@ -8,6 +8,7 @@ fn query(scope: Scope) -> AnalyticsQuery {
         to: None,
         group_id: None,
         excluded: vec![],
+        year_review: false,
     }
 }
 
@@ -51,6 +52,51 @@ fn sample() -> Db {
 
 fn report(db: &Db, q: AnalyticsQuery) -> AnalyticsReport {
     db.with(|conn| aggregate(conn, "me", &q, &[])).unwrap()
+}
+
+#[test]
+fn year_review_uses_visible_private_chats_and_only_their_identified_posts() {
+    let db = sample();
+    db.with(|conn| {
+        for (owner, id, user, name, ts) in [
+            ("me", "p1", "ava", "小南", 1_700_000_000),
+            ("me", "p2", "bo", "小北", 1_700_000_000),
+            ("me", "p3", "ava", "ava", 1_700_000_000),
+            ("me", "p4", "ava", "小南", 1_600_000_000),
+            ("them", "p5", "ava", "小南", 1_700_000_000),
+            ("me", "p6", "silent", "暂停", 1_700_000_000),
+            ("me", "p7", "owl@chatroom", "设计组", 1_700_000_000),
+        ] {
+            conn.execute(r#"INSERT INTO library_archive
+                (account_id,section,entry_id,username,author,stamp,search,record)
+                VALUES(?1,'moments',?2,?3,?4,?5,'','{"likes":["甲","乙"],"comments":["隐私"]}')"#,
+                rusqlite::params![owner, id, user, name, ts])?;
+        }
+        Ok(())
+    }).unwrap();
+    let mut q = query(Scope::Footprint);
+    q.from = Some("2023-01-01".into());
+    q.to = Some("2023-12-31".into());
+    assert!(report(&db, q.clone()).annual.is_none());
+    q.year_review = true;
+    let first = report(&db, q.clone());
+    let summary = serde_json::to_value(first.annual).unwrap();
+    assert_eq!(summary["months"][0], serde_json::json!({
+        "month":11,"name":"小南","messages":4,"firstId":1
+    }));
+    assert_eq!(summary["posts"], 2);
+    assert_eq!(summary["likes"], 4);
+    assert_eq!(summary["comments"], 2);
+    assert!(!summary.to_string().contains("隐私"));
+    assert_eq!(first.signature, report(&db, q.clone()).signature);
+    q.excluded.push("ava".into());
+    let second = serde_json::to_value(report(&db, q.clone()).annual).unwrap();
+    assert_eq!(second["months"][0]["name"], "小北");
+    assert_eq!(second["posts"], 1);
+    q.group_id = Some("ava".into());
+    assert_eq!(serde_json::to_value(report(&db, q.clone()).annual).unwrap()["posts"], 0);
+    q.to = Some("2023-11-30".into());
+    assert!(db.with(|conn| aggregate(conn, "me", &q, &[])).is_err());
 }
 
 #[test]

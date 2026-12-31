@@ -22,6 +22,7 @@ use std::{
 };
 use tauri_plugin_dialog::DialogExt;
 
+mod annual;
 #[cfg(test)]
 mod tests;
 
@@ -43,6 +44,8 @@ pub struct AnalyticsQuery {
     to: Option<String>,
     #[serde(default)]
     excluded: Vec<String>,
+    #[serde(default)]
+    year_review: bool,
 }
 
 #[derive(Default, Serialize)]
@@ -152,6 +155,8 @@ pub struct AnalyticsReport {
     phrase_truncated: bool,
     timeline: Vec<TimelineItem>,
     tasks: Tasks,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    annual: Option<annual::Review>,
 }
 
 fn invalid(text: &str) -> AppError {
@@ -269,6 +274,7 @@ fn aggregate(
     aliases: &[String],
 ) -> AppResult<AnalyticsReport> {
     let (start, end) = query.bounds()?;
+    let mut review = query.year_review.then(|| annual::Year::new(query)).transpose()?;
     let excluded: HashSet<_> = query.excluded.iter().map(String::as_str).collect();
     let mut available = HashMap::new();
     {
@@ -277,7 +283,9 @@ fn aggregate(
         let mut rows = s.query(rusqlite::params![account, query.group_id])?;
         while let Some(row) = rows.next()? {
             let key: String = row.get(0)?;
-            if !query.includes(&key) || excluded.contains(key.as_str()) {
+            if !query.includes(&key) || excluded.contains(key.as_str())
+                || (query.year_review && key.starts_with("gh_"))
+            {
                 continue;
             }
             let names =
@@ -378,6 +386,11 @@ fn aggregate(
                     ..Default::default()
                 },
             );
+        }
+        if let Some(year) = &mut review {
+            if !group {
+                year.observe(local.month(), group_id, id);
+            }
         }
         let person = people.get_mut(group_id).expect("contact inserted");
         person.last_at = at;
@@ -480,6 +493,9 @@ fn aggregate(
     report
         .timeline
         .sort_unstable_by_key(|e| std::cmp::Reverse((e.at, e.id)));
+    if let Some(year) = review {
+        report.annual = Some(year.finish(conn, account, &start, &end, &people)?);
+    }
     report.people = people.into_values().collect();
     report.people.sort_by(|a, b| {
         (b.sent + b.received)

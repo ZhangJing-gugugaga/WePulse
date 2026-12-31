@@ -13,12 +13,14 @@ export async function analyticsDemo(query: AnalyticsQuery): Promise<AnalyticsRep
     tasks:{active:0,done:0,followUp:0},
   };
   const people = new Map<string,ContactStat>();
+  const monthly=new Map<number,Map<string,{name:string;messages:number;firstId:number}>>();
   const segments = new Map<string, TimelineItem>();
   const first = new Map<number, {mine?:number; peer?:number}>();
   for (const m of messages.items.slice().reverse()) {
     const g = config.groups.find(g=>g.id===m.groupId);
     if(!g || !g.selected || g.paused || m.isSystem || m.withdrawn || ['intelOnly','paused'].includes(g.policy)
       || query.excluded.includes(g.id) || (query.groupId && query.groupId!==g.id)) continue;
+    if (query.yearReview && g.id.startsWith('gh_')) continue;
     if ((query.scope==='private'||query.scope==='group') && chatKind(g)!==query.scope) continue;
     const d = new Date(m.sentAtLocal), at = Math.floor(d.getTime()/1000), day=dateKey(d);
     if ((query.from && day < query.from) || (query.to && day > query.to)) continue;
@@ -59,6 +61,14 @@ export async function analyticsDemo(query: AnalyticsQuery): Promise<AnalyticsRep
       }
       continue;
     }
+    if(query.yearReview){
+      const month=d.getMonth()+1;
+      const chats=monthly.get(month)??new Map();
+      const current=chats.get(g.id)??{name:g.name,messages:0,firstId:m.id};
+      current.messages++;
+      chats.set(g.id,current);
+      monthly.set(month,chats);
+    }
     let segment=segments.get(g.id);
     if(!segment || at-segment.end>300){
       segments.set(g.id,event);
@@ -77,6 +87,13 @@ export async function analyticsDemo(query: AnalyticsQuery): Promise<AnalyticsRep
       segment[key]=wait;result[key].seconds+=wait;result[key].count++;person[key].count++;person[key].seconds+=wait;
     }
     segment.end=at;segment[side]++;
+  }
+  if(query.yearReview){
+    const months=Array.from(monthly,([month,chats])=>{
+      const [,top]=Array.from(chats).sort(([a,x],[b,y])=>y.messages-x.messages||a.localeCompare(b))[0]!;
+      return {month,...top};
+    });
+    result.annual={months,posts:0,likes:0,comments:0};
   }
   result.timeline.reverse();
   result.people=Array.from(people.values()).sort((a,b)=>b.sent+b.received-a.sent-a.received);

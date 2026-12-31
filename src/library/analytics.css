@@ -30,6 +30,25 @@
   line-height: 1.7;
 }
 .library-root .an-page h2 { font-size: 17px; font-weight: 650; margin: 0; color: var(--lib-ink); }
+.library-root .an-month-list {
+  display:grid;
+  grid-template-columns:repeat(auto-fill,minmax(min(100%,245px),1fr));
+  gap:4px 18px;
+  margin:10px 0 18px;
+}
+.library-root .an-page .an-month-list button {
+  display:grid;
+  grid-template-columns:44px minmax(0,1fr) auto auto;
+  align-items:center;
+  gap:10px;
+  padding:10px;
+  text-align:left;
+  border-radius:var(--menu-item-radius,9px);
+}
+.library-root .an-month-list time { color:var(--lib-accent); font-weight:600; }
+.library-root .an-month-list strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:14px; }
+.library-root .an-month-list :is(span,svg) { color:var(--lib-muted); }
+.library-root .an-page .an-month-list button:hover { background:var(--lib-soft); }
 .library-root .an-page h2 small { margin-inline-start: 8px; }
 .library-root .an-page button:not(.lib-btn) {
   background: transparent;

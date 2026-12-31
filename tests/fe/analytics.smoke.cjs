@@ -98,7 +98,46 @@ async function run() {
     assert.equal(json.excludedCount,1);
     assert(!JSON.stringify(json).includes('小南'));
     assert(!('signature' in json));
+    await p.evaluate(()=>window.mount(true));
+    await p.getByRole('heading',{name:'每月聊得最多的朋友'}).waitFor();
+    const monthly=p.locator('.an-month-list button').first();
+    assert.match(await monthly.innerText(),/小南/);
+    await monthly.click();
+    assert.equal(await p.evaluate(()=>window.opened),1);
+    const yearly=JSON.parse((await download('完整 JSON')).toString('utf8'));
+    assert.equal(yearly.people.length,3);
+    assert.equal(yearly.annual.months[0].messages,3);
+    assert((await download('汇总 CSV')).toString('utf8').includes('私聊联系人'));
+    await p.getByLabel('包含群聊').check();
+    await p.locator('.an-person').filter({hasText:'设计组'}).waitFor();
+    assert.match(await monthly.innerText(),/小南/);
+    await p.getByLabel('选择会话').selectOption('g');
+    await p.locator('.an-person').filter({hasText:'设计组'}).waitFor();
+    assert.equal(await p.getByLabel('包含群聊').count(),0);
+    assert.equal(await p.locator('.an-month-list').count(),0);
+    await p.evaluate(()=>window.mount(false));
+    await p.getByRole('heading',{name:'聊天分析'}).waitFor();
+    await p.evaluate(()=>{
+      const f=window.fixture;
+      f.groups[0].name='小南 · 很长的联系人备注'.repeat(4);
+      f.messages=Array.from({length:12},(_,i)=>({...f.messages.at(-1),id:12-i,
+        sentAtLocal:new Date(new Date().getFullYear(),11-i,15,12).toISOString()}));
+      window.mount(true,undefined,1);
+    });
+    await p.locator('.an-month-list button').nth(11).waitFor();
+    for(const width of [1020,490]){
+      await p.setViewportSize({width,height:700});
+      assert(await p.locator('.an-month-list').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+      assert.deepEqual(await p.locator('.an-month-list time').allTextContents(),Array.from({length:12},(_,i)=>(i+1)+' 月'));
+    }
+    await p.evaluate(()=>{
+      window.fixture.groups.forEach(g=>g.paused=g.kind!=='group');
+      window.mount(true,undefined,2);
+    });
+    await p.getByText(/勾选「包含群聊」可查看群聊年报/).waitFor();
+    await p.evaluate(f=>{window.fixture=f;},fixtures);
     await p.evaluate(()=>window.mount(true,'a'));
+    await p.getByRole('heading',{name:'每月聊天'}).waitFor();
     await p.locator('canvas').waitFor();
     const png=await download('保存图片');
     assert.equal(png.subarray(1,4).toString(),'PNG');

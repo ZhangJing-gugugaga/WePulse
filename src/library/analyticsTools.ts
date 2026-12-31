@@ -156,6 +156,10 @@ export function exportText(query: AnalyticsQuery, report: AnalyticsReport, items
     [], ['星期','消息数'], ...report.weekdays.map((n,i)=>[i+1,n]),
     [], ['消息类型','数量'], ...Object.entries(report.types),
     [], ['常用短语','出现次数'], ...report.phrases.map(p=>[p.text,p.count]),
+    ...(report.annual?.months.length ? [[],['月份','私聊联系人','消息数'],
+      ...report.annual.months.map(m=>[m.month,m.name,m.messages]),
+      ...(report.annual.posts ? [[],['好友动态','收到的赞','收到的评论'],
+        [report.annual.posts,report.annual.likes,report.annual.comments]] : [])] : []),
     ...(query.scope === 'work' ? [[],['已完成','进行中','其中需跟进'],[report.tasks.done,report.tasks.active,report.tasks.followUp]] : []),
   ]);
 }

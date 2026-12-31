@@ -55,6 +55,7 @@ function AnalysisPage({groups,initialGroup,report,revision,onMessage}:Props) {
   const origin = allowed.find(g=>g.id===initialGroup);
   const [scope,setScope] = useState<Scope>(origin && !report ? chatKind(origin) : 'footprint');
   const [pair,setPair] = useState(!!origin && chatKind(origin)==='private');
+  const [withGroups,setWithGroups] = useState(!!origin && chatKind(origin)==='group');
   const [groupId,setGroupId] = useState(initialGroup || '');
   const [period,setPeriod] = useState<Period>('30');
   const [from,setFrom] = useState(currentPeriod('30').from!);
@@ -64,13 +65,16 @@ function AnalysisPage({groups,initialGroup,report,revision,onMessage}:Props) {
   const [excluded,setExcluded] = useState<string[]>([]);
   const [editing,setEditing] = useState(false);
   const [refresh,reload] = useState(0);
-  const currentScope = report ? pair ? 'private' : 'footprint' : scope;
-  const contacts = allowed.filter(g=>(currentScope!=='group' && currentScope!=='private') || chatKind(g)===currentScope);
+  const currentScope = report ? pair || !withGroups ? 'private' : 'footprint' : scope;
+  const canIncludeGroups = report && !pair && !groupId && allowed.some(g=>chatKind(g)==='group');
+  const contacts = allowed.filter(g=>(!report || !g.id.startsWith('gh_')) &&
+    ((currentScope!=='group' && currentScope!=='private') || chatKind(g)===currentScope));
   const selected = contacts.find(g=>g.id===groupId);
   const activeExclusions = contacts.filter(g=>excluded.includes(g.id)).map(g=>g.id);
   const interval = report ? {from:year+'-01-01',to:year+'-12-31'} : period==='custom' ? {from,to} : currentPeriod(period);
-  const query:AnalyticsQuery = {scope:currentScope, groupId:groupId||undefined, ...interval, excluded:groupId?[]:activeExclusions};
-  const blocked = !contacts.length ? '没有已授权的'+(currentScope==='private'?'私聊':currentScope==='group'?'群聊':'会话')+'。请在设置中勾选会话并完成读取。'
+  const query:AnalyticsQuery = {scope:currentScope, yearReview:report||undefined, groupId:groupId||undefined, ...interval, excluded:groupId?[]:activeExclusions};
+  const blocked = !contacts.length && canIncludeGroups && !withGroups ? '还没有已授权的私聊。勾选「包含群聊」可查看群聊年报。'
+    : !contacts.length ? '没有已授权的'+(currentScope==='private'?'私聊':currentScope==='group'?'群聊':'会话')+'。请在设置中勾选会话并完成读取。'
     : groupId && !selected ? '这个会话已不在可分析的范围，请重新选择。'
     : !groupId && report && pair ? '选一位朋友，查看你们这一年的联络。'
     : !report && period==='custom' && (!from || !to || from>to) ? '请选好起止日期，结束日期不能早于开始日期。' : '';
@@ -106,6 +110,12 @@ function AnalysisPage({groups,initialGroup,report,revision,onMessage}:Props) {
         <option value="">{report&&pair?'选择朋友':currentScope==='private'?'全部私聊':currentScope==='group'?'全部群聊':'全部会话'}</option>
         {contacts.map(g=><option key={g.id} value={g.id}>{g.name}</option>)}
       </select>
+      {canIncludeGroups&&<label>
+        <input type="checkbox" checked={withGroups} onChange={e=>{
+          setWithGroups(e.target.checked);
+          setEditing(false);
+        }}/>包含群聊
+      </label>}
       {!groupId && !(report && pair) && !!contacts.length &&
         <button className="lib-btn" aria-expanded={editing} onClick={()=>setEditing(!editing)}>
           <SlidersHorizontal size={14}/>{editing?'取消编辑':activeExclusions.length?'已排除 '+activeExclusions.length:'排除会话'}

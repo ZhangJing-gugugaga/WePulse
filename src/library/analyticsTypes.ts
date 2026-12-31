@@ -5,6 +5,7 @@ export interface AnalyticsQuery {
   from?: string;
   to?: string;
   excluded: string[];
+  yearReview?: boolean;
 }
 export interface ResponseTime {
   count: number;
@@ -43,6 +44,12 @@ export interface TimelineItem {
 }
 export interface AnalyticsReport {
   signature: string;
+  annual?: {
+    months: {month:number;name:string;messages:number;firstId:number}[];
+    posts: number;
+    likes: number;
+    comments: number;
+  };
   sent: number;
   received: number;
   unknown: number;
