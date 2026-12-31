@@ -28,7 +28,7 @@
 - 分类可选 `moments`、`favorites`、`media`。若提供 `accountId`，须与当前账号一致。稳定的记录编号有利于后续更新。
 - 时间可用 Unix 秒、毫秒、带偏移的 ISO 8601 或本地时间 `YYYY-MM-DD HH:mm:ss`。日历按 Windows 当前时区计算。
 - 媒体档案也接受带 `mediaPath` 的 ChatLab 消息。识别常见 JPEG、PNG、GIF、WebP、MP4、M4A、WAV、Ogg 和 MP3。播放能力受本机 WebView2 编解码器限制。已有转写可放在 `transcription`。缺少附件会显示数量。
-- 新导入的微信 ChatLab ZIP 若包含账号、会话、发送者和平台消息编号，可在本机聊天中查看匹配的附件。需提供 `meta.platform=wechat`、`meta.ownerId`（或根级账号）、`meta.groupId` 或 `meta.peerId`，以及每条消息的 `platformMessageId`、`sender`、`timestamp`。私聊也支持由成员表中的唯一对方编号确定会话。旧档案需要重新导入原 ZIP 才有这些关联信息。
+- 新导入的微信 ChatLab ZIP 若包含账号、会话、发送者和平台消息编号，可在本机聊天中查看匹配的附件。需提供 `meta.platform=weixin`（兼容 `wechat`）、`meta.ownerId`（或根级账号）、`meta.groupId` 或 `meta.peerId`，以及每条消息的 `platformMessageId`、`sender`、`timestamp`。私聊也支持由成员表中的唯一对方编号确定会话。旧档案需要重新导入原 ZIP 才有这些关联信息。
 - 只关联同一秒、同一发送人和相同媒体类型的唯一可见原话。撤回、暂停或取消勾选后不再从聊天关联该附件。独立导入的档案仍保留，可在「本机媒体档案」中单独清除。附件不进入助手。另行授权[本机接口](LOCAL-API.md)后可查收图片、音视频和表情，文件附件不开放。
 - 聊天媒体中的文件消息（类型为 4、file 或文件）支持 ZIP 内的 PDF 和 UTF-8 TXT。只核对格式，不执行文件内容。点击附件后可「另存附件」，选择本机目录，按类型生成新文件名。打开前请确认来源。
 - 聊天媒体可读取 ChatLab 的 `meta.groupAvatar` 和 `members[].avatar`。需明确微信账号与会话。只保存已选会话、本人和本机群名单或可见发言中能按 `platformId` 对应的成员头像。支持内嵌 PNG、JPEG、GIF、WebP 的 Base64 Data URL，单张最多 256 KB，跳过网络地址。仅含头像也可导入。暂停、取消选择或移除会话时清掉对应头像，清除聊天媒体档案时一并移除当前账号的所有导入头像。
@@ -94,6 +94,8 @@
 在「导出中心 → 聊天记录」勾选「打包已关联的本机媒体」。支持 HTML、Markdown、TXT、JSON、Arkme JSON、ChatLab JSON 和 ChatLab JSONL，每个会话生成一份 ZIP，解压后打开主文档。只带入筛选结果中能唯一匹配原话的档案附件及其转写。使用代称、Excel、SQL 或 WeClone 时不提供此选项。文件内容可能包含个人信息。
 
 附件类型和消息类型分开选择。可分别选择图片、视频、语音、表情以及 PDF 和 TXT 文件。旧计划默认不附文件。取消音频转写时，已经写入原话的文字仍保留。
+
+ChatLab JSON、JSONL 与本机增量同步使用 `weixin` 作为微信平台标识。即便筛选后本人没有发言，成员表也保留本人以对应 `ownerId`。使用代称时，两处用同一个代称编号。
 
 选择 ChatLab JSON 或 JSONL 后，「附上本机会话和成员头像」默认关闭，独立于媒体打包。开启后仅写入对应会话和本次导出的成员，头像以 Data URL 保存在记录文件内。使用代称时不允许附带头像。单会话头像原始图片合计上限 12 MB。
 

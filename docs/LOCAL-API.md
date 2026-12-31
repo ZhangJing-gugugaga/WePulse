@@ -15,7 +15,7 @@
 |---|---|
 |/accounts|当前账号|
 |/sessions、/contacts|按 keyword、order、offset 和 limit 筛选会话与联系人。sessions 的 isMuted 需额外允许通讯录，返回上次更新时识别到的微信免打扰状态。无授权、没有资料或群聊尚未核对时为 null，通知例外不改变原始状态。contacts 默认查询已选会话，单独允许通讯录后改查本机联系人资料，支持 usernames 批量精确匹配，最多 2000 个|
-|/sessions/{session_id}/messages|ChatLab 0.0.2 增量同步。since 不含该秒，end 包含该秒。依据 sync.nextSince 和 sync.hasMore 继续，同秒不拆页|
+|/sessions/{session_id}/messages|ChatLab 0.0.2 增量同步。平台标识为 weixin，members 始终包含 ownerId 对应的本人。since 不含该秒，end 包含该秒。依据 sync.nextSince 和 sync.hasMore 继续，同秒不拆页|
 |/messages、/search|前者需要 username 或 talker，后者需要 query 或 keyword。支持 start、end、sender_id、limit 和 offset|
 |/context、/anchor、/item|按 anchor_id 查看上下文、按日期定位、按本地 id 查单条消息|
 |/senders、/days|关键词命中发言人分布和日期统计|

@@ -60,19 +60,16 @@ pub(super) fn write(
     text(file, options, identity, members, rows)
 }
 
-pub(super) fn text(
-    file: &mut dyn Write,
-    options: &Options,
+pub(super) fn chatlab_meta(
     identity: &Identity,
-    members: BTreeMap<String, String>,
-    rows: impl FnOnce(&mut Visit<'_>) -> AppResult<()>,
-) -> AppResult<()> {
-    let format = options.format;
-    let mut out = BufWriter::new(file);
-    let title = &identity.name;
-    let chatlab =
-        json!({"version":"0.0.2","generator":"WePulse","exportedAt":Utc::now().timestamp()});
-    let mut meta = json!({"name":title,"platform":"wechat","ownerId":identity.owner,
+    options: &Options,
+    members: &mut BTreeMap<String, String>,
+) -> Value {
+    // ChatLab 校验 ownerId 必须能在成员中找到，即使所选时段本人没有发言。
+    members.entry(identity.owner.clone()).or_insert_with(|| {
+        if options.names == Names::Id { identity.owner.clone() } else { "我".into() }
+    });
+    let mut meta = json!({"name":identity.name,"platform":"weixin","ownerId":identity.owner,
         "type":if identity.private{"private"}else{"group"}});
     if !identity.private {
         meta["groupId"] = json!(identity.group);
@@ -82,6 +79,19 @@ pub(super) fn text(
     } else if options.include_media {
         meta["peerId"] = json!(identity.group);
     }
+    meta
+}
+
+pub(super) fn text(
+    file: &mut dyn Write,
+    options: &Options,
+    identity: &Identity,
+    mut members: BTreeMap<String, String>,
+    rows: impl FnOnce(&mut Visit<'_>) -> AppResult<()>,
+) -> AppResult<()> {
+    let format = options.format;
+    let mut out = BufWriter::new(file);
+    let title = &identity.name;
     let mut document = reader::Reader::default();
     let mut sender_ids = BTreeMap::new();
     let mut last_timestamp = None;
@@ -101,6 +111,8 @@ pub(super) fn text(
             write!(out,"],\"messages\":[")?;
         }
         Format::ChatlabJson|Format::ChatlabJsonl=>{
+            let chatlab = json!({"version":"0.0.2","generator":"WePulse","exportedAt":Utc::now().timestamp()});
+            let meta = chatlab_meta(identity, options, &mut members);
             let lines=format==Format::ChatlabJsonl;
             if lines {writeln!(out,"{}",json!({"_type":"header","chatlab":chatlab,"meta":meta}))?;}
             else {write!(out,"{{\"chatlab\":{chatlab},\"meta\":{meta},\"members\":[")?;}

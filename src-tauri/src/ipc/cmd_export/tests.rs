@@ -60,6 +60,44 @@ fn run(state: &AppState, spec: &Spec) -> Report {
 }
 
 #[test]
+fn chatlab_group_keeps_the_owner_even_when_only_others_spoke() {
+    let (state, home, mut spec) = fixture();
+    let group = "g@chatroom";
+    let check = |meta: &Value, members: &[Value], anonymous: bool| {
+        let owner = meta["ownerId"].as_str().unwrap();
+        assert_eq!(owner == "me", !anonymous);
+        assert_eq!(meta["platform"], "weixin");
+        assert_eq!(members.len(), 2);
+        assert_eq!(members.iter().filter(|m| m["platformId"] == owner).count(), 1);
+        if anonymous {
+            assert!(!members.iter().any(|m| m["platformId"] == "peer" || m["accountName"] == "小张"));
+        }
+    };
+    let sync = chatlab_sync(&state, "me", group, 0, None, 1).unwrap();
+    check(&sync["meta"], sync["members"].as_array().unwrap(), false);
+    assert_eq!(sync["messages"].as_array().unwrap().len(), 1);
+    spec.options.groups = vec![group.into()];
+    for format in [Format::ChatlabJson, Format::ChatlabJsonl] {
+        spec.options.format = format;
+        for names in [Names::Display, Names::Anonymous] {
+            spec.options.names = names;
+            let report = run(&state, &spec);
+            assert!(report.errors.is_empty(), "{:?}", report.errors);
+            let text = fs::read_to_string(home.0.join(&report.files[0])).unwrap();
+            if format == Format::ChatlabJson {
+                let doc: Value = serde_json::from_str(&text).unwrap();
+                check(&doc["meta"], doc["members"].as_array().unwrap(), names == Names::Anonymous);
+            } else {
+                let rows: Vec<Value> = text.lines().map(|s| serde_json::from_str(s).unwrap()).collect();
+                assert_eq!(rows.len(), 4);
+                check(&rows[0]["meta"], &rows[1..3], names == Names::Anonymous);
+                assert_eq!(rows[3]["_type"], "message");
+            }
+        }
+    }
+}
+
+#[test]
 fn applet_and_forward_preview_keep_their_export_types_with_legacy_type_codes() {
     let (state, _home, spec) = fixture();
     state.db.with(|db| {
@@ -535,7 +573,11 @@ fn directory_names_follow_selected_chat_and_refresh_incremental_exports() {
     ] {
         spec.options.names = kind;
         let result = export(&spec);
-        assert_eq!(result["members"][0]["accountName"], expected);
+        let members = result["members"].as_array().unwrap();
+        assert_eq!(members.len(), 2);
+        let peer = members.iter().find(|m| m["platformId"] == "peer").unwrap();
+        assert_eq!(peer["accountName"], expected);
+        assert_eq!(result["messages"][0]["sender"], peer["platformId"]);
         assert_eq!(result["messages"][0]["accountName"], expected);
         assert!(!result.to_string().contains("错误"));
     }

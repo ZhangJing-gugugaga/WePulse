@@ -268,7 +268,7 @@ fn parse(root: Value, section: Section, account: &str, mut zip: Option<Zip>) -> 
     }
     let can_link = chatlab
         && (owner == account || other == account)
-        && field(meta, &["platform"]).eq_ignore_ascii_case("wechat")
+        && matches!(field(meta, &["platform"]).to_ascii_lowercase().as_str(), "wechat" | "weixin")
         && !chat_id.is_empty();
     let rows = if arkme {
         root["posts"].as_array()

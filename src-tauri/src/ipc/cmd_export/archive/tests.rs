@@ -450,6 +450,8 @@ fn chatlab_attachments_require_an_unambiguous_visible_wechat_message() {
     }
     make("a", "peer", "wechat");
     check(true);
+    make("a", "peer", "weixin");
+    check(true);
     sql("UPDATE msg SET server_id='6789' WHERE id=2");
     check(false);
     sql("UPDATE msg SET server_id='6790' WHERE id=2; UPDATE msg SET type_code=34 WHERE id=1");

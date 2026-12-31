@@ -793,6 +793,7 @@ file,=(pathlib.Path(sys.argv[1]).parent/'packed-chat').glob('*.zip')
 with zipfile.ZipFile(file) as z:
  data=json.loads(z.read('messages.chatlab.json'))
  assert data['meta']['groupId']=='trial@chatroom' and len(data['messages'])==12001
+ assert data['meta']['platform']=='weixin'
  assert data['meta']['groupAvatar'].startswith('data:image/png;base64,')
  assert next(m for m in data['members'] if m['platformId']=='peer')['avatar']==data['meta']['groupAvatar']
  photo,=[r for r in data['messages'] if r.get('mediaPath')]
@@ -830,6 +831,22 @@ for file in files:
   photo,=[r for r in data['messages'] if r.get('mediaPath')]
   assert photo['platformMessageId']=='70111' and z.read(photo['mediaPath'])[1:4]==b'PNG' and len(z.namelist())==2
 assert seen==1`);
+    await p.locator('.ex-nav').getByRole('button',{name:'聊天记录',exact:true}).click();
+    await p.getByLabel('文件格式').selectOption('chatlab-jsonl');
+    await p.locator('.ex-options').getByLabel('消息类型').selectOption('custom');
+    await p.getByRole('group',{name:'选择消息类型'}).getByLabel('图片',{exact:true}).check();
+    await click(p,'开始导出');
+    await p.locator('.ex-entry').filter({hasText:'聊天记录 · ChatLab JSONL · 已完成'}).waitFor({timeout:30000});
+    python(`import sys,json,pathlib,zipfile
+folder=pathlib.Path(sys.argv[1]).parent/'packed-chat'
+file,=folder.glob('*.chatlab.jsonl.zip')
+with zipfile.ZipFile(file) as z:
+ header,a,b,msg=[json.loads(line) for line in z.read('messages.chatlab.jsonl').splitlines()]
+ assert header['meta']['platform']=='weixin' and header['meta']['ownerId']=='sample-a'
+ assert {a['platformId'],b['platformId']}=={'sample-a','peer'}
+ assert msg['sender']=='peer' and msg['platformMessageId']=='70111' and msg['type']==1
+ assert z.read(msg['mediaPath'])[1:4]==b'PNG'`);
+    console.log('PASS native ChatLab JSONL image-only export keeps the non-speaking owner');
     if(process.env.WEPULSE_TEST_ARKME_DIR){
       for(const name of fs.readdirSync(chatFolder)){
         if(name.endsWith('.zip'))fs.copyFileSync(path.join(chatFolder,name),

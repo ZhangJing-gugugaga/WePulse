@@ -57,10 +57,7 @@ pub(in crate::ipc) fn chatlab_sync(
                 cursor=item.cursor;
             }
         }
-        let identity=&version.identity;
-        let mut meta=json!({"name":identity.name,"platform":"wechat","ownerId":identity.owner,
-            "type":if identity.private{"private"}else{"group"}});
-        if !identity.private{meta["groupId"]=json!(identity.group);}
+        let meta=formats::chatlab_meta(&version.identity,&options,&mut members);
         let members:Vec<_>=members.into_iter().map(|(id,name)|json!({"platformId":id,"accountName":name})).collect();
         Ok(json!({"chatlab":{"version":"0.0.2","generator":"WePulse","exportedAt":Utc::now().timestamp()},
             "meta":meta,"members":members,"messages":messages,"sync":{"hasMore":more,"nextSince":last}}))
