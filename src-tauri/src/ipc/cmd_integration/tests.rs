@@ -826,7 +826,13 @@ fn archived_moments_require_explicit_scope_and_filter_by_author_time_and_content
             "POST",
             json!({"format":"json","username":"alice"}),
         ),
+        (
+            "/api/v1/sns/export".into(),
+            "POST",
+            json!({"format":"arkme-json","username":"alice"}),
+        ),
     ] {
+        let arkme = body["format"] == "arkme-json";
         let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
         let (mut server, _) = listener.accept().unwrap();
         archive::download(
@@ -848,6 +854,15 @@ fn archived_moments_require_explicit_scope_and_filter_by_author_time_and_content
         } else {
             let data = String::from_utf8(bytes).unwrap();
             assert!(data.contains("样书") && !data.contains("bob") && !data.contains(&id));
+            if arkme {
+                let (head, raw) = data.split_once("\r\n\r\n").unwrap();
+                assert!(head.contains("application/json"));
+                let doc: Value = serde_json::from_str(raw).unwrap();
+                assert_eq!(doc["totalPosts"], 1);
+                assert_eq!(doc["posts"][0]["username"], "alice");
+                assert_eq!(doc["posts"][0]["media"], json!([]));
+                assert_eq!(doc["posts"][0]["missing"], 1);
+            }
         }
     }
     state

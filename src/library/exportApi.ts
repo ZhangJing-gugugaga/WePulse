@@ -46,6 +46,7 @@ export function includedAttachments(options:Options){
 
 export interface Report {
   id:string; at:string; scheduled:boolean; format:Options['format'];
+  subject?:string; document?:string;
   total:number; processed:number; rows:number; written:number; unchanged:number;
   attachments?:number|null;
   canceled:boolean; folder:string; files:string[]; errors:string[];

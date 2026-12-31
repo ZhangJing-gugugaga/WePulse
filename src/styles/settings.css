@@ -246,8 +246,6 @@
   justify-content: space-between;
   flex-wrap: wrap;
   background: var(--wp-reflection), var(--wp-gloss) top / 100% 56px no-repeat, var(--wp-sidebar);
-  box-shadow: var(--wp-glass-edge);
-  border-block: 1px solid var(--wp-hairline);
 }
 .wp-onboard-steps { list-style: none; flex-wrap: wrap; gap: 10px; }
 .wp-onboard-step { display: flex; align-items: center; gap: 10px; }
@@ -272,7 +270,7 @@
 .wp-onboard-foot-left { margin-right: auto; display: flex; align-items: center; }
 .wp-step { max-width: 700px; }
 .wp-demo-label span { margin-left: auto; font-size: var(--wp-fs-xs); color: var(--wp-text-3); }
-.wp-demo-item { border-top: 1px solid var(--wp-hairline); margin-top: 14px; padding: 16px 0 4px; gap: 12px; align-items: flex-start; }
+.wp-demo .wp-demo-item { border: 0; margin-top: 14px; padding: 16px 0 4px; gap: 12px; align-items: flex-start; }
 .wp-demo-check { border: 1.5px solid var(--wp-hairline-strong); flex: none; margin-top: 2px; }
 .wp-demo-title { display: grid; gap: 4px; flex: 1; text-align: left; font-size: 15px; margin-right: auto; }
 .wp-demo-title strong { display: block; font-weight: var(--wp-fw-bold); color: var(--wp-text-1); }
@@ -286,7 +284,20 @@
   color: var(--wp-text-1);
 }
 .wp-demo blockquote b { display: block; font-size: var(--wp-fs-xs); color: var(--wp-accent-strong); margin-bottom: 3px; }
-.wp-demo-tip { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--wp-hairline); }
+.wp-demo-tip { flex: 1 1 230px; margin: 0; }
+.wp-demo-tip svg { flex: none; }
+.wp-demo-foot .wp-segmented { margin-block: 2px; }
+.wp-demo-foot .wp-segmented button { white-space: nowrap; }
+.wp-onboard-body .wp-step-actions { margin-top: 18px; padding-top: 0; border: 0; }
+@media (max-height: 620px) {
+  .wp-settings--onboard .wp-onboard-body { padding-block: 14px; }
+  .wp-settings--onboard .wp-onboard-foot { padding-block: 10px; }
+  .wp-onboard-body .wp-welcome { margin-top: 0; }
+  .wp-onboard-body .wp-step-title { margin-bottom: 8px; }
+  .wp-onboard-body .wp-demo { padding-block: 12px; margin-block: 12px; }
+  .wp-onboard-body .wp-demo .wp-demo-item { margin-top: 10px; padding-top: 12px; }
+  .wp-onboard-body .wp-step-actions { margin-top: 14px; }
+}
 .wp-demo-link { color: var(--wp-accent-strong); font-weight: var(--wp-fw-bold); padding: 4px 8px; }
 .wp-pathguide { margin-top: 14px; border-top: 1px solid var(--wp-hairline); padding-top: 14px; }
 .wp-pathguide h4, .wp-pathguide label { display: flex; align-items: center; gap: 7px; font-weight: var(--wp-fw-bold); font-size: var(--wp-fs-sm); }

@@ -148,7 +148,8 @@ function Timeline({section,onMediaChanged,back,notify,embedded,entryId,locate}:P
         </>:dialog==='clear'?<p>将移除当前账号下全部 {feed?.total} 条{label}档案和所附媒体{feed?.avatars?'及 '+feed.avatars+' 张头像':''}，包含筛选范围以外的记录。原文件、微信和已建待办不受影响。</p>:
           dialog==='task'?<label>待办标题<input autoFocus value={title} maxLength={100} onChange={e=>edit(e.target.value)}/></label>:<>
             <p>保存当前筛选结果，共 {feed?.count} 条，包含所有分页。</p>
-            <label>文件格式<select value={format} onChange={e=>choose(e.target.value)}><option value="html">HTML 网页</option><option value="json">JSON</option><option value="md">Markdown</option><option value="txt">TXT 纯文本</option></select></label>
+            <label>文件格式<select value={format} onChange={e=>choose(e.target.value)}><option value="html">HTML 网页</option><option value="json">JSON</option>{moments&&<option value="arkme-json">Arkme JSON</option>}<option value="md">Markdown</option><option value="txt">TXT 纯文本</option></select></label>
+            {format==='arkme-json'&&<small>保留作者、点赞和评论。实况照片需打包静图和短片。</small>}
             <label className="arc-check"><input type="checkbox" checked={includeMedia} onChange={e=>pack(e.target.checked)}/>有附件时打包为 ZIP</label></>}
         {error&&<p role="alert">{error}</p>}
         <button type="submit" className="lib-btn primary" disabled={busy||dialog==='task'&&!title.trim()}>{busy?'处理中…':dialog==='export'?'选择导出目录':dialog==='task'?'加入待办':dialog==='clear'?'确认清除':'选择文件并添加'}</button>

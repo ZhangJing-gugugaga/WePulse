@@ -333,7 +333,7 @@ pub(super) fn download(
         }
         let format = param(&req.args, &["format"])?.unwrap_or("json");
         let mime = match format {
-            "json" => "application/json",
+            "json" | "arkme-json" => "application/json",
             "html" => "text/html",
             "markdown" => "text/markdown",
             "txt" => "text/plain",

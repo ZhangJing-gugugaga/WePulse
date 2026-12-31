@@ -337,6 +337,12 @@ fn plan_recovery_history_redaction_and_locked_sessions() {
         .unwrap();
     let result = view(&state, "me", load(&state, "me").unwrap(), None).unwrap();
     assert_eq!(result["history"][0]["files"], json!([]));
+    assert_eq!(result["history"][0]["subject"], "聊天记录");
+    assert!(result["history"][0].get("document").is_none());
+    let mut old = result["history"][0].clone();
+    old.as_object_mut().unwrap().remove("subject");
+    let legacy: Report = serde_json::from_value(old).unwrap();
+    assert!(legacy.subject.is_empty() && legacy.document.is_none());
     assert_eq!(
         result["schedules"][0]["spec"]["options"]["groups"],
         json!([""])

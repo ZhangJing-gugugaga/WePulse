@@ -85,6 +85,12 @@ pub(super) fn render(
     format: &str,
     attachments: bool,
 ) -> AppResult<()> {
+    if format == "arkme-json" {
+        if section != Section::Moments {
+            return Err(invalid_archive());
+        }
+        return arkme::render(w, items, attachments);
+    }
     let title = section.title();
     if format == "json" {
         write!(w, "{{\"section\":\"{}\",\"items\":[", section.key())?;
@@ -216,7 +222,8 @@ pub(super) fn publish(
     let format = q
         .format
         .as_deref()
-        .filter(|f| matches!(*f, "json" | "html" | "md" | "txt"))
+        .filter(|f| matches!(*f, "json" | "html" | "md" | "txt")
+            || (*f == "arkme-json" && section == Section::Moments))
         .ok_or_else(invalid_archive)?;
     let feed = read_feed(state, account, section, q, true)?;
     if feed.count == 0 {
@@ -230,7 +237,8 @@ pub(super) fn publish(
         Local::now().format("%Y%m%d-%H%M%S"),
         &id[..8]
     );
-    let name = format!("{base}.{}", if packed { "zip" } else { format });
+    let ext = if format == "arkme-json" { "arkme.json" } else { format };
+    let name = format!("{base}.{}", if packed { "zip" } else { ext });
     let temp = files::Pending(folder.join(format!(".wepulse-{id}.part")));
     let mut file = File::create_new(&temp.0)?;
     if packed {
@@ -245,7 +253,7 @@ pub(super) fn publish(
                 zip.write_all(&media_bytes(state, account, &m.handle)?)?;
             }
         }
-        zip.start_file(format!("{base}.{format}"), options)
+        zip.start_file(format!("{base}.{ext}"), options)
             .map_err(|_| failed())?;
         render(&mut zip, section, &feed.items, format, true)?;
         zip.finish().map_err(|_| failed())?;
@@ -266,6 +274,9 @@ pub(super) fn publish(
         Report {
             id,
             at: now_utc(),
+            subject: section.title().into(),
+            document: Some(name.clone()),
+            attachments: packed.then(|| feed.items.iter().map(|e| e.media.len()).sum()),
             format: format.to_owned(),
             total: 1,
             processed: 1,

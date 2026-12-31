@@ -84,19 +84,19 @@ export function StepKey({
 
   return (
     <div className="wp-step">
-      <h2 className="wp-step-title">设置 AI 密钥，让 AI 帮你挑待办</h2>
+      <h2 className="wp-step-title">选择整理待办的 AI 服务</h2>
       <p className="wp-step-desc">
-        选好服务商，保存接口配置后粘贴密钥。测试不会携带聊天消息。也可以点左下角「先手动记待办」。
+        {fromEnv ? '请核对团队预设的服务地址和读取范围。' : '保存服务配置后，粘贴密钥并测试。测试不发送聊天内容。'}
       </p>
 
       <dl className="wp-scope-summary">
         <div>
           <dt>读哪些会话</dt>
-          <dd>只有你在下一步勾选的群聊和私聊才会参与自动整理。未勾选的会话不进入待办分析。</dd>
+          <dd>仅整理下一步勾选的群聊和私聊。</dd>
         </div>
         <div>
           <dt>发给哪个 AI</dt>
-          <dd>所选会话的必要文字片段、发言人、时间和你的群昵称会发给下方选定的服务（<code>{cfg.advanced.baseUrl}</code>）。</dd>
+          <dd>必要文字、发言人、时间和你的群昵称会发往 <code>{cfg.advanced.baseUrl}</code>。</dd>
         </div>
         <div>
           <dt>密钥放哪</dt>
@@ -104,7 +104,7 @@ export function StepKey({
         </div>
         <div>
           <dt>不想用 AI</dt>
-          <dd>随时可关闭 AI 自动整理，改用手动记待办或粘贴文字整理，聊天内容不出本机。</dd>
+          <dd>可选「先手动记待办」，也可随时关闭自动整理。</dd>
         </div>
       </dl>
 
@@ -117,7 +117,7 @@ export function StepKey({
       {fromEnv ? (
         <div className="wp-card wp-card--ok">
           <div className="wp-card-title">这台电脑已预配密钥</div>
-          <div className="wp-card-note">团队已统一配置好服务地址和密钥，无需手动填写，点下方按钮直接去选群。</div>
+          <div className="wp-card-note">团队已统一配置好服务地址和密钥，无需手动填写，可以直接选择会话。</div>
         </div>
       ) : (
         <>
@@ -176,7 +176,7 @@ export function StepKey({
           上一步
         </button>
         <button type="button" className="wp-btn wp-btn--primary" onClick={onNext} disabled={!canNext}>
-          下一步，去选群
+          下一步，选择会话
         </button>
       </div>
     </div>

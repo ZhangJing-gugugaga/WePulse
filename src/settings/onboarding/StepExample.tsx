@@ -21,16 +21,16 @@ export function StepExample({ onNext }: { onNext: () => void }): React.ReactElem
 
   const methodHint =
     prefs.method === 'hold'
-      ? `按住左边圆圈 ${prefs.hold} 毫秒标记完成（按到一半松手可退回）`
+      ? `按住左侧勾选框 ${prefs.hold / 1000} 秒，提前松开可取消`
       : prefs.method === 'swipe'
         ? '横划标题标记完成，点标题查看原话'
-        : '单击左边圆圈标记完成，点标题查看原话';
+        : '点左侧勾选框完成，点标题看原话';
 
   return (
     <div className="wp-step wp-welcome">
       <h2 className="wp-step-title">把要做的事，放在桌面上</h2>
       <p className="wp-step-desc">
-        点击灵动岛打开常驻清单，交出去的事留在「跟进」里持续追踪。下面的示例与正式清单采用完全一致的手势。
+        点灵动岛打开清单。试着查看下面的聊天原话，再完成这条待办。
       </p>
       <div className="wp-demo">
         <div className="wp-demo-label">
@@ -45,6 +45,7 @@ export function StepExample({ onNext }: { onNext: () => void }): React.ReactElem
             {...gesture.check}
             onClick={(e) => {
               e.stopPropagation();
+              if (gesture.shouldIgnoreCheckClick(e)) return;
               if (done) {
                 setDone(false);
                 return;
@@ -97,37 +98,31 @@ export function StepExample({ onNext }: { onNext: () => void }): React.ReactElem
         <p className="wp-demo-tip">
           <MousePointerClick aria-hidden="true" size={16} />
           {done
-            ? '点撤销就能放回清单；正式清单按 Ctrl+Z 同样有效。'
+            ? '点撤销可放回清单，日常也能用 Ctrl+Z'
             : briefTip
-              ? `当前为长按模式，请按住圆圈约 ${prefs.hold} 毫秒；如果更习惯单击，可直接在右侧切换。`
+              ? `再按久一点，按住 ${prefs.hold / 1000} 秒即可完成`
               : methodHint}
         </p>
         <div className="wp-segmented" role="group" aria-label="完成手势偏好">
-          <button
-            type="button"
-            aria-pressed={prefs.method === 'hold'}
-            onClick={() => {
-              saveAppearance({ ...prefs, method: 'hold' });
-              setBriefTip(false);
-            }}
-          >
-            长按防误触
-          </button>
-          <button
-            type="button"
-            aria-pressed={prefs.method === 'click'}
-            onClick={() => {
-              saveAppearance({ ...prefs, method: 'click' });
-              setBriefTip(false);
-            }}
-          >
-            单击即完成
-          </button>
+          {([['click', '单击完成'], ['hold', '长按完成'], ['swipe', '横划标题']] as const).map(([method, label]) => (
+            <button
+              key={method}
+              type="button"
+              aria-pressed={prefs.method === method}
+              onClick={() => {
+                saveAppearance({ ...prefs, method });
+                setBriefTip(false);
+                setDone(false);
+              }}
+            >
+              {label}
+            </button>
+          ))}
         </div>
       </div>
 
       <div className="wp-step-actions">
-        <span className="wp-card-note">不用连微信也能手动记待办。下一步可以连接微信，让 AI 帮你自动挑待办。</span>
+        <span className="wp-card-note">连接微信后，可让 AI 从勾选的会话里找待办。</span>
         <button type="button" className="wp-btn wp-btn--primary" onClick={onNext}>
           连接微信 <ArrowRight aria-hidden="true" size={16} />
         </button>

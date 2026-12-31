@@ -15,7 +15,7 @@ export function StepWeChat({ riskAccepted, onAcceptRisk, onNext, onBack }: StepW
   return (
     <div className="wp-step">
       <h2 className="wp-step-title">连接电脑版微信</h2>
-      <p className="wp-step-desc">先确认这台电脑能读到你的群消息。WePulse 只在你自己的电脑上只读查看，不会修改微信数据。暂时连不上也可以先手动记待办。</p>
+      <p className="wp-step-desc">请先在这台电脑上登录微信，核对下方账号。连不上时也可以先手动记待办。</p>
       <WeChatConnection onDetect={setDetect} onboarding />
       {detect?.available && (
         <div className="wp-consent-block">

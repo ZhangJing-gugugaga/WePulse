@@ -6,11 +6,39 @@ const click = (page, name) => page.getByRole('button', { name, exact: true }).fi
 const cfg = page => page.evaluate(() => window.__wepulseMock.invoke('cfg_get', {}));
 
 async function onboarding(page) {
+  const actionsVisible = async () => {
+    const fits = await page.locator('.wp-step-actions').evaluate(el => {
+      const box = el.getBoundingClientRect();
+      const area = el.closest('main').getBoundingClientRect();
+      return box.bottom <= area.bottom && box.right <= area.right && box.left >= area.left;
+    });
+    assert.ok(fits, '小窗口的引导操作应完整可见');
+  };
   await click(page, '看原话');
+  await actionsVisible();
   await click(page, '完成示例');
   await click(page, '撤销');
+  await click(page, '长按完成');
+  const check = page.getByRole('button', {name:'长按完成示例'});
+  await check.click();
+  await page.getByText(/再按久一点/).waitFor();
+  await check.hover();
+  await page.mouse.down();
+  await page.getByRole('button', {name:'撤销完成',exact:true}).waitFor();
+  await page.mouse.up();
+  await click(page, '撤销');
+  await click(page, '横划标题');
+  const title = await page.locator('.wp-demo-title').boundingBox();
+  await page.mouse.move(title.x+12,title.y+12);
+  await page.mouse.down();
+  await page.mouse.move(title.x+160,title.y+12,{steps:12});
+  await page.mouse.up();
+  await click(page, '撤销');
+  await page.locator('.wp-demo-quote').waitFor();
+  await click(page, '单击完成');
   await click(page, '连接微信');
   await page.locator('.wp-consent input').check();
+  await actionsVisible();
   await click(page, '下一步');
   const key = page.locator('input[type=password]');
   await key.fill('offline-scripted');
@@ -18,7 +46,7 @@ async function onboarding(page) {
   await page.getByText('网络不通', { exact: true }).waitFor();
   await key.fill('synthetic-example');
   await click(page, '测试并保存');
-  await click(page, '下一步，去选群');
+  await click(page, '下一步，选择会话');
 
   const selected = page.locator('.wp-group-main input:checked');
   await selected.first().waitFor();

@@ -651,7 +651,7 @@ fn offline_document_and_json_attachments_roundtrip() {
     let (dir, state, path) = fixture();
     input::save_batch(&state, "a", SNS, input::read(&path, SNS, "a").unwrap()).unwrap();
     let coord = Coordinator::default();
-    for format in ["html", "md", "txt", "json"] {
+    for format in ["html", "md", "txt", "json", "arkme-json"] {
         let q = Query {
             username: Some("a1".into()),
             format: Some(format.into()),
@@ -677,7 +677,28 @@ fn offline_document_and_json_attachments_roundtrip() {
             assert_eq!(data.matches("<video ").count(), 1);
             assert_eq!(data.matches("<img ").count(), 0);
         }
-        if format == "json" {
+        if format == "arkme-json" {
+            let book = load(&state, "a").unwrap();
+            let latest = &book.history[0];
+            assert_eq!(latest.subject, "朋友圈");
+            assert_eq!(latest.document.as_deref(), report["name"].as_str());
+            assert_eq!(latest.attachments, Some(2));
+            assert!(z.by_index(2).unwrap().name().ends_with(".arkme.json"));
+            let doc: Value = serde_json::from_str(&data).unwrap();
+            assert_eq!(doc["format"], "arkmejson");
+            assert_eq!(doc["totalPosts"], 1);
+            let post = &doc["posts"][0];
+            assert_eq!(post["author"]["wxid"], "a1");
+            assert_eq!(post["likesDetail"][0]["nickname"], "乙");
+            assert_eq!(post["comments"][0]["nickname"], "小明");
+            assert_eq!(post["commentsDetail"][0]["content"], "有空吗");
+            assert_eq!(post["media"].as_array().unwrap().len(), 1);
+            assert_eq!(post["media"][0]["localPath"], "media/1-1.png");
+            assert_eq!(post["media"][0]["livePhoto"]["localPath"], "media/1-2.mp4");
+            assert!(!data.contains("handle"));
+            assert!(input::read(&file, Section::Favorites, "a").is_err());
+        }
+        if matches!(format, "json" | "arkme-json") {
             let batch = input::read(&file, SNS, "a").unwrap();
             input::save_batch(&state, "a", SNS, batch).unwrap();
             assert!(read_feed(&state, "a", SNS, &q, false).unwrap().items[0].media[0].live);
@@ -689,8 +710,36 @@ fn offline_document_and_json_attachments_roundtrip() {
             );
         }
     }
-    assert_eq!(load(&state, "a").unwrap().history.len(), 4);
+    assert_eq!(load(&state, "a").unwrap().history.len(), 5);
 }
+#[test]
+fn arkme_moments_check_owner_and_preserve_replies_without_guessing_plain_text() {
+    let (dir, state, _) = fixture();
+    let file = dir.0.join("moments.arkme.json");
+    let mut doc = json!({
+        "format":"arkmejson", "schemaVersion":"1.0.0",
+        "recordOwner":{"username":"a","wxid":"b"},
+        "posts":[{"id":"7","nickname":"甲","createTime":1797926300,"contentDesc":"测试",
+            "comments":["备注：明早",{"nickname":"乙","refNickname":"丙","refCommentId":"111",
+                "id":"222","content":"好的"}]}]
+    });
+    fs::write(&file, doc.to_string()).unwrap();
+    assert!(input::read(&file, SNS, "a").is_err());
+    doc["recordOwner"]["wxid"] = json!("a");
+    fs::write(&file, doc.to_string()).unwrap();
+    input::save_batch(&state, "a", SNS, input::read(&file, SNS, "a").unwrap()).unwrap();
+    let feed = read_feed(&state, "a", SNS, &Query::default(), false).unwrap();
+    assert_eq!(feed.items[0].comments, ["备注：明早", "乙 回复 丙：好的"]);
+    let bytes = document(serde_json::to_value(feed.items).unwrap(), "arkme-json").unwrap();
+    let result: Value = serde_json::from_slice(&bytes).unwrap();
+    let post = &result["posts"][0];
+    assert_eq!(post["author"]["wxid"], "");
+    assert_eq!(post["username"], "");
+    assert_eq!(post["comments"][0]["nickname"], "");
+    assert_eq!(post["comments"][0]["content"], "备注：明早");
+    assert_eq!(post["comments"][1], doc["posts"][0]["comments"][1]);
+}
+
 #[test]
 fn failed_import_preserves_previous_data() {
     let (dir, state, path) = fixture();

@@ -49,43 +49,45 @@ fn favorite_parts(row: &Value) -> AppResult<Vec<FavoritePart>> {
     Ok(parts)
 }
 
-fn interactions(row: &Value, key: &str) -> Vec<String> {
-    row[key]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|value| {
-            let text = if let Some(s) = value.as_str() {
-                s.trim().to_string()
-            } else {
-                let name = field(
-                    value,
-                    &[
-                        "nickname",
-                        "nickName",
-                        "displayName",
-                        "name",
-                        "username",
-                        "userName",
-                        "author",
-                    ],
-                );
-                let body = field(value, &["content", "text", "comment"]);
-                let reply = field(value, &["replyTo", "replyNickname"]);
-                let by = if reply.is_empty() {
-                    name
-                } else {
-                    format!("{name} 回复 {reply}")
-                };
-                if body.is_empty() {
-                    by
-                } else {
-                    format!("{by}：{body}")
-                }
-            };
-            (!text.is_empty()).then_some(text)
-        })
-        .collect()
+fn interactions(row: &Value, key: &str) -> (Vec<String>, Vec<arkme::Comment>) {
+    let mut labels = Vec::new();
+    let mut details = Vec::new();
+    let mut structured = false;
+    for v in row[key].as_array().into_iter().flatten() {
+        let comment = arkme::Comment {
+            id: field(v, &["id", "commentId"]),
+            nickname: field(
+                v,
+                &[
+                    "nickname",
+                    "nickName",
+                    "displayName",
+                    "name",
+                    "username",
+                    "userName",
+                    "author",
+                ],
+            ),
+            content: v
+                .as_str()
+                .map(|s| s.trim().to_owned())
+                .unwrap_or_else(|| field(v, &["content", "text", "comment"])),
+            ref_comment_id: field(v, &["refCommentId"]),
+            ref_nickname: field(v, &["refNickname", "replyTo", "replyNickname"]),
+        };
+        let text = comment.display();
+        if !text.is_empty() {
+            labels.push(text);
+            if key != "likes" {
+                structured |= v.is_object();
+                details.push(comment);
+            }
+        }
+    }
+    if !structured {
+        details.clear();
+    }
+    (labels, details)
 }
 pub(in crate::ipc) fn mime(data: &[u8]) -> Option<&'static str> {
     Some(if data.starts_with(b"\x89PNG\r\n\x1a\n") {
@@ -229,6 +231,19 @@ fn parse(root: Value, section: Section, account: &str, mut zip: Option<Zip>) -> 
     if root.get("section").is_some_and(|v| v != section.key()) {
         return Err(invalid_archive());
     }
+    let arkme = root["format"] == "arkmejson";
+    if arkme {
+        if section != Section::Moments || root["schemaVersion"] != "1.0.0" {
+            return Err(invalid_archive());
+        }
+        let owner = &root["recordOwner"];
+        for key in ["wxid", "username"] {
+            let id = field(owner, &[key]);
+            if !id.is_empty() && id != account {
+                return Err(invalid("档案账号与当前账号不一致，请先切换账号。"));
+            }
+        }
+    }
     let chatlab = root["chatlab"].is_object() && root["messages"].is_array();
     if chatlab && section != Section::Media {
         return Err(invalid("ChatLab 附件请从「图片与视频」打开。"));
@@ -255,20 +270,23 @@ fn parse(root: Value, section: Section, account: &str, mut zip: Option<Zip>) -> 
         && (owner == account || other == account)
         && field(meta, &["platform"]).eq_ignore_ascii_case("wechat")
         && !chat_id.is_empty();
-    let rows = root
-        .as_array()
-        .or_else(|| root[section.key()].as_array())
-        .or_else(|| root["items"].as_array())
-        .or_else(|| root["data"]["items"].as_array())
-        .or_else(|| root["data"].as_array())
-        .or_else(|| {
-            if chatlab {
-                root["messages"].as_array()
-            } else {
-                None
-            }
-        })
-        .ok_or_else(invalid_archive)?;
+    let rows = if arkme {
+        root["posts"].as_array()
+    } else {
+        root.as_array()
+            .or_else(|| root[section.key()].as_array())
+            .or_else(|| root["items"].as_array())
+            .or_else(|| root["data"]["items"].as_array())
+            .or_else(|| root["data"].as_array())
+            .or_else(|| {
+                if chatlab {
+                    root["messages"].as_array()
+                } else {
+                    None
+                }
+            })
+    }
+    .ok_or_else(invalid_archive)?;
     if (!can_link && rows.is_empty()) || rows.len() > 20_000 {
         return Err(invalid("请按时段选择包含 1 至 20000 条记录的文件。"));
     }
@@ -293,12 +311,17 @@ fn parse(root: Value, section: Section, account: &str, mut zip: Option<Zip>) -> 
             if !voice.is_empty() {
                 transcripts.insert(paths.len() - 1, voice);
             }
-            let live = field(m, &["liveVideoPath", "livePhotoVideo", "videoPath"]);
+            let live = if arkme {
+                field(&m["livePhoto"], &["localPath"])
+            } else {
+                field(m, &["liveVideoPath", "livePhotoVideo"])
+            };
+            let video = field(m, &["videoPath"]);
             if !live.is_empty() {
-                if !field(m, &["liveVideoPath", "livePhotoVideo"]).is_empty() {
-                    motion.insert(paths.len());
-                }
+                motion.insert(paths.len());
                 paths.push(live);
+            } else if !video.is_empty() {
+                paths.push(video);
             } else if m["live"] == true {
                 motion.insert(paths.len());
             }
@@ -426,6 +449,8 @@ fn parse(root: Value, section: Section, account: &str, mut zip: Option<Zip>) -> 
         if author.is_empty() && section == Section::Favorites {
             author = "我的收藏".into();
         }
+        let username_from_name = section == Section::Moments
+            && (username.is_empty() || (username == author && row["usernameFromName"] == true));
         if username.is_empty() {
             username = author.clone();
         }
@@ -522,9 +547,20 @@ fn parse(root: Value, section: Section, account: &str, mut zip: Option<Zip>) -> 
                 text += &format!("\n[语音转写] {transcript}");
             }
         }
+        let (comments, mut comment_details) = interactions(row, "comments");
+        if section != Section::Moments {
+            comment_details.clear();
+        } else if comment_details.is_empty() && row["commentDetails"].is_array() {
+            // WePulse JSON 同时带有显示文本，必须逐条对应才接受结构化评论。
+            let (labels, details) = interactions(row, "commentDetails");
+            if labels == comments {
+                comment_details = details;
+            }
+        }
         let entry = Entry {
             id,
             username,
+            username_from_name,
             author,
             timestamp,
             day,
@@ -532,8 +568,9 @@ fn parse(root: Value, section: Section, account: &str, mut zip: Option<Zip>) -> 
             text,
             source_chat,
             parts,
-            likes: interactions(row, "likes"),
-            comments: interactions(row, "comments"),
+            likes: interactions(row, "likes").0,
+            comments,
+            comment_details,
             origin,
             missing: (paths.len() - media.len())
                 .saturating_add(row["missing"].as_u64().unwrap_or(0).min(32) as usize),

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { DateField } from './DateField';
 import { CalendarClock, Download, FolderOpen, Play, Search, Trash2, X } from 'lucide-react';
 import { invokeCmd, USE_MOCK } from '../ipc/client';
@@ -89,12 +89,13 @@ function HistoryItem({report:r,open}:{report:Report;open:()=>void}) {
   const result=r.canceled?'已取消':r.errors.length?(r.written?'部分完成':'未完成'):r.unchanged===r.total?'无更新':'已完成';
   return <article className="ex-entry">
     <div className="ex-line">
-      <strong>{formats[r.format]?.[0]??r.format.toUpperCase()} · {result}</strong>
+      <strong>{r.subject&&r.subject+' · '}{formats[r.format]?.[0]??r.format.toUpperCase()} · {result}</strong>
       <span className="ex-muted">{r.scheduled?'定时任务':'手动导出'} · {time(r.at)}</span>
       {r.written+r.unchanged>0&&!USE_MOCK&&<button className="lib-btn" onClick={open}><FolderOpen size={15}/>打开目录</button>}
     </div>
-    <p>写入 {r.written} / {r.total} 个会话 · {count(r.rows)} 条消息{r.attachments!=null&&' · '+count(r.attachments)+' 件媒体'}{r.unchanged>0?' · '+r.unchanged+' 个无变化':''}</p>
+    <p>{r.subject&&!r.document?<>写入 {r.written} / {r.total} 个会话 · {count(r.rows)} 条消息</>:<>{count(r.rows)} 条记录</>}{r.attachments!=null&&' · '+count(r.attachments)+' 件媒体'}{r.unchanged>0?' · '+r.unchanged+' 个无变化':''}</p>
     {r.attachments===0&&r.written>0&&<small>所选记录没有已匹配的本机媒体，ZIP 仅包含聊天文档。</small>}
+    {r.document&&<div><small>{r.document}</small></div>}
     <small>{r.folder}</small>
     {r.files.length>0&&<details><summary>导出文件{r.written>r.files.length?'（前 100 个）':''}</summary>
       {r.files.map(f=><div key={f}>{f}</div>)}</details>}
@@ -105,6 +106,10 @@ function HistoryItem({report:r,open}:{report:Report;open:()=>void}) {
 export function ExportCenter({onMediaChanged,groups,initialGroup,revision,notify,locate,openRecord}:{onMediaChanged:()=>void;groups:GroupView[];initialGroup?:string;revision:number;notify:(s:string)=>void;locate:(group:string,id?:number)=>void;openRecord:OpenRecord}) {
   const available=useMemo(()=>eligibleGroups(groups),[groups]);
   const [tab,setTab]=useState<keyof typeof tabs>('edit');
+  const page=useRef<HTMLElement>(null);
+  useLayoutEffect(()=>{
+    if(page.current)page.current.scrollTop=0;
+  },[tab]);
   const [draft,setDraft]=useState<Options>(()=>initialOptions(initialGroup));
   const [range,setRange]=useState('all');
   const [typeMode,setTypeMode]=useState('all');
@@ -189,7 +194,7 @@ export function ExportCenter({onMediaChanged,groups,initialGroup,revision,notify
     format==='xlsx'&&!options.columns.length?'请选择需要的 Excel 列。':invalidFirst?'请选择未来的首次执行时间。':'';
   const ready=!busy&&!invalid&&options.groups.length>0&&status.folder&&(scheduled||!active);
 
-  return <section className="lib-page ex-page">
+  return <section ref={page} className="lib-page ex-page">
     <h1 className="lib-heading">导出中心</h1>
     <div className="ex-nav" role="group" aria-label="导出管理">
       {Object.entries(tabs).map(([key,label])=><button key={key} aria-pressed={tab===key}

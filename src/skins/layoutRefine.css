@@ -154,6 +154,10 @@
   color: var(--wp-text-1);
   min-width: 0;
 }
+:root[data-skin] .wp-settings.wp-settings--onboard .wp-onboard-body .wp-step .wp-card {
+  border: none !important;
+  box-shadow: 0 8px 24px -12px #10283826 !important;
+}
 :root[data-skin] .wp-settings .wp-card-title {
   font-size: 14.5px;
   font-weight: 600;

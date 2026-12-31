@@ -24,6 +24,7 @@
 }
 ```
 
+- 朋友圈可读写 Arkme JSON 1.0.0（`format` 为 `arkmejson`，记录位于 `posts`）。实况照片的静图和短片分别使用 `localPath` 和 `livePhoto.localPath`。只读取同一 ZIP 中的文件，链接不下载。导入时检查 `recordOwner` 声明的账号，导出时不填入本机登录信息。带有原始昵称、回复人和评论编号的新档案保留这些字段，旧档案里的整句评论按原文保存。
 - 分类可选 `moments`、`favorites`、`media`。若提供 `accountId`，须与当前账号一致。稳定的记录编号有利于后续更新。
 - 时间可用 Unix 秒、毫秒、带偏移的 ISO 8601 或本地时间 `YYYY-MM-DD HH:mm:ss`。日历按 Windows 当前时区计算。
 - 媒体档案也接受带 `mediaPath` 的 ChatLab 消息。识别常见 JPEG、PNG、GIF、WebP、MP4、M4A、WAV、Ogg 和 MP3。播放能力受本机 WebView2 编解码器限制。已有转写可放在 `transcription`。缺少附件会显示数量。

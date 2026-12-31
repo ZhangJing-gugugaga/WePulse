@@ -13,6 +13,7 @@ use std::{
 use tauri::{State, WebviewWindow};
 
 pub(in crate::ipc) mod avatar;
+mod arkme;
 mod input;
 pub(in crate::ipc) use input::mime as media_type;
 pub(in crate::ipc) mod links;
@@ -71,6 +72,8 @@ struct FavoritePart {
 struct Entry {
     id: String,
     username: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    username_from_name: bool,
     author: String,
     timestamp: i64,
     day: String,
@@ -82,6 +85,8 @@ struct Entry {
     parts: Vec<FavoritePart>,
     likes: Vec<String>,
     comments: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    comment_details: Vec<arkme::Comment>,
     media: Vec<Media>,
     missing: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -289,8 +289,8 @@ export const FEEDBACK = {
 export const ONBOARD_TITLES: readonly string[] = [
   '看示例',
   '连接微信',
-  '填写密钥',
-  '选群与昵称',
+  '设置 AI',
+  '选择会话',
   '开始读取',
 ];
 

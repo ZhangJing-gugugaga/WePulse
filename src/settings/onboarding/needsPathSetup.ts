@@ -75,7 +75,7 @@ export function connectionStatus(result: WxDetect): ConnectionStatus {
   };
   if (result.available && result.accountVerified) return {
     title: '已找到微信账号',
-    detail: '请核对账号。只读取你选中的群，不会修改微信记录或发送消息。',
+    detail: '只读取你勾选的群聊和私聊，不会修改微信记录或发送消息。',
     action: 'continue',
   };
   if (needsPathSetup(result)) return {

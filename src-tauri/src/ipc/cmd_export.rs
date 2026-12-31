@@ -285,6 +285,11 @@ struct Report {
     id: String,
     at: String,
     scheduled: bool,
+    #[serde(default)]
+    subject: String,
+    // 档案和资料表文件名仅含固定分类、时间和随机编号。聊天文件名仍按会话授权过滤。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    document: Option<String>,
     format: String,
     total: usize,
     processed: usize,
@@ -312,6 +317,7 @@ impl Task {
             id: Uuid::new_v4().to_string(),
             at: now_utc(),
             scheduled,
+            subject: "聊天记录".into(),
             attachments: spec.options.include_media.then_some(0),
             folder: spec.folder.to_string_lossy().into_owned(),
             format: json!(spec.options.format)

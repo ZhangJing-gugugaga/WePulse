@@ -53,7 +53,7 @@
 - 指定 `media=1` 可以获取附件的本机下载地址。下载 `/media/{id}` 仍需 Bearer 令牌。
 - 返回媒体列表时，实况照片的图片项带有 `live: true`，下一项是对应短片，仍可单独下载。
 - 已缓存的图片在请求媒体时另带 `md5`。GET `/media/by-md5/{md5}` 或 MCP `wechat.media.get_decrypted_resource_url` 接受 32 位十六进制编号，大小写均可。前者返回图片，后者返回指向具体附件的本机地址。只在已授权的聊天媒体、朋友圈和收藏档案中查找。下载时仍需令牌，并重新核对可见范围。编号来自本机明文文件，不包含原始加密资源、文档或音视频。
-- POST `/sns/export` 接受 json、html、markdown、txt 四种 format，直接返回文档正文。支持 username 或 usernames、keyword 或 query、post_id、start 和 end。筛选作者时名单不能为空，省略作者参数才表示全部作者。拒绝未识别字段和分页参数。打包媒体请走桌面导出中心。
+- POST `/sns/export` 接受 json、html、markdown、txt、arkme-json 五种 format，直接返回文档正文。朋友圈 `arkme-json` 的 `posts` 保存动态和互动，不附本机媒体文件或链接。支持 username 或 usernames、keyword 或 query、post_id、start 和 end。筛选作者时名单不能为空，省略作者参数才表示全部作者。拒绝未识别字段和分页参数。打包媒体请走桌面导出中心。
 - `wechat.moments.list_timeline`、`search_moments`、`list_users`、`get_media_url` 查询[本机档案](LOCAL-ARCHIVE.md)。微信收藏档案用 `wechat.favorites.list_items`，本机标星用 `wepulse.list_stars`。
 
 ## MCP

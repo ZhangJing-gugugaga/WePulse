@@ -408,6 +408,8 @@ pub(super) fn run(window: &tauri::WebviewWindow, state: &AppState, q: Query) -> 
         Report {
             id,
             at: now_utc(),
+            subject: table.name.into(),
+            document: Some(name.clone()),
             format: format.to_owned(),
             total: 1,
             processed: 1,

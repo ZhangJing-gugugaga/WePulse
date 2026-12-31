@@ -609,6 +609,37 @@ with zipfile.ZipFile(file) as z:
         assert.deepEqual(external,[]);
       }finally{await offline.close();}
       console.log('PASS native HTML export, offline Edge index, live photo, full still, comments, no network');
+      const momentsDir=path.join(profile,'arkme-moments');
+      fs.mkdirSync(momentsDir);
+      await click(p,'导出 2 条');
+      await modal.getByLabel('文件格式').selectOption('arkme-json');
+      await modal.getByText(/保留作者、点赞和评论/).waitFor();
+      if(process.env.WEPULSE_SCREEN_DIR)await p.screenshot({path:path.join(process.env.WEPULSE_SCREEN_DIR,'arkme-moments.png')});
+      await click(p,'选择导出目录');
+      pick('选择导出目录',momentsDir);
+      await modal.waitFor({state:'hidden'});
+      python(`import sys,json,pathlib,zipfile
+root=pathlib.Path(sys.argv[1]).parent
+file,=(root/'arkme-moments').glob('*.zip')
+with zipfile.ZipFile(file) as z,zipfile.ZipFile(root/'moments.zip') as original:
+ name,=[n for n in z.namelist() if n.endswith('.arkme.json')]
+ doc=json.loads(z.read(name))
+ assert doc['format']=='arkmejson' and doc['totalPosts']==len(doc['posts'])==2
+ one,two=doc['posts']
+ assert one['username']=='example' and one['likes']==['小雨']
+ assert one['comments'][0]['content']=='请整理至相册'
+ still,ordinary=two['media']
+ assert 'livePhoto' not in ordinary
+ assert z.read(still['localPath'])==original.read('images/demo.png')
+ assert z.read(still['livePhoto']['localPath'])==original.read('images/live.mp4')`);
+      await click(p,'添加档案');await click(p,'选择文件并添加');
+      pick('添加朋友圈档案到本机',path.join(momentsDir,fs.readdirSync(momentsDir)[0]));
+      await modal.waitFor({state:'hidden'});
+      await p.getByRole('button',{name:'导出 2 条'}).waitFor();
+      await click(live,'查看实况照片');await click(p,'播放实况');
+      await p.waitForFunction(()=>document.querySelector('.arc-wide video')?.currentTime>0);
+      await p.keyboard.press('Escape');
+      console.log('PASS native Arkme moments reimport, no duplicate, exact image and motion bytes, live playback');
     }
     await p.getByLabel('检索档案').fill('请整理');
     await p.waitForFunction(()=>document.querySelectorAll('.arc-entry').length===1);
@@ -715,7 +746,12 @@ with zipfile.ZipFile(os.path.join(root,'moments.zip')) as source,zipfile.ZipFile
     await click(p,'选择目录');pick('选择导出目录',chatFolder);
     await click(p,'开始导出');
     await p.locator('.ex-entry').filter({hasText:'ChatLab JSON · 已完成'}).waitFor({timeout:30000});
-    await p.locator('.ex-entry').getByText(/1 件媒体/).waitFor();
+    await p.locator('.ex-entry').filter({hasText:'聊天记录 · ChatLab JSON · 已完成'}).getByText(/1 件媒体/).waitFor();
+    if(livePhoto){
+      const momentsReport=p.locator('.ex-entry').filter({hasText:'朋友圈 · Arkme JSON · 已完成'});
+      await momentsReport.getByText('2 条记录 · 4 件媒体',{exact:true}).waitFor();
+      await momentsReport.getByText(fs.readdirSync(path.join(profile,'arkme-moments'))[0],{exact:true}).waitFor();
+    }
     python(`import sys,json,pathlib,zipfile
 file,=(pathlib.Path(sys.argv[1]).parent/'packed-chat').glob('*.zip')
 with zipfile.ZipFile(file) as z:
@@ -731,7 +767,12 @@ with zipfile.ZipFile(file) as z:
     assert.equal(await avatars.count(),0);
     assert.equal(await packMedia.isChecked(),true);
     await click(p,'开始导出');
-    await p.locator('.ex-entry').filter({hasText:'Arkme JSON · 已完成'}).waitFor({timeout:30000});
+    await p.locator('.ex-entry').filter({hasText:'聊天记录 · Arkme JSON · 已完成'}).waitFor({timeout:30000});
+    assert.equal(await p.locator('.ex-page').evaluate(el=>el.scrollTop),0);
+    const latest=p.locator('.ex-entry').first();
+    assert.match(await latest.locator('strong').innerText(),/聊天记录 · Arkme JSON · 已完成/);
+    assert(await latest.locator('strong').evaluate(el=>el.getBoundingClientRect().top>=document.querySelector('.wp-windowbar').getBoundingClientRect().bottom));
+    if(process.env.WEPULSE_SCREEN_DIR)await p.screenshot({path:path.join(process.env.WEPULSE_SCREEN_DIR,'export-history.png')});
     python(`import sys,json,pathlib,zipfile
 folder=pathlib.Path(sys.argv[1]).parent/'packed-chat'
 files=list(folder.glob('*.zip'))
