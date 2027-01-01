@@ -212,6 +212,9 @@ pub(super) fn write_chat(
         // 旧快照可能缺少本人信息，沿用原路径和改动保护，重新生成一次。
         signature.push_str(":weixin-owner");
     }
+    if options.format == Format::Html {
+        signature.push_str(":reply-links");
+    }
     if options.include_media {
         key.push_str(".zip");
         signature = digest(&serde_json::to_vec(&(

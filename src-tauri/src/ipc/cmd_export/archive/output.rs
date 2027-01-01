@@ -87,7 +87,7 @@ pub(super) fn render(
     }
     let mut document = reader::Reader::default();
     if format == "html" {
-        document.start(&mut w, title, attachments)?;
+        document.start(&mut w, title, attachments, None)?;
     }
     if format == "md" {
         writeln!(w, "# {title}\n")?;

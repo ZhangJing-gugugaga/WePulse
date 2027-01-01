@@ -96,7 +96,7 @@ pub(super) fn text(
     let mut sender_ids = BTreeMap::new();
     let mut last_timestamp = None;
     match format {
-        Format::Html=>document.start(&mut out,title,options.include_media)?,
+        Format::Html=>document.start(&mut out,title,options.include_media,options.include_avatars.then_some(identity))?,
         Format::Txt=>writeln!(out,"{title}\n")?,
         Format::Markdown=>writeln!(out,"# {}\n",markdown(title))?,
         Format::Json=>write!(out,"{{\"conversation\":{},\"messages\":[",serde_json::to_string(identity)?)?,
@@ -140,7 +140,15 @@ CREATE TABLE IF NOT EXISTS messages (conversation_id TEXT, conversation_name TEX
                 let stamp = escaped(&stamp);
                 document.day(&mut out, msg.time.get(..10).unwrap_or("日期未知"))?;
                 let class = if msg.mine { "mine" } else { "peer" };
-                write!(out,"<article class=\"{class}\"><header><strong>{}</strong><time>{stamp}</time>{kind}</header><p>{}</p>",escaped(&msg.name),escaped(&msg.content))?;
+                write!(out,r#"<article class="{class}" id="msg-{:016x}"><header>"#,document.anchor(&msg.id))?;
+                if options.include_avatars {
+                    document.portrait(&mut out,identity,&msg.sender)?;
+                }
+                write!(out,"<strong>{}</strong><time>{stamp}</time>{kind}</header>",escaped(&msg.name))?;
+                if let Some(target)=&msg.reply_to {
+                    write!(out,r##"<a class="reply" href="#msg-{:016x}">查看引用原话</a>"##,document.anchor(target))?;
+                }
+                write!(out,"<p>{}</p>",escaped(&msg.content))?;
                 if !msg.todos.is_empty() {
                     write!(out, "<small>待办 · {}</small>", escaped(&msg.todos))?;
                 }

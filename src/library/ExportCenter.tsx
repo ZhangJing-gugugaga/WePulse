@@ -128,7 +128,7 @@ export function ExportCenter({onMediaChanged,groups,initialGroup,revision,notify
   const patch=(changes:Partial<Options>)=>setDraft(prev=>{
     const next={...prev,...changes};
     if(!canPackMedia(next))next.includeMedia=false;
-    if(!canExportAvatars(next))next.includeAvatars=false;
+    if(!canExportAvatars(next)||changes.format&&changes.format!==prev.format)next.includeAvatars=false;
     return next;
   });
   const {format,types,from,to,days,mediaTypes=defaultMediaTypes}=options;

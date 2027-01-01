@@ -165,9 +165,9 @@ impl Options {
             return Err(invalid("使用代称时请关闭关联待办。"));
         }
         if self.include_avatars && (self.names == Names::Anonymous
-            || !matches!(self.format, Format::ChatlabJson | Format::ChatlabJsonl))
+            || !matches!(self.format, Format::Html | Format::ChatlabJson | Format::ChatlabJsonl))
         {
-            return Err(invalid("只可在未使用代称的 ChatLab 导出中附带头像。"));
+            return Err(invalid("只可在未使用代称的 HTML 或 ChatLab 导出中附带头像。"));
         }
         if self.include_media
             && (self.names == Names::Anonymous

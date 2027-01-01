@@ -1,26 +1,79 @@
 //! 聊天和个人档案共享的离线阅读页。所有锚点、样式、附件路径由导出器生成。
-use super::{formats::escaped, AppResult};
-use std::{collections::BTreeMap, io::Write};
+use super::{data::Identity, formats::escaped, AppResult};
+use std::{
+    collections::BTreeMap,
+    hash::{BuildHasher, RandomState},
+    io::Write,
+};
 
 #[derive(Default)]
 pub(super) struct Reader {
     days: BTreeMap<String, usize>,
+    portraits: BTreeMap<String, usize>,
+    anchors: RandomState,
 }
 
 impl Reader {
-    pub(super) fn start(&self, out: &mut impl Write, title: &str, media: bool) -> AppResult<()> {
+    pub(super) fn start(
+        &mut self,
+        out: &mut impl Write,
+        title: &str,
+        media: bool,
+        chat: Option<&Identity>,
+    ) -> AppResult<()> {
         let label = escaped(title);
-        let assets = if media {
-            "; img-src 'self'; media-src 'self'"
-        } else {
-            ""
+        let assets = match (media, chat.is_some_and(|c| !c.avatars.is_empty())) {
+            (true, true) => "; img-src 'self' data:; media-src 'self'",
+            (true, false) => "; img-src 'self'; media-src 'self'",
+            (false, true) => "; img-src data:",
+            (false, false) => "",
         };
         let css = include_str!("reader.css");
         writeln!(
             out,
             r##"<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'{assets}"><title>{label}</title><style>{css}</style></head>
-<body id="top"><header class="cover"><div><small>WePulse · 离线阅读</small><h1>{label}</h1></div><a href="#dates">日期索引</a></header><main>"##
+<body id="top"><header class="cover">"##
         )?;
+        if let Some(identity) = chat {
+            self.portrait(out, identity, &identity.group)?;
+        }
+        writeln!(
+            out,
+            r##"<div><small>WePulse · 离线阅读</small><h1>{label}</h1></div><a href="#dates">日期索引</a></header><main>"##
+        )?;
+        Ok(())
+    }
+
+    // 每个导出文件使用独立的页内锚点，避免在网页中暴露本机行号。
+    pub(super) fn anchor(&self, id: &str) -> u64 {
+        self.anchors.hash_one(id)
+    }
+
+    // 只在首次显示时写入已校验的图片。后续消息复用页内图像，避免大群导出按消息数复制头像。
+    pub(super) fn portrait(
+        &mut self,
+        out: &mut impl Write,
+        identity: &Identity,
+        sender: &str,
+    ) -> AppResult<()> {
+        let Some(uri) = identity.avatars.get(sender) else {
+            return Ok(());
+        };
+        write!(
+            out,
+            r#"<svg class="portrait" viewBox="0 0 40 40" aria-hidden="true">"#
+        )?;
+        if let Some(index) = self.portraits.get(sender) {
+            write!(out, r##"<use href="#face-{index}"/>"##)?;
+        } else {
+            let index = self.portraits.len();
+            self.portraits.insert(sender.to_owned(), index);
+            write!(
+                out,
+                r#"<image id="face-{index}" width="40" height="40" preserveAspectRatio="xMidYMid slice" href="{uri}"/>"#
+            )?;
+        }
+        write!(out, "</svg>")?;
         Ok(())
     }
 
@@ -98,7 +151,7 @@ mod tests {
     fn offline_days_link_to_first_message_only_and_escape_titles() {
         let mut data = Vec::new();
         let mut page = Reader::default();
-        page.start(&mut data, "示例 <script> & 标题", false)
+        page.start(&mut data, "示例 <script> & 标题", false, None)
             .unwrap();
         for day in ["2026-12-10", "2026-12-10", "2026-12-09"] {
             page.day(&mut data, day).unwrap();

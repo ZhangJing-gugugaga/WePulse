@@ -319,6 +319,40 @@ fn multichat_copy_incremental_and_filtered_output_are_independent() {
 }
 
 #[test]
+fn html_portraits_only_include_visible_speakers_and_refuse_invalid_types() {
+    let (state, home, mut spec) = fixture();
+    spec.options.format = Format::Html;
+    spec.options.groups = vec!["g@chatroom".into()];
+    spec.options.include_avatars = true;
+    spec.options.include_media = true;
+    state.db.with(|db| {
+        db.execute_batch("INSERT INTO library_avatar VALUES
+            ('me','g@chatroom','peer','face1','image/png',X'89504E470D0A1A0A'),
+            ('me','g@chatroom','silent','face2','image/gif',X'474946383961'),
+            ('me','peer','peer','face3','image/jpeg',X'FFD8FF');")?;
+        Ok(())
+    }).unwrap();
+    let report = run(&state, &spec);
+    assert_eq!(report.written, 1, "{:?}", report.errors);
+    let file = fs::File::open(home.0.join(&report.files[0])).unwrap();
+    let mut zip = zip::ZipArchive::new(file).unwrap();
+    let mut body = String::new();
+    zip.by_name("messages.html").unwrap().read_to_string(&mut body).unwrap();
+    assert!(body.contains("img-src 'self' data:; media-src 'self'"));
+    assert_eq!(body.matches("data:image/png;base64,").count(), 1);
+    assert!(!body.contains("data:image/gif") && !body.contains("data:image/jpeg"));
+    state.db.with(|db| {
+        db.execute("UPDATE library_avatar SET mime='image/svg+xml' WHERE handle='face1'", [])?;
+        Ok(())
+    }).unwrap();
+    let rejected = run(&state, &spec);
+    assert_eq!(rejected.written, 0);
+    assert!(!rejected.errors.is_empty());
+    spec.options.include_avatars = false;
+    assert_eq!(run(&state, &spec).written, 1);
+}
+
+#[test]
 fn repeated_timestamps_over_multiple_pages_and_filtered_reply_ids() {
     let (state, root, mut spec) = fixture();
     state.db.with(|c| {
@@ -345,6 +379,19 @@ fn repeated_timestamps_over_multiple_pages_and_filtered_reply_ids() {
     let body = fs::read_to_string(root.0.join(&replies.files[0])).unwrap();
     assert!(!body.contains("page-2"));
     assert_eq!(replies.rows, 1);
+    spec.options.format = Format::Html;
+    spec.options.names = Names::Anonymous;
+    let filtered = run(&state, &spec);
+    let body = fs::read_to_string(root.0.join(&filtered.files[0])).unwrap();
+    assert!(!body.contains("查看引用原话") && !body.contains("withdrawn-body"));
+    spec.options.types.clear();
+    let all = run(&state, &spec);
+    let body = fs::read_to_string(root.0.join(&all.files[0])).unwrap();
+    let anchor = body.split_once("href=\"#msg-").unwrap().1.split('"').next().unwrap();
+    assert!(anchor.chars().all(|c| c.is_ascii_hexdigit()));
+    assert!(body.split_once(&format!("id=\"msg-{anchor}\"")).unwrap().1
+        .split_once("</article>").unwrap().0.contains(">row 2</p>"));
+    assert!(!body.contains("page-2") && !body.contains("withdrawn-body"));
 }
 
 #[test]

@@ -1,7 +1,7 @@
 import type { GroupView } from '../ipc/contract';
 
 export const formats = {
-  html: ['HTML 网页', '浏览器离线阅读，区分双方发言'],
+  html: ['HTML 网页', '离线阅读，按日期跳转，可回看导出范围内的引用原话'],
   xlsx: ['Excel 表格', '自选列、筛选和统计'],
   txt: ['TXT 纯文本', '便于检索和打印'],
   markdown: ['Markdown', '保留文本层级，适合笔记'],
@@ -76,7 +76,7 @@ export function initialOptions(group?:string):Options {
 }
 
 export function canExportAvatars(options:Options){
-  return options.names!=='anonymous'&&['chatlab-json','chatlab-jsonl'].includes(options.format);
+  return options.names!=='anonymous'&&['html','chatlab-json','chatlab-jsonl'].includes(options.format);
 }
 export function canPackMedia(options:Options){
   return options.names!=='anonymous' && !['weclone','sql','xlsx'].includes(options.format);

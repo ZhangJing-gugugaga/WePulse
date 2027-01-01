@@ -348,9 +348,15 @@ impl<'a> Chat<'a> {
         } else {
             "''".to_owned()
         };
-        let query=format!("SELECT {HISTORY_COLUMNS},COALESCE(NULLIF(server_id,''),dedupe_key),{KIND},
+        // 网页锚点使用唯一的本机行号，避免不同来源的相同消息编号互相串联。
+        let (id, target) = if self.options.format == Format::Html {
+            ("CAST(id AS TEXT)", "CAST(q.id AS TEXT)")
+        } else {
+            ("COALESCE(NULLIF(server_id,''),dedupe_key)", "COALESCE(NULLIF(q.server_id,''),q.dedupe_key)")
+        };
+        let query=format!("SELECT {HISTORY_COLUMNS},{id},{KIND},
             CASE WHEN quote_msg_key IS NOT NULL THEN
-                (SELECT COALESCE(NULLIF(q.server_id,''),q.dedupe_key) FROM msg q
+                (SELECT {target} FROM msg q
                  WHERE q.account_id=msg.account_id AND q.group_id=msg.group_id AND q.source=msg.source
                     AND q.dedupe_key=msg.quote_msg_key AND q.withdraw_at IS NULL
                     AND q.sent_at_utc>=?3 AND q.sent_at_utc<?4 AND q.id<=?5 {filter}) END,

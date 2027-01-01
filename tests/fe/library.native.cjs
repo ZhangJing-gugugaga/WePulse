@@ -222,6 +222,7 @@ for pos,i,body in [(0,20,'周五前提交排期表，标明每个里程碑的负
  sid=str(9007199254740993+i)
  d.execute("UPDATE msg SET server_id=?,dedupe_key=?,text=? WHERE dedupe_key=?",(sid,'s:'+sid,body,'candidate-'+str(i)))
  d.execute("INSERT INTO library_room_pin VALUES('sample-a','trial@chatroom',?,?,?)",(sid,pos,time(-4)))
+d.execute("UPDATE msg SET quote_msg_key=? WHERE dedupe_key='candidate-11989'",('s:'+str(9007199254740993+20),))
 d.execute("UPDATE msg SET server_id='70111',type_code=3,text='[图片]' WHERE dedupe_key='candidate-11990'")
 d.execute("UPDATE msg SET server_id='70112',type_code=34,text='[语音]' WHERE dedupe_key='candidate-11988'")
 for i,(sub,body) in enumerate([(19,'[聊天记录] 小陈：样书发去校对了\\n小周：明天反馈'),(6,'[文件] 样书终版.pdf (256 B)'),(5,'[文章] 样书阅读 — 出版社 https://example.org/book'),(33,'样书预约')]):
@@ -919,6 +920,45 @@ with zipfile.ZipFile(file) as z:
       }
     }
     console.log('PASS native Arkme JSON group senders, 12001 messages, long IDs and one matched PNG');
+    await p.locator('.ex-nav').getByRole('button',{name:'聊天记录',exact:true}).click();
+    await p.getByLabel('文件格式').selectOption('html');
+    await p.locator('.ex-options').getByRole('combobox',{name:'消息类型',exact:true}).selectOption('all');
+    assert.equal(await avatars.isChecked(),false);
+    await avatars.check();
+    await packMedia.uncheck();
+    await click(p,'开始导出');
+    await p.locator('.ex-entry').filter({hasText:'聊天记录 · HTML 网页 · 已完成'}).waitFor({timeout:30000});
+    const pageFile=fs.readdirSync(chatFolder).find(name=>name.endsWith('.html'));
+    assert(pageFile);
+    const chatHtml=path.join(chatFolder,pageFile);
+    const htmlSize=fs.statSync(chatHtml).size;
+    const reader=await chromium.launch({channel:'msedge',headless:true});
+    try{
+      const page=await reader.newPage({viewport:{width:425,height:720}});
+      const external=[];
+      page.on('request',req=>{if(!/^(file|data):/.test(req.url()))external.push(req.resourceType());});
+      await page.context().setOffline(true);
+      await page.goto(require('node:url').pathToFileURL(chatHtml).href,{timeout:60000});
+      assert.equal(await page.locator('article').count(),12001);
+      assert.equal(await page.locator('svg image').count(),2);
+      assert.equal(await page.locator('.cover .portrait').count(),1);
+      assert.ok(await page.locator('svg image').evaluateAll(async nodes=>{
+        for(const node of nodes){
+          const img=new Image();img.src=node.getAttribute('href');await img.decode();
+          if(img.naturalWidth!==1)return false;
+        }
+        return true;
+      }));
+      assert.ok(await page.locator('article use').count()>5900);
+      assert.ok(await page.locator('article use').first().evaluate(el=>el.getBBox().width>0));
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+      await page.locator('a.reply').click();
+      await page.locator('article:target').getByText('周五前提交排期表，标明每个里程碑的负责人',{exact:true}).waitFor();
+      await page.emulateMedia({colorScheme:'dark'});
+      if(process.env.WEPULSE_SCREEN_DIR)await page.screenshot({path:path.join(process.env.WEPULSE_SCREEN_DIR,'chat-html-reply.png')});
+      assert.deepEqual(external,[]);
+    }finally{await reader.close();}
+    console.log('PASS native offline HTML, 12001 rows, 2 embedded portraits, scoped quote jump, '+htmlSize+' bytes');
     await nav('图片与视频');
     await p.locator('.wall-tile').hover();
     await click(p,'查看媒体档案');

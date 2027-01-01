@@ -171,7 +171,11 @@ fn chatlab_inline_avatars_follow_contact_scope_and_export_choice() {
         );
         assert!(!run(format, false).contains("avatar"));
     }
-    for (names, format) in [("anonymous", "chatlab-json"), ("display", "json")] {
+    let html = run("html", true);
+    assert_eq!(html.matches(png).count(), 1);
+    assert!(html.contains("img-src data:") && !html.contains("example.invalid"));
+    assert!(!run("html", false).contains(png));
+    for (names, format) in [("anonymous", "chatlab-json"), ("anonymous","html"), ("display", "json")] {
         let options: Options = serde_json::from_value(json!({"groups":["peer"],"format":format,
             "mode":"copy","layout":"fixed","includeAvatars":true,"names":names}))
         .unwrap();

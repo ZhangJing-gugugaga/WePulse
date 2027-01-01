@@ -149,6 +149,9 @@ pub(in crate::ipc::cmd_export) fn export(
     while let Some(row) = rows.next()? {
         let mime: String = row.get(1)?;
         let data: Vec<u8> = row.get(2)?;
+        if !mime.starts_with("image/") || input::mime(&data) != Some(mime.as_str()) {
+            return Err(invalid("头像格式与内容不符，请重新导入或关闭附带头像。"));
+        }
         total += data.len();
         if total > 12 * 1024 * 1024 {
             return Err(invalid("会话头像超过 12 MB，请关闭附带头像后导出。"));
