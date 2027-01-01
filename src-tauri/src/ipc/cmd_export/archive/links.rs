@@ -348,7 +348,7 @@ pub(in crate::ipc) fn api_files(
     conn: &Connection,
     account: &str,
     id: i64,
-    port: u16,
+    origin: &str,
 ) -> AppResult<Vec<Value>> {
     let Some(entry) = linked(conn, account, id)? else {
         return Ok(Vec::new());
@@ -361,7 +361,7 @@ pub(in crate::ipc) fn api_files(
         .map(|(index, file)| {
             let mut data = json!({
                 "idx":index,"type":file.mime,"size":file.size,
-                "url":format!("http://127.0.0.1:{port}/api/v1/media/chat-{}",file.handle)
+                "url":format!("{origin}/api/v1/media/chat-{}",file.handle)
             });
             api_image_id(conn, &file.handle, &mut data)?;
             if file.live {data["live"] = json!(true);}

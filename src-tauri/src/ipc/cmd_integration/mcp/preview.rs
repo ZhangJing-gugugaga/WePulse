@@ -92,7 +92,7 @@ fn image(state: &AppState, api: &Service, id: &str, expected: &str) -> Result<Va
 pub(super) fn attach(state: &AppState, api: &Service, data: &mut Value) -> Vec<Value> {
     let mut blocks = Vec::new();
     let mut skipped = Vec::new();
-    let prefix = format!("http://127.0.0.1:{}/api/v1/media/", api.port);
+    let prefix = format!("{}/api/v1/media/", api.origin());
     let files = data
         .get("media")
         .and_then(Value::as_array)

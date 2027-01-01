@@ -951,6 +951,8 @@ fn official_python_mcp_client() {
     probe_official_client(&state, &mut api, "granted");
     api.remote = remote::Remote::new(vec!["cdn.example".into()]).unwrap();
     probe_official_client(&state, &mut api, "remote");
+    api.lan = Some(lan::loopback_fixture());
+    probe_official_client(&state, &mut api, "https");
 }
 
 fn probe_official_client(state: &AppState, api: &mut Service, mode: &str) {
@@ -968,7 +970,13 @@ fn probe_official_client(state: &AppState, api: &mut Service, mode: &str) {
         .stdin(Stdio::piped())
         .spawn()
         .unwrap();
-    writeln!(process.stdin.take().unwrap(), "{}", api.token.lock().unwrap()).unwrap();
+    {
+        let mut stdin = process.stdin.take().unwrap();
+        writeln!(stdin, "{}", api.token.lock().unwrap()).unwrap();
+        if let Some(session) = &api.lan {
+            stdin.write_all(session.certificate.as_bytes()).unwrap();
+        }
+    }
     let started = Instant::now();
     while process.try_wait().unwrap().is_none() {
         if started.elapsed() > Duration::from_secs(120) {
@@ -977,14 +985,12 @@ fn probe_official_client(state: &AppState, api: &mut Service, mode: &str) {
             panic!("MCP 客户端未按时退出");
         }
         match listener.accept() {
-            Ok((mut stream, peer)) => {
-                assert!(peer.ip().is_loopback());
+            Ok((stream, peer)) => {
+                assert!(peer.ip().is_loopback() && api.allows(peer.ip()));
                 stream.set_nonblocking(false).unwrap();
                 stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
                 stream.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
-                if let Err((status, code)) = api.serve(&mut stream, state) {
-                    let _ = reply(&mut stream, status, &json!({"code":code}));
-                }
+                api.connection(stream, state);
             }
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                 std::thread::sleep(Duration::from_millis(10));

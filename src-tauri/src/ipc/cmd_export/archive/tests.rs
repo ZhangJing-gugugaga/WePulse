@@ -246,7 +246,7 @@ fn choose_attachments_without_dropping_messages_or_extending_api_access() {
         let (id, handle):(i64,String) = db.query_row(
             "SELECT msg.id,m.handle FROM msg,library_media m WHERE msg.server_id='504' AND substr(content,1,4)=X'25504446'",
             [],|r| Ok((r.get(0)?,r.get(1)?)))?;
-        assert!(links::api_files(db, "a", id, 8888)?.is_empty());
+        assert!(links::api_files(db, "a", id, "http://127.0.0.1:8888")?.is_empty());
         assert!(links::api_bytes(db, "a", &handle).is_err());
         Ok((id,handle))
     }).unwrap();

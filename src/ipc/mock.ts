@@ -2308,7 +2308,7 @@ const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K>
   library_media: ()=>new ArrayBuffer(0),
   library_transcribe: ()=>{throw makeAppError('INVALID_ARG','离线听写需要 Windows 客户端');},
   library_voice_relay: ()=>{throw makeAppError('INVALID_ARG','中转转写需要 Windows 客户端');},
-  library_integration: ({filter})=>({current:'demo',filter:filter??{mode:'all'},mutedCount:Number(hasDirectory&&demoAlerts.mute.groupValue===false
+  library_integration: ({action,filter})=>({current:'demo',interfaces:action==='interfaces'?[{host:'192.168.30.8',prefix:24},{host:'10.0.0.8',prefix:24}]:undefined,filter:filter??{mode:'all'},mutedCount:Number(hasDirectory&&demoAlerts.mute.groupValue===false
     &&!demoAlerts.mute.pushMuted&&!demoAlerts.mute.pushExceptions.includes('g-dev')),running:false,port:5031,push:false,archives:false,directory:false,chatMedia:false,mediaHosts:[],connections:0}),
   app_lock: ({action,password,newPassword})=>{
     if(action==='set'||action==='disable'||action==='password'){

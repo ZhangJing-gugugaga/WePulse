@@ -1,4 +1,4 @@
-//! 临时媒体链接。只有用户逐个授权的 HTTPS 主机可以访问，访问令牌只用于回环请求。
+//! 临时媒体链接。只访问逐个授权的 HTTPS 主机，不转发 WePulse 访问令牌。
 use super::*;
 use std::net::{IpAddr, ToSocketAddrs};
 use url::Url;
@@ -118,7 +118,7 @@ impl Remote {
             },
         );
         Ok(
-            json!({"url":format!("http://127.0.0.1:{}/api/v1/media/proxy/{id}",api.port),
+            json!({"url":format!("{}/api/v1/media/proxy/{id}",api.origin()),
             "expires_in":TTL.as_secs()}),
         )
     }

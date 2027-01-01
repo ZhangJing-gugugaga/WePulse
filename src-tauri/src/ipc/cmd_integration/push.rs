@@ -266,7 +266,7 @@ impl Drop for Subscription<'_> {
 pub(super) fn subscribe(
     api: &Service,
     state: &AppState,
-    stream: &mut TcpStream,
+    stream: &mut impl Write,
     args: Value,
 ) -> ResultApi<()> {
     let mut sub = Subscription::open(api, state, &args)?;

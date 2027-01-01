@@ -1,4 +1,4 @@
-//! 用户手动启动的本机只读接口。仅绑定回环，令牌按进程生成，不写入日志或 URL。
+//! 用户手动启动的只读接口。默认绑定回环，局域网须另行确认设备且只接受 HTTPS。
 //! 账号/选群变化后终止旧服务。锁定立即断开流连接，并拒绝后续资料请求。
 use crate::{
     config::keys,
@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 use std::{
     collections::HashMap,
     io::{Read, Write},
-    net::{Shutdown, TcpListener, TcpStream},
+    net::{IpAddr, Ipv4Addr, Shutdown, TcpListener, TcpStream},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex,
@@ -25,6 +25,7 @@ use uuid::Uuid;
 
 mod archive;
 mod directory;
+mod lan;
 mod mcp;
 mod push;
 mod query;
@@ -45,6 +46,7 @@ const LARGE: Error = (413, "HTTP_API_BODY_TOO_LARGE");
 pub(crate) struct Service {
     account: String,
     port: u16,
+    lan: Option<lan::Session>,
     push: bool,
     archives: bool,
     directory: bool,
@@ -65,6 +67,7 @@ impl Service {
         Self {
             account,
             port,
+            lan: None,
             push,
             archives: false,
             directory: false,
@@ -77,6 +80,18 @@ impl Service {
             filter: Default::default(),
             clients: Mutex::default(),
         }
+    }
+    fn host(&self) -> Ipv4Addr {
+        self.lan.as_ref().map_or(Ipv4Addr::LOCALHOST, |s| s.host)
+    }
+    fn origin(&self) -> String {
+        let scheme = if self.lan.is_some() { "https" } else { "http" };
+        format!("{scheme}://{}:{}", self.host(), self.port)
+    }
+    fn allows(&self, peer: IpAddr) -> bool {
+        self.lan
+            .as_ref()
+            .map_or_else(|| peer.is_loopback(), |s| peer == s.peer)
     }
     fn check(&self, state: &AppState) -> ResultApi<()> {
         if !self.active.load(Ordering::Acquire)
@@ -108,7 +123,7 @@ impl Service {
     }
     fn accept(self: Arc<Self>, listener: TcpListener, app: tauri::AppHandle) {
         while self.active.load(Ordering::Acquire) {
-            let (mut stream, addr) = match listener.accept() {
+            let (stream, addr) = match listener.accept() {
                 Ok(pair) => pair,
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                     std::thread::sleep(Duration::from_millis(45));
@@ -117,7 +132,7 @@ impl Service {
                 Err(_) => break,
             };
             // Windows 接受的连接会继承监听端的非阻塞模式。工作线程需要等到分段请求到齐。
-            if !addr.ip().is_loopback()
+            if !self.allows(addr.ip())
                 || stream.set_nonblocking(false).is_err()
                 || stream
                     .set_read_timeout(Some(Duration::from_secs(4)))
@@ -148,9 +163,7 @@ impl Service {
                 .name("local-query".into())
                 .spawn(move || {
                     let state = app.state::<AppState>();
-                    if let Err((status, code)) = api.serve(&mut stream, &state) {
-                        let _ = reply(&mut stream, status, &json!({"code":code}));
-                    }
+                    api.connection(stream, &state);
                     if let Ok(mut clients) = api.clients.lock() {
                         clients.remove(&id);
                     }
@@ -164,9 +177,30 @@ impl Service {
         }
         self.close();
     }
-    fn serve(&self, stream: &mut TcpStream, state: &AppState) -> ResultApi<()> {
+    fn connection(&self, mut stream: TcpStream, state: &AppState) {
+        if let Some(lan) = &self.lan {
+            let Ok(mut tls) = rustls::ServerConnection::new(lan.config.clone()) else {
+                return;
+            };
+            let mut encrypted = rustls::Stream::new(&mut tls, &mut stream);
+            self.respond(&mut encrypted, state);
+            encrypted.conn.send_close_notify();
+            let _ = encrypted.flush();
+        } else {
+            self.respond(&mut stream, state);
+        }
+    }
+    fn respond(&self, stream: &mut (impl Read + Write), state: &AppState) {
+        if let Err((status, code)) = self.serve(stream, state) {
+            let _ = reply(stream, status, &json!({"code":code}));
+        }
+    }
+    fn serve(&self, stream: &mut (impl Read + Write), state: &AppState) -> ResultApi<()> {
         let req = read_request(stream, self)?;
         if req.path == "/health" || req.path == "/api/v1/health" {
+            if self.lan.is_some() {
+                self.check(state)?;
+            }
             return reply(stream, 200, &json!({"ok":true,"app":"WePulse"}));
         }
         self.check(state)?;
@@ -193,7 +227,7 @@ impl Service {
     }
 }
 
-fn reply(stream: &mut TcpStream, status: u16, value: &Value) -> ResultApi<()> {
+fn reply(stream: &mut impl Write, status: u16, value: &Value) -> ResultApi<()> {
     let body = if status == 202 {
         Vec::new()
     } else {
@@ -224,7 +258,7 @@ struct Request {
     path: String,
     args: Value,
 }
-fn read_request(stream: &mut TcpStream, api: &Service) -> ResultApi<Request> {
+fn read_request(stream: &mut impl Read, api: &Service) -> ResultApi<Request> {
     let mut data = Vec::with_capacity(4096);
     let start = Instant::now();
     let mut chunk = [0u8; 4096];
@@ -277,13 +311,13 @@ fn read_request(stream: &mut TcpStream, api: &Service) -> ResultApi<Request> {
                 _ => {}
             }
         }
-        if !["127.0.0.1", "localhost"]
-            .iter()
-            .any(|h| host.is_some_and(|v| v.eq_ignore_ascii_case(&format!("{h}:{}", api.port))))
-        {
+        if !host.is_some_and(|v| {
+            v == format!("{}:{}", api.host(), api.port)
+                || (api.lan.is_none() && v.eq_ignore_ascii_case(&format!("localhost:{}", api.port)))
+        }) {
             return Err((403, "HTTP_API_HOST_DENIED"));
         }
-        if !matches!(target.as_str(), "/health" | "/api/v1/health") {
+        if api.lan.is_some() || !matches!(target.as_str(), "/health" | "/api/v1/health") {
             let key = auth.and_then(|v| v.strip_prefix(b"Bearer ")).ok_or(AUTH)?;
             let secret = api.token.lock().map_err(|_| AUTH)?;
             if !bool::from(key.ct_eq(secret.as_bytes())) {
@@ -371,6 +405,7 @@ pub fn library_integration(
     directory: Option<bool>,
     chat_media: Option<bool>,
     media_hosts: Option<Vec<String>>,
+    lan: Option<lan::Options>,
     filter: Option<push::Filter>,
     current: Option<String>,
 ) -> AppResult<Value> {
@@ -391,7 +426,21 @@ pub fn library_integration(
     let account = state.account();
     let profile = super::cmd_preferences::token(&account);
     match action.as_str() {
-        "status" => {}
+        "status" | "interfaces" => {}
+        "copyCertificate" => {
+            let api = slot.as_ref().ok_or_else(|| invalid("请先启动局域网服务"))?;
+            api.check(&state)
+                .map_err(|_| invalid("当前会话无法使用接口"))?;
+            let session = api
+                .lan
+                .as_ref()
+                .ok_or_else(|| invalid("本机模式不需要证书"))?;
+            window
+                .app_handle()
+                .clipboard()
+                .write_text(session.certificate.as_str())
+                .map_err(|_| invalid("无法写入剪贴板"))?;
+        }
         "filter" => {
             filter.ok_or_else(|| invalid("请选择订阅范围"))?.save(
                 &state,
@@ -412,10 +461,7 @@ pub fn library_integration(
             window
                 .app_handle()
                 .clipboard()
-                .write_text(format!(
-                    "http://127.0.0.1:{}/api/v1/push/messages?{query}",
-                    api.port
-                ))
+                .write_text(format!("{}/api/v1/push/messages?{query}", api.origin()))
                 .map_err(|_| invalid("无法写入剪贴板"))?;
         }
         "stop" => {
@@ -429,6 +475,12 @@ pub fn library_integration(
                 return Err(invalid("端口应在 1024 到 65535 之间"));
             }
             let mut service = Service::new(state.account(), port, push.unwrap_or(false));
+            if let Some(options) = lan {
+                if current.as_deref() != Some(profile.as_str()) || service.account != account {
+                    return Err(invalid("请重新打开接口设置并核对本次共享的账号"));
+                }
+                service.lan = Some(options.open(&lan::interfaces()?)?);
+            }
             if service.push {
                 if current.as_deref() != Some(profile.as_str()) || service.account != account {
                     return Err(invalid("请重新打开接口设置并核对当前账号的订阅范围"));
@@ -450,7 +502,7 @@ pub fn library_integration(
             {
                 return Err(invalid("请先选择已授权的微信会话"));
             }
-            let listener = TcpListener::bind(("127.0.0.1", port))
+            let listener = TcpListener::bind((api.host(), port))
                 .map_err(|_| invalid("端口已被占用或不可用，请更换端口"))?;
             listener.set_nonblocking(true)?;
             let worker = api.clone();
@@ -484,6 +536,13 @@ pub fn library_integration(
     } else {
         json!({"running":false,"port":5031,"push":false,"archives":false,"directory":false,"chatMedia":false,"mediaHosts":[],"connections":0})
     };
+    if action == "interfaces" {
+        result["interfaces"] = json!(lan::interfaces()?);
+    }
+    if let Some(session) = slot.as_ref().and_then(|a| a.lan.as_ref()) {
+        result["lan"] =
+            json!({"host":session.host,"peer":session.peer,"fingerprint":session.fingerprint});
+    }
     result["filter"] = json!(push::Filter::load(&state, &account)?);
     result["mutedCount"] = json!(super::cmd_preferences::muted_for_push(&state, &account)?.len());
     result["current"] = json!(profile);

@@ -137,7 +137,7 @@ fn public_media_through_loopback() {
     for (route, url, expected) in [
         (
             "remote/image",
-            "https://www.python.org/static/community_logos/python-logo-only.png",
+            "https://www.python.org/static/community_logos/python-logo.png",
             "image/png",
         ),
         ("remote/favicon", "https://www.python.org/", "image/"),

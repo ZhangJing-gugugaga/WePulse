@@ -563,7 +563,7 @@ fn call(state: &AppState, api: &Service, params: &Value) -> ResultApi<Value> {
             let md5 = args["md5"].as_str().ok_or(INVALID)?;
             let (id, mime) = archive::image(state, api, md5)?;
             Ok(json!({"type":mime,"md5":md5.to_ascii_lowercase(),
-                "url":format!("http://127.0.0.1:{}/api/v1/media/{id}",api.port)}))
+                "url":format!("{}/api/v1/media/{id}",api.origin())}))
         }
         "sns/self" => archive::self_info(state, api),
         "sns/article-thumb" => {

@@ -1217,6 +1217,22 @@ with zipfile.ZipFile(file) as z:
     await mutes.getByText('桌面通知例外 · 1').waitFor();
     assert.deepEqual(await readMute(p),savedMute);
     await click(p,'接口与集成');
+    const localMode=p.getByRole('button',{name:'仅本机',exact:true});
+    await localMode.waitFor();
+    assert.equal(await localMode.getAttribute('aria-pressed'),'true');
+    await click(p,'局域网设备');
+    await p.locator('.lb-network').getByText('刷新地址').waitFor();
+    if(await p.getByLabel('对方设备').isVisible()){
+      await p.getByLabel('对方设备').fill('127.0.0.1');
+      await click(p,'核对局域网访问');
+      const review=p.getByRole('dialog',{name:'核对局域网访问'});
+      await click(review,'确认并启动 HTTPS');
+      await review.getByRole('alert').filter({hasText:'同一网段'}).waitFor();
+      await click(review,'返回修改');
+      console.log('PASS native LAN rejects loopback peer before binding');
+    }else await p.getByText(/未找到可用的内网地址/).waitFor();
+    await localMode.click();
+    await p.getByText('http://127.0.0.1:5031/api/v1',{exact:true}).waitFor();
     const api=net.createServer();
     api.listen(0,'127.0.0.1');await once(api,'listening');
     const localPort=api.address().port;
@@ -1266,6 +1282,7 @@ with zipfile.ZipFile(file) as z:
     await sleep(250);
     await assert.rejects(fetch(origin+'/health'));
     console.log('PASS native start, unauthenticated read denied, stop closes port');
+    assert.equal(await permissions.getByRole('checkbox',{checked:true}).count(),0);
     assert.equal(await remotePermission.isChecked(),false);
     await remotePermission.check();
     assert.equal(await hostNames.inputValue(),'');

@@ -348,7 +348,7 @@ fn lookup(state: &AppState, api: &Service, args: &Value, kind: &str) -> ResultAp
                 }
             }
             if include_media && matches!(m.type_code,3|34|43|47|62) {
-                let files=cmd_export::archive::links::api_files(conn,&api.account,m.id,api.port)?;
+                let files=cmd_export::archive::links::api_files(conn,&api.account,m.id,&api.origin())?;
                 if let Some(first)=files.first(){ item["mediaUrl"]=first["url"].clone(); }
                 item["media"]=Value::Array(files);
             }

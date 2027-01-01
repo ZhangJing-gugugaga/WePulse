@@ -1,6 +1,7 @@
 """Exercise the authenticated WePulse loopback API with the official MCP client."""
 import asyncio
 import base64
+import ssl
 import sys
 from datetime import timedelta
 
@@ -13,8 +14,11 @@ async def probe():
     # The Rust fixture sends its temporary credential over stdin, never via a URL.
     secret = sys.stdin.readline().strip()
     assert secret
-    url = f"http://127.0.0.1:{int(sys.argv[1])}/mcp"
+    scheme = "https" if sys.argv[2] == "https" else "http"
+    url = f"{scheme}://127.0.0.1:{int(sys.argv[1])}/mcp"
+    trust = ssl.create_default_context(cadata=sys.stdin.read()) if scheme == "https" else True
     async with httpx.AsyncClient(
+        verify=trust,
         trust_env=False,
         follow_redirects=False,
         headers={"Authorization": f"Bearer {secret}"},
@@ -31,7 +35,7 @@ async def probe():
                 assert "wechat.chat.search_messages" in names
                 assert "wechat.chat.send_text" not in names
                 granted = sys.argv[2] != "default"
-                remote = sys.argv[2] == "remote"
+                remote = sys.argv[2] in ("remote", "https")
                 assert ("wechat.media.get_avatar_url" in names) == granted
                 assert ("wechat.moments.list_timeline" in names) == granted
 
@@ -203,7 +207,7 @@ async def probe():
                 )
                 assert not hidden.isError and hidden.structuredContent["count"] == 0
                 assert checked == names, (names - checked, checked - names)
-                print(f"PASS MCP {hello.protocolVersion}: invoked {len(checked)}/{len(names)} read-only tools, pagination, scope")
+                print(f"PASS MCP {hello.protocolVersion} ({sys.argv[2]}): invoked {len(checked)}/{len(names)} read-only tools, pagination, scope")
 
 
 if __name__ == "__main__":

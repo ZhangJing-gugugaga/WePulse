@@ -301,6 +301,12 @@ html[data-pale=false] .library-root{--lib-soft:color-mix(in oklab,var(--lib-bg) 
 .lb-choices input,.lb-alert-options>section>label input{width:16px;height:16px;flex:none}
 .lb-integration{overflow-anchor:none}
 .lb-server form{display:grid;justify-items:start;gap:18px;max-width:720px}
+.lb-network{display:flex;flex-wrap:wrap;align-items:center;gap:10px 20px;min-width:0}
+.lb-network .lb-tabs{margin:0}
+.lb-network input:not([type]){width:158px;font-variant-numeric:tabular-nums}
+.lb-network small{flex-basis:100%;color:var(--lib-muted);line-height:1.6}
+.lb-integration .lb-dialog p{overflow-wrap:anywhere}
+.lb-fingerprint{display:block;user-select:all;overflow-wrap:anywhere;margin:0 0 12px;font:14px/1.65 Consolas,monospace}
 .lb-permissions{display:grid;gap:4px;width:100%;background:var(--lib-soft);padding:16px 20px;border-radius:14px}
 .lb-permissions strong{margin-bottom:4px}
 .lb-permissions label{min-height:32px;cursor:pointer;line-height:1.5}

@@ -2,6 +2,8 @@
 
 ## 本机接口
 
+- 可选局域网访问对照 [Alpha 免费功能表](https://github.com/Alpha-zua/alpha-releases/tree/v0.5.0)。用已有 Windows 0.62.2 的 [NetworkInformation](https://learn.microsoft.com/uwp/api/windows.networking.connectivity.networkinformation.gethostnames) 获取地址和前缀。HTTPS 沿用 [rustls 0.23.48](https://docs.rs/rustls/0.23.48/rustls/struct.ServerConfig.html)（Apache-2.0、ISC 或 MIT）和 ring，按 [rcgen 0.14.12 的自签示例](https://github.com/rustls/rcgen/blob/v0.14.12/examples/simple.rs)创建临时证书，用 time 0.3.55 限制有效期。rcgen 和 time 均为 MIT 或 Apache-2.0。无需安装证书服务或外部运行时。
+
 - OpenCode Go 预设对照 [Go 官方说明](https://opencode.ai/console/go) 和 [models.dev 的 Kimi K3 接口](https://github.com/anomalyco/models.dev/blob/HEAD/providers/opencode-go/models/kimi-k3.toml)。使用 WePulse 自身的客户端标识和随机会话编号。CLIProxyAPI 的本机地址参考[配置样例](https://github.com/router-for-me/CLIProxyAPI/blob/HEAD/config.example.yaml)与[路由](https://github.com/router-for-me/CLIProxyAPI/blob/HEAD/internal/api/server_routes.go)。均复用 Chat Completions、reqwest 和已有 uuid 依赖，未内置或启动外部代理。
 
 - 见[接口文档](LOCAL-API.md)。HTTP 请求头用 httparse 1.10.1（MIT 或 Apache-2.0），查询参数用 url 2.5.9（MIT 或 Apache-2.0），令牌比较用 subtle 2.6.1（BSD-3-Clause）。三者均已在锁文件中。服务不依赖外部运行时。

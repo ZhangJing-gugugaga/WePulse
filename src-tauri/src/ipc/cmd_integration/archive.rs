@@ -129,7 +129,7 @@ fn rows(state: &AppState, api: &Service, path: &str, args: &Value) -> ResultApi<
                         *f=json!({"idx":i,"type":f["mime"],"size":f["size"]});
                         if live { f["live"]=json!(true); }
                         if media{
-                            f["url"]=json!(format!("http://127.0.0.1:{}/api/v1/media/{id}",api.port));
+                            f["url"]=json!(format!("{}/api/v1/media/{id}",api.origin()));
                             cmd_export::archive::links::api_image_id(db,&id,f)?;
                         }
                     }
@@ -194,7 +194,7 @@ pub(super) fn image(state: &AppState, api: &Service, md5: &str) -> ResultApi<(St
 }
 
 pub(super) fn avatar_url(api: &Service, handle: &str) -> String {
-    format!("http://127.0.0.1:{}/api/v1/media/avatar-{handle}", api.port)
+    format!("{}/api/v1/media/avatar-{handle}", api.origin())
 }
 
 // 只有发过可见消息的群成员或另行授权的群名单成员才可由接口定位。
@@ -278,7 +278,7 @@ pub(super) fn attachment(state: &AppState, api: &Service, id: &str) -> ResultApi
 pub(super) fn download(
     state: &AppState,
     api: &Service,
-    stream: &mut TcpStream,
+    stream: &mut impl Write,
     req: Request,
 ) -> ResultApi<()> {
     api.check(state)?;

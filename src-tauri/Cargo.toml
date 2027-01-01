@@ -37,6 +37,10 @@ sha2 = "=0.10.9"
 httparse = "=1.10.1"
 url = "=2.5.9"
 subtle = "=2.6.1"
+# 局域网 HTTPS 复用更新器的 rustls / ring，仅启动时在内存生成临时证书。
+rustls = { version = "=0.23.48", default-features = false, features = ["std", "ring", "tls12"] }
+rcgen = { version = "=0.14.12", default-features = false, features = ["ring", "pem", "zeroize"] }
+time = { version = "=0.3.55", default-features = false, features = ["std"] }
 pbkdf2 = "=0.12.2"
 zstd = "=0.13.3"
 zip = { version = "=8.6.0", default-features = false, features = ["deflate-flate2"] }
@@ -65,6 +69,7 @@ winreg = { version = "=0.56.0", features = ["transactions"] }
 windows-version = "=0.1.7"
 windows-future = "=0.3.2"
 windows = { version = "=0.62.2", features = [
+  "Networking_Connectivity",
   "UI_Notifications",
   "Graphics_Imaging",
   "Storage_Streams",
