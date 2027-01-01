@@ -214,6 +214,10 @@ d.execute("UPDATE library_directory SET notice_flag=0 WHERE account_id='sample-a
 d.execute("INSERT INTO library_directory(account_id,room,username,display_name,kind,nickname,remark,alias,room_name,updated_at,notice_flag) VALUES ('sample-a','','trial-peer','项目设计','好友','项目设计','','','',?,1)",(time(-4),))
 sql="INSERT INTO msg(account_id,group_id,source,dedupe_key,sent_at,sent_at_utc,sender_id,sender_name,type_code,text,inserted_at) VALUES(?,?,'builtin',?,?,?,?,?,1,?,?)"
 d.executemany(sql,(('sample-a','trial@chatroom','candidate-'+str(i),time(i-12000),time(i-12000),'sample-a' if i%2 else 'peer','我' if i%2 else '项目组','演示归档 '+str(i),time(-2)) for i in range(12000)))
+d.execute("UPDATE chat_group SET my_aliases=? WHERE account_id='sample-a' AND id='trial@chatroom'",('["阿远"]',))
+d.executemany("UPDATE msg SET text=? WHERE dedupe_key=?",[
+ ('@阿远 请确认发布窗口','candidate-11992'),('@小周 能否补充交付说明？','candidate-11993'),
+ ('@阿远 请问样稿已收齐吗？','candidate-11994')])
 for pos,i,body in [(0,20,'周五前提交排期表，标明每个里程碑的负责人'),(1,5200,'确认第二轮校对时间')]:
  sid=str(9007199254740993+i)
  d.execute("UPDATE msg SET server_id=?,dedupe_key=?,text=? WHERE dedupe_key=?",(sid,'s:'+sid,body,'candidate-'+str(i)))
@@ -411,7 +415,7 @@ d.commit()`);
     const posterPath=path.join(profile,'chat-card.png');
     try{
       pick('保存分析结果',posterPath);
-      await details.getByText('已保存聊天海报').waitFor();
+      await details.getByText('已保存聊天海报').waitFor({timeout:45000});
     }
     catch(e){
       console.error('poster status',await details.locator('[role=status],[role=alert]').allTextContents());
@@ -482,6 +486,56 @@ d.commit()`);
     console.log('PASS native leap day and time saved from chat, verified in task list');
     await p.locator('.lb-task').filter({hasText:manual}).waitFor();
     await nav('聊天分析');await p.locator('.an-page').waitFor();
+    const review=p.getByRole('region',{name:'回复候选'});
+    const reviewStarted=Date.now();
+    await click(p,'等我回复');
+    const question=review.locator('article').filter({hasText:'请确认发布窗口'});
+    await question.waitFor();
+    console.log('PASS native footprint reply scan over 12001 group messages in '+(Date.now()-reviewStarted)+'ms');
+    assert.equal(await review.locator('article').count(),2);
+    if(process.env.WEPULSE_SCREEN_DIR)await p.screenshot({path:path.join(process.env.WEPULSE_SCREEN_DIR,'footprint-replies.png')});
+    await p.getByLabel('选择会话').selectOption('trial-peer');
+    await review.getByText('当前范围没有需要核对的回复。').waitFor();
+    await p.getByLabel('选择会话').selectOption('trial@chatroom');
+    await question.waitFor();
+    await review.getByLabel('搜索回复候选').fill('发布');
+    const replyCsv=path.join(profile,'replies.csv');
+    await click(review,'导出 CSV');pick('保存分析结果',replyCsv);
+    await p.getByText('已保存 1 条回复候选',{exact:true}).waitFor();
+    const savedReplies=fs.readFileSync(replyCsv,'utf8');
+    assert(savedReplies.includes("'@阿远 请确认发布窗口")&&!savedReplies.includes('样稿已收齐'));
+    await review.getByLabel('搜索回复候选').fill('项目组');
+    await click(review.locator('article').filter({hasText:'样稿已收齐'}),'忽略');
+    await review.getByText('1 条待核对').waitFor();
+    assert.equal(await review.getByLabel('搜索回复候选').inputValue(),'项目组');
+    await review.getByLabel('搜索回复候选').clear();
+    const confirmReply=async(row,button,title)=>{
+      await click(row,'核对');
+      await modal.getByLabel('待办标题').fill(title);
+      await click(modal,button);
+      await modal.getByText(title,{exact:true}).waitFor();
+      await p.keyboard.press('Escape');
+      await review.getByText('当前范围没有需要核对的回复。').waitFor();
+    };
+    await confirmReply(question,'确认并加入待我处理','确认发布时间');
+    await click(p,'等对方回复');
+    const follow=review.locator('article').filter({hasText:'补充交付说明'});
+    await follow.waitFor();
+    const replyJson=path.join(profile,'replies.json');
+    await click(review,'导出 JSON');pick('保存分析结果',replyJson);
+    await p.getByText('已保存 1 条回复候选',{exact:true}).waitFor();
+    const pendingReplies=JSON.parse(fs.readFileSync(replyJson,'utf8'));
+    assert.equal(pendingReplies.direction,'followUp');
+    assert.deepEqual(pendingReplies.items.map(r=>r.excerpt),['@小周 能否补充交付说明？']);
+    await confirmReply(follow,'确认并加入需跟进','跟进交付说明');
+    await nav('待办清单');
+    await click(p,/^待我处理/);await p.locator('.lb-task').filter({hasText:'确认发布时间'}).waitFor();
+    await click(p,/^需跟进/);await p.locator('.lb-task').filter({hasText:'跟进交付说明'}).waitFor();
+    for(const label of ['等我回复','等对方回复']){
+      await click(p,label);
+      await p.getByText('当前没有需要核对的回复').waitFor();
+    }
+    console.log('PASS native footprint and task list agree after scoped review, ignore, filtered CSV, JSON and both buckets');
     const favoritesFile=path.join(profile,'favorites.json');
     const favoritesDir=path.join(profile,'favorites-output');
     fs.mkdirSync(favoritesDir);

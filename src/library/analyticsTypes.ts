@@ -6,7 +6,10 @@ export interface AnalyticsQuery {
   to?: string;
   excluded: string[];
   yearReview?: boolean;
+  repliesOnly?: boolean;
 }
+export type ReplyItem = Pick<TimelineItem, 'id'|'groupId'|'name'|'sender'|'at'|'excerpt'>;
+export type ReplyList = { total:number; items:ReplyItem[] };
 export interface ResponseTime {
   count: number;
   seconds: number;
@@ -71,6 +74,7 @@ export interface AnalyticsReport {
   phrases: {text: string; count: number; id: number}[];
   phraseTruncated: boolean;
   timeline: TimelineItem[];
+  replies?: { mine:ReplyList; followUp:ReplyList };
   tasks: {active: number; done: number; followUp: number};
 }
 export type AnalyticsFormat = 'csv' | 'json' | 'png' | 'webm';

@@ -46,6 +46,8 @@ pub struct AnalyticsQuery {
     excluded: Vec<String>,
     #[serde(default)]
     year_review: bool,
+    #[serde(default)]
+    replies_only: bool,
 }
 
 #[derive(Default, Serialize)]
@@ -127,6 +129,42 @@ struct Tasks {
     follow_up: u64,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ReplyItem {
+    id: i64,
+    group_id: String,
+    name: String,
+    sender: String,
+    at: i64,
+    excerpt: String,
+}
+
+#[derive(Default, Serialize)]
+struct ReplyList {
+    total: usize,
+    items: Vec<ReplyItem>,
+}
+
+impl ReplyList {
+    fn add(&mut self, item: ReplyItem) {
+        const LIMIT: usize = 500;
+        self.total += 1;
+        let i = self.items.partition_point(|r| (r.at, r.id) > (item.at, item.id));
+        if i < LIMIT {
+            self.items.insert(i, item);
+            self.items.truncate(LIMIT);
+        }
+    }
+}
+
+#[derive(Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Replies {
+    mine: ReplyList,
+    follow_up: ReplyList,
+}
+
 #[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AnalyticsReport {
@@ -154,6 +192,8 @@ pub struct AnalyticsReport {
     phrases: Vec<Phrase>,
     phrase_truncated: bool,
     timeline: Vec<TimelineItem>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    replies: Option<Replies>,
     tasks: Tasks,
     #[serde(skip_serializing_if = "Option::is_none")]
     annual: Option<annual::Review>,
@@ -305,8 +345,35 @@ fn aggregate(
         }
     }
 
-    let everyone = ["所有人".to_string(), "全体成员".to_string()];
     let mut report = AnalyticsReport::default();
+    if query.replies_only {
+        if query.scope != Scope::Footprint || query.year_review {
+            return Err(invalid("请从联络足迹核对回复。"));
+        }
+        let mut replies = Replies::default();
+        for (group, (name, names)) in &available {
+            // 日期限制提问时间。保留截止日后的回答，只需读取各会话最近的有效文字。
+            crate::store::message_repo::visit_replies(
+                conn, account, group, names, Some(&start), None,
+                |row, side| {
+                    if row.sent_at_utc >= end { return; }
+                    let Some(time) = util::parse_iso_utc(&row.sent_at_utc) else { return };
+                    let list = match side {
+                        crate::domain::reply::ReplyDirection::Mine => &mut replies.mine,
+                        crate::domain::reply::ReplyDirection::FollowUp => &mut replies.follow_up,
+                    };
+                    list.add(ReplyItem {
+                        id: row.id, group_id: row.group_id, name: name.clone(),
+                        sender: row.sender_name.unwrap_or_default(), at: time.timestamp(),
+                        excerpt: row.text.trim().chars().take(160).collect(),
+                    });
+                },
+            )?;
+        }
+        report.replies = Some(replies);
+        return signed(report, account, query);
+    }
+    let everyone = ["所有人".to_string(), "全体成员".to_string()];
     let mut people = HashMap::<String, Contact>::new();
     let mut members = HashMap::<String, Member>::new();
     let mut phrases = HashMap::<String, (u64, i64)>::new();
@@ -535,6 +602,10 @@ fn aggregate(
             }
         }
     }
+    signed(report, account, query)
+}
+
+fn signed(mut report: AnalyticsReport, account: &str, query: &AnalyticsQuery) -> AppResult<AnalyticsReport> {
     let mut digest = Sha256::new();
     digest.update(account.as_bytes());
     digest.update(serde_json::to_vec(query)?);

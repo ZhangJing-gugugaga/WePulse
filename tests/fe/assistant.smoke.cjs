@@ -30,6 +30,31 @@ async function run() {
       }), name);
     };
     await p.goto('/?win=library&mock=panel');
+    await p.locator('.lb-session-list button').filter({hasText:'开发群'}).first().click();
+    await button('会话内搜索').click();
+    const kind=p.getByLabel('消息类型');
+    await kind.selectOption('photo');
+    await button('打开 AI 助手').waitFor();
+    assert.equal(await button('总结会话').count(),0);
+    await kind.selectOption('all');
+    await p.getByLabel('检索正文').fill('演示吗');
+    await button('选择日期').click();
+    const today=await p.evaluate(()=>new Date().toLocaleDateString('sv-SE'));
+    for(const name of ['开始日期','结束日期']){
+      await button(name).click();
+      const dialog=p.getByRole('dialog',{name});
+      await dialog.getByLabel('手动输入日期').fill(today);
+      await dialog.getByLabel('手动输入日期').press('Enter');
+    }
+    await button('总结会话').click();
+    const confirm=p.getByRole('alertdialog');
+    await confirm.getByText('开发群 · '+today+' 至 '+today+' · 含「演示吗」',{exact:true}).waitFor();
+    await focused(confirm.getByRole('button',{name:'取消'}));
+    await key('Escape');
+    await confirm.waitFor({state:'hidden'});
+    assert.equal(await p.getByLabel('只看含关键词的原话').inputValue(),'演示吗');
+    assert.equal(await p.locator('.as-turn').count(),0);
+    console.log('PASS chat summary carries dates and keyword, asks before sending, avoids broadening type filters');
     await button('AI 助手').click();
     const question = p.getByLabel('向聊天记录提问');
     const sessions = button('选择群聊或私聊');

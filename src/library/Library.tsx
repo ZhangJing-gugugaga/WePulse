@@ -13,6 +13,7 @@ import { Security } from './Security';
 import { Directory } from './Directory';
 import { Chat } from './Chat';
 import { TaskList } from './TaskList';
+import type { AssistantScope } from './assistantTypes';
 import './library.css';
 import './materials.css';
 
@@ -27,7 +28,7 @@ const areas = [['tasks','待办清单',ListChecks],['chats','聊天记录',Messa
   ...pageKeys.map(k=>[k,optionalPages[k],pageIcons[k]] as const)] as const;
 
 type Snapshot = {config:ConfigView; catalog:LibraryConversation[]; groups:GroupView[]};
-type Jump = {area:LibraryArea; group?:string; anchor?:number; serial:number;entryId?:string;keyword?:string;searches?:boolean};
+type Jump = {area:LibraryArea; group?:string; anchor?:number; serial:number;entryId?:string;keyword?:string;searches?:boolean;summary?:AssistantScope};
 
 export default function Library(){
   const [snapshot,setSnapshot]=useState<Snapshot>();
@@ -128,16 +129,18 @@ export default function Library(){
       !snapshot?<Loading/>:<Suspense fallback={<Loading/>}>
         {area==='moments'||area==='favorites'||area==='files'?<Archive onMediaChanged={()=>void reload()} section={area==='files'?'media':area} entryId={destination.entryId} locate={locate} notify={notify} back={area==='favorites'?()=>go('saved'):area==='files'?()=>go('media'):undefined}/>:
           area==='tasks'?<TaskList onMessage={locate} notify={notify} revision={revision}/>:
-          area==='analytics'||area==='report'?<Analytics revision={revision} groups={groups} initialGroup={group} report={area==='report'} onMessage={locate}/>:
+          area==='analytics'||area==='report'?<Analytics revision={revision} groups={groups} initialGroup={group} report={area==='report'} onMessage={locate} notify={notify}/>:
           area==='assistant'?<Assistant key={JSON.stringify([snapshot.config.advanced, snapshot.config.privacy,
             snapshot.config.usage.capDailyCalls, snapshot.config.usage.capMonthlyCalls])}
-            groups={groups} initialGroup={group} onMessage={locate}/>:
+            groups={groups} initialGroup={group} summaryScope={destination.summary} onMessage={locate}/>:
           area==='contacts'||area==='records'?<Directory revision={revision} initial={group} records={area==='records'} searches={destination.searches} openRecord={openRecord} groups={groups} notify={notify} locate={(g,id)=>go('chats',g,id)}/>:
           area==='integration'?<Integration groups={groups} notify={notify}/>:
           area==='profiles'?<Profiles integration={()=>go('integration')} groups={groups} notify={notify} settings={()=>openSettings('wechat')}/>:
           area==='security'?<Security notify={notify}/>:
           area==='export'?<ExportCenter onMediaChanged={()=>void reload()} groups={groups} initialGroup={group} revision={revision} notify={notify} openRecord={openRecord} locate={(g,id)=>go('chats',g,id)}/>:
-          <Chat {...{area,group,anchor,go,notify,revision,busy}} initialKeyword={destination.keyword} history={()=>openRecord('searches')} media={id=>openRecord('files',id)} catalog={snapshot.catalog} groups={groups} refresh={()=>void reload()} settings={()=>openSettings('wechat')}/>}
+          <Chat {...{area,group,anchor,go,notify,revision,busy}} initialKeyword={destination.keyword} history={()=>openRecord('searches')} media={id=>openRecord('files',id)}
+            summarize={summary=>setDestination(old=>({area:'assistant',serial:old.serial+1,summary,group:summary.groupIds[0]}))}
+            catalog={snapshot.catalog} groups={groups} refresh={()=>void reload()} settings={()=>openSettings('wechat')}/>}
       </Suspense>}
     </main>
     {notice&&<div role="status" className="lb-notice" onClick={()=>setNotice('')}>{notice}</div>}

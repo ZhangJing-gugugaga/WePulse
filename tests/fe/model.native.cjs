@@ -45,6 +45,8 @@ module.exports = async function verifyModelSettings({p,nav,click,win,voice}) {
         const payload = JSON.parse(body.input);
         assert.ok(payload.messages.length > 0 && payload.messages[0].n === 1);
         assert.ok(payload.question.includes('总结'));
+        assert.equal(payload.total,1);
+        assert.ok(JSON.stringify(payload.messages).includes('下周请核对合同日期'));
       }
       requests.push(ping ? 'responses' : 'summary');
       const text = ping ? '{}' : JSON.stringify({points:[{text:'合成会话摘要',sources:[1]}]});
@@ -130,6 +132,17 @@ module.exports = async function verifyModelSettings({p,nav,click,win,voice}) {
     assert.ok(!await allow.isChecked());
     await allow.click();
     await p.getByText('想从聊天里找什么？').waitFor();
+    await nav('聊天记录');
+    await p.locator('.lb-session-list button').filter({hasText:'交付计划群'}).click();
+    await click(p,'会话内搜索');
+    await p.getByLabel('检索正文').fill('核对合同');
+    await click(p,'总结会话');
+    const preview=p.getByRole('alertdialog');
+    await preview.getByText(/交付计划群.*核对合同/).waitFor();
+    assert.deepEqual(requests,['anthropic','responses']);
+    await click(preview,'取消');
+    assert.equal(await p.getByLabel('只看含关键词的原话').inputValue(),'核对合同');
+    assert.deepEqual(requests,['anthropic','responses']);
     await click(p,'总结聊天');
     await p.getByRole('alertdialog').waitFor();
     assert.deepEqual(requests,['anthropic','responses']);

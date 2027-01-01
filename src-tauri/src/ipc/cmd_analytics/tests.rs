@@ -9,6 +9,7 @@ fn query(scope: Scope) -> AnalyticsQuery {
         group_id: None,
         excluded: vec![],
         year_review: false,
+        replies_only: false,
     }
 }
 
@@ -52,6 +53,69 @@ fn sample() -> Db {
 
 fn report(db: &Db, q: AnalyticsQuery) -> AnalyticsReport {
     db.with(|conn| aggregate(conn, "me", &q, &[])).unwrap()
+}
+
+#[test]
+fn footprint_replies_obey_scope_and_later_answers_change_export_signature() {
+    let db = sample();
+    let mut q = query(Scope::Footprint);
+    assert!(report(&db, q.clone()).replies.is_none());
+    q.replies_only = true;
+    let first = report(&db, q.clone());
+    assert!(first.people.is_empty() && first.timeline.is_empty());
+    let result = first.replies.unwrap();
+    assert_eq!(result.mine.items.iter().map(|r| r.id).collect::<Vec<_>>(), [5, 6]);
+    assert_eq!(result.follow_up.items[0].id, 2);
+    q.excluded.push("owl@chatroom".into());
+    assert_eq!(report(&db, q.clone()).replies.unwrap().mine.total, 1);
+    q.group_id = Some("bo".into());
+    q.to = Some("2023-11-16".into());
+    let before = report(&db, q.clone());
+    assert_eq!(before.replies.unwrap().follow_up.total, 1);
+    db.with(|conn| {
+        conn.execute_batch("INSERT INTO msg(account_id,group_id,source,dedupe_key,sent_at,sent_at_utc,sender_id,type_code,text,inserted_at)
+            VALUES('me','bo','builtin','later','2023-11-20T00:00:00Z','2023-11-20T00:00:00Z','bo',1,'已确定周五','');")?;
+        Ok(())
+    }).unwrap();
+    let after = report(&db, q.clone());
+    assert_ne!(before.signature, after.signature);
+    assert_eq!(after.replies.unwrap().follow_up.total, 0);
+    let mut overview = q.clone();
+    overview.replies_only = false;
+    assert_eq!(report(&db, overview).received, 0);
+    q.group_id = None;
+    crate::store::message_repo::ignore_reply(&db, "me", 5).unwrap();
+    assert_eq!(report(&db, q.clone()).replies.unwrap().mine.total, 0);
+    q.scope = Scope::Private;
+    assert!(db.with(|conn| aggregate(conn, "me", &q, &[])).is_err());
+}
+
+#[test]
+fn reply_review_limits_each_direction_and_preserves_same_second_order() {
+    let db = sample();
+    db.with(|conn| {
+        conn.execute_batch("WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<2100)
+            INSERT INTO msg(id,account_id,group_id,source,dedupe_key,sent_at,sent_at_utc,sender_id,type_code,text,inserted_at)
+            SELECT i+100,'me','owl@chatroom','builtin','burst'||i,'2024-04-08T10:00:00Z','2024-04-08T10:00:00Z',
+            CASE WHEN i%2=0 THEN 'me' ELSE 'zhou' END,1,
+            CASE WHEN i%2=0 THEN '@小周 请确认' ELSE '@阿远 请确认' END,'' FROM n;")?;
+        Ok(())
+    }).unwrap();
+    let mut q = query(Scope::Footprint);
+    q.replies_only = true;
+    q.group_id = Some("owl@chatroom".into());
+    let first = report(&db, q.clone());
+    let second = report(&db, q.clone());
+    assert_eq!(first.signature, second.signature);
+    let replies = first.replies.unwrap();
+    for (list, newest) in [(replies.mine, 2199), (replies.follow_up, 2200)] {
+        assert_eq!(list.total, 1000);
+        assert_eq!(list.items.len(), 500);
+        assert_eq!(list.items[0].id, newest);
+        assert_eq!(list.items[499].id, newest - 998);
+    }
+    q.from = Some("2024-04-10".into());
+    assert_eq!(report(&db, q).replies.unwrap().mine.total, 0);
 }
 
 #[test]

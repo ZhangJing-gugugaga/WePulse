@@ -34,7 +34,8 @@ async function run() {
           export async function invokeCmd(cmd,args){
             const {groups,messages}=window.fixture;
             if(cmd==='cfg_get')return {groups};
-            if(cmd==='msg_search')return {items:messages};
+            if(cmd==='msg_search')return {items:args.replyDirection
+              ?messages.filter(m=>m.id===(args.replyDirection==='mine'?3:2)):messages};
             const demo=await import('/src/library/analyticsDemo.ts');
             if(cmd==='analytics_report')return demo.analyticsDemo(args.query);
             if(cmd==='analytics_save')return demo.saveDemo(args.file);
@@ -64,7 +65,7 @@ async function run() {
         import {Analytics} from '/src/library/Analytics.tsx';
         const root=createRoot(document.querySelector('.library-root'));
         window.mount=(report=false,initialGroup,revision=0)=>root.render(React.createElement(Analytics,{
-          groups:window.fixture.groups,onMessage:id=>window.opened=id,report,initialGroup,revision
+          groups:window.fixture.groups,onMessage:id=>window.opened=id,notify:msg=>window.notice=msg,report,initialGroup,revision
         }));
         window.mount();
       </script></body></html>`);
@@ -90,6 +91,22 @@ async function run() {
     };
     const csv=(await download('明细 CSV')).toString('utf8');
     assert(csv.includes('明天见') && !csv.includes('周会'));
+    await click(p,'等我回复');
+    const replies=p.getByRole('region',{name:'回复候选'});
+    await replies.getByText('请确认',{exact:true}).click();
+    assert.equal(await p.evaluate(()=>window.opened),3);
+    await p.getByLabel('搜索回复候选').fill('无匹配');
+    await replies.getByText(/没有匹配的候选/).waitFor();
+    assert(await replies.getByText('导出 CSV').isDisabled());
+    await click(p,'等对方回复');
+    await replies.getByText('开会吗',{exact:true}).waitFor();
+    const pending=JSON.parse((await download('导出 JSON')).toString('utf8'));
+    assert.equal(pending.direction,'followUp');
+    assert.deepEqual(pending.items.map(row=>row.id),[2]);
+    await p.setViewportSize({width:430,height:580});
+    assert(await replies.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    await p.setViewportSize({width:1020,height:760});
+    await click(p,'概览');
     await click(p,'排除会话');
     await p.getByLabel('小南').check();
     await click(p,'应用排除');

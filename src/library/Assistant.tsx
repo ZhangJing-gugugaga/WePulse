@@ -7,7 +7,7 @@ import { AssistantControls, dates, scopeNames, type AssistantMenu } from './assi
 import type { AssistantRequest, AssistantScope, AssistantState, AssistantTurn } from './assistantTypes';
 import './assistant.css';
 
-type Props = { groups: GroupView[]; initialGroup?: string; onMessage: (id: number) => void };
+type Props = { groups: GroupView[]; initialGroup?: string; summaryScope?: AssistantScope; onMessage: (id: number) => void };
 type Confirm = { kind: 'forget'; all: boolean } | { kind: 'send'; mode: AssistantRequest['mode']; question: string };
 const summary = '按主题总结这段聊天的进展、已确认的决定和待跟进事项，标明时间与负责人。';
 const examples = ['有哪些事情需要我回复？', '最近一次改期是怎么定的？', '谁承诺了什么，什么时候交？'];
@@ -17,7 +17,7 @@ const blockedText = {
   quota: '本机今日或本月的调用次数已达上限。',
 };
 
-export function Assistant({ groups, initialGroup, onMessage }: Props) {
+export function Assistant({ groups, initialGroup, summaryScope, onMessage }: Props) {
   const allowed = groups.filter(g => g.selected && !g.paused && !['paused','intelOnly'].includes(g.policy));
   const [error, setError] = useState('');
   if (!allowed.length) return <section className="lb-empty">
@@ -27,13 +27,15 @@ export function Assistant({ groups, initialGroup, onMessage }: Props) {
     {error && <p role="alert">{error}</p>}
   </section>;
   return <Conversation key={JSON.stringify([initialGroup, allowed.map(g => g.id).sort()])}
-    groups={allowed} initialGroup={initialGroup} onMessage={onMessage}/>;
+    groups={allowed} initialGroup={initialGroup} summaryScope={summaryScope} onMessage={onMessage}/>;
 }
 
-function Conversation({ groups, initialGroup, onMessage }: Props) {
-  const [scope, setScope] = useState<AssistantScope>(() => ({
-    groupIds: [groups.find(g => g.id === initialGroup)?.id ?? groups[0]!.id], ...dates('7'), keyword: '',
-  }));
+function Conversation({ groups, initialGroup, summaryScope, onMessage }: Props) {
+  const [scope, setScope] = useState<AssistantScope>(() => {
+    const group = initialGroup ? groups.find(g => g.id === initialGroup) : groups[0];
+    return { ...dates('7'), keyword:'', ...summaryScope, groupIds:group?[group.id]:[] };
+  });
+  const previewSummary=useRef(!!summaryScope);
   const [page, setPage] = useState<AssistantState>();
   const [question, setQuestion] = useState('');
   const [remember, setRemember] = useState(false);
@@ -53,6 +55,7 @@ function Conversation({ groups, initialGroup, onMessage }: Props) {
   const ready = page && !page.blocked && page.total > 0 && !busy && !invalid;
   const change = (next: AssistantScope) => {
     if (busy) return;
+    previewSummary.current=false;
     serial.current++;
     setPage(undefined);
     setConfirm(undefined);
@@ -65,7 +68,12 @@ function Conversation({ groups, initialGroup, onMessage }: Props) {
     const ticket = ++serial.current;
     const timer = window.setTimeout(() => {
       void invokeCmd('assistant_open', { scope }).then(value => {
-        if (serial.current === ticket) { setPage(value); setTemporary(false); }
+        if (serial.current !== ticket) return;
+        setPage(value); setTemporary(false);
+        if(previewSummary.current && !value.blocked && value.total>0){
+          setConfirm({kind:'send',mode:'summary',question:summary});
+        }
+        previewSummary.current=false;
       }).catch(e => {
         if (serial.current === ticket) { setPage(undefined); setError(readableError(e)); }
       });

@@ -99,6 +99,19 @@ export async function analyticsDemo(query: AnalyticsQuery): Promise<AnalyticsRep
   result.people=Array.from(people.values()).sort((a,b)=>b.sent+b.received-a.sent-a.received);
   result.members.sort((a,b)=>b.count-a.count);
   result.memberTotal=result.members.length;
+  if(query.repliesOnly && query.scope==='footprint' && !query.yearReview){
+    const candidates=async(replyDirection:'mine'|'followUp')=>{
+      const matches=await invokeCmd('msg_search',{replyDirection,limit:500});
+      const items=matches.items.flatMap(m=>{
+        const date=new Date(m.sentAtLocal),day=dateKey(date),person=people.get(m.groupId);
+        if(!person||m.withdrawn||m.hasTodo||(query.from&&day<query.from)||(query.to&&day>query.to))return [];
+        return [{id:m.id,groupId:m.groupId,name:person.name,sender:m.senderName??'',
+          at:Math.floor(date.getTime()/1000),excerpt:Array.from(m.text).slice(0,160).join('')}];
+      });
+      return {items,total:items.length};
+    };
+    result.replies={mine:await candidates('mine'),followUp:await candidates('followUp')};
+  }
   return result;
 }
 

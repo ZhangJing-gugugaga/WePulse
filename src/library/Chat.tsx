@@ -9,12 +9,15 @@ import { Avatar } from './Avatar';
 import { Match } from './Match';
 import { ChatCalendar } from './ChatCalendar';
 import { useAppearance } from '../skins/appearance';
+import { currentPeriod } from './analyticsTools';
+import type { AssistantScope } from './assistantTypes';
 
 type Props={
   area: LibraryArea; group?:string; anchor?:number;
   initialKeyword?:string;history:()=>void;media:(id:string)=>void;
   groups:GroupView[]; catalog:LibraryConversation[];
   go:(area:LibraryArea,group?:string,anchor?:number)=>void; notify:(s:string)=>void;
+  summarize:(scope:AssistantScope)=>void;
   revision:number; busy:boolean; refresh:()=>void; settings:()=>void;
 };
 const titles:Partial<Record<LibraryArea,string>>={search:'全局搜索',saved:'本机收藏',media:'图片与视频',records:'其他资料',contacts:'通讯录',chats:'聊天记录'};
@@ -68,7 +71,7 @@ function GroupPins({pins,locate,scroller}:{pins:RoomPin[];locate:(id:number)=>vo
   </section>;
 }
 
-export function Chat({area,group,anchor,go,notify,catalog,groups,revision,busy,refresh,settings,initialKeyword,history,media}:Props) {
+export function Chat({area,group,anchor,go,notify,catalog,groups,revision,busy,refresh,settings,initialKeyword,history,media,summarize}:Props) {
   const {quoteAbove}=useAppearance();
   const chat=area==='chats', gallery=area==='media';
   const [selected,pick]=useState(group??(chat&&!anchor?catalog[0]?.id:''));
@@ -143,6 +146,13 @@ export function Chat({area,group,anchor,go,notify,catalog,groups,revision,busy,r
   },[page,focus,flow]);
   const resolved=selected||(focus?page.items[0]?.groupId:undefined);
   const current=resolved?names.get(resolved):undefined;
+  const canSummarize=chat && current && !sender && category==='all' && keyword.trim().length<=80;
+  const summaryLabel=canSummarize?'总结会话':'打开 AI 助手';
+  const ask=()=>{
+    if(!canSummarize){go('assistant',resolved);return;}
+    const week=currentPeriod('7',end?new Date(end+'T12:00:00'):new Date());
+    summarize({groupIds:[current.id],keyword:keyword.trim(),from:start||week.from!,to:end||week.to!});
+  };
   const showFilters=filter||!chat;
   const canPick=(key:string)=>gallery?['photo','video'].includes(key):area==='records'?['payment','call','withdrawn','place','forward','applet','link','file'].includes(key):true;
   const more=(side:'after'|'before')=>void load(side,side==='before'?page.items.at(-1)?.id:page.items[0]?.id);
@@ -186,7 +196,7 @@ export function Chat({area,group,anchor,go,notify,catalog,groups,revision,busy,r
           locate={id=>go('chats',current.id,id)}/>}
         {chat&&<button className="lb-icon" data-on={showFilters} aria-label="会话内搜索" title="会话内搜索" onClick={()=>{if(focus)jump(resolved||catalog[0]!.id);if(filter)reset();else setFilter(true);}}><Search/></button>}
         <button className="lb-icon" aria-label="聊天分析" title="聊天分析" onClick={()=>go('analytics',resolved)}><ChartNoAxesCombined/></button>
-        <button className="lb-icon" aria-label="总结会话" title="总结会话" onClick={()=>go('assistant',resolved)}><Sparkles/></button>
+        <button className="lb-icon" aria-label={summaryLabel} title={canSummarize?'总结会话 · 发送前核对范围':'打开 AI 助手，重新选择范围'} onClick={ask}><Sparkles/></button>
         <button className="lb-icon" aria-label="导出记录" title="导出记录" onClick={()=>go('export',resolved)}><Download/></button>
       </header>
       {flow&&!showFilters&&current?.kind==='group'&&page.pins?.[0]?.groupId===current.id&&

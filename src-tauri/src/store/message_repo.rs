@@ -309,10 +309,44 @@ pub fn reply_candidates(
     args: &ReplyQuery,
     direction: crate::domain::reply::ReplyDirection,
 ) -> AppResult<(Vec<MsgRow>, i64)> {
-    use std::collections::HashSet;
     let keyword = args.keyword.as_deref().unwrap_or_default().trim().to_lowercase();
     db.with(|conn| {
-        let sql = format!(
+        let keep = args.offset.saturating_add(args.limit).max(0) as usize;
+        let mut items = Vec::new();
+        let mut total = 0i64;
+        for group in groups.iter().filter(|g| g.selected && !g.paused
+            && args.group_id.as_ref().is_none_or(|id| id == &g.group_id)) {
+            let mut added = 0;
+            visit_replies(conn, account, &group.group_id, &group.my_aliases, args.from.as_deref(),
+                args.to.as_deref(), |m, side| {
+                    if side != direction || (!keyword.is_empty() && !m.text.to_lowercase().contains(&keyword)) {
+                        return;
+                    }
+                    if added < keep {
+                        added += 1;
+                        items.push(m);
+                    }
+                    total += 1;
+                })?;
+            items.sort_unstable_by(|a, b| (&b.sent_at_utc, b.id).cmp(&(&a.sent_at_utc, a.id)));
+            items.truncate(keep);
+        }
+        let items = items.into_iter().skip(args.offset.max(0) as usize).collect();
+        Ok((items, total))
+    })
+}
+
+/// 清单和联络足迹共用同一次判定。按会话倒序核对，较早的问题可以被后来的回答排除。
+pub(crate) fn visit_replies(
+    conn: &rusqlite::Connection,
+    account: &str,
+    group: &str,
+    names: &[String],
+    from: Option<&str>,
+    to: Option<&str>,
+    mut visit: impl FnMut(MsgRow, crate::domain::reply::ReplyDirection),
+) -> AppResult<()> {
+    let sql = format!(
             "SELECT {HISTORY_COLUMNS}, reply_ignored, EXISTS(
                 SELECT 1 FROM todo_source s JOIN todo t ON t.id=s.todo_id
                 WHERE s.msg_dedupe_key=msg.dedupe_key AND t.account_id=msg.account_id)
@@ -322,54 +356,35 @@ pub fn reply_candidates(
              AND (type_code=1 OR quote_msg_key IS NOT NULL OR (type_code=49 AND type_full >> 32 = 57))
              AND sender_id IS NOT NULL AND sender_id<>'' AND length(text) BETWEEN 1 AND 4000
              ORDER BY sent_at_utc DESC,id DESC LIMIT 2000");
-        let mut stmt = conn.prepare(&sql)?;
-        // 每个会话独立取最近的有效文字。仅合并当前页之前的候选，避免活跃群挤掉私聊。
-        let keep = args.offset.saturating_add(args.limit).max(0) as usize;
-        let mut items = Vec::new();
-        let mut total = 0i64;
-        for group in groups.iter().filter(|g| g.selected && !g.paused
-            && args.group_id.as_ref().is_none_or(|id| id == &g.group_id)) {
-            let rows = stmt.query_map(
-                rusqlite::params![account, group.group_id, args.from, args.to],
-                |r| Ok((map_row(r)?, r.get::<_, bool>(16)? || r.get::<_, bool>(17)?)),
-            )?;
-            let mut answered = HashSet::new();
-            let mut later_private = HashSet::new();
-            let mut added = 0;
-            for row in rows {
-                let (m, handled) = row?;
-                let names = &group.my_aliases;
-                let sender = m.sender_id.as_deref().unwrap_or_default();
-                let me = crate::domain::attribution::is_account_sender(account, sender);
-                let private = crate::domain::model::conversation_type(&m.group_id) == "private";
-                let text = m.text.trim();
-                if !matches!(text.trim_end_matches(['。', '！', '!', '.']), "" | "收到" | "好的" | "好" | "嗯" | "OK" | "ok") {
-                    if let Some(key) = &m.quote_key {
-                        answered.insert((m.group_id.clone(), m.source.clone(), key.clone(), me));
-                    }
-                    if private {
-                        later_private.insert((m.group_id.clone(), me));
-                    }
-                }
-                if handled || (private && later_private.contains(&(m.group_id.clone(), !me)))
-                    || answered.contains(&(m.group_id.clone(), m.source.clone(), m.dedupe_key.clone(), !me))
-                    || (!keyword.is_empty() && !text.to_lowercase().contains(&keyword))
-                    || crate::domain::reply::infer(text, me, private, names) != Some(direction)
-                {
-                    continue;
-                }
-                if added < keep {
-                    added += 1;
-                    items.push(m);
-                }
-                total += 1;
+    let mut stmt = conn.prepare_cached(&sql)?;
+    let rows = stmt.query_map(rusqlite::params![account, group, from, to],
+        |r| Ok((map_row(r)?, r.get::<_, bool>(16)? || r.get::<_, bool>(17)?)))?;
+    let private = crate::domain::model::conversation_type(group) == "private";
+    let mut answered = std::collections::HashSet::new();
+    let mut later_private = [false; 2];
+    for row in rows {
+        let (m, handled) = row?;
+        let sender = m.sender_id.as_deref().unwrap_or_default();
+        let me = crate::domain::attribution::is_account_sender(account, sender);
+        let text = m.text.trim();
+        if !matches!(text.trim_end_matches(['。', '！', '!', '.']), "" | "收到" | "好的" | "好" | "嗯" | "OK" | "ok") {
+            if let Some(key) = &m.quote_key {
+                answered.insert((m.source.clone(), key.clone(), me));
             }
-            items.sort_unstable_by(|a, b| (&b.sent_at_utc, b.id).cmp(&(&a.sent_at_utc, a.id)));
-            items.truncate(keep);
+            if private {
+                later_private[me as usize] = true;
+            }
         }
-        let items = items.into_iter().skip(args.offset.max(0) as usize).collect();
-        Ok((items, total))
-    })
+        if handled || later_private[(!me) as usize] {
+            continue;
+        }
+        if let Some(side) = crate::domain::reply::infer(text, me, private, names) {
+            if !answered.contains(&(m.source.clone(), m.dedupe_key.clone(), !me)) {
+                visit(m, side);
+            }
+        }
+    }
+    Ok(())
 }
 
 pub fn ignore_reply(db: &Db, account: &str, id: i64) -> AppResult<()> {
