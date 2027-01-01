@@ -145,10 +145,6 @@ html[data-pale=false] .library-root{--lib-soft:color-mix(in oklab,var(--lib-bg) 
 @media(prefers-reduced-motion:no-preference){.library-root[data-still=false] .lb-pins button>svg:last-child{transition:transform .16s ease-out}}
 .lb-scroll{flex:1;min-height:0;overflow:auto;overflow-anchor:none;padding:4px 24px 24px;overscroll-behavior:contain}
 .lb-scroll .lb-empty{height:88%}
-.lb-gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(205px,1fr));gap:12px;align-content:start}
-.lb-gallery .lb-message{flex-direction:column;align-items:flex-start;border-radius:14px;background:var(--lib-soft);justify-content:space-between;padding:14px;gap:10px}
-.lb-gallery .lb-text>svg{display:block;margin-bottom:8px;color:var(--lib-muted)}
-.lb-gallery .lb-body{width:100%}
 .lb-attachment{width:min(242px,100%);max-width:100%;margin:4px 0}
 .lb-flow .lb-attachment{width:230px}
 .lb-flow [data-mine=true] .lb-attachment{margin-left:auto}

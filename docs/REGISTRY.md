@@ -8,6 +8,8 @@
 
 ## 微信资料与导出
 
+- 媒体墙按 [Alpha v0.5.0 公开说明](https://github.com/Alpha-zua/alpha-releases/tree/v0.5.0)核对会话与时间筛选，复用项目的聊天分页、实况配对、附件授权和预览对话框。缩略图沿用 WebView2 的 [IntersectionObserver](https://developer.mozilla.org/zh-CN/docs/Web/API/Intersection_Observer_API)。未引入 Alpha 二进制或新播放器依赖。
+
 - 中转转写参考 [OpenAI 音频转写接口](https://github.com/openai/openai-python/blob/main/src/openai/resources/audio/transcriptions.py) 的文件字段和响应格式。复用 reqwest 0.12.24 的 multipart 功能及已有服务绑定，新增间接库 mime_guess 2.0.5（MIT）和 unicase 2.10.0（MIT 或 Apache-2.0）。不分发离线模型。
 
 - 助手搜索菜单复用项目的 SkinSelect 键盘交互和 picker.css 材质。焦点保留在输入框、当前选项滚动到可见位置的行为参考 [W3C 可编辑组合框示例](https://github.com/w3c/aria-practices/blob/main/content/patterns/combobox/examples/combobox-autocomplete-list.html)，未复制外部实现。

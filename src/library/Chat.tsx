@@ -24,6 +24,7 @@ const titles:Partial<Record<LibraryArea,string>>={search:'全局搜索',saved:'�
 const emptyPage:LibraryPage={items:[],older:false,newer:false};
 const ConversationDetails=lazy(()=>import('./ConversationDetails'));
 const MediaGrid=lazy(()=>import('./MediaGrid').then(m=>({default:m.MediaGrid})));
+const MediaWall=lazy(()=>import('./MediaWall'));
 const VoiceReview=lazy(()=>import('./VoiceReview'));
 
 const cards={file:['文件',FileText],applet:['小程序',AppWindow],history:['聊天记录',MessagesSquare],link:['链接',Link2]} as const;
@@ -108,9 +109,9 @@ export function Chat({area,group,anchor,go,notify,catalog,groups,revision,busy,r
   const scroll=useRef<{mode:'init'|'older'|'stay';height?:number;top?:number}>({mode:'init'});
   const names=useMemo(()=>new Map(groups.map(g=>[g.id,g])),[groups]);
   const sessions=catalog.filter(g=>g.name.toLocaleLowerCase().includes(session.trim().toLocaleLowerCase()));
-  const reset=()=>{setFilter(false);setDates(false);search('');setCategory(defaultType);setSender(undefined);setStart('');setEnd('');};
+  const reset=()=>{if(gallery)pick('');setFilter(false);setDates(false);search('');setCategory(defaultType);setSender(undefined);setStart('');setEnd('');};
   const jump=(id:string)=>{pick(id);reset();setFocus(undefined);setAction(undefined);};
-  const filtered=!!(keyword.trim()||start||end||category!==defaultType||sender);
+  const filtered=!!(gallery&&selected||keyword.trim()||start||end||category!==defaultType||sender);
   const flow=chat&&!filtered;
   const query=useMemo<LibraryQuery>(()=>({groupId:selected||undefined,keyword:keyword.trim()||undefined,starred:area==='saved',
     category,...filterRange(start,end),senderId:sender?.id,limit:60}),[selected,keyword,area,category,start,end,sender]);
@@ -168,6 +169,14 @@ export function Chat({area,group,anchor,go,notify,catalog,groups,revision,busy,r
     }catch(e){notify(readableError(e));}
   };
   const copy=(text:string,label='正文')=>void navigator.clipboard.writeText(text).then(()=>notify('已复制'+label)).catch(()=>notify('剪贴板暂不可用，请选中文字复制'));
+  const actions=(m:LibraryMessage)=><div className="lb-actions">
+    {!flow&&<button className="lb-icon" aria-label="定位原话" title="定位原话" onClick={()=>go('chats',m.groupId,m.id)}><LocateFixed/></button>}
+    {!m.withdrawn&&<>
+      {m.textDecoded&&<button className="lb-icon" aria-label="复制正文" title="复制正文" onClick={()=>copy(m.text)}><Copy/></button>}
+      <button className="lb-icon" aria-label={m.starred?'取消收藏':'收藏原话'} title={m.starred?'取消收藏':'收藏原话'} onClick={()=>void star(m)}><Star fill={m.starred?'currentColor':'none'}/></button>
+      {(m.hasTodo||!m.isSystem&&m.textDecoded)&&<button className="lb-icon" aria-label={m.hasTodo?'查看待办':'转为待办'} title={m.hasTodo?'查看待办':'转为待办'} onClick={()=>openActions(m)}><ListPlus/></button>}
+    </>}
+  </div>;
   const title=titles[area];
   const archives=area==='saved'?<button className="lib-btn" onClick={()=>go('favorites')}><Star/>微信收藏档案</button>:gallery?<button className="lib-btn" onClick={()=>go('files')}><Image/>本机媒体档案</button>:null;
   if(!catalog.length)return <section className="lb-empty"><MessageCircle size={32}/><h2>选择微信会话</h2><p>勾选群聊或私聊后，可在这里查看本机已读取的消息。</p><button className="lib-btn primary" onClick={settings}>连接微信与选择会话</button>{archives}</section>;
@@ -187,7 +196,7 @@ export function Chat({area,group,anchor,go,notify,catalog,groups,revision,busy,r
         <div><h1>{chat&&current?<button className="lb-name" aria-label="会话详情" title={current.name+' · 会话详情'} onClick={()=>showDetails(current.id)}>
           <span>{current.name}</span><ChevronRight size={16}/>
         </button>:chat?'定位原话':title}</h1>
-        <small>{chat?(current?.kind==='private'?'私聊':current?.memberCount?current.memberCount+' 人':'群聊')+' · 本机记录':area==='saved'?'在 WePulse 中标星的消息':gallery?'本机已收录的图片和视频消息':'在已选会话中查找'}</small></div>
+        <small>{chat?(current?.kind==='private'?'私聊':current?.memberCount?current.memberCount+' 人':'群聊')+' · 本机记录':area==='saved'?'在 WePulse 中标星的消息':gallery?'按日期浏览 · 连看已载入的本机附件':'在已选会话中查找'}</small></div>
         {archives}
         {area==='search'&&<button className="lib-btn" onClick={history}><History/>搜索记录</button>}
         {chat&&current?.kind==='group'&&<button className="lb-icon" aria-label="发言成员" title="发言成员" onClick={()=>go('contacts',resolved)}><UsersRound/></button>}
@@ -219,7 +228,11 @@ export function Chat({area,group,anchor,go,notify,catalog,groups,revision,busy,r
         {!page.items.length&&!error&&<div className="lb-empty">{pending?<RefreshCw className="lb-spinning"/>:area==='saved'?<Star/>:gallery?<Image/>:<MessageCircle/>}
           <h3>{pending?'正在查找…':area==='saved'&&!filtered?'还没有收藏':filtered?'没有找到匹配的消息':'这里还没有记录'}</h3>
           {!pending&&(filtered?<button className="lb-link" onClick={reset}>清空筛选</button>:area==='saved'?<p>在聊天记录里点星标，就能把原话留在这里。</p>:chat?<button className="lb-link" onClick={settings}>检查微信连接与读取范围</button>:null)}</div>}
-        {(flow?[...page.items].reverse():page.items).map(m=>{
+        {gallery?<Suspense fallback={<small role="status">正在打开媒体墙…</small>}>
+          <MediaWall messages={page.items} keyword={keyword.trim()} actions={actions} archive={media}
+            name={m=>names.get(m.groupId)?.name||'未知会话'} locate={m=>go('chats',m.groupId,m.id)}
+            filterSender={m=>setSender({id:m.senderId!,name:m.mine?'我':m.senderName||'未署名'})}/>
+        </Suspense>:(flow?[...page.items].reverse():page.items).map(m=>{
           const label=m.mine?'我':m.senderName||(m.isSystem?'系统消息':'未署名');
           const title=messageTitle(m);
           const quote=!m.withdrawn&&m.quotedId!=null&&<button className="lb-quote" aria-label="查看引用的原话"
@@ -249,18 +262,10 @@ export function Chat({area,group,anchor,go,notify,catalog,groups,revision,busy,r
             </div>}
             {!m.withdrawn&&m.textDecoded&&m.card?<ChatCard card={m.card} query={keyword.trim()} copy={text=>copy(text,'链接')}/>:
             (!m.attachment||m.withdrawn||m.textDecoded&&m.text.trim()&&!/^\[(图片|视频|语音|表情)\]$/.test(m.text))&&<div className="lb-text" data-withdrawn={m.withdrawn}>
-              {gallery&&!m.attachment&&(m.typeCode===3?<Image/>:<FileText/>)}
               <Match text={title} query={keyword.trim()}/>
             </div>}
             {!quoteAbove&&quote}</div>
-            <div className="lb-actions">
-              {!flow&&<button className="lb-icon" aria-label="定位原话" title="定位原话" onClick={()=>go('chats',m.groupId,m.id)}><LocateFixed/></button>}
-              {!m.withdrawn&&<>
-                {m.textDecoded&&<button className="lb-icon" aria-label="复制正文" title="复制正文" onClick={()=>copy(m.text)}><Copy/></button>}
-                <button className="lb-icon" aria-label={m.starred?'取消收藏':'收藏原话'} title={m.starred?'取消收藏':'收藏原话'} onClick={()=>void star(m)}><Star fill={m.starred?'currentColor':'none'}/></button>
-                {(m.hasTodo||!m.isSystem&&m.textDecoded)&&<button className="lb-icon" aria-label={m.hasTodo?'查看待办':'转为待办'} title={m.hasTodo?'查看待办':'转为待办'} onClick={()=>openActions(m)}><ListPlus/></button>}
-              </>}
-            </div>
+            {actions(m)}
           </article>;
         })}
         {!flow&&older}{newer}

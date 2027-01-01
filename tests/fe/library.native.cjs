@@ -822,6 +822,7 @@ with zipfile.ZipFile(os.path.join(root,'moments.zip')) as source,zipfile.ZipFile
     await p.keyboard.press('Escape');
     await nav('图片与视频');
     await p.locator('.lb-gallery .lb-attachment img').waitFor();
+    await p.locator('.wall-tile').hover();
     await click(p,'查看媒体档案');
     await p.getByRole('button',{name:'查看全部媒体'}).waitFor();
     await click(p,'定位聊天原话');
@@ -919,6 +920,7 @@ with zipfile.ZipFile(file) as z:
     }
     console.log('PASS native Arkme JSON group senders, 12001 messages, long IDs and one matched PNG');
     await nav('图片与视频');
+    await p.locator('.wall-tile').hover();
     await click(p,'查看媒体档案');
     await click(p,'清除本机档案');await click(p,'确认清除');
     await p.locator('.arc-blank').waitFor();
@@ -929,6 +931,95 @@ with zipfile.ZipFile(file) as z:
     await p.locator('.lb-gallery .lb-message .lb-text').waitFor();
     assert.equal(await p.locator('.lb-attachment').count(),0);
     console.log('PASS native ChatLab ZIP → visible message → media wall → original archive → cleared attachment');
+    if(livePhoto){
+      // 单件导出核对完成后，再给隔离库添加跨日期私聊媒体。
+      const day=python(`import sys,sqlite3,json,zipfile,datetime,pathlib
+root=pathlib.Path(sys.argv[1]).parent
+db=sqlite3.connect(sys.argv[1])
+at,=db.execute("SELECT unixepoch(sent_at_utc) FROM msg WHERE server_id='70111'").fetchone()
+print(datetime.datetime.fromtimestamp(at).date())
+rows=[]
+for i,(code,media) in enumerate([(3,'chat-card.png'),(43,'live.mp4'),(3,None)]):
+ stamp=at-86400-i*60
+ iso=datetime.datetime.fromtimestamp(stamp,datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+ sid=str(73001+i)
+ db.execute("""INSERT INTO msg(account_id,group_id,source,dedupe_key,sent_at,sent_at_utc,sender_id,sender_name,type_code,text,inserted_at,server_id)
+ VALUES('sample-a','trial-peer','builtin',?,?,?,'trial-peer','项目设计',?,?,?,?)""",('wall-'+sid,iso,iso,code,'[视频]' if code==43 else '[图片]',iso,sid))
+ if media: rows.append({'platformMessageId':sid,'sender':'trial-peer','timestamp':stamp,'mediaPath':media})
+db.commit()
+with zipfile.ZipFile(root/'private.zip','w') as z:
+ z.writestr('chat.json',json.dumps({'chatlab':{'version':'0.0.2'},'meta':{'platform':'wechat','ownerId':'sample-a','peerId':'trial-peer','type':'private','name':'项目设计'},'messages':rows}))
+ for r in rows:z.write(root/r['mediaPath'],r['mediaPath'])`).trim();
+      await click(p,'本机媒体档案');
+      for(const [file,count] of [['chat.zip',1],['private.zip',3]]){
+        await click(p,'添加档案');await click(p,'选择文件并添加');
+        pick('添加聊天媒体档案到本机',path.join(profile,file));
+        await p.getByRole('button',{name:'导出 '+count+' 条',exact:true}).waitFor();
+      }
+      await nav('图片与视频');
+      const tiles=p.locator('.wall-tile');
+      await p.waitForFunction(()=>document.querySelector('.wall-tile video')?.videoWidth===160);
+      assert.equal(await tiles.count(),3);
+      assert.equal(await tiles.nth(1).locator('.wall-source').getByText('项目设计',{exact:true}).count(),1);
+      assert.equal(await p.locator('.wall-missing').count(),1);
+      assert(await p.locator('.wall-missing').getByText('本机无原件').isVisible());
+      assert.equal(await p.evaluate(async()=>{
+        const invoke=window.__TAURI_INTERNALS__.invoke;
+        const {items}=await invoke('library_page',{query:{category:'media'}});
+        try{await invoke('library_media',{messageId:items[0].id,handle:items[1].attachment.files[0].handle});return false;}
+        catch(e){return e.userMessage.includes('原话或附件已不可用');}
+      }),true);
+      await tiles.nth(1).hover();
+      if(process.env.WEPULSE_SCREEN_DIR)await p.screenshot({path:path.join(process.env.WEPULSE_SCREEN_DIR,'media-wall.png')});
+      await click(tiles.first(),'查看图片');
+      await modal.getByText('交付计划群',{exact:true}).waitFor();
+      assert(await modal.getByRole('button',{name:'上一项'}).isDisabled());
+      await p.keyboard.press('ArrowRight');
+      await modal.getByText('项目设计',{exact:true}).waitFor();
+      await p.waitForFunction(()=>document.querySelector('.arc-wide img')?.naturalWidth===900);
+      await click(modal,'查看实际尺寸');
+      assert(await modal.locator('.arc-photo').evaluate(el=>el.scrollTop>0&&el.querySelector('img').clientWidth===900));
+      await click(modal,'适应窗口');
+      assert(await modal.locator('.arc-photo').evaluate(el=>el.scrollTop===0&&el.querySelector('img').clientWidth<900));
+      const destination=path.join(profile,'wall-save');
+      fs.mkdirSync(destination);
+      await click(modal,'另存附件');
+      pick('选择附件保存目录',destination);
+      await status.filter({hasText:/已保存为 WePulse-/}).waitFor();
+      assert.deepEqual(fs.readFileSync(path.join(destination,fs.readdirSync(destination)[0])),posterData);
+      await click(modal,'下一项');
+      await p.waitForFunction(()=>document.querySelector('.arc-wide video')?.videoWidth===160);
+      assert(await modal.getByRole('button',{name:'下一项'}).isDisabled());
+      assert.equal(await status.innerText(),'');
+      await p.keyboard.press('Escape');
+      await tiles.first().locator('button:focus').waitFor();
+      await p.getByLabel('选择会话',{exact:true}).selectOption('trial-peer');
+      await p.waitForFunction(()=>document.querySelectorAll('.wall-tile').length===2);
+      await p.getByLabel('消息类型',{exact:true}).selectOption('video');
+      await p.waitForFunction(()=>document.querySelectorAll('.wall-tile').length===1);
+      await click(tiles.first(),'查看视频');
+      assert.equal(await modal.getByRole('button',{name:'下一项'}).count(),0);
+      await p.keyboard.press('Escape');
+      await click(p,'重置');
+      await tiles.nth(2).waitFor();
+      await click(p,'选择日期');await click(p,'开始日期');
+      await modal.getByLabel('手动输入日期').fill(day);
+      await modal.getByLabel('手动输入日期').press('Enter');
+      await p.waitForFunction(()=>document.querySelectorAll('.wall-tile').length===1);
+      assert.match(await tiles.first().innerText(),/交付计划群/);
+      await click(p,'重置');
+      await tiles.nth(2).waitFor();
+      await click(tiles.first(),'查看图片');
+      await click(modal,'下一项');await click(modal,'定位原话');
+      await p.waitForFunction(()=>document.querySelector('.lb-message[data-focused=true] .lb-attachment img')?.naturalWidth===900);
+      await nav('图片与视频');await click(p,'本机媒体档案');
+      await click(p,'清除本机档案');await click(p,'确认清除');
+      await p.locator('.arc-blank').waitFor();
+      await nav('图片与视频');
+      await p.waitForFunction(()=>document.querySelectorAll('.wall-missing').length===4);
+      assert.equal(await tiles.count(),0);
+      console.log('PASS native cross-chat media wall, date and type filters, handle mismatch, saved bytes, focus and source');
+    }
     const avatarFile=path.join(profile,'members.jsonl');
     const avatarUri='data:image/png;base64,'+fs.readFileSync(path.join(single,saved[0])).toString('base64');
     fs.writeFileSync(avatarFile,[

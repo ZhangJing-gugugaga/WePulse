@@ -1,3 +1,5 @@
+import type {LibraryMessage} from '../ipc/contract';
+
 export const archiveTitles={moments:'朋友圈',favorites:'微信收藏',media:'聊天媒体'};
 export type ArchiveSection=keyof typeof archiveTitles;
 export type ArchiveMedia={mime:string;size:number;handle:string;transcript?:string;live?:boolean};
@@ -12,6 +14,28 @@ export function mediaSlides(files:ArchiveMedia[]){
     }else slides.push({still});
   }
   return slides;
+}
+
+export function wallItems(messages:LibraryMessage[]){
+  // 实况只在同一条消息内配对。每项保留原话，翻页后仍用对应的消息编号核验。
+  const slides:(ReturnType<typeof mediaSlides>[number]&{message:LibraryMessage;key:string})[]=[];
+  const days=new Map<string,{indices:number[];missing:LibraryMessage[]}>();
+  for(const message of messages){
+    const date=new Date(message.sentAtLocal);
+    const label=Number.isNaN(date.getTime())?'日期未知':date.toLocaleDateString('zh-CN',{year:'numeric',month:'long',day:'numeric'});
+    const day=days.get(label)??{indices:[],missing:[]};
+    days.set(label,day);
+    const start=slides.length;
+    if(!message.withdrawn&&message.attachment){
+      for(const slide of mediaSlides(message.attachment.files)){
+        if(!/^(image|video)\//.test(slide.still.mime))continue;
+        day.indices.push(slides.length);
+        slides.push({...slide,message,key:message.id+':'+slide.still.handle});
+      }
+    }
+    if(slides.length===start)day.missing.push(message);
+  }
+  return {days,slides};
 }
 export type ArchiveEntry={
   id:string;username:string;author:string;day:string;timestamp:number;text:string;kind:string;likes:string[];comments:string[];

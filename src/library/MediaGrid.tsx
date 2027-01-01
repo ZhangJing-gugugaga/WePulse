@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { CircleDot, Download, Ellipsis, FileText, Image, Pause, Play, Volume2, VolumeX, X } from 'lucide-react';
 import { mediaSlides } from './archiveModel';
 import { invokeCmd } from '../ipc/client';
@@ -8,7 +8,7 @@ import './archive.css';
 
 export function Dialog({label,children,close,large,step}:{label:string;children:ReactNode;close:()=>void;large?:boolean;step?:(dir:number)=>void}){
   const ref=useRef<HTMLDialogElement>(null);
-  useEffect(()=>{
+  useLayoutEffect(()=>{
     const d=ref.current!;
     document.querySelectorAll<HTMLAudioElement>('.arc-audio audio').forEach(el=>el.pause());
     d.showModal();
@@ -136,33 +136,81 @@ export function Preview({file,open,live,play,messageId}:{file:ArchiveMedia;open?
   const box=useRef<HTMLDivElement>(null);
   const picture=file.mime.startsWith('image/');
   const audio=file.mime.startsWith('audio/');
+  const video=file.mime.startsWith('video/');
   const doc=file.mime==='application/pdf'?'PDF':file.mime==='text/plain'?'TXT':'';
   const thumb=!!open;
   useEffect(()=>{
-    if(doc||thumb&&(!picture||file.size>5*1024*1024))return;
-    let disposed=false, link='';
+    if(doc||thumb&&(!(picture||video)||file.size>5*1024*1024))return;
+    let request=0, link='';
+    const release=()=>{
+      request++;
+      if(link)URL.revokeObjectURL(link);
+      link='';
+    };
     const observer=new IntersectionObserver(([e])=>{
-      if(!e?.isIntersecting||disposed)return;
-      observer.disconnect();
+      if(!e?.isIntersecting){
+        if(thumb){release();setUrl('');}
+        return;
+      }
+      if(!thumb)observer.disconnect();
+      const token=++request;
+      fail(false);
       void invokeCmd('library_media',{handle:file.handle,messageId}).then(data=>{
-        if(disposed)return;
+        if(token!==request)return;
         link=URL.createObjectURL(new Blob([data],{type:file.mime}));setUrl(link);
-      }).catch(()=>{if(!disposed)fail(true);});
-    });
+      }).catch(()=>{if(token===request)fail(true);});
+    },{rootMargin:thumb?'160px 0px':'0px'});
     observer.observe(box.current!);
-    return ()=>{disposed=true;observer.disconnect();if(link)URL.revokeObjectURL(link);};
-  },[file.handle,file.mime,file.size,picture,thumb,doc,messageId]);
-  if(doc)return <div className="arc-preview">{thumb?<button onClick={open} aria-label={'查看'+doc+'附件'}><FileText/>{doc}</button>:
+    return ()=>{observer.disconnect();release();};
+  },[file.handle,file.mime,file.size,picture,video,thumb,doc,messageId]);
+  if(doc)return <div className="arc-preview">{thumb?<button className="arc-thumb" onClick={open} aria-label={'查看'+doc+'附件'}><FileText/>{doc}</button>:
     <p><FileText size={18}/> {doc} 文件 · {file.size.toLocaleString('zh-CN')} 字节<br/>仅在本机保存。请确认来源可信后再打开。</p>}</div>;
   const label=live?'实况照片':picture?'图片':audio?'语音':'视频';
   return <div className="arc-preview" ref={box}>
-    {thumb?<button onClick={open} aria-label={'查看'+label}>
-      {url&&!failure?<img src={url} alt="" onError={()=>fail(true)}/>:<>{picture?<Image/>:<Play/>}{label}</>}
+    {thumb?<button className="arc-thumb" onClick={open} aria-label={'查看'+label}>
+      {url&&!failure?video?<><video src={url+'#t=0.1'} preload="metadata" muted playsInline aria-hidden="true" onError={()=>fail(true)}/>
+        <span className="arc-live"><Play size={13}/>视频</span></>:<img src={url} alt="" onError={()=>fail(true)}/>:<>{picture?<Image/>:<Play/>}
+          {file.size>5*1024*1024?label+' · '+(file.size/1024/1024).toFixed(1)+' MB':label}</>}
       {live&&<span className="arc-live"><CircleDot size={13}/>实况</span>}
     </button>:
       failure?<p role="alert">系统暂时无法预览此附件，可导出后使用本机播放器查看。</p>:!url?<p>正在读取…</p>:
-      picture?<img src={url} alt="大图" onError={()=>fail(true)}/>:audio?<VoicePlayer url={url} fail={()=>fail(true)}/>:<video src={url} controls autoPlay={play} muted={play} playsInline onError={()=>fail(true)}/>}
+      picture?<Photo url={url} fail={()=>fail(true)}/>:audio?<VoicePlayer url={url} fail={()=>fail(true)}/>:<video src={url} controls autoPlay={play} muted={play} playsInline onError={()=>fail(true)}/>}
   </div>;
+}
+
+function Photo({url,fail}:{url:string;fail:()=>void}){
+  const frame=useRef<HTMLButtonElement>(null);
+  const image=useRef<HTMLImageElement>(null);
+  const [canZoom,allowZoom]=useState(false);
+  const [zoomed,zoom]=useState(false);
+  const point=useRef<[number,number]>([0.5,0.5]);
+  useLayoutEffect(()=>{
+    const box=frame.current!, img=image.current!;
+    const check=()=>{
+      const large=img.naturalWidth>box.clientWidth||img.naturalHeight>box.clientHeight;
+      allowZoom(large);
+      if(!large)zoom(false);
+    };
+    const observer=new ResizeObserver(check);
+    observer.observe(box);
+    img.addEventListener('load',check);
+    check();
+    return ()=>{observer.disconnect();img.removeEventListener('load',check);};
+  },[]);
+  useLayoutEffect(()=>{
+    const box=frame.current!,img=image.current!;
+    box.scrollLeft=zoomed?point.current[0]*img.naturalWidth-box.clientWidth/2:0;
+    box.scrollTop=zoomed?point.current[1]*img.naturalHeight-box.clientHeight/2:0;
+  },[zoomed]);
+  const label=zoomed?'适应窗口':canZoom?'查看实际尺寸':'大图';
+  return <button className="arc-photo" ref={frame} disabled={!canZoom} title={label} aria-label={label}
+    aria-pressed={zoomed} onClick={e=>{
+      const rect=image.current!.getBoundingClientRect();
+      point.current=e.detail&&e.target===image.current?[(e.clientX-rect.left)/rect.width,(e.clientY-rect.top)/rect.height]:[0.5,0.5];
+      zoom(!zoomed);
+    }}>
+    <img ref={image} src={url} alt="大图" onError={fail}/>
+  </button>;
 }
 
 function SaveAttachment({file,section,messageId,live}:{file:ArchiveMedia;section:ArchiveSection;messageId?:number;live:boolean}){
@@ -182,28 +230,41 @@ function SaveAttachment({file,section,messageId,live}:{file:ArchiveMedia;section
 
 export function MediaGrid({files,section,messageId}:{files:ArchiveMedia[];section:ArchiveSection;messageId?:number}) {
   const [selected,select]=useState<string>();
-  const [moving,setMoving]=useState(false);
   const slides=mediaSlides(files);
   const index=slides.findIndex(s=>s.still.handle===selected);
   const slide=slides[index];
-  const file=moving?slide?.clip:slide?.still;
-  const view=(item?:string)=>{setMoving(false);select(item);};
-  const step=(dir:number)=>{const next=slides[index+dir];if(next)view(next.still.handle);};
   return <>
     <div className="arc-grid">{slides.map(({still,clip})=>still.mime.startsWith('audio/')
-      ?<VoiceButton file={still} key={still.handle} messageId={messageId} open={()=>view(still.handle)}/>
-      :<Preview file={still} key={still.handle} live={!!clip} messageId={messageId} open={()=>view(still.handle)}/>)}</div>
-    {file&&slide&&<Dialog large step={slides.length>1?step:undefined} label={(slide.clip?'实况照片':'媒体预览')+' · '+(index+1)+' / '+slides.length} close={()=>view()}>
-      <Preview file={file} key={file.handle} play={moving} messageId={messageId}/>
+      ?<VoiceButton file={still} key={still.handle} messageId={messageId} open={()=>select(still.handle)}/>
+      :<Preview file={still} key={still.handle} live={!!clip} messageId={messageId} open={()=>select(still.handle)}/>)}</div>
+    {slide&&<MediaViewer slide={slide} section={section} messageId={messageId} index={index} count={slides.length}
+      go={i=>select(slides[i]!.still.handle)} close={()=>select(undefined)}/>}
+  </>;
+}
+
+export function MediaViewer({slide,section,messageId,index,count,go,close,children}:{
+  slide:ReturnType<typeof mediaSlides>[number];section:ArchiveSection;messageId?:number;
+  index:number;count:number;go:(i:number)=>void;close:()=>void;children?:ReactNode;
+}){
+  const [moving,setMoving]=useState(false);
+  const step=(dir:number)=>{
+    if(index+dir<0||index+dir>=count)return;
+    setMoving(false);
+    go(index+dir);
+  };
+  const file=moving&&slide.clip?slide.clip:slide.still;
+  const key=messageId+':'+file.handle;
+  return <Dialog large step={count>1?step:undefined} label={(slide.clip?'实况照片':'媒体预览')+' · '+(index+1)+' / '+count} close={close}>
+      <Preview file={file} key={key} play={moving} messageId={messageId}/>
+      {children}
       {file.transcript&&<p className="arc-written">{file.transcript}</p>}
       <footer>
         {slide.clip&&<button className="lib-btn" onClick={()=>setMoving(!moving)}>
           {moving?<><Image/>返回照片</>:<><Play/>播放实况</>}
         </button>}
-        <SaveAttachment file={file} key={file.handle} section={section} messageId={messageId} live={!!slide.clip}/>
-        {slides.length>1&&<><button className="lib-btn" disabled={!index} onClick={()=>step(-1)}>上一项</button>
-        <button className="lib-btn" disabled={index===slides.length-1} onClick={()=>step(1)}>下一项</button></>}
+        <SaveAttachment file={file} key={key} section={section} messageId={messageId} live={!!slide.clip}/>
+        {count>1&&<><button className="lib-btn" disabled={!index} onClick={()=>step(-1)}>上一项</button>
+        <button className="lib-btn" disabled={index===count-1} onClick={()=>step(1)}>下一项</button></>}
       </footer>
-    </Dialog>}
-  </>;
+    </Dialog>;
 }
