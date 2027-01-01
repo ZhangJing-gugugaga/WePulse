@@ -290,8 +290,7 @@ fn choose_attachments_without_dropping_messages_or_extending_api_access() {
     assert!(save().is_err());
 }
 
-#[test]
-fn packed_exports_apply_filters_and_refresh_after_withdrawal() {
+fn linked_voice_fixture() -> (Tmp, AppState) {
     let (dir, state, _) = fixture();
     let path = dir.0.join("voice-linked.zip");
     let mut z = ZipWriter::new(File::create(&path).unwrap());
@@ -318,6 +317,65 @@ fn packed_exports_apply_filters_and_refresh_after_withdrawal() {
         VALUES ('a','peer','builtin','one','501','2023-11-14T22:13:20Z','2023-11-14T22:13:20Z','peer',34,'[语音]','');")?;
         Ok(())
     }).unwrap();
+    (dir, state)
+}
+
+#[test]
+fn main_window_search_includes_only_visible_linked_voice_transcripts() {
+    use crate::ipc::cmd_library::{page, PageQuery};
+    let (_dir, state) = linked_voice_fixture();
+    let mut q = PageQuery { keyword: Some("测试语音".into()), ..Default::default() };
+    assert!(page(&state.db, "a", &q).unwrap().items.is_empty());
+    assert!(serde_json::from_value::<PageQuery>(json!({"localMedia":true})).is_err());
+    q.local_media = true;
+    let result = page(&state.db, "a", &q).unwrap();
+    assert_eq!(result.items.len(), 1);
+    assert_eq!(result.items[0].item.text, "[语音]");
+    assert!(result.items[0].attachment.is_some());
+    let id = result.items[0].item.id;
+    let search = |account: &str, q: &PageQuery| {
+        page(&state.db, account, q).unwrap().items.into_iter()
+            .map(|entry| entry.item.id).collect::<Vec<_>>()
+    };
+    assert!(search("b", &q).is_empty());
+    q.keyword = Some("同名联系人".into());
+    assert!(search("a", &q).is_empty());
+    q.keyword = Some("SCRIPT".into());
+    q.category = Some("text".into());
+    assert!(search("a", &q).is_empty());
+    q.category = Some("voice".into());
+    q.group_id = Some("peer".into());
+    assert_eq!(search("a", &q), [id]);
+    q.sender_id = Some("someone-else".into());
+    assert!(search("a", &q).is_empty());
+    q.sender_id = None;
+    q.from = Some("2024-01-01T00:00:00Z".into());
+    assert!(search("a", &q).is_empty());
+    q.from = None;
+    q.starred = Some(true);
+    assert!(search("a", &q).is_empty());
+    q.starred = None;
+    let sql = |s: &str| state.db.with(|db| { db.execute_batch(s)?; Ok(()) }).unwrap();
+    sql("UPDATE chat_group SET paused=1");
+    assert!(search("a", &q).is_empty());
+    sql("UPDATE chat_group SET paused=0;
+         INSERT INTO msg(account_id,group_id,source,dedupe_key,server_id,sent_at,sent_at_utc,sender_id,type_code,text,inserted_at)
+         SELECT account_id,group_id,source,'duplicate',server_id,sent_at,sent_at_utc,sender_id,type_code,text,inserted_at FROM msg");
+    assert!(search("a", &q).is_empty());
+    sql("UPDATE msg SET server_id='502' WHERE dedupe_key='duplicate'");
+    assert_eq!(search("a", &q), [id]);
+    let handle = state.db.with(|db| Ok(links::linked(db,"a",id)?.unwrap().media[0].handle.clone())).unwrap();
+    voice::save(&state, "a", Section::Media, &handle, "重新校对", Some(id)).unwrap();
+    assert!(search("a", &q).is_empty());
+    q.keyword = Some("重新校对".into());
+    assert_eq!(search("a", &q), [id]);
+    sql("UPDATE msg SET withdraw_at='2026' WHERE server_id='501'");
+    assert!(search("a", &q).is_empty());
+}
+
+#[test]
+fn packed_exports_apply_filters_and_refresh_after_withdrawal() {
+    let (dir, state) = linked_voice_fixture();
     let run = |format: &str, types: Vec<i32>| {
         let spec=Spec{folder:dir.0.clone(),options:serde_json::from_value(json!({
             "groups":["peer"],"format":format,"mode":"incremental","layout":"fixed","types":types,"includeMedia":true

@@ -1,8 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {filterRange,mergeMessages,messageTitle} from '../../src/library/libraryModel.ts';
+import {filterRange,mergeMessages,messageTitle,voiceTitle} from '../../src/library/libraryModel.ts';
 import type { LibraryMessage } from '../../src/ipc/contract.ts';
 const m=(id:number,text='正文'):LibraryMessage=>({id,text,groupId:'chat',typeCode:1,textDecoded:true,sentAtLocal:'2026-01-01T00:00:00+08:00',isSystem:false,withdrawn:false,mine:false,starred:false,hasTodo:false});
+test('语音转待办优先带入命中的一段，未搜索时沿用第一段，撤回后不带入',()=>{
+  const voice={...m(7,'[语音]'),typeCode:34,attachment:{entryId:'item',files:[
+    {mime:'audio/wav',handle:'a',size:1,transcript:'登记参会名单'},
+    {mime:'audio/wav',handle:'b',size:1,transcript:'发出 PDF 议程'},
+  ]}};
+  assert.equal(voiceTitle(voice,' pdf '),'发出 PDF 议程');
+  assert.equal(voiceTitle(voice,''),'登记参会名单');
+  assert.equal(voiceTitle(voice,'语音'),'登记参会名单');
+  assert.equal(voiceTitle({...voice,withdrawn:true},'议程'),undefined);
+  assert.equal(voiceTitle({...voice,typeCode:3},'议程'),undefined);
+});
 test('跨页去重并保留未翻动一侧的加载状态和更正内容',()=>{
  const prev={items:[m(3),m(2)],older:true,newer:true};
  const next={items:[m(2,'更新'),m(1)],older:false,newer:true};

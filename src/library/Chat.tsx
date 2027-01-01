@@ -3,7 +3,7 @@ import { DateField } from './DateField';
 import { AppWindow, ArrowDown, ArrowLeft, BookmarkPlus, CalendarDays, ChartNoAxesCombined, ChevronDown, ChevronRight, Copy, Download, FileText, History, Image, Link2, ListChecks, ListPlus, LocateFixed, MessageCircle, MessagesSquare, Pin, RefreshCw, Search, SlidersHorizontal, Sparkles, Star, UsersRound, X } from 'lucide-react';
 import { invokeCmd } from '../ipc/client';
 import type { GroupView, LibraryConversation, LibraryMessage, LibraryPage, LibraryQuery, RoomPin } from '../ipc/contract';
-import { categories, filterRange, localStamp, mergeMessages, messageTitle, readableError, type LibraryArea } from './libraryModel';
+import { categories, filterRange, localStamp, mergeMessages, messageTitle, readableError, voiceTitle, type LibraryArea } from './libraryModel';
 import { MessageActions } from './MessageActions';
 import { Avatar } from './Avatar';
 import { Match } from './Match';
@@ -97,9 +97,8 @@ export function Chat({area,group,anchor,go,notify,catalog,groups,revision,busy,r
   const [pending,setPending]=useState(false);
   const [error,setError]=useState('');
   const [action,setAction]=useState<{id:number;transcript?:string}>();
-  const openActions=(m:LibraryMessage)=>setAction({id:m.id,transcript:!m.withdrawn&&m.typeCode===34
-    ?m.attachment?.files.find(f=>f.transcript)?.transcript:undefined});
-  const [voice,review]=useState<{id:number;handle:string}>();
+  const openActions=(m:LibraryMessage)=>setAction({id:m.id,transcript:voiceTitle(m,keyword)});
+  const [voice,review]=useState<{id:number;handle:string;changed?:boolean}>();
   const speaking=voice&&page.items.find(m=>m.id===voice.id&&!m.withdrawn);
   const audio=speaking?.attachment?.files.find(f=>f.handle===voice?.handle);
   const [details,showDetails]=useState<string>();
@@ -172,7 +171,8 @@ export function Chat({area,group,anchor,go,notify,catalog,groups,revision,busy,r
   const actions=(m:LibraryMessage)=><div className="lb-actions">
     {!flow&&<button className="lb-icon" aria-label="定位原话" title="定位原话" onClick={()=>go('chats',m.groupId,m.id)}><LocateFixed/></button>}
     {!m.withdrawn&&<>
-      {m.textDecoded&&<button className="lb-icon" aria-label="复制正文" title="复制正文" onClick={()=>copy(m.text)}><Copy/></button>}
+      {m.textDecoded&&!(m.typeCode===34&&m.attachment&&/^\[语音(?: \d+s)?\]$/.test(m.text.trim()))&&
+        <button className="lb-icon" aria-label="复制正文" title="复制正文" onClick={()=>copy(m.text)}><Copy/></button>}
       <button className="lb-icon" aria-label={m.starred?'取消收藏':'收藏原话'} title={m.starred?'取消收藏':'收藏原话'} onClick={()=>void star(m)}><Star fill={m.starred?'currentColor':'none'}/></button>
       {(m.hasTodo||!m.isSystem&&m.textDecoded)&&<button className="lb-icon" aria-label={m.hasTodo?'查看待办':'转为待办'} title={m.hasTodo?'查看待办':'转为待办'} onClick={()=>openActions(m)}><ListPlus/></button>}
     </>}
@@ -211,7 +211,7 @@ export function Chat({area,group,anchor,go,notify,catalog,groups,revision,busy,r
       {flow&&!showFilters&&current?.kind==='group'&&page.pins?.[0]?.groupId===current.id&&
         <GroupPins key={current.id} pins={page.pins} scroller={scroller} locate={id=>go('chats',current.id,id)}/>}
       {showFilters&&<div className="lb-filters">
-        <label className="lb-find"><Search/><input autoFocus aria-label="检索正文" placeholder={chat?'搜索当前会话':'输入消息关键词'} value={keyword} onChange={e=>search(e.target.value)}/></label>
+        <label className="lb-find"><Search/><input autoFocus aria-label="检索正文" placeholder={gallery?'输入消息关键词':chat?'搜索本会话正文或语音转写':'搜索正文或语音转写'} value={keyword} onChange={e=>search(e.target.value)}/></label>
         {(chat||area==='search')&&keyword.trim()&&<button className="lb-icon" aria-label="保存搜索" title="保存关键词和会话范围" onClick={()=>void saveSearch()}><BookmarkPlus/></button>}
         {!chat&&<select aria-label="选择会话" value={selected||''} onChange={e=>{pick(e.target.value);setSender(undefined);}}><option value="">全部会话</option>{catalog.map(g=><option key={g.id} value={g.id}>{g.name}</option>)}</select>}
         <select aria-label="消息类型" value={category} onChange={e=>setCategory(e.target.value)}>
@@ -250,10 +250,15 @@ export function Chat({area,group,anchor,go,notify,catalog,groups,revision,busy,r
               {m.starred&&<Star className="lb-star" size={13} fill="currentColor"/>}
             </header>
             {quoteAbove&&quote}
-            {m.attachment&&!m.withdrawn&&<div className="lb-attachment">
+            {m.attachment&&!m.withdrawn&&<div className="lb-attachment"
+              data-voice-result={!flow&&m.typeCode===34&&m.attachment.files.length===1&&!!m.attachment.files[0]?.transcript}>
               <Suspense fallback={<small>正在加载附件…</small>}><MediaGrid files={m.attachment.files} section="media" messageId={m.id}/></Suspense>
               {m.attachment.files.map((file,i)=>file.mime.startsWith('audio/')&&<div key={file.handle}>
-                {file.transcript&&<p>{file.transcript}</p>}
+                {file.transcript&&<div className="lb-transcript">
+                  <small>语音转写</small>
+                  <button className="lb-icon" title="复制转写" aria-label="复制转写" onClick={()=>copy(file.transcript!,'转写')}><Copy/></button>
+                  <p title="已保存的附件转写不参与 AI 会话总结"><Match text={file.transcript} query={keyword.trim()}/></p>
+                </div>}
                 <button className="lb-link" onClick={()=>review({id:m.id,handle:file.handle})}>
                   {file.transcript?'校对转写':'语音转文字'}{m.attachment!.files.length>1?' · 附件 '+(i+1):''}
                 </button>
@@ -272,11 +277,17 @@ export function Chat({area,group,anchor,go,notify,catalog,groups,revision,busy,r
       </div>
     </section>
     {speaking&&audio&&<Suspense fallback={<small role="status">正在打开语音…</small>}>
-      <VoiceReview key={audio.handle} section="media" messageId={speaking.id} close={()=>review(undefined)}
+      <VoiceReview key={audio.handle} section="media" messageId={speaking.id} close={()=>{
+        review(undefined);
+        if(voice?.changed&&query.keyword)setUpdate(n=>n+1);
+      }}
         clips={[{file:audio,label:(speaking.mine?'我':speaking.senderName||'未署名')+' · '+localStamp(speaking.sentAtLocal)}]}
-        changed={file=>setPage(prev=>({...prev,items:prev.items.map(m=>
-          m.id===speaking.id&&m.attachment?{...m,attachment:{...m.attachment,
-            files:m.attachment.files.map(f=>f.handle===file.handle?file:f)}}:m)}))}/>
+        changed={file=>{
+          review({id:speaking.id,handle:file.handle,changed:true});
+          setPage(prev=>({...prev,items:prev.items.map(m=>
+            m.id===speaking.id&&m.attachment?{...m,attachment:{...m.attachment,
+              files:m.attachment.files.map(f=>f.handle===file.handle?file:f)}}:m)}));
+        }}/>
     </Suspense>}
     {action&&<MessageActions id={action.id} transcript={action.transcript} close={()=>setAction(undefined)} changed={()=>setUpdate(n=>n+1)} notify={notify}/>}
     {current&&details===current.id&&<Suspense fallback={<p role="status">正在打开会话详情…</p>}>

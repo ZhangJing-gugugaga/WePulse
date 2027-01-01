@@ -196,6 +196,37 @@ pub(super) fn linked(conn: &Connection, account: &str, id: i64) -> AppResult<Opt
     Ok((message(conn, account, &item)? == Some(id)).then_some(item))
 }
 
+// 档案搜索列也包含作者、会话名等。只让真实音频转写命中，且双向定位必须唯一。
+pub(in crate::ipc) fn transcript_hits(
+    conn: &Connection,
+    account: &str,
+    group: Option<&str>,
+    keyword: &str,
+) -> AppResult<Vec<i64>> {
+    let needle = keyword.to_lowercase();
+    let mut stmt = conn.prepare_cached(
+        "SELECT record FROM library_archive WHERE account_id=?1 AND section='media'
+         AND (?2 IS NULL OR username=?2) AND instr(search,?3)>0
+         AND json_extract(record,'$.origin.message') IS NOT NULL",
+    )?;
+    let mut rows = stmt.query(params![account, group, needle])?;
+    let mut ids = Vec::new();
+    while let Some(row) = rows.next()? {
+        let entry: Entry = serde_json::from_str(row.get_ref(0)?.as_str().map_err(|_| invalid_archive())?)?;
+        if !entry.media.iter().any(|file| {
+            file.mime.starts_with("audio/") && file.transcript.to_lowercase().contains(&needle)
+        }) {
+            continue;
+        }
+        if let Some(id) = message(conn, account, &entry)? {
+            if linked(conn, account, id)?.is_some_and(|item| item.id == entry.id) {
+                ids.push(id);
+            }
+        }
+    }
+    Ok(ids)
+}
+
 // 聊天里的预览、转写与另存都要核验同一条仍可见的原话，档案入口独立按账号和类别查找。
 pub(super) fn resolve_entry(
     conn: &Connection,

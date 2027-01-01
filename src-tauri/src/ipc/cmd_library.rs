@@ -1,6 +1,7 @@
 //! 完整主窗口和按消息位置分页的本机查询。查询结果与待办共用账户和会话边界。
 use crate::error::{AppError, AppResult, ErrCode};
 use crate::state::AppState;
+use super::cmd_export::archive::links;
 use crate::store::{
     db::Db,
     message_repo::{self, HISTORY_COLUMNS, HISTORY_SCOPE},
@@ -96,6 +97,9 @@ pub struct Entry {
 #[derive(Default, Deserialize, Debug)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PageQuery {
+    // 仅由主窗口入口开启。外部查询不能使用附件转写推断档案内容。
+    #[serde(skip)]
+    pub(super) local_media: bool,
     pub group_id: Option<String>,
     pub keyword: Option<String>,
     pub sender_id: Option<String>,
@@ -162,13 +166,11 @@ pub fn library_page(window: tauri::WebviewWindow, state: State<'_, AppState>, qu
     ensure_unlocked(&state)?;
     let account = state.account();
     ensure_access(&state)?;
+    let query = PageQuery { local_media: window.label() == "library", ..query };
     let mut result = page(&state.db, &account, &query)?;
-    if window.label() == "library" {
-        state.db.with(|conn| super::cmd_export::archive::links::attach(conn, &account, &mut result.items))?;
-        if include_pins == Some(true) {
-            if let Some(group) = query.group_id.as_deref().filter(|id| id.ends_with("@chatroom")) {
-                result.pins = room_pins(&state.db, &account, group)?;
-            }
+    if query.local_media && include_pins == Some(true) {
+        if let Some(group) = query.group_id.as_deref().filter(|id| id.ends_with("@chatroom")) {
+            result.pins = room_pins(&state.db, &account, group)?;
         }
     }
     ensure_access(&state)?;
@@ -274,9 +276,9 @@ pub(super) fn page(db: &Db, account: &str, q: &PageQuery) -> AppResult<Page> {
             position = Some((time,id));
             if q.around.is_some() { group=Some(chat); }
         }
-        if let Some(chat) = group {
+        if let Some(chat) = &group {
             conditions.push_str(" AND group_id=?");
-            args.push(chat.into());
+            args.push(chat.clone().into());
         }
         for (time, operator) in [(&q.from,">="),(&q.to,"<=")] {
             if let Some(t) = time {
@@ -290,8 +292,16 @@ pub(super) fn page(db: &Db, account: &str, q: &PageQuery) -> AppResult<Page> {
             args.push(sender.clone().into());
         }
         if let Some(needle)=q.keyword.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            conditions.push_str(" AND withdraw_at IS NULL AND instr(lower(body),lower(?))>0");
+            conditions.push_str(" AND withdraw_at IS NULL AND (instr(lower(body),lower(?))>0");
             args.push(needle.to_string().into());
+            if q.local_media && matches!(q.category.as_deref(), None | Some("all" | "voice")) {
+                let ids = links::transcript_hits(conn, account, group.as_deref(), needle)?;
+                if !ids.is_empty() {
+                    conditions.push_str(" OR (type_code=34 AND id IN (SELECT value FROM json_each(?)))");
+                    args.push(serde_json::to_string(&ids)?.into());
+                }
+            }
+            conditions.push(')');
         }
         if q.starred==Some(true) { conditions.push_str(" AND withdraw_at IS NULL AND starred"); }
         let category=match q.category.as_deref().unwrap_or("all") {
@@ -355,6 +365,7 @@ pub(super) fn page(db: &Db, account: &str, q: &PageQuery) -> AppResult<Page> {
             let more=items.len()>n;
             items.truncate(n);
             if asc { items.reverse(); }
+            if q.local_media { links::attach(conn, account, &mut items)?; }
             Ok((items,more))
         };
         if let Some(id)=q.around {

@@ -34,6 +34,13 @@ export function messageTitle(m:LibraryMessage) {
   return (names[m.typeCode]??'消息')+' · 暂无正文';
 }
 
+export function voiceTitle(message:LibraryMessage, keyword:string) {
+  if(message.withdrawn||message.typeCode!==34)return;
+  const files=message.attachment?.files.filter(f=>f.mime.startsWith('audio/')&&f.transcript);
+  const needle=keyword.trim().toLowerCase();
+  return (files?.find(f=>f.transcript?.toLowerCase().includes(needle))??files?.[0])?.transcript;
+}
+
 export function filterRange(start:string,end:string) {
   return {
     from:start ? start+'T00:00:00':undefined, to:end ? end+'T23:59:59':undefined,

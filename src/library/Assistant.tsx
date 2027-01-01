@@ -142,7 +142,7 @@ function Conversation({ groups, initialGroup, summaryScope, onMessage }: Props) 
           <p>{USE_MOCK ? '本机演示仅摘录示例消息，不会调用模型。' : '可以从一个问题开始，回答中的「原话」能带你回到消息现场。'}</p>
           <div className="as-examples">{examples.map(q =>
             <button key={q} onClick={() => { setQuestion(q); focus(); }}>{q}</button>)}</div>
-        </> : <p>试试扩大日期范围、清空关键词，或在桌面清单里读取微信。</p>)}
+        </> : <p>{scope.keyword.trim()?'只查微信原话，本机保存的附件转写不参与总结。试试更换关键词或日期。':'试试扩大日期范围，或在桌面清单里读取微信。'}</p>)}
         {!!invalid && <button className="lib-btn" onClick={() => invalid.startsWith('选择') ? setMenu('button') : change({ ...scope, ...dates('7') })}>
           {scope.groupIds.length ? '重置日期' : '选择会话'}
         </button>}

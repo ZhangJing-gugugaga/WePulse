@@ -151,6 +151,19 @@ module.exports = async function verifyModelSettings({p,nav,click,win,voice}) {
     assert.equal(await p.locator('.as-source').count(),1);
     assert.deepEqual(requests,['anthropic','responses','summary']);
     if(voice){
+      await nav('聊天记录');
+      await p.locator('.lb-session-list button').filter({hasText:'交付计划群'}).click();
+      await click(p,'会话内搜索');
+      await p.getByLabel('检索正文').fill('周报和样稿');
+      await p.locator('.lb-transcript mark').filter({hasText:'周报和样稿'}).waitFor();
+      await click(p,'总结会话');
+      await p.getByText('没有找到可用的聊天文字').waitFor();
+      await p.getByText(/本机保存的附件转写不参与总结/).waitFor();
+      assert.equal(await p.getByLabel('只看含关键词的原话').inputValue(),'周报和样稿');
+      assert(await p.getByRole('button',{name:'总结聊天',exact:true}).isDisabled());
+      assert.equal(await p.getByRole('alertdialog').count(),0);
+      assert.deepEqual(requests,['anthropic','responses','summary']);
+      console.log('PASS native local transcript search never expands AI summary or sends an extra request');
       await nav('图片与视频');
       await click(p,'本机媒体档案');
       await click(p,'语音转文字');
