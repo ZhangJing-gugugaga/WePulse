@@ -93,6 +93,19 @@ export const SERVICE_PRESETS: readonly ServicePreset[] = [
     consoleTip: '在 Google AI Studio 中选择项目并创建 API 密钥。',
     keyHint: '粘贴 Google AI Studio 的密钥',
   },
+  {
+    id: 'opencode-go', name: 'OpenCode Go', shortName: 'OpenCode Go',
+    baseUrl: 'https://opencode.ai/inference/go/openai/v1', model: 'kimi-k3',
+    consoleUrl: 'https://opencode.ai/console/go',
+    consoleTip: 'Go 面向编程助手。请先核实订阅允许当前用途和模型。WePulse 会发送随机会话编号，服务商可能保留请求内容。',
+    keyHint: '粘贴 OpenCode Go 工作区的 API 密钥',
+  },
+  {
+    id: 'cliproxyapi', name: '本机 CLIProxyAPI', shortName: 'CLIProxyAPI',
+    baseUrl: 'http://127.0.0.1:8317/v1', model: 'gemini-2.5-flash',
+    consoleTip: '请先启动自己的 CLIProxyAPI，按实际配置核对端口和模型。代理可能把聊天文字转发给上游服务。',
+    keyHint: '粘贴本机代理设置的客户端密钥',
+  },
 ];
 
 export function chatCompletionsUrl(baseUrl: string): string {

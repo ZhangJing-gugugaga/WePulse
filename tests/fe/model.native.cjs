@@ -43,6 +43,18 @@ module.exports = async function verifyModelSettings({p,nav,click,win}) {
     const base = 'http://127.0.0.1:' + server.address().port + '/v1';
     await nav('AI 助手');
     await p.getByText('连接已配置的模型').waitFor();
+    const question = p.getByLabel('向聊天记录提问');
+    await question.fill('帮我核对');
+    await p.keyboard.insertText('＠');
+    await p.getByRole('combobox',{name:'搜索群聊或私聊'}).waitFor();
+    await p.keyboard.press('Escape');
+    assert.ok(await question.evaluate(el => el === document.activeElement));
+    assert.equal(await question.inputValue(),'帮我核对');
+    await question.fill('');
+    await click(p,'本机记忆');
+    await p.locator('.as-threads:focus').waitFor();
+    await p.keyboard.press('Escape');
+    await p.locator('.as-recent:focus').waitFor();
     await p.getByTitle('打开 AI 与密钥设置').click();
     const settings = await win('settings');
     await settings.getByRole('heading',{name:'AI 与密钥',exact:true}).waitFor();
@@ -75,6 +87,22 @@ module.exports = async function verifyModelSettings({p,nav,click,win}) {
     await click(settings,'取消更改');
     assert.equal(await url.textContent(),base+'/messages');
     assert.ok(await settings.locator('.wp-test-result--ok').isVisible());
+    for(const [label,expected] of [['OpenCode Go','https://opencode.ai/inference/go/openai/v1'],['CLIProxyAPI','http://127.0.0.1:8317/v1']]){
+      await click(settings,label);
+      assert.equal(await url.textContent(),expected+'/chat/completions');
+      assert.ok(await input.isDisabled());
+      await settings.getByText('接口更改尚未生效').waitFor();
+      assert.ok(await settings.getByRole('button',{name:'清除密钥',exact:true}).isDisabled());
+      assert.equal(await settings.locator('.wp-test-result--ok,.wp-key-status.is-ready').count(),0);
+      if(label==='CLIProxyAPI'){
+        await settings.getByText(/代理可能把聊天文字转发给上游服务/).waitFor();
+        if(process.env.WEPULSE_SCREEN_DIR)await settings.screenshot({path:require('node:path').join(process.env.WEPULSE_SCREEN_DIR,'proxy-preview.png')});
+      }
+      await click(settings,'取消更改');
+      assert.equal(await url.textContent(),base+'/messages');
+      assert.ok(await settings.locator('.wp-test-result--ok').isVisible());
+    }
+    assert.deepEqual(requests,['anthropic']);
     await click(settings,'自定义');
     await protocol.selectOption('responses');
     await save();

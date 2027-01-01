@@ -46,6 +46,16 @@ test('密钥接口协议拼接与后端 chat/completions 规则一致，预设�
   }
 });
 
+test('Go 和本机代理预设指向各自的聊天接口，切换后重新确认授权', () => {
+  for (const [id, baseUrl] of [['opencode-go', 'https://opencode.ai/inference/go/openai/v1'], ['cliproxyapi', 'http://127.0.0.1:8317/v1']] as const) {
+    const preset = SERVICE_PRESETS.find(p => p.id === id)!;
+    assert.equal(requestUrl(preset), baseUrl + '/chat/completions');
+    assert.equal(matchPreset(baseUrl, 'my-model')?.id, id);
+    const change = serviceChanges({baseUrl:'https://other.example/v1',model:'trial'},baseUrl,preset.model);
+    assert.deepEqual(change.patch.privacy, {modelNoticeAccepted:false});
+  }
+});
+
 test('协议选择决定实际地址、验证参数和旧服务授权，回环支持本机 HTTP', () => {
   const url = 'https://api.openai.com/v1';
   const saved = { baseUrl: url, model: 'same' };

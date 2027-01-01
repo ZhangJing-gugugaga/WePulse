@@ -2,9 +2,13 @@
 
 ## 本机接口
 
+- OpenCode Go 预设对照 [Go 官方说明](https://opencode.ai/console/go) 和 [models.dev 的 Kimi K3 接口](https://github.com/anomalyco/models.dev/blob/HEAD/providers/opencode-go/models/kimi-k3.toml)。使用 WePulse 自身的客户端标识和随机会话编号。CLIProxyAPI 的本机地址参考[配置样例](https://github.com/router-for-me/CLIProxyAPI/blob/HEAD/config.example.yaml)与[路由](https://github.com/router-for-me/CLIProxyAPI/blob/HEAD/internal/api/server_routes.go)。均复用 Chat Completions、reqwest 和已有 uuid 依赖，未内置或启动外部代理。
+
 - 见[接口文档](LOCAL-API.md)。HTTP 请求头用 httparse 1.10.1（MIT 或 Apache-2.0），查询参数用 url 2.5.9（MIT 或 Apache-2.0），令牌比较用 subtle 2.6.1（BSD-3-Clause）。三者均已在锁文件中。服务不依赖外部运行时。
 
 ## 微信资料与导出
+
+- 助手搜索菜单复用项目的 SkinSelect 键盘交互和 picker.css 材质。焦点保留在输入框、当前选项滚动到可见位置的行为参考 [W3C 可编辑组合框示例](https://github.com/w3c/aria-practices/blob/main/content/patterns/combobox/examples/combobox-autocomplete-list.html)，未复制外部实现。
 
 - 群名单沿用只读联系人快照。按 [chatlog a7162bc 的 RoomData 字段](https://github.com/imldy/chatlog/blob/a7162bca9454fa43b5950a2414670983fe180e56/internal/model/wxproto/roomdata.proto) 和 [chat_room 结构](https://github.com/imldy/chatlog/blob/a7162bca9454fa43b5950a2414670983fe180e56/internal/model/chatroom_v4.go) 实现兼容读取。群身份优先取 `owner`。管理员读取 [WeChatFerry 的 RoomData 字段 9](https://github.com/lich0821/WeChatFerry/blob/master/WeChatFerry/rpc/proto/wcf.proto)（MIT，文件版本 ad44e9e6）与[公开的成员字段 3 说明](https://github.com/gongyuanshen/xwechat/blob/e5d2ff2dbfbc6f35f86952a8268749e84351e46f/src/wechat_decrypt_tool/routers/chat_contacts.py)（0x800 位）。仅参考数据格式，未移植第三方客户端代码。使用 [prost 0.14.6](https://docs.rs/prost/0.14.6/prost/)（Apache-2.0，Rust 1.85+），无需额外进程或 protoc。合成测试覆盖未发言成员、非好友、异常数据回滚、分账号和增量导出。
 

@@ -133,6 +133,7 @@ fn history_is_bound_to_account_scope_consent_and_all_context() {
     let state = fixture();
     let ticket = load(&state, "acct", &scope()).unwrap().ticket;
     let save = || history::History {
+        go_session: None,
         turns: vec![Turn {
             question: "示例问题".into(),
             points: vec![Point {

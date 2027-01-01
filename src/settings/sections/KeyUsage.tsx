@@ -121,20 +121,22 @@ export function KeyUsage({ cfg, onChanged, onPrivacy }: KeyUsageProps): React.Re
       <p className="wp-section-sub">让 AI 帮你从群消息里挑出要做的事。不想用 AI 也可以纯手动记待办。</p>
       {error ? <div className="wp-error" role="alert">{error}</div> : null}
 
-      <ServiceConfigCard cfg={cfg} busy={busy} onChanged={onChanged} onDirty={setDirty} />
+      <ServiceConfigCard cfg={cfg} busy={busy} onChanged={onChanged} onDirty={value => { setDirty(value); setConfirmClear(false); }} />
 
       <div className="wp-card">
         <div className="wp-card-title">2. 粘贴你的密钥（API Key）</div>
         <p className="wp-card-note">
-          使用服务商提供的 API 密钥。
-          {preset ? `「${preset.shortName}」的密钥请在上方「去领密钥」打开的页面里创建后复制。` : '如果使用自己的接口，请向你购买服务的平台索取密钥。'}
+          {dirty ? '请先保存或取消上方更改。'
+            : preset?.id === 'cliproxyapi' ? '使用本机代理配置的客户端密钥。请勿填写代理管理密码或上游服务密钥。'
+            : preset?.consoleUrl ? `请在上方「${preset.shortName}」服务后台创建并复制 API 密钥。`
+            : '请使用当前模型服务提供的 API 密钥。'}
         </p>
-        <div className={`wp-key-status ${keySource !== 'none' ? 'is-ready' : ''}`}>
+        <div className={`wp-key-status ${!dirty && keySource !== 'none' ? 'is-ready' : ''}`}>
           <KeyRound aria-hidden="true" size={15} />
           <div>
-            <strong>{sourceText.status}</strong>
+            <strong>{dirty ? '接口更改尚未生效' : sourceText.status}</strong>
             <span>
-              {fromEnv
+              {dirty ? '当前仍使用原配置。预览操作不会发送密钥或聊天内容。' : fromEnv
                 ? '这台电脑已通过环境变量提供密钥，无需重复填写。'
                 : keySource === 'dpapi'
                   ? '密钥已加密保存在本机。换密钥时重新粘贴即可。'
@@ -153,14 +155,14 @@ export function KeyUsage({ cfg, onChanged, onPrivacy }: KeyUsageProps): React.Re
                 aria-label="API 密钥"
                 aria-describedby="service-test-destination"
                 value={secret}
-                placeholder={keySource === 'dpapi' ? '已保存（输入新密钥可替换）' : preset?.keyHint ?? '粘贴服务商提供的密钥'}
+                placeholder={dirty ? '' : keySource === 'dpapi' ? '已保存（输入新密钥可替换）' : preset?.keyHint ?? '粘贴服务商提供的密钥'}
                 disabled={busy || dirty}
                 onChange={(e) => { version.current++; setSecret(e.target.value); setResult(null); setError(''); setConfirmClear(false); }}
                 autoComplete="off"
                 spellCheck={false}
               />
               <span id="service-test-destination" className="wp-field-hint">
-                {dirty ? '请先保存或取消上方更改。' : <>测试只向 <code>{requestUrl(cfg.advanced)}</code> 发送验证请求，使用 <code>{PROTOCOLS[cfg.advanced.protocol ?? 'chat'].auth}</code> 鉴权，不带聊天消息。通过后在本机加密保存。</>}
+                {!dirty && <>测试只向 <code>{requestUrl(cfg.advanced)}</code> 发送验证请求，使用 <code>{PROTOCOLS[cfg.advanced.protocol ?? 'chat'].auth}</code> 鉴权，不带聊天消息。通过后在本机加密保存。</>}
               </span>
             </label>
             <div className="wp-card-actions">
@@ -173,7 +175,7 @@ export function KeyUsage({ cfg, onChanged, onPrivacy }: KeyUsageProps): React.Re
                 {busy ? '正在测试…' : result && !result.ok ? '重新测试' : '测试并保存'}
               </button>
               {keySource === 'dpapi' ? (
-                <button type="button" className="wp-btn wp-btn--ghost" disabled={busy || confirmClear} onClick={() => setConfirmClear(true)}>
+                <button type="button" className="wp-btn wp-btn--ghost" disabled={busy || dirty || confirmClear} onClick={() => setConfirmClear(true)}>
                   清除密钥
                 </button>
               ) : null}
@@ -190,7 +192,7 @@ export function KeyUsage({ cfg, onChanged, onPrivacy }: KeyUsageProps): React.Re
           </>
         )}
 
-        {result && text ? (
+        {!dirty && result && text ? (
           <div className={result.ok ? 'wp-test-result wp-test-result--ok' : 'wp-test-result wp-test-result--warn'} role="status">
             <div className="wp-card-title">{text.message}</div>
             <div className="wp-card-note">{result.ok

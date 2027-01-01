@@ -24,6 +24,8 @@ pub(crate) fn purge(conn: &Connection, account: &str, group: Option<&str>) -> Ap
 
 #[derive(Default, Serialize, Deserialize)]
 pub(super) struct History {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub go_session: Option<String>,
     pub turns: Vec<Turn>,
     // 任何送入模型的上下文被撤回，都不能继续使用可能包含该内容的派生记忆。
     pub evidence: Vec<i64>,

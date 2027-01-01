@@ -472,14 +472,14 @@
   position: relative;
   background: rgba(255, 255, 255, 0.055) !important;
   backdrop-filter: none !important;
-  border: 1px solid transparent !important;
+  border: 0 !important;
   border-radius: 14px !important;
-  box-shadow: inset 0 0 0 1px rgba(205, 245, 255, 0.11) !important;
+  box-shadow: inset 0 1px rgba(205, 245, 255, 0.1), 0 6px 16px -10px #00142738 !important;
   transition: background-color 200ms ease, box-shadow 200ms ease;
 }
 :root[data-skin="glass"][data-pale="true"] .wp-settings .wp-card:not(.wp-card--warn, .wp-card--ok) {
   background: rgba(255, 255, 255, 0.42) !important;
-  box-shadow: inset 0 0 0 1px rgba(14, 52, 68, 0.08) !important;
+  box-shadow: inset 0 1px #ffffff80, 0 6px 16px -10px #0e344422 !important;
 }
 @supports (corner-shape: superellipse(1.4)) {
   :root[data-skin="glass"] .wp-settings .wp-card { corner-shape: superellipse(1.4); }
@@ -559,13 +559,13 @@
     0 0 0 1px var(--sk-accent),
     inset 0 1px 0 var(--m-card-lip) !important;
 }
-:root[data-skin="glass"] details.wp-service-advanced,
 :root[data-skin="glass"] details.wp-collapsible-card {
   background: var(--m-card-fill);
   border-radius: 14px;
   border: 1px solid transparent !important;
-  box-shadow: inset 0 0 0 1px var(--m-card-ring);
+  box-shadow: inset 0 1px var(--m-card-lip);
 }
+:root[data-skin="glass"] .wp-service-card .wp-protocol-url { background: transparent !important; }
 :root[data-skin="glass"] .wp-code-chip,
 :root[data-skin="glass"] code {
   background: var(--m-well) !important;

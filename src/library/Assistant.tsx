@@ -3,7 +3,7 @@ import { ArrowUp, BookOpenText, Check, ChevronRight, RefreshCw, Sparkles, Trash2
 import type { GroupView } from '../ipc/contract';
 import { invokeCmd, USE_MOCK } from '../ipc/client';
 import { localStamp, readableError } from './libraryModel';
-import { AssistantControls, dates, scopeNames } from './assistantControls';
+import { AssistantControls, dates, scopeNames, type AssistantMenu } from './assistantControls';
 import type { AssistantRequest, AssistantScope, AssistantState, AssistantTurn } from './assistantTypes';
 import './assistant.css';
 
@@ -39,7 +39,7 @@ function Conversation({ groups, initialGroup, onMessage }: Props) {
   const [remember, setRemember] = useState(false);
   const [askFirst, setAskFirst] = useState(true);
   const [confirm, setConfirm] = useState<Confirm>();
-  const [picker, setPicker] = useState(false);
+  const [menu, setMenu] = useState<AssistantMenu>(null);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [refresh, setRefresh] = useState(0);
@@ -121,7 +121,7 @@ function Conversation({ groups, initialGroup, onMessage }: Props) {
         <button onClick={refreshPage} title="刷新范围与用量" aria-label="刷新范围与用量" disabled={!!busy}><RefreshCw size={15}/></button>
       </div>
     </header>
-    <AssistantControls groups={groups} scope={scope} change={change} picker={picker} toggle={setPicker}
+    <AssistantControls groups={groups} scope={scope} change={change} menu={menu} toggle={setMenu}
       returnToQuestion={focus} recent={page?.recent ?? []} forget={all => setConfirm({ kind:'forget', all })}
       allowForget={!!page} disabled={!!busy || !!confirm}/>
     <div className="as-feed" ref={feed} role="log" aria-label="问答记录" aria-busy={!!busy}>
@@ -135,7 +135,7 @@ function Conversation({ groups, initialGroup, onMessage }: Props) {
           <div className="as-examples">{examples.map(q =>
             <button key={q} onClick={() => { setQuestion(q); focus(); }}>{q}</button>)}</div>
         </> : <p>试试扩大日期范围、清空关键词，或在桌面清单里读取微信。</p>)}
-        {!!invalid && <button className="lib-btn" onClick={() => invalid.startsWith('选择') ? setPicker(true) : change({ ...scope, ...dates('7') })}>
+        {!!invalid && <button className="lib-btn" onClick={() => invalid.startsWith('选择') ? setMenu('button') : change({ ...scope, ...dates('7') })}>
           {scope.groupIds.length ? '重置日期' : '选择会话'}
         </button>}
       </div>}
@@ -169,8 +169,10 @@ function Conversation({ groups, initialGroup, onMessage }: Props) {
         placeholder="输入问题，键入 @ 选择会话。Ctrl + Enter 发送" value={question}
         onChange={e => {
           const text = e.target.value;
-          if (text.endsWith('@') && !question.endsWith('@') && (text.length === 1 || /\s@$/.test(text))) {
-            setQuestion(text.slice(0, -1)); setPicker(true);
+          const input = e.nativeEvent as InputEvent;
+          if (!input.isComposing && input.inputType === 'insertText' && text.slice(0, -1) === question &&
+            /(?:^|[\s\p{Script=Han}，。！？、：；])[@＠]$/u.test(text)) {
+            setMenu('question');
           } else setQuestion(text);
         }}
         onKeyDown={e => {

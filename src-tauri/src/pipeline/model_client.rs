@@ -234,9 +234,12 @@ impl TestResult {
     }
 }
 
+const GO_BASE: &str = "https://opencode.ai/inference/go/openai/v1";
+
 /// OpenAI 兼容客户端（实现 `pipeline::ModelClient`，接口定义只在 `pipeline/mod.rs` 出现一次）。
 pub struct OpenAiCompatClient {
     protocol: Protocol,
+    go_session: Option<uuid::Uuid>,
     pub base_url: String,
     pub model: String,
     pub timeout: Duration,
@@ -247,6 +250,7 @@ impl OpenAiCompatClient {
     pub fn new(base_url: impl Into<String>, model: impl Into<String>, timeout_ms: u64, credential: Option<Credential>) -> Self {
         Self {
             protocol: Protocol::Chat,
+            go_session: None,
             base_url: base_url.into().trim_end_matches('/').to_string(),
             model: model.into(),
             timeout: Duration::from_millis(timeout_ms.max(1_000)),
@@ -268,6 +272,29 @@ impl OpenAiCompatClient {
     pub fn with_protocol(mut self, protocol: Protocol) -> Self {
         self.protocol = protocol;
         self
+    }
+
+    pub(crate) fn with_assistant_session(mut self, session: &mut Option<String>) -> Self {
+        if self.base_url == GO_BASE {
+            let id = session.as_deref().and_then(|s| uuid::Uuid::parse_str(s).ok())
+                .unwrap_or_else(uuid::Uuid::new_v4);
+            *session = Some(id.to_string());
+            self.go_session = Some(id);
+        }
+        self
+    }
+
+    fn request(&self) -> AppResult<reqwest::blocking::RequestBuilder> {
+        let endpoint = self.protocol.endpoint(&self.base_url, &self.model)?;
+        let request = self.client()?.post(endpoint);
+        if self.base_url != GO_BASE {
+            return Ok(request);
+        }
+        // 独立分析请求不共享问答会话，也不把群号、账号或授权票据用作路由标识。
+        let session = self.go_session.unwrap_or_else(uuid::Uuid::new_v4);
+        Ok(request
+            .header(reqwest::header::USER_AGENT, concat!("WePulse/", env!("CARGO_PKG_VERSION")))
+            .header("x-opencode-session", session.to_string()))
     }
 
     fn client(&self) -> AppResult<reqwest::blocking::Client> {
@@ -358,9 +385,7 @@ impl OpenAiCompatClient {
             authorization = %format!("Bearer {REDACTED}"),
             "调用识别服务"
         );
-        let endpoint = self.protocol.endpoint(&self.base_url, &self.model)?;
-        let request = self.client()?.post(endpoint);
-        let response = self.protocol.authenticate(request, credential)
+        let response = self.protocol.authenticate(self.request()?, credential)
             .header(reqwest::header::ACCEPT, accept)
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .body(body.to_string())

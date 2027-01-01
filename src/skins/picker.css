@@ -43,7 +43,7 @@
   --menu-texture: radial-gradient(color-mix(in srgb,var(--sk-accent) 5%,transparent) 1px,transparent 1px);
   --menu-shadow: 3px 3px var(--sk-red),0 12px 26px -7px #0003;
 }
-:root[data-skin] .wp-sselect-pop {
+:root[data-skin] :is(.wp-sselect-pop,.as-menu) {
   color: var(--sk-fg);
   border: none;
   border-radius: var(--menu-radius);
@@ -105,9 +105,9 @@
     box-shadow: var(--menu-shadow);
     backdrop-filter: var(--menu-filter);
   }
-  :root[data-skin=print] select::picker(select),:root[data-skin=print] .wp-sselect-pop,
+  :root[data-skin=print] select::picker(select),:root[data-skin=print] :is(.wp-sselect-pop,.as-menu),
   :root[data-win][data-skin=print] :is(.library-root,.wp-settings) select { background-size: 4px 4px,auto; }
-  :root[data-skin=glass] select::picker(select),:root[data-skin=glass] .wp-sselect-pop {
+  :root[data-skin=glass] select::picker(select),:root[data-skin=glass] :is(.wp-sselect-pop,.as-menu) {
     background-color: color-mix(in srgb,var(--menu-base) 91%,transparent);
   }
   :root[data-skin] select option {
@@ -142,14 +142,15 @@
     clip-path: polygon(0 51%,10% 38%,38% 77%,90% 1%,100% 13%,38% 100%);
   }
   @media (prefers-reduced-motion:no-preference) {
-    :root[data-skin]:not(:has(.library-root[data-still=true])) select:open::picker(select) {
+    :root[data-skin]:not(:has(.library-root[data-still=true])) select:open::picker(select),
+    .library-root:not([data-still=true]) .as-menu {
       animation: wp-choose-open .145s ease-out;
     }
     @keyframes wp-choose-open { from { opacity: 0; transform: translateY(-3px) scale(.985); } }
   }
   @media (prefers-reduced-motion:reduce) { :root[data-skin] select::picker-icon { transition: none; } }
   @media (prefers-reduced-transparency:reduce) {
-    :root[data-skin=glass] select::picker(select),:root[data-skin=glass] .wp-sselect-pop { background: var(--menu-base); backdrop-filter: none; }
+    :root[data-skin=glass] select::picker(select),:root[data-skin=glass] :is(.wp-sselect-pop,.as-menu) { background: var(--menu-base); backdrop-filter: none; }
   }
   @media (forced-colors:active) {
     :root[data-skin] select,:root[data-skin] select::picker(select) { appearance: auto; }

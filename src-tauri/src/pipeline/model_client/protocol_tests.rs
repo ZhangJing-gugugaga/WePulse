@@ -19,6 +19,27 @@ fn response(protocol: Protocol, text: &str) -> Value {
 }
 
 #[test]
+fn go_session_is_stable_for_a_thread_and_never_forwarded_to_other_providers() {
+    let build = |base: &str, history: &mut Option<String>| {
+        OpenAiCompatClient::new(base, "kimi-k3", 5000, None)
+            .with_assistant_session(history)
+            .request().unwrap().build().unwrap()
+    };
+    let base = "https://opencode.ai/inference/go/openai/v1";
+    let mut history = None;
+    let first = build(base, &mut history);
+    assert_eq!(first.url().as_str(), format!("{base}/chat/completions"));
+    assert!(first.headers()["user-agent"].to_str().unwrap().starts_with("WePulse/"));
+    let session = &first.headers()["x-opencode-session"];
+    assert_eq!(session, history.as_deref().unwrap());
+    assert_eq!(session, &build(base, &mut history).headers()["x-opencode-session"]);
+    assert_ne!(session, &build(base, &mut None).headers()["x-opencode-session"]);
+    for other in ["https://opencode.ai.example.org/inference/go/openai/v1", "http://127.0.0.1:8317/v1"] {
+        assert!(!build(other, &mut history).headers().contains_key("x-opencode-session"));
+    }
+}
+
+#[test]
 fn loopback_verification_and_assistant_transport() {
     for (protocol, path, header) in [
         (Protocol::Chat, "chat/completions", "authorization"),
