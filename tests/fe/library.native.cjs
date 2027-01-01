@@ -1110,13 +1110,41 @@ with zipfile.ZipFile(file) as z:
     assert(savedInk);
     for(const page of [desk,island])assert.equal(await checkInk(page),savedInk);
     await nav('应用锁');
+    await p.waitForFunction(()=>document.querySelector('#hello-state')?.textContent &&
+      !document.querySelector('#hello-state').textContent.includes('正在检查'));
+    const hello = p.getByLabel('同时允许 Windows Hello 解锁');
+    const availability = await p.evaluate(async()=>(await window.__TAURI_INTERNALS__.invoke('app_lock',{action:'helloStatus'})).helloStatus);
+    assert.ok(['available','absent','setup','policy','busy','unknown'].includes(availability));
+    assert.equal(await hello.isChecked(),false);
+    if(availability==='available') {
+      await hello.check();
+      await hello.uncheck();
+    } else {
+      assert.ok(await hello.isDisabled());
+      await click(p,'重新检测');
+      await p.waitForFunction(()=>!document.querySelector('#hello-state').textContent.includes('正在检查'));
+    }
+    console.log('PASS native Windows Hello readiness ('+availability+'), without authenticating');
+    if(process.env.WEPULSE_SCREEN_DIR)await p.screenshot({path:path.join(process.env.WEPULSE_SCREEN_DIR,'hello-status.png')});
     const password=require('node:crypto').randomUUID();
     await p.getByLabel('设置应用密码').fill(password);
     await p.getByLabel('再次输入密码').fill(password);
     await click(p,'启用应用锁');
     await p.getByRole('button',{name:'立即锁定'}).waitFor({timeout:90000});
+    const updateHello = value => p.evaluate(async password=>{
+      try {
+        const state=await window.__TAURI_INTERNALS__.invoke('app_lock',{action:'setHello',password,hello:false});
+        return state.enabled && !state.hello;
+      } catch(e) { return e.userMessage==='应用密码不正确'?'denied':'unexpected'; }
+    },value);
+    assert.equal(await updateHello(require('node:crypto').randomUUID()),'denied');
+    assert.equal(await updateHello(password),true);
     await click(p,'立即锁定');
     await p.getByText('WePulse 已锁定').waitFor();
+    assert.ok(await p.evaluate(async()=>{
+      try {await window.__TAURI_INTERNALS__.invoke('app_lock',{action:'helloStatus'});return false;}
+      catch {return true;}
+    }));
     const blocked=page=>page.evaluate(async()=>{
       const commands=['cfg_get','library_page','library_calendar','todo_list','library_catalog','library_export','library_preferences','library_archive','library_media','library_transcribe','library_directory','library_table'];
       return Promise.all(commands.map(async cmd=>{

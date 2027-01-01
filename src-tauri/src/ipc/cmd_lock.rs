@@ -35,6 +35,8 @@ pub struct Status {
     locked: bool,
     enabled: bool,
     hello: bool,
+    #[serde(skip_serializing_if = "Option::is_none", rename = "helloStatus")]
+    hello_status: Option<&'static str>,
 }
 
 fn error(reason: &str) -> AppError {
@@ -138,6 +140,20 @@ pub fn show_notes(state: &AppState) {
     }
 }
 
+fn hello_status() -> &'static str {
+    use windows::Security::Credentials::UI::{
+        UserConsentVerifier, UserConsentVerifierAvailability as Availability,
+    };
+    match UserConsentVerifier::CheckAvailabilityAsync().and_then(|op| op.join()) {
+        Ok(Availability::Available) => "available",
+        Ok(Availability::NotConfiguredForUser) => "setup",
+        Ok(Availability::DisabledByPolicy) => "policy",
+        Ok(Availability::DeviceNotPresent) => "absent",
+        Ok(Availability::DeviceBusy) => "busy",
+        _ => "unknown",
+    }
+}
+
 fn windows_hello(window: &WebviewWindow) -> AppResult<()> {
     use windows::{
         core::{factory, HSTRING},
@@ -153,10 +169,26 @@ fn windows_hello(window: &WebviewWindow) -> AppResult<()> {
         verifier.RequestVerificationForWindowAsync(hwnd, &HSTRING::from("确认访问 WePulse"))
     }
     .map_err(|_| unavailable())?;
-    if op.join().map_err(|_| unavailable())? != UserConsentVerificationResult::Verified {
-        return Err(error("Windows Hello 未完成验证"));
+    verify_hello_result(op.join().map_err(|_| unavailable())?)
+}
+
+fn verify_hello_result(
+    result: windows::Security::Credentials::UI::UserConsentVerificationResult,
+) -> AppResult<()> {
+    use windows::Security::Credentials::UI::UserConsentVerificationResult as ResultCode;
+    match result {
+        ResultCode::Verified => Ok(()),
+        ResultCode::Canceled => Err(error("已取消 Windows Hello 验证")),
+        ResultCode::RetriesExhausted => Err(error("Windows Hello 尝试次数已用完，请改用应用密码")),
+        ResultCode::DeviceBusy => Err(error("验证设备正在使用中，请稍后重试")),
+        ResultCode::DisabledByPolicy => Err(error("系统策略已停用 Windows Hello，请改用应用密码")),
+        ResultCode::NotConfiguredForUser => {
+            Err(error("请先在 Windows 设置的登录选项中配置 Windows Hello"))
+        }
+        _ => Err(error(
+            "无法使用 Windows Hello，请检查 Windows 登录选项或改用密码",
+        )),
     }
-    Ok(())
 }
 
 fn status(state: &AppState, credential: Option<&Credential>) -> Status {
@@ -165,6 +197,7 @@ fn status(state: &AppState, credential: Option<&Credential>) -> Status {
         locked: is_locked(state),
         enabled: credential.is_some(),
         hello: credential.is_some_and(|c| c.hello),
+        hello_status: None,
     }
 }
 
@@ -179,7 +212,13 @@ pub fn app_lock(
     // 配置中预建的 WebView 有时先于数据库迁移完成。此时禁止访问资料，等宿主就绪后再查。
     let Some(state) = window.try_state::<AppState>() else {
         return if action == "status" {
-            Ok(Status { initializing:true, locked:true, enabled:false, hello:false })
+            Ok(Status {
+                initializing: true,
+                locked: true,
+                enabled: false,
+                hello: false,
+                hello_status: None,
+            })
         } else {
             Err(error("本机资料正在初始化，请稍后再试"))
         };
@@ -190,6 +229,13 @@ pub fn app_lock(
     if window.label() != "library" {
         return Err(error("请从主窗口管理应用锁"));
     }
+    if action == "helloStatus" && !is_locked(&state) {
+        let availability = hello_status();
+        super::cmd_library::ensure_unlocked(&state)?;
+        let mut result = status(&state, read(&state)?.as_ref());
+        result.hello_status = Some(availability);
+        return Ok(result);
+    }
     let mut attempts = state
         .lock_attempts
         .try_lock()
@@ -197,14 +243,22 @@ pub fn app_lock(
     let mut credential = read(&state)?;
     let previous = is_locked(&state);
     match action.as_str() {
-        "set" | "disable" if !previous => {
+        "set" | "setHello" | "disable" if !previous => {
             if let Some(c) = &credential {
                 c.verify(&mut attempts, password.as_deref().unwrap_or_default())?;
             }
-            if action == "set" {
-                let enabled = hello.unwrap_or(false);
-                let next = Credential::new(new_password.as_deref().unwrap_or_default(), enabled)?;
-                if enabled {
+            if action != "disable" {
+                let next = if action == "setHello" {
+                    let mut current = credential.ok_or_else(|| error("请先设置应用密码"))?;
+                    current.hello = hello.ok_or_else(|| error("请选择 Windows Hello 状态"))?;
+                    current
+                } else {
+                    Credential::new(
+                        new_password.as_deref().unwrap_or_default(),
+                        hello.unwrap_or(false),
+                    )?
+                };
+                if next.hello {
                     windows_hello(&window)?;
                 }
                 settings_repo::set(&state.db, KEY, &serde_json::to_string(&next)?)?;
@@ -254,6 +308,23 @@ pub fn app_lock(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn hello_allows_only_verified_and_rejects_unknown_results() {
+        use windows::Security::Credentials::UI::UserConsentVerificationResult as ResultCode;
+        assert!(verify_hello_result(ResultCode::Verified).is_ok());
+        for result in [
+            ResultCode::Canceled,
+            ResultCode::DeviceNotPresent,
+            ResultCode::DeviceBusy,
+            ResultCode::NotConfiguredForUser,
+            ResultCode::DisabledByPolicy,
+            ResultCode::RetriesExhausted,
+            ResultCode(-1),
+        ] {
+            assert!(verify_hello_result(result).is_err());
+        }
+    }
+
     #[test]
     fn desktop_lock_requires_matching_password_and_recovers_on_restart() {
         let state = AppState::new(

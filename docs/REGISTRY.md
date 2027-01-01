@@ -20,6 +20,7 @@
 - 语音转文字用 WebView2 的 OfflineAudioContext 解码、降采样，经现有 windows 0.62.2 绑定调用 [Windows SAPI](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/ms723627(v=vs.85)) 进程内识别器。项目只增加系统 API 功能开关。识别引擎和语言包由 Windows 提供，不随应用分发。
 - WeClone CSV 仅参考[项目导出说明](https://docs.weclone.love/zh/docs/deploy/export-chat-history)和[读取器字段](https://github.com/xming521/WeClone/blob/master/weclone/data/chat_csv.py)。聊天与资料表复用已有 serde_json、zip、sha2 和 SQLite。Excel 使用 OOXML inlineStr，CSV 防止把消息当作公式。
 - 应用锁沿用 PBKDF2、SHA-256 和 HMAC。Windows Hello 使用已锁定的 windows 0.62.2 与 windows-future 0.3.2（MIT 或 Apache-2.0），后者从间接依赖提升为直接使用，未引入另一份运行环境。
+- [微软桌面应用验证说明](https://learn.microsoft.com/en-us/uwp/api/windows.security.credentials.ui.userconsentverifier)区分可用性检测和绑定窗口的身份验证。检查设置使用 CheckAvailabilityAsync，保存或解锁时只接受 RequestVerificationForWindowAsync 返回的 Verified。
 
 ## 原话检索、回复核对与 ChatLab
 

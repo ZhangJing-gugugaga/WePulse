@@ -513,8 +513,9 @@ export type MuteSettings={
 };
 export type MessageAlerts={enabled:boolean;only:boolean;groups:string[];mute:MuteSettings};
 export type ProfileState={accounts:{key:string;label:string;lastAt?:string;current:boolean}[];alerts:MessageAlerts;noticeFlags:Record<string,boolean>};
-export type LockState={initializing?:boolean;locked:boolean;enabled:boolean;hello:boolean};
-export type LockRequest={action:'status'|'set'|'disable'|'lock'|'password'|'hello';password?:string;newPassword?:string;hello?:boolean};
+export type HelloStatus='available'|'setup'|'policy'|'absent'|'busy'|'unknown';
+export type LockState={initializing?:boolean;locked:boolean;enabled:boolean;hello:boolean;helloStatus?:HelloStatus};
+export type LockRequest={action:'status'|'helloStatus'|'set'|'setHello'|'disable'|'lock'|'password'|'hello';password?:string;newPassword?:string;hello?:boolean};
 
 export interface LibraryMessage extends MsgItem {
   avatar?: string;
