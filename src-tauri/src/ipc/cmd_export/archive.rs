@@ -21,6 +21,7 @@ mod output;
 #[cfg(test)]
 mod tests;
 pub(crate) mod voice;
+pub(crate) mod relay;
 
 #[derive(Clone, Copy, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]

@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { Dialog, Preview } from './MediaGrid';
-import { invokeCmd } from '../ipc/client';
+import { invokeCmd, USE_MOCK } from '../ipc/client';
 import { readableError } from './libraryModel';
 import type { ArchiveMedia, ArchiveSection } from './archiveModel';
 
 export type Clip = {file:ArchiveMedia; label:string};
 type Row=Clip & {draft:string; saved:string; error?:string};
+type RelayPlan={endpoint:string;tickets:Map<string,string>};
 
 async function recognize(file:ArchiveMedia, cancelled:()=>boolean, messageId?:number){
   const audio=await invokeCmd('library_media',{handle:file.handle,messageId});
@@ -31,21 +32,60 @@ export default function VoiceReview({clips,section,messageId,changed,close}:{
   const [current,setCurrent]=useState<number>();
   const [saving,setSaving]=useState(false);
   const [stop,stopping]=useState(false);
+  const [plan,setPlan]=useState<RelayPlan>();
+  const [checking,setChecking]=useState(false);
+  const [notice,setNotice]=useState('');
+  const [model,setModel]=useState('whisper-1');
+  const relayButton=useRef<HTMLButtonElement>(null);
+  const cancelPreview=()=>{
+    setPlan(undefined);
+    requestAnimationFrame(()=>relayButton.current?.focus());
+  };
   const cancelled=useRef(false);
   useEffect(()=>{cancelled.current=false;return ()=>{cancelled.current=true;};},[]);
   const update=(index:number,patch:Partial<Row>)=>setRows(before=>before.map((r,i)=>i===index?{...r,...patch}:r));
   const queue=rows.flatMap((row,i)=>row.draft.trim()||row.saved?[]:[i]);
-  const run=async()=>{
+  const preview=async()=>{
+    setChecking(true);setNotice('');
+    try{
+      const tickets=new Map<string,string>();
+      let endpoint='';
+      for(const i of queue){
+        if(cancelled.current)return;
+        const handle=rows[i]!.file.handle;
+        const result=await invokeCmd('library_voice_relay',{request:{section,handle,messageId}});
+        if(!('ticket' in result)||(endpoint&&endpoint!==result.endpoint))throw new Error('服务已变化，请重新确认。');
+        endpoint=result.endpoint;
+        tickets.set(handle,result.ticket);
+      }
+      setPlan({endpoint,tickets});
+    }catch(e){setNotice(e instanceof Error?e.message:readableError(e));}
+    finally{setChecking(false);}
+  };
+  const relay=async(handle:string,confirmed:RelayPlan)=>{
+    const ticket=confirmed.tickets.get(handle);
+    if(!ticket)throw new Error('语音已变化，请重新确认。');
+    const result=await invokeCmd('library_voice_relay',{request:{section,handle,messageId,
+      send:{ticket,consent:true,model:model.trim()}}},100000);
+    if(!('text' in result))throw new Error('没有收到转写结果。');
+    return result.text;
+  };
+  const run=async(confirmed?:RelayPlan)=>{
+    setPlan(undefined);setNotice('');
     cancelled.current=false;stopping(false);
     for(const i of queue){
       if(cancelled.current)break;
       setCurrent(i);update(i,{error:''});
       try{
-        const draft=await recognize(rows[i]!.file,()=>cancelled.current,messageId);
+        const file=rows[i]!.file;
+        const draft=confirmed?await relay(file.handle,confirmed):await recognize(file,()=>cancelled.current,messageId);
         if(draft)update(i,{draft});
-      }catch(e){if(!cancelled.current)update(i,{error:e instanceof Error?e.message:readableError(e)});}
+      }catch(e){
+        if(!cancelled.current)update(i,{error:e instanceof Error?e.message:readableError(e)});
+        if(confirmed)break;
+      }
     }
-    setCurrent(undefined);stopping(false);
+    cancelled.current=false;setCurrent(undefined);stopping(false);
   };
   const save=async(i:number,row:Row)=>{
     setSaving(true);
@@ -57,17 +97,35 @@ export default function VoiceReview({clips,section,messageId,changed,close}:{
     finally{setSaving(false);}
   };
   return <Dialog label="语音转文字" close={close}><div className="arc-voice">
-    <small>使用 Windows 离线听写，单段最长两分钟。音频留在本机。请核对后逐条保存，关闭会放弃未保存的文字。</small>
+    <small>核对后逐条保存，关闭会放弃未保存的文字。自动转写只处理空白项。</small>
     {current!=null?<div role="status">正在转写第 {current+1} 段，共 {rows.length} 段
       <button className="lb-link" disabled={stop} onClick={()=>{cancelled.current=true;stopping(true);}}>{stop?'正在停止…':'停止后续转写'}</button>
-    </div>:!!queue.length&&<button className="lib-btn primary" disabled={saving} onClick={()=>void run()}>本机转写{queue.length>1?' '+queue.length+' 段':''}</button>}
+    </div>:!!queue.length&&(plan?<div className="arc-relay" role="group" aria-label="确认中转转写" onKeyDown={e=>{
+      if(e.key==='Escape'&&!e.nativeEvent.isComposing){e.preventDefault();e.stopPropagation();cancelPreview();}
+    }}>
+      <b>发送 {queue.length} 段语音到已绑定的中转站？</b>
+      <code>{plan.endpoint}</code>
+      <label>转写模型<input autoFocus value={model} maxLength={128} spellCheck={false} onChange={e=>setModel(e.target.value)}/></label>
+      <small>只发送原音频文件（可能含元数据）和模型名。中转站可能转发给上游。每段计一次调用，费用以服务商为准，失败即停止。</small>
+      <div className="arc-voice-actions">
+        <button className="lib-btn primary" disabled={!model.trim()} onClick={()=>void run(plan)}>确认发送语音</button>
+        <button className="lib-btn" onClick={cancelPreview}>取消</button>
+      </div>
+    </div>:<>
+      <div className="arc-voice-actions">
+        {!USE_MOCK&&<button ref={relayButton} className="lib-btn primary" disabled={saving||checking} onClick={()=>void preview()}>{checking?'正在核对…':'中转转写'}</button>}
+        <button className="lib-btn" disabled={saving||checking} onClick={()=>void run()}>本机转写{queue.length>1?' '+queue.length+' 段':''}</button>
+      </div>
+      <small>{!USE_MOCK&&'中转转写使用已绑定的 AI 服务，发送前会再次确认。'}本机转写使用 Windows 听写，单段最长两分钟。</small>
+      {notice&&<p role="alert">{notice}</p>}
+    </>)}
     {rows.map((row,i)=><section key={row.file.handle}>
       <b>{row.label}</b>
       <Preview file={row.file} messageId={messageId}/>
-      <textarea aria-label={'核对第 '+(i+1)+' 段文字'} placeholder="转写后在这里校对，也可以手动填写" rows={3} value={row.draft} disabled={saving||current!=null}
+      <textarea aria-label={'核对第 '+(i+1)+' 段文字'} placeholder="转写后在这里校对，也可以手动填写" rows={3} value={row.draft} disabled={saving||current!=null||checking||!!plan}
         maxLength={4000} onChange={e=>update(i,{draft:e.target.value})}/>
       {row.error&&<p role="alert">{row.error}</p>}
-      <button className="lib-btn" disabled={saving||current!=null||row.draft.trim()===row.saved} onClick={()=>void save(i,row)}>
+      <button className="lib-btn" disabled={saving||current!=null||checking||!!plan||row.draft.trim()===row.saved} onClick={()=>void save(i,row)}>
         {row.saved&&row.saved===row.draft.trim()?'已保存':row.saved&&!row.draft.trim()?'清除已保存的文字':'保存转写'}</button>
     </section>)}
   </div></Dialog>;

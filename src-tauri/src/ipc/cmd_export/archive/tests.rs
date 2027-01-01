@@ -368,6 +368,33 @@ fn packed_exports_apply_filters_and_refresh_after_withdrawal() {
         Ok((id, entry.media[0].handle.clone()))
     }).unwrap();
     let correct = |msg| voice::save(&state, "a", Section::Media, &handle, "校对后", Some(msg));
+    use crate::pipeline::model_client::{Credential, KeySource};
+    let preview = |msg: i64| {
+        let request = serde_json::from_value(json!({"section":"media","handle":handle,"messageId":msg})).unwrap();
+        relay::relay(&state, &request)
+    };
+    assert!(preview(id).is_err());
+    settings_repo::set_bool(&state.db, keys::NOTICE_MODEL, true).unwrap();
+    settings_repo::set(&state.db, keys::BASE_URL, "http://127.0.0.1:1/v1").unwrap();
+    *state.credential.lock().unwrap() = Credential::new(Uuid::new_v4().to_string(), KeySource::Dpapi);
+    assert!(preview(id).is_err());
+    settings_repo::set_json(&state.db, keys::KEY_LAST_TEST, &json!({"ok":true})).unwrap();
+    let plan=preview(id).unwrap();
+    assert_eq!(plan["endpoint"],"http://127.0.0.1:1/v1/audio/transcriptions");
+    assert!(preview(id+1).is_err());
+    let confirm=|consent:bool| {
+        let req=serde_json::from_value(json!({"section":"media","handle":handle,"messageId":id,
+            "send":{"consent":consent,"ticket":plan["ticket"],"model":"whisper-1"}})).unwrap();
+        relay::relay(&state,&req)
+    };
+    assert!(confirm(false).is_err());
+    *state.key_test_generation.lock().unwrap()+=1;
+    assert_ne!(preview(id).unwrap()["ticket"],plan["ticket"]);
+    assert!(confirm(true).is_err());
+    state.locked.store(true, Ordering::Release);
+    assert!(preview(id).is_err());
+    state.locked.store(false, Ordering::Release);
+    assert_eq!(crate::runtime::usage::summary(&state.db).unwrap().today_calls,0);
     assert!(read_media(&state, "a", &handle, Some(id)).is_ok());
     assert!(read_media(&state, "a", &handle, Some(id + 1)).is_err());
     assert!(correct(id + 1).is_err());
@@ -381,6 +408,7 @@ fn packed_exports_apply_filters_and_refresh_after_withdrawal() {
         })
         .unwrap();
     assert!(read_media(&state, "a", &handle, Some(id)).is_err());
+    assert!(preview(id).is_err());
     assert!(correct(id).is_err());
     check_no_media(run("html", vec![]));
 }

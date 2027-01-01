@@ -8,6 +8,8 @@
 
 ## 微信资料与导出
 
+- 中转转写参考 [OpenAI 音频转写接口](https://github.com/openai/openai-python/blob/main/src/openai/resources/audio/transcriptions.py) 的文件字段和响应格式。复用 reqwest 0.12.24 的 multipart 功能及已有服务绑定，新增间接库 mime_guess 2.0.5（MIT）和 unicase 2.10.0（MIT 或 Apache-2.0）。不分发离线模型。
+
 - 助手搜索菜单复用项目的 SkinSelect 键盘交互和 picker.css 材质。焦点保留在输入框、当前选项滚动到可见位置的行为参考 [W3C 可编辑组合框示例](https://github.com/w3c/aria-practices/blob/main/content/patterns/combobox/examples/combobox-autocomplete-list.html)，未复制外部实现。
 
 - 群名单沿用只读联系人快照。按 [chatlog a7162bc 的 RoomData 字段](https://github.com/imldy/chatlog/blob/a7162bca9454fa43b5950a2414670983fe180e56/internal/model/wxproto/roomdata.proto) 和 [chat_room 结构](https://github.com/imldy/chatlog/blob/a7162bca9454fa43b5950a2414670983fe180e56/internal/model/chatroom_v4.go) 实现兼容读取。群身份优先取 `owner`。管理员读取 [WeChatFerry 的 RoomData 字段 9](https://github.com/lich0821/WeChatFerry/blob/master/WeChatFerry/rpc/proto/wcf.proto)（MIT，文件版本 ad44e9e6）与[公开的成员字段 3 说明](https://github.com/gongyuanshen/xwechat/blob/e5d2ff2dbfbc6f35f86952a8268749e84351e46f/src/wechat_decrypt_tool/routers/chat_contacts.py)（0x800 位）。仅参考数据格式，未移植第三方客户端代码。使用 [prost 0.14.6](https://docs.rs/prost/0.14.6/prost/)（Apache-2.0，Rust 1.85+），无需额外进程或 protoc。合成测试覆盖未发言成员、非好友、异常数据回滚、分账号和增量导出。

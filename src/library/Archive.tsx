@@ -144,7 +144,7 @@ function Timeline({section,onMediaChanged,back,notify,embedded,entryId,locate}:P
         {dialog==='import'?<>
           <p>所选资料将保存在当前账号下。相同编号会更新，其他记录保留。仅选择自己有权处理的文件。</p>
           <small>{section==='media'?'选择 ChatLab JSON、JSONL 或含一份记录的 ZIP。包内可附图片、音视频、PDF 和 UTF-8 文本。已选会话的内嵌头像用于聊天和通讯录，清除聊天媒体时一并移除。':
-            '一份 JSON 或根目录含一份 JSON 的 ZIP。每条需包含时间、'+(section==='favorites'?'正文、收藏明细或媒体。':'作者、正文或媒体。')}只读取包内附件，不访问外部链接。档案不进入 AI 或待办备份。</small>
+            '一份 JSON 或根目录含一份 JSON 的 ZIP。每条需包含时间、'+(section==='favorites'?'正文、收藏明细或媒体。':'作者、正文或媒体。')}只读取包内附件，不访问外部链接。导入不会发送资料给 AI，档案不进入待办备份。中转转写需要另行确认。</small>
         </>:dialog==='clear'?<p>将移除当前账号下全部 {feed?.total} 条{label}档案和所附媒体{feed?.avatars?'及 '+feed.avatars+' 张头像':''}，包含筛选范围以外的记录。原文件、微信和已建待办不受影响。</p>:
           dialog==='task'?<label>待办标题<input autoFocus value={title} maxLength={100} onChange={e=>edit(e.target.value)}/></label>:<>
             <p>保存当前筛选结果，共 {feed?.count} 条，包含所有分页。</p>

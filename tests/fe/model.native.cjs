@@ -4,11 +4,28 @@ const {once} = require('node:events');
 const {randomUUID} = require('node:crypto');
 const http = require('node:http');
 
-module.exports = async function verifyModelSettings({p,nav,click,win}) {
+module.exports = async function verifyModelSettings({p,nav,click,win,voice}) {
   const key = randomUUID();
   const requests = [];
   const server = http.createServer(async (req, res) => {
     try {
+      if (req.url === '/v1/audio/transcriptions') {
+        assert.ok(voice && req.headers.authorization === 'Bearer ' + key);
+        const form=await new Response(req,{headers:{'content-type':req.headers['content-type']}}).formData();
+        assert.deepEqual([...form.keys()].sort(),['file','model']);
+        assert.equal(form.get('file').name,'voice.wav');
+        assert.equal(form.get('file').type,'audio/wav');
+        assert(Buffer.from(await form.get('file').arrayBuffer()).equals(voice));
+        if(form.get('model')==='unsupported'){
+          requests.push('unsupported');
+          res.writeHead(404);res.end('unavailable');
+          return;
+        }
+        assert.equal(form.get('model'),'custom-transcription');
+        requests.push('voice');
+        res.end(JSON.stringify({text:'请核对明天下午的会议时间'}));
+        return;
+      }
       let data = '';
       for await (const chunk of req) data += chunk;
       const body = JSON.parse(data);
@@ -120,6 +137,61 @@ module.exports = async function verifyModelSettings({p,nav,click,win}) {
     await p.getByText('合成会话摘要',{exact:false}).first().waitFor();
     assert.equal(await p.locator('.as-source').count(),1);
     assert.deepEqual(requests,['anthropic','responses','summary']);
+    if(voice){
+      await nav('图片与视频');
+      await click(p,'本机媒体档案');
+      await click(p,'语音转文字');
+      const modal=p.getByRole('dialog',{name:'语音转文字'});
+      const draft=modal.getByLabel('核对第 1 段文字');
+      const player=modal.locator('.arc-player');
+      await click(player,'静音');
+      await click(player,'播放速度 1 倍');
+      await click(player,'播放语音');
+      await p.waitForFunction(()=>{
+        const el=document.querySelector('.arc-player audio');
+        return el?.muted && el.playbackRate===1.25 && el.currentTime>0;
+      });
+      await click(player,'暂停语音');
+      const seek=player.getByLabel('播放进度');
+      await seek.press('Home');
+      await seek.press('ArrowRight');
+      await p.waitForFunction(()=>{
+        const el=document.querySelector('.arc-player audio');
+        return el?.paused && Math.abs(el.currentTime-0.1)<0.01;
+      });
+      await click(player,'取消静音');
+      await player.getByLabel('音量').press('ArrowLeft');
+      assert.equal(await player.locator('audio').evaluate(el=>el.volume),0.95);
+      await click(modal,'中转转写');
+      await modal.getByText(base+'/audio/transcriptions',{exact:true}).waitFor();
+      assert.equal(await modal.getByLabel('转写模型').inputValue(),'whisper-1');
+      if(process.env.WEPULSE_SCREEN_DIR)await p.screenshot({path:require('node:path').join(process.env.WEPULSE_SCREEN_DIR,'voice-confirm.png')});
+      await click(modal,'取消');
+      assert.equal(await draft.inputValue(),'');
+      await click(modal,'中转转写');
+      await modal.locator('.arc-relay input:focus').waitFor();
+      await p.keyboard.press('Escape');
+      await modal.locator('.arc-voice-actions .primary:focus').waitFor();
+      assert.deepEqual(requests,['anthropic','responses','summary']);
+      await click(modal,'中转转写');
+      await modal.getByLabel('转写模型').fill('unsupported');
+      await click(modal,'确认发送语音');
+      await modal.getByText(/中转站未接受语音/).waitFor();
+      assert.deepEqual(requests,['anthropic','responses','summary','unsupported']);
+      await click(modal,'中转转写');
+      await modal.getByLabel('转写模型').fill('custom-transcription');
+      await click(modal,'确认发送语音');
+      await p.waitForFunction(()=>document.querySelector('.arc-voice textarea')?.value==='请核对明天下午的会议时间');
+      assert.deepEqual(requests,['anthropic','responses','summary','unsupported','voice']);
+      await draft.fill('明天下午三点核对资料');
+      await click(modal,'保存转写');
+      await modal.getByText('已保存',{exact:true}).waitFor();
+      await p.keyboard.press('Escape');
+      await p.getByText('明天下午三点核对资料',{exact:true}).waitFor();
+      console.log('PASS native voice relay, cancel, unsupported endpoint, exact WAV, custom model, review and save');
+      await nav('AI 助手');
+      await p.getByText('想从聊天里找什么？').waitFor();
+    }
     await allow.click();
     await p.getByText('连接已配置的模型').waitFor();
     await click(settings,'AI 与密钥');

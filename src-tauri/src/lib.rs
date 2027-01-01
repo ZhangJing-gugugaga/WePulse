@@ -214,6 +214,7 @@ pub fn run() {
             ipc::cmd_export::archive::library_archive,
             ipc::cmd_export::archive::library_media,
             ipc::cmd_export::archive::voice::library_transcribe,
+            ipc::cmd_export::archive::relay::library_voice_relay,
             ipc::cmd_library::library_glass,
             ipc::cmd_library::library_open,
             ipc::cmd_library::library_catalog,

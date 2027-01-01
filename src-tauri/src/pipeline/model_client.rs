@@ -20,6 +20,7 @@ use crate::domain::model::{Context, ModelOutput};
 use crate::error::{AppError, AppResult, ErrCode};
 
 mod protocol;
+mod transcription;
 pub use protocol::Protocol;
 
 /// 环境变量名（只出现变量名，不含任何值）。

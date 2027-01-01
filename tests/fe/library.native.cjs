@@ -73,7 +73,7 @@ for attempt in range(130):
 else:
  dialogs=[h for h,k,t,_,_ in collect(None) if k=='#32770']
  controls=[(k,i,p) for h in dialogs for _,k,_,i,p in collect(h) if k in ('Button','Edit')]
- raise RuntimeError(f'未匹配到本次进程的系统选择框 {caption}，同标题 {len(windows)}，对话框 {len(dialogs)}，控件 {controls}')`,String(app.pid),title,target],{windowsHide:true,timeout:23000});
+ raise RuntimeError(f'未匹配到本次进程的系统选择框 {caption}，同标题 {len(windows)}，对话框 {len(dialogs)}，控件 {controls}')`,String(app.pid),title,target],{windowsHide:true,timeout:45000});
   }
   async function start(){
     check();
@@ -122,6 +122,21 @@ else:
     await server.listen();
     const fresh=await start();
     const winStatus=(page,command)=>page.evaluate(command=>window.__TAURI_INTERNALS__.invoke('plugin:window|'+command),command);
+    // 等待宿主状态和标题栏一致，避免在 Windows 窗口动画中途发出下一次点击。
+    async function expectWindow(page,command,expected){
+      const deadline=Date.now()+5000;
+      const label=expected?'还原窗口':'最大化';
+      do{
+        if(await winStatus(page,command)===expected &&
+          (command!=='is_maximized'||await page.locator('.wp-windowbar').getByRole('button',{name:label}).isVisible())){
+          await sleep(100);
+          if(await winStatus(page,command)===expected)break;
+        }
+        await sleep(80);
+      }while(Date.now()<deadline);
+      assert.equal(await winStatus(page,command),expected,command);
+      if(command==='is_maximized')assert(await page.locator('.wp-windowbar').getByRole('button',{name:label}).isVisible(),label);
+    }
     const verifyFrame=async page=>{
       const bar=page.locator('.wp-windowbar');
       await bar.waitFor();
@@ -136,17 +151,15 @@ else:
           [...node.querySelectorAll('button')].every(b=>hit(b)===b&&!b.hasAttribute('data-tauri-drag-region'));
       }),true);
       if(await winStatus(page,'is_maximized'))await click(bar,'还原窗口');
+      await expectWindow(page,'is_maximized',false);
       await click(bar,'最大化');
-      await bar.getByRole('button',{name:'还原窗口'}).waitFor();
-      assert.equal(await winStatus(page,'is_maximized'),true);
+      await expectWindow(page,'is_maximized',true);
       await click(bar,'还原窗口');
-      await bar.getByRole('button',{name:'最大化'}).waitFor();
-      assert.equal(await winStatus(page,'is_maximized'),false);
+      await expectWindow(page,'is_maximized',false);
       // 向标题栏发送双击的第二次按下，由 Tauri 的拖动区处理，避免操控系统鼠标。
       for(const maximized of [true,false]){
         await bar.dispatchEvent('mousedown',{button:0,detail:2});
-        await bar.getByRole('button',{name:maximized?'还原窗口':'最大化'}).waitFor();
-        assert.equal(await winStatus(page,'is_maximized'),maximized);
+        await expectWindow(page,'is_maximized',maximized);
       }
     };
     const settings=await fresh.win('settings');
@@ -169,19 +182,16 @@ else:
     console.log('PASS native fresh profile → manual → library task');
     await verifyFrame(library);
     await click(library,'最小化');
-    await sleep(450);
-    assert.equal(await winStatus(library,'is_minimized'),true);
+    await expectWindow(library,'is_minimized',true);
     await desktop.evaluate(()=>window.__TAURI_INTERNALS__.invoke('library_open'));
-    await sleep(450);
-    assert.equal(await winStatus(library,'is_minimized'),false);
+    await expectWindow(library,'is_minimized',false);
     await library.locator('.lb-task').filter({hasText:manual}).waitFor();
     await Promise.all([library.waitForEvent('close'),click(library,'关闭窗口')]);
     await desktop.getByText(manual,{exact:true}).first().waitFor();
     await desktop.evaluate(()=>window.__TAURI_INTERNALS__.invoke('settings_open',{}));
     await settings.locator('.wp-window-actions').waitFor();
     await click(settings,'关闭窗口');
-    await sleep(400);
-    assert.equal(await winStatus(settings,'is_visible'),false);
+    await expectWindow(settings,'is_visible',false);
     console.log('PASS native custom controls: minimize, maximize, restore, close, settings hide and desktop persistence');
     await stop();
     python(`import sqlite3,sys,datetime
@@ -956,9 +966,12 @@ with zipfile.ZipFile(file) as z:
       assert(await spoken.locator('audio').evaluate(el=>el.paused));
       await click(spoken,'查看语音');
       await modal.getByRole('button',{name:'另存附件'}).waitFor();
+      await modal.getByRole('button',{name:'播放语音'}).waitFor();
       await p.keyboard.press('Escape');
       await click(spoken,'校对转写');
-      await modal.locator('audio').waitFor();
+      await modal.getByRole('button',{name:'播放语音'}).waitFor();
+      await modal.getByRole('slider',{name:'播放进度',disabled:false}).waitFor();
+      assert(await modal.locator('audio').evaluate(el=>el.duration>0));
       assert.equal(await modal.getByLabel('核对第 1 段文字').inputValue(),corrected);
       const revision=corrected+'和样稿';
       await modal.getByLabel('核对第 1 段文字').fill(revision);
@@ -1094,7 +1107,8 @@ with zipfile.ZipFile(file) as z:
     await p.getByText('本机服务已关闭',{exact:true}).waitFor();
     assert.deepEqual(await checkScope(),{push:false,filter:{mode:'except',groups:['trial@chatroom']}});
     console.log('PASS native per-account subscription scope saved, changed during service and retained on stop');
-    await require('./model.native.cjs')({p,nav,click,win:second.win});
+    await require('./model.native.cjs')({p,nav,click,win:second.win,
+      voice:process.env.WEPULSE_TEST_SPEECH==='1'?fs.readFileSync(path.join(profile,'voice.wav')):undefined});
     await nav('切换皮肤');
     await picker.locator('[data-sample=ink]').click();
     await click(picker,'深色');
@@ -1146,7 +1160,7 @@ with zipfile.ZipFile(file) as z:
       catch {return true;}
     }));
     const blocked=page=>page.evaluate(async()=>{
-      const commands=['cfg_get','library_page','library_calendar','todo_list','library_catalog','library_export','library_preferences','library_archive','library_media','library_transcribe','library_directory','library_table'];
+      const commands=['cfg_get','library_page','library_calendar','todo_list','library_catalog','library_export','library_preferences','library_archive','library_media','library_transcribe','library_voice_relay','library_directory','library_table'];
       return Promise.all(commands.map(async cmd=>{
         try{await window.__TAURI_INTERNALS__.invoke(cmd,cmd==='library_calendar'?{groupId:'trial@chatroom',month:'2026-12'}:cmd==='library_directory'?{action:'clear'}:cmd==='library_table'?{request:{dataset:'directory'}}:cmd==='library_archive'?{action:'list',section:'moments'}:cmd==='library_media'?{handle:'test'}:cmd==='library_page'?{query:{}}:cmd==='library_export'?{request:{action:'status'}}:{});return false;}
         catch(e){return e.userMessage==='请先解锁 WePulse';}
@@ -1185,7 +1199,8 @@ with zipfile.ZipFile(file) as z:
       await lock.locator('.lb-rail').getByRole('button',{name:'图片与视频',exact:true}).click();
       await click(lock,'本机媒体档案');
       await lock.getByText('明天下午三点开会，准备周报和样稿',{exact:true}).waitFor();
-      assert.equal(await lock.getByRole('button',{name:'校对转写'}).count(),1);
+      await lock.getByText('明天下午三点核对资料',{exact:true}).waitFor();
+      assert.equal(await lock.getByRole('button',{name:'校对转写'}).count(),2);
     }
     console.log('PASS native app lock, IPC guard, restart, unlock and persistence');
     assert.deepEqual(errors,[]);

@@ -136,6 +136,7 @@ export function PrivacyBackup({ cfg, onChanged }: PrivacyBackupProps): React.Rea
           />
           <span>允许把勾选会话的文字发给上面的 AI 服务整理待办</span>
         </label>
+        <p className="wp-fine-print">自动整理不上传语音。使用「中转转写」时，每次另行确认要发送的语音和服务地址。</p>
       </div>
 
       <div className="wp-card">

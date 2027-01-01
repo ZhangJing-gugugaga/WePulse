@@ -145,6 +145,7 @@ pub const COMMAND_NAMES: &[&str] = &[
     "library_archive",
     "library_media",
     "library_transcribe",
+    "library_voice_relay",
     "library_glass",
     "library_open",
     "library_catalog",

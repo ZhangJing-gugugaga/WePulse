@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { CircleDot, Download, Ellipsis, FileText, Image, Pause, Play, X } from 'lucide-react';
+import { CircleDot, Download, Ellipsis, FileText, Image, Pause, Play, Volume2, VolumeX, X } from 'lucide-react';
 import { mediaSlides } from './archiveModel';
 import { invokeCmd } from '../ipc/client';
 import type { ArchiveMedia, ArchiveSection } from './archiveModel';
@@ -18,7 +18,7 @@ export function Dialog({label,children,close,large,step}:{label:string;children:
     if(!step)return;
     // 切换媒体后原按钮可能随之卸载，焦点暂时落到页面也应能继续翻页。
     const key=(e:KeyboardEvent)=>{
-      if(!ref.current?.open||e.defaultPrevented||e.target instanceof HTMLMediaElement||e.ctrlKey||e.metaKey||e.altKey||e.shiftKey)return;
+      if(!ref.current?.open||e.defaultPrevented||e.target instanceof HTMLMediaElement||e.target instanceof HTMLInputElement||e.ctrlKey||e.metaKey||e.altKey||e.shiftKey)return;
       if(e.key==='ArrowLeft'||e.key==='ArrowRight'){
         e.preventDefault();step(e.key==='ArrowLeft'?-1:1);
       }
@@ -31,6 +31,10 @@ export function Dialog({label,children,close,large,step}:{label:string;children:
     <div><header><h2>{label}</h2><button aria-label="关闭" className="lb-icon" onClick={close}><X/></button></header>{children}</div>
   </dialog>;
 }
+function pauseOthers(el:HTMLAudioElement){
+  document.querySelectorAll('audio').forEach(other=>{if(other!==el)other.pause();});
+}
+
 function VoiceButton({file,open,messageId}:{file:ArchiveMedia;open:()=>void;messageId?:number}){
   const audio=useRef<HTMLAudioElement>(null);
   const [loading,wait]=useState(false);
@@ -58,7 +62,7 @@ function VoiceButton({file,open,messageId}:{file:ArchiveMedia;open:()=>void;mess
         if(!el.isConnected||document.hidden||document.querySelector('dialog[open]'))return;
         el.src=URL.createObjectURL(new Blob([bytes],{type:file.mime}));
       }
-      document.querySelectorAll('audio').forEach(other=>{if(other!==el)other.pause();});
+      pauseOthers(el);
       await el.play();
     }catch(e){fail(e instanceof Error?'无法播放这段语音，请查看附件。':readableError(e));}
     finally{wait(false);}
@@ -72,6 +76,57 @@ function VoiceButton({file,open,messageId}:{file:ArchiveMedia;open:()=>void;mess
     </button>
     <button aria-label="查看语音" title="查看语音与另存" onClick={()=>{audio.current?.pause();open();}}><Ellipsis size={17}/></button>
     {error&&<small role="alert">{error}</small>}
+  </div>;
+}
+
+function audioTime(seconds:number){
+  return Math.floor(seconds/60)+':'+String(Math.floor(seconds%60)).padStart(2,'0');
+}
+
+function VoicePlayer({url,fail}:{url:string;fail:()=>void}){
+  const audio=useRef<HTMLAudioElement>(null);
+  const [playing,setPlaying]=useState(false);
+  const [duration,setDuration]=useState(0);
+  const [time,setTime]=useState(0);
+  const [rate,setRate]=useState(1);
+  const [volume,setVolume]=useState(1);
+  useEffect(()=>{
+    const el=audio.current!;
+    const pause=()=>el.pause();
+    document.addEventListener('visibilitychange',pause);
+    return ()=>{document.removeEventListener('visibilitychange',pause);pause();};
+  },[]);
+  const toggle=()=>{
+    const el=audio.current!;
+    if(!el.paused){el.pause();return;}
+    pauseOthers(el);
+    void el.play().catch(e=>{if(e.name!=='AbortError')fail();});
+  };
+  return <div className="arc-player">
+    <audio hidden ref={audio} src={url} onError={fail} onPlaying={()=>setPlaying(true)} onPause={()=>setPlaying(false)}
+      onDurationChange={({currentTarget:el})=>setDuration(Number.isFinite(el.duration)?el.duration:0)}
+      onTimeUpdate={e=>setTime(e.currentTarget.currentTime)} onRateChange={e=>setRate(e.currentTarget.playbackRate)}
+      onVolumeChange={({currentTarget:el})=>setVolume(el.muted?0:el.volume)}/>
+    <button className="lb-icon" aria-label={playing?'暂停语音':'播放语音'} onClick={toggle}>{playing?<Pause/>:<Play/>}</button>
+    <input type="range" aria-label="播放进度" aria-valuetext={audioTime(time)+' / '+audioTime(duration)}
+      min={0} max={duration} step={0.1} disabled={!duration} value={time} onChange={e=>{
+        setTime(e.target.valueAsNumber);
+        audio.current!.currentTime=e.target.valueAsNumber;
+      }}/>
+    <small>{audioTime(time)} / {audioTime(duration)}</small>
+    <button className="lb-icon" title="切换播放速度" aria-label={'播放速度 '+rate+' 倍'}
+      onClick={()=>{audio.current!.playbackRate=rate===2?0.75:rate+0.25;}}>{rate}×</button>
+    <button className="lb-icon" aria-label={volume?'静音':'取消静音'} onClick={()=>{
+      const el=audio.current!;
+      el.muted=volume>0;
+      if(!el.volume)el.volume=1;
+    }}>{volume?<Volume2/>:<VolumeX/>}</button>
+    <input aria-label="音量" type="range" min={0} max={1} step={0.05} value={volume}
+      onChange={e=>{
+        setVolume(e.target.valueAsNumber);
+        audio.current!.muted=false;
+        audio.current!.volume=e.target.valueAsNumber;
+      }}/>
   </div>;
 }
 
@@ -106,7 +161,7 @@ export function Preview({file,open,live,play,messageId}:{file:ArchiveMedia;open?
       {live&&<span className="arc-live"><CircleDot size={13}/>实况</span>}
     </button>:
       failure?<p role="alert">系统暂时无法预览此附件，可导出后使用本机播放器查看。</p>:!url?<p>正在读取…</p>:
-      picture?<img src={url} alt="大图" onError={()=>fail(true)}/>:audio?<audio src={url} controls onError={()=>fail(true)}/>:<video src={url} controls autoPlay={play} muted={play} playsInline onError={()=>fail(true)}/>}
+      picture?<img src={url} alt="大图" onError={()=>fail(true)}/>:audio?<VoicePlayer url={url} fail={()=>fail(true)}/>:<video src={url} controls autoPlay={play} muted={play} playsInline onError={()=>fail(true)}/>}
   </div>;
 }
 

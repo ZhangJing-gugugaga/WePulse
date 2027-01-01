@@ -918,6 +918,11 @@ export interface CommandMap {
   library_archive: {args:import('../library/archiveModel').ArchiveRequest;result:import('../library/archiveModel').ArchiveResult};
   library_media: {args:{handle:string;messageId?:number};result:ArrayBuffer};
   library_transcribe: {args:Uint8Array;result:string};
+  library_voice_relay: {
+    args: { request: { section:import('../library/archiveModel').ArchiveSection;handle:string;messageId?:number;
+      send?:{ticket:string;consent:true;model:string} } };
+    result: {endpoint:string;ticket:string}|{text:string};
+  };
   library_glass: {args:{enabled:boolean};result:boolean};
   library_open: { args: Record<string, never>; result: void };
   library_catalog: { args: Record<string, never>; result: LibraryConversation[] };
@@ -1026,6 +1031,7 @@ export const CMD = {
   libraryArchive: 'library_archive',
   libraryMedia: 'library_media',
   libraryTranscribe: 'library_transcribe',
+  libraryVoiceRelay: 'library_voice_relay',
   libraryGlass: 'library_glass',
   libraryOpen: 'library_open',
   libraryCatalog: 'library_catalog',
