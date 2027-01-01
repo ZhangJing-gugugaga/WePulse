@@ -210,6 +210,12 @@ module.exports = async function verifyModelSettings({p,nav,click,win,voice}) {
       await p.waitForFunction(()=>document.querySelector('.arc-voice textarea')?.value==='请核对明天下午的会议时间');
       assert.deepEqual(requests,['anthropic','responses','summary','unsupported','voice']);
       await draft.fill('明天下午三点核对资料');
+      await p.keyboard.press('Escape');
+      const leave=p.getByRole('dialog',{name:'退出语音校对？'});
+      await click(leave,'继续校对');
+      await leave.waitFor({state:'hidden'});
+      assert.equal(await draft.inputValue(),'明天下午三点核对资料');
+      assert.deepEqual(requests,['anthropic','responses','summary','unsupported','voice']);
       await click(modal,'保存转写');
       await modal.getByText('已保存',{exact:true}).waitFor();
       await p.keyboard.press('Escape');

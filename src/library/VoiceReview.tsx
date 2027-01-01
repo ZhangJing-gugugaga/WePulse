@@ -31,6 +31,7 @@ export default function VoiceReview({clips,section,messageId,changed,close}:{
   const [rows,setRows]=useState<Row[]>(()=>clips.map(c=>({...c,draft:c.file.transcript??'',saved:c.file.transcript??''})));
   const [current,setCurrent]=useState<number>();
   const [saving,setSaving]=useState(false);
+  const [leaving,setLeaving]=useState(false);
   const [stop,stopping]=useState(false);
   const [plan,setPlan]=useState<RelayPlan>();
   const [checking,setChecking]=useState(false);
@@ -45,6 +46,17 @@ export default function VoiceReview({clips,section,messageId,changed,close}:{
   useEffect(()=>{cancelled.current=false;return ()=>{cancelled.current=true;};},[]);
   const update=(index:number,patch:Partial<Row>)=>setRows(before=>before.map((r,i)=>i===index?{...r,...patch}:r));
   const queue=rows.flatMap((row,i)=>row.draft.trim()||row.saved?[]:[i]);
+  const unsaved=rows.filter(row=>row.draft.trim()!==row.saved).length;
+  const requestClose=()=>{
+    if(saving)return;
+    if(plan){cancelPreview();return;}
+    if(current!=null){
+      cancelled.current=true;
+      stopping(true);
+      setLeaving(true);
+    }else if(unsaved)setLeaving(true);
+    else close();
+  };
   const preview=async()=>{
     setChecking(true);setNotice('');
     try{
@@ -96,8 +108,8 @@ export default function VoiceReview({clips,section,messageId,changed,close}:{
     }catch(e){update(i,{error:readableError(e)});}
     finally{setSaving(false);}
   };
-  return <Dialog label="语音转文字" close={close}><div className="arc-voice">
-    <small>核对后逐条保存，关闭会放弃未保存的文字。自动转写只处理空白项。</small>
+  return <><Dialog label="语音转文字" close={requestClose}><div className="arc-voice">
+    <small aria-live="polite">{unsaved?'还有 '+unsaved+' 段未保存，请逐条核对。':'核对后逐条保存。自动转写只处理空白项。'}</small>
     {current!=null?<div role="status">正在转写第 {current+1} 段，共 {rows.length} 段
       <button className="lb-link" disabled={stop} onClick={()=>{cancelled.current=true;stopping(true);}}>{stop?'正在停止…':'停止后续转写'}</button>
     </div>:!!queue.length&&(plan?<div className="arc-relay" role="group" aria-label="确认中转转写" onKeyDown={e=>{
@@ -128,5 +140,14 @@ export default function VoiceReview({clips,section,messageId,changed,close}:{
       <button className="lib-btn" disabled={saving||current!=null||checking||!!plan||row.draft.trim()===row.saved} onClick={()=>void save(i,row)}>
         {row.saved&&row.saved===row.draft.trim()?'已保存':row.saved&&!row.draft.trim()?'清除已保存的文字':'保存转写'}</button>
     </section>)}
-  </div></Dialog>;
+  </div></Dialog>
+  {leaving&&<Dialog label="退出语音校对？" close={()=>setLeaving(false)}>
+    {current!=null&&<p>后续转写已停止。当前请求可能仍在处理，关闭后不会保存结果。</p>}
+    {!!unsaved&&<p>还有 {unsaved} 段文字未保存。放弃后需重新转写或输入，已保存的内容不受影响。</p>}
+    {!unsaved&&current==null&&<p>转写已停止，已保存的内容不受影响。</p>}
+    <footer>
+      <button className="lib-btn" onClick={close}>{unsaved||current!=null?'放弃并关闭':'关闭校对'}</button>
+      <button className="lib-btn primary" onClick={()=>setLeaving(false)}>继续校对</button>
+    </footer>
+  </Dialog>}</>;
 }

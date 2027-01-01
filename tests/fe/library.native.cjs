@@ -1079,6 +1079,14 @@ with zipfile.ZipFile(folder/'voice.zip','w') as z:
       await click(modal,'保存转写');
       await modal.getByText('已保存',{exact:true}).waitFor();
       await p.keyboard.press('Escape');
+      const discard=p.getByRole('dialog',{name:'退出语音校对？'});
+      await discard.getByText(/还有 1 段文字未保存/).waitFor();
+      await p.keyboard.press('Escape');
+      await discard.waitFor({state:'hidden'});
+      assert.equal(await modal.getByLabel('核对第 2 段文字').inputValue(),drafts[1]);
+      await click(modal,'关闭');
+      await click(discard,'放弃并关闭');
+      await modal.waitFor({state:'hidden'});
       await p.getByLabel('检索档案').fill('准备周报');
       await p.waitForFunction(()=>document.querySelectorAll('.arc-entry').length===1);
       await p.getByText(corrected,{exact:true}).waitFor();
