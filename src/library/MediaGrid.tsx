@@ -102,16 +102,25 @@ function VoicePlayer({url,fail}:{url:string;fail:()=>void}){
     pauseOthers(el);
     void el.play().catch(e=>{if(e.name!=='AbortError')fail();});
   };
+  const seek=(seconds:number)=>{
+    audio.current!.currentTime=seconds;
+    setTime(seconds);
+  };
   return <div className="arc-player">
-    <audio hidden ref={audio} src={url} onError={fail} onPlaying={()=>setPlaying(true)} onPause={()=>setPlaying(false)}
+    <audio hidden ref={audio} src={url} onError={fail} onPlaying={()=>setPlaying(true)}
+      onPause={e=>{setPlaying(false);setTime(e.currentTarget.currentTime);}}
       onDurationChange={({currentTarget:el})=>setDuration(Number.isFinite(el.duration)?el.duration:0)}
       onTimeUpdate={e=>setTime(e.currentTarget.currentTime)} onRateChange={e=>setRate(e.currentTarget.playbackRate)}
       onVolumeChange={({currentTarget:el})=>setVolume(el.muted?0:el.volume)}/>
     <button className="lb-icon" aria-label={playing?'暂停语音':'播放语音'} onClick={toggle}>{playing?<Pause/>:<Play/>}</button>
     <input type="range" aria-label="播放进度" aria-valuetext={audioTime(time)+' / '+audioTime(duration)}
-      min={0} max={duration} step={0.1} disabled={!duration} value={time} onChange={e=>{
-        setTime(e.target.valueAsNumber);
-        audio.current!.currentTime=e.target.valueAsNumber;
+      min={0} max={duration} step={0.1} disabled={!duration} value={time} onChange={e=>seek(e.target.valueAsNumber)}
+      onKeyDown={e=>{
+        // 首次 timeupdate 前滑块仍为零，Home 可能不会触发 change。
+        if(e.key==='Home'||e.key==='End'){
+          e.preventDefault();
+          seek(e.key==='Home'?0:duration);
+        }
       }}/>
     <small>{audioTime(time)} / {audioTime(duration)}</small>
     <button className="lb-icon" title="切换播放速度" aria-label={'播放速度 '+rate+' 倍'}

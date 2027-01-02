@@ -180,6 +180,8 @@ module.exports = async function verifyModelSettings({p,nav,click,win,voice}) {
       await click(player,'暂停语音');
       const seek=player.getByLabel('播放进度');
       await seek.press('Home');
+      assert.equal(await player.locator('audio').evaluate(el=>el.currentTime),0);
+      assert.equal(await seek.inputValue(),'0');
       await seek.press('ArrowRight');
       await p.waitForFunction(()=>{
         const el=document.querySelector('.arc-player audio');
