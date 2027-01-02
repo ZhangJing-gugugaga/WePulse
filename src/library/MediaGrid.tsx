@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { CircleDot, Download, Ellipsis, FileText, Image, Pause, Play, Volume2, VolumeX, X } from 'lucide-react';
+import { CircleDot, Download, Ellipsis, FileSpreadsheet, FileText, Image, Pause, Play, Presentation, Volume2, VolumeX, X } from 'lucide-react';
 import { mediaSlides } from './archiveModel';
 import { invokeCmd } from '../ipc/client';
 import type { ArchiveMedia, ArchiveSection } from './archiveModel';
@@ -130,6 +130,13 @@ function VoicePlayer({url,fail}:{url:string;fail:()=>void}){
   </div>;
 }
 
+const documentTypes:Record<string,string>={
+  'application/pdf':'PDF','text/plain':'TXT',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document':'DOCX',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':'XLSX',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation':'PPTX',
+};
+
 export function Preview({file,open,live,play,messageId}:{file:ArchiveMedia;open?:()=>void;live?:boolean;play?:boolean;messageId?:number}){
   const [url,setUrl]=useState('');
   const [failure,fail]=useState(false);
@@ -137,7 +144,7 @@ export function Preview({file,open,live,play,messageId}:{file:ArchiveMedia;open?
   const picture=file.mime.startsWith('image/');
   const audio=file.mime.startsWith('audio/');
   const video=file.mime.startsWith('video/');
-  const doc=file.mime==='application/pdf'?'PDF':file.mime==='text/plain'?'TXT':'';
+  const doc=documentTypes[file.mime];
   const thumb=!!open;
   useEffect(()=>{
     if(doc||thumb&&(!(picture||video)||file.size>5*1024*1024))return;
@@ -163,8 +170,15 @@ export function Preview({file,open,live,play,messageId}:{file:ArchiveMedia;open?
     observer.observe(box.current!);
     return ()=>{observer.disconnect();release();};
   },[file.handle,file.mime,file.size,picture,video,thumb,doc,messageId]);
-  if(doc)return <div className="arc-preview">{thumb?<button className="arc-thumb" onClick={open} aria-label={'查看'+doc+'附件'}><FileText/>{doc}</button>:
-    <p><FileText size={18}/> {doc} 文件 · {file.size.toLocaleString('zh-CN')} 字节<br/>仅在本机保存。请确认来源可信后再打开。</p>}</div>;
+  if(doc){
+    const Icon=doc==='XLSX'?FileSpreadsheet:doc==='PPTX'?Presentation:FileText;
+    const size=file.size<1024?file.size+' 字节':file.size<1048576?Math.ceil(file.size/1024)+' KB':(file.size/1048576).toFixed(1)+' MB';
+    if(open)return <button className="arc-document" onClick={open} aria-label={'查看'+doc+'附件'}>
+      <Icon size={21}/><b>{doc}</b><small>{size}</small><Download size={16}/>
+    </button>;
+    return <div className="arc-preview arc-file-info"><Icon size={36}/><b>{doc} 文件 · {file.size.toLocaleString('zh-CN')} 字节</b>
+      <small>仅在本机保存。请确认来源可信后再打开。</small></div>;
+  }
   const label=live?'实况照片':picture?'图片':audio?'语音':'视频';
   return <div className="arc-preview" ref={box}>
     {thumb?<button className="arc-thumb" onClick={open} aria-label={'查看'+label}>
@@ -225,7 +239,7 @@ function SaveAttachment({file,section,messageId,live}:{file:ArchiveMedia;section
     finally{setBusy(false);}
   }
   const label=live?(file.live?'另存照片':'另存实况视频'):'另存附件';
-  return <><button className="lib-btn" disabled={busy} onClick={()=>void save()}><Download/>{label}</button><small role="status">{notice}</small></>;
+  return <><button className={documentTypes[file.mime]?'lib-btn primary':'lib-btn'} disabled={busy} onClick={()=>void save()}><Download/>{label}</button><small role="status">{notice}</small></>;
 }
 
 export function MediaGrid({files,section,messageId}:{files:ArchiveMedia[];section:ArchiveSection;messageId?:number}) {
@@ -254,7 +268,9 @@ export function MediaViewer({slide,section,messageId,index,count,go,close,childr
   };
   const file=moving&&slide.clip?slide.clip:slide.still;
   const key=messageId+':'+file.handle;
-  return <Dialog large step={count>1?step:undefined} label={(slide.clip?'实况照片':'媒体预览')+' · '+(index+1)+' / '+count} close={close}>
+  const doc=documentTypes[file.mime];
+  const label=doc?'文件详情':slide.clip?'实况照片':'媒体预览';
+  return <Dialog large={!doc} step={count>1?step:undefined} label={doc&&count===1?label:label+' · '+(index+1)+' / '+count} close={close}>
       <Preview file={file} key={key} play={moving} messageId={messageId}/>
       {children}
       {file.transcript&&<p className="arc-written">{file.transcript}</p>}

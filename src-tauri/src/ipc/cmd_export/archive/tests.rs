@@ -199,6 +199,37 @@ fn chatlab_inline_avatars_follow_contact_scope_and_export_choice() {
     assert!(media_bytes(&state, "a", &format!("avatar-{id}")).is_err());
 }
 
+fn office_package(main: &str, kind: &str, extra: Option<&str>) -> Vec<u8> {
+    let mut zip = ZipWriter::new(std::io::Cursor::new(vec![]));
+    let opt = SimpleFileOptions::default();
+    zip.start_file("[Content_Types].xml", opt).unwrap();
+    write!(zip, r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override ContentType="application/vnd.openxmlformats-officedocument.{kind}.main+xml" PartName="/{main}"/></Types>"#).unwrap();
+    for name in ["_rels/.rels", main].into_iter().chain(extra) {
+        zip.start_file(name, opt).unwrap();
+        zip.write_all(b"<test/>").unwrap();
+    }
+    zip.finish().unwrap().into_inner()
+}
+
+#[test]
+fn office_file_type_checks_the_package_and_rejects_active_parts() {
+    for (ext, main, kind) in [
+        ("docx", "word/document.xml", "wordprocessingml.document"),
+        ("xlsx", "xl/workbook.xml", "spreadsheetml.sheet"),
+        ("pptx", "ppt/presentation.xml", "presentationml.presentation"),
+    ] {
+        let bytes = office_package(main, kind, None);
+        let mime = office::identify(ext, &bytes).unwrap();
+        assert_eq!(office::extension(mime), Some(ext));
+        assert!(office::identify("xlsm", &bytes).is_none());
+        assert!(office::identify(ext, &bytes[..bytes.len()/2]).is_none());
+        assert!(office::identify(ext, &office_package(main, "wrong", None)).is_none());
+        for name in ["word/vbaProject.bin", "xl/macrosheets/sheet1.xml", "ppt/embeddings/test.bin", "xl/activeX/control.bin"] {
+            assert!(office::identify(ext, &office_package(main, kind, Some(name))).is_none());
+        }
+    }
+}
+
 #[test]
 fn choose_attachments_without_dropping_messages_or_extending_api_access() {
     let (dir, state, _) = fixture();
@@ -215,6 +246,8 @@ fn choose_attachments_without_dropping_messages_or_extending_api_access() {
         (4, "coffee.txt", 49, "[文件] 笔记.txt"),
         (4, "fake.pdf", 49, "[文件] 未识别.pdf"),
         (4, "script.exe", 49, "[文件] 不支持"),
+        (4, "schedule.XLSX", 49, "[文件] 交付计划.xlsx"),
+        (4, "spoof.docx", 49, "[文件] 改名的工作簿.docx"),
     ];
     let mut messages = vec![];
     state.db.with(|db| {
@@ -243,6 +276,11 @@ fn choose_attachments_without_dropping_messages_or_extending_api_access() {
         z.start_file(name, opt).unwrap();
         z.write_all(body).unwrap();
     }
+    let workbook = office_package("xl/workbook.xml", "spreadsheetml.sheet", None);
+    for name in ["schedule.XLSX", "spoof.docx"] {
+        z.start_file(name, opt).unwrap();
+        z.write_all(&workbook).unwrap();
+    }
     z.finish().unwrap();
     input::save_batch(&state, "a", Section::Media, input::read(&path, Section::Media, "a").unwrap()).unwrap();
     let (id, handle) = state.db.with(|db| {
@@ -265,7 +303,7 @@ fn choose_attachments_without_dropping_messages_or_extending_api_access() {
     let run = |s: &Spec, expected: usize| {
         let r = run_job(&state, s, &Task::new("a", s, false));
         assert!(r.errors.is_empty(), "{:?}", r.errors);
-        assert_eq!(r.rows, 8);
+        assert_eq!(r.rows, 10);
         let mut zip = zip::ZipArchive::new(File::open(dir.0.join(&r.files[0])).unwrap()).unwrap();
         assert_eq!(zip.len(), expected + 1);
         let mut html = String::new();
@@ -283,9 +321,21 @@ fn choose_attachments_without_dropping_messages_or_extending_api_access() {
     assert!(run(&spec, 3).contains("校对文字"));
     spec.options.media_types = vec![5];
     assert!(run(&spec, 1).contains(".png"));
+    spec.options.media_types = vec![6];
+    let office = run(&spec, 1);
+    assert_eq!(office.matches("download href").count(), 1);
+    assert!(office.contains(".xlsx\">保存附件"));
+    state.db.with(|db| {
+        let (id, handle): (i64, String) = db.query_row(
+            "SELECT msg.id,m.handle FROM msg,library_media m WHERE msg.server_id='508' AND content=?1",
+            [&workbook], |r| Ok((r.get(0)?,r.get(1)?)))?;
+        assert!(links::api_files(db, "a", id, "http://127.0.0.1:8888")?.is_empty());
+        assert!(links::api_bytes(db, "a", &handle).is_err());
+        Ok(())
+    }).unwrap();
     spec.options.media_types.clear();
     assert!(spec.options.validate().is_err());
-    spec.options.media_types = vec![6];
+    spec.options.media_types = vec![7];
     assert!(spec.options.validate().is_err());
     state.db.with(|db| {
         db.execute("UPDATE msg SET withdraw_at='now' WHERE id=?1", [id])?;

@@ -19,7 +19,7 @@ export const categories:Record<number,string> = {
 };
 export const periods:Record<number,string> = {1:'每小时',6:'每 6 小时',12:'每 12 小时',24:'每天',168:'每周'};
 export const defaultMediaTypes=[1,2,3,5];
-export const attachmentNames:Record<number,string>={1:'图片',2:'语音',3:'视频',4:'PDF 和 TXT',5:'表情'};
+export const attachmentNames:Record<number,string>={1:'图片',2:'语音',3:'视频',4:'PDF 和 TXT',5:'表情',6:'办公文档'};
 export interface Options {
   groups: string[];
   format: keyof typeof formats;

@@ -177,8 +177,8 @@ impl Options {
         }
         if self.include_media
             && (self.media_types.is_empty()
-                || self.media_types.len() > 5
-                || self.media_types.iter().any(|t| !matches!(t, 1..=5)))
+                || self.media_types.len() > 6
+                || self.media_types.iter().any(|t| !matches!(t, 1..=6)))
         {
             return Err(invalid("请至少选择一种有效的附件类型。"));
         }

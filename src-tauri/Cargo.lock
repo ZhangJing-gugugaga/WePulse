@@ -5736,6 +5736,7 @@ dependencies = [
  "notify-rust",
  "pbkdf2",
  "prost",
+ "quick-xml 0.42.0",
  "rcgen",
  "regex",
  "reqwest 0.12.24",

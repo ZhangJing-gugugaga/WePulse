@@ -20,6 +20,7 @@
 | `tauri-plugin-clipboard-manager` | 2.5.0 | MIT 或 Apache-2.0 | 写入剪贴板（诊断信息、群内回复文案） |
 | `serde` / `serde_json` | 1.0.230 / 1.0.157 | MIT 或 Apache-2.0 | 序列化（IPC DTO、预置配置） |
 | [base64](https://docs.rs/base64/0.22.1/base64/) | 0.22.1 | MIT 或 Apache-2.0 | 读取及导出 ChatLab 内嵌头像，沿用当前 Cargo.lock 已解析版本 |
+| [quick-xml](https://github.com/tafia/quick-xml) | 0.42.0 | MIT | 读取 Office 文档包的类型清单，沿用 Cargo.lock 已解析版本 |
 | `chrono` | 0.4.46 | MIT 或 Apache-2.0 | 时间换算（UTC / 本地 ISO） |
 | `rusqlite`（`bundled`） | 0.32.1 | MIT | 本地 SQLite；`bundled` 免装系统 SQLite |
 | `aes` / `cbc` / `hmac` / `sha2` / `pbkdf2` | 0.8.4 / 0.1.2 / 0.12.1 / 0.10.9 / 0.12.2 | MIT 或 Apache-2.0 | 微信 4.x 数据库页解密与消息认证（RustCrypto） |
@@ -318,6 +319,32 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+```
+
+quick-xml-0.42.0
+
+```text
+The MIT License (MIT)
+
+Copyright (c) 2016 Johann Tuffe
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
 ```
 
 zip-8.6.0

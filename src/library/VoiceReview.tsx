@@ -36,7 +36,9 @@ export default function VoiceReview({clips,section,messageId,changed,close}:{
   const [plan,setPlan]=useState<RelayPlan>();
   const [checking,setChecking]=useState(false);
   const [notice,setNotice]=useState('');
-  const [model,setModel]=useState('whisper-1');
+  const [model,setModel]=useState('');
+  const modelEndpoint=useRef('');
+  const validModel=/^[a-zA-Z0-9._/:-]{1,128}$/.test(model.trim());
   const relayButton=useRef<HTMLButtonElement>(null);
   const cancelPreview=()=>{
     setPlan(undefined);
@@ -61,14 +63,19 @@ export default function VoiceReview({clips,section,messageId,changed,close}:{
     setChecking(true);setNotice('');
     try{
       const tickets=new Map<string,string>();
-      let endpoint='';
+      let endpoint='', preferred='';
       for(const i of queue){
         if(cancelled.current)return;
         const handle=rows[i]!.file.handle;
         const result=await invokeCmd('library_voice_relay',{request:{section,handle,messageId}});
         if(!('ticket' in result)||(endpoint&&endpoint!==result.endpoint))throw new Error('服务已变化，请重新确认。');
         endpoint=result.endpoint;
+        preferred=result.model;
         tickets.set(handle,result.ticket);
+      }
+      if(modelEndpoint.current!==endpoint){
+        modelEndpoint.current=endpoint;
+        setModel(preferred);
       }
       setPlan({endpoint,tickets});
     }catch(e){setNotice(e instanceof Error?e.message:readableError(e));}
@@ -117,10 +124,11 @@ export default function VoiceReview({clips,section,messageId,changed,close}:{
     }}>
       <b>发送 {queue.length} 段语音到已绑定的中转站？</b>
       <code>{plan.endpoint}</code>
-      <label>转写模型<input autoFocus value={model} maxLength={128} spellCheck={false} onChange={e=>setModel(e.target.value)}/></label>
+      <label>转写模型<input autoFocus value={model} maxLength={128} autoComplete="off" spellCheck={false} aria-invalid={!validModel} aria-describedby="voice-model-hint" onChange={e=>setModel(e.target.value)}/></label>
+      <small id="voice-model-hint">{validModel?'本机会按账号和中转地址记住上次转写成功的模型名。':'请输入服务商提供的模型名，可使用英文字母、数字和 . _ / : -'}</small>
       <small>只发送原音频文件（可能含元数据）和模型名。中转站可能转发给上游。每段计一次调用，费用以服务商为准，失败即停止。</small>
       <div className="arc-voice-actions">
-        <button className="lib-btn primary" disabled={!model.trim()} onClick={()=>void run(plan)}>确认发送语音</button>
+        <button className="lib-btn primary" disabled={!validModel} onClick={()=>void run(plan)}>确认发送语音</button>
         <button className="lib-btn" onClick={cancelPreview}>取消</button>
       </div>
     </div>:<>

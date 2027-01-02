@@ -252,7 +252,7 @@ export function ExportCenter({onMediaChanged,groups,initialGroup,revision,notify
           </div>
           {mediaTypes.includes(2)&&<label className="ex-check"><input type="checkbox" checked={options.includeTranscripts!==false}
             onChange={e=>patch({includeTranscripts:e.target.checked})}/>附上音频档案中的转写</label>}
-          <small>只打包已匹配的附件，取消勾选仍保留消息正文。每个会话保存为 ZIP，附件合计上限 512 MB。</small>
+          <small>办公文档支持 DOCX、XLSX 和 PPTX。只打包已匹配的附件，取消勾选仍保留消息正文。每个会话保存为 ZIP，附件合计上限 512 MB。</small>
         </div>:<small>{options.names==='anonymous'?'使用代称时不导出附件。':'默认只保留消息说明。HTML、Markdown、TXT、JSON、ChatLab 和 Arkme JSON 可附上本机媒体。'}</small>}
         <label className="ex-field">发送人<select value={options.names} onChange={e=>patch({names:e.target.value as Options['names']})}>
           <option value="display">已记录的名称</option><option value="remark">优先用备注</option><option value="roomName">优先用群昵称</option>

@@ -15,7 +15,7 @@ fn extension(m: &Media) -> &'static str {
         "image/webp" => "webp",
         "application/pdf" => "pdf",
         "text/plain" => "txt",
-        _ => "bin",
+        _ => office::extension(&m.mime).unwrap_or("bin"),
     }
 }
 pub(super) fn filename(i: usize, j: usize, m: &Media) -> String {

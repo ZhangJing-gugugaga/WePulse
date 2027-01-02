@@ -1,15 +1,15 @@
 .arc{container-type:inline-size}
-.arc-head,.arc-entry header,.arc-calendar header,.arc-calendar footer,.arc-list footer,.arc-dialog footer,.arc-dialog .arc-check{display:flex;align-items:center;gap:10px}
+.arc-head,.arc-entry>header,.arc-calendar header,.arc-calendar footer,.arc-list>footer,.arc-dialog footer,.arc-dialog .arc-check{display:flex;align-items:center;gap:10px}
 .arc-head{margin-bottom:22px;flex-wrap:wrap}
-.arc-head>div,.arc-entry header div{flex:1;min-width:0}
+.arc-head>div,.arc-entry>header div{flex:1;min-width:0}
 .arc-head>div{min-width:180px}
-.arc-head small,.arc-entry header small{display:block;margin-top:4px}
+.arc-head small,.arc-entry>header small{display:block;margin-top:4px}
 .arc .lb-filters{padding:0;margin-bottom:26px}
 .arc-blank{min-height:54vh}
 .arc-layout{display:grid;gap:clamp(24px,4vw,60px);grid-template-columns:minmax(0,1fr) 254px;align-items:start}
 .arc-single{display:block;max-width:740px}
 .arc-calendar{grid-column:2;grid-row:1;position:sticky;top:0;padding:12px 12px 16px;background:var(--lib-bg);border-radius:18px}
-.arc-calendar header,.arc-list footer,.arc-dialog footer{justify-content:space-between}
+.arc-calendar header,.arc-list>footer,.arc-dialog footer{justify-content:space-between}
 .arc-calendar>div{display:grid;grid-template-columns:repeat(7,1fr);font-size:12px;text-align:center;gap:3px;margin:12px 0}
 .arc-calendar small{padding-bottom:4px}
 .arc-calendar button:not(.lb-icon){aspect-ratio:1;position:relative;border-radius:8px}
@@ -20,7 +20,7 @@
 .arc-list{grid-column:1;grid-row:1;min-width:0}
 .arc-layout[aria-busy=true] .arc-list{opacity:.6}
 .arc-entry{padding:0 0 30px 50px;overflow-wrap:anywhere}
-.arc-entry header{margin-left:-50px}
+.arc-entry>header{margin-left:-50px}
 .arc-entry .lb-avatar{width:40px;height:40px;background:var(--lb-tint);color:var(--lib-accent)}
 .arc-entry .arc-author{color:var(--lib-accent);font-size:15px;display:block;font-weight:650;text-align:left}
 .arc-entry .arc-author:hover{text-decoration:underline}
@@ -45,6 +45,14 @@
 .arc-audio button small{margin-inline-start:auto;font-variant-numeric:tabular-nums}
 .arc-audio>small{grid-column:1/-1;padding:0 12px 10px}
 .arc-preview{display:grid;place-items:center;overflow:hidden}
+.arc-grid .arc-document{grid-column:1/-1;justify-content:flex-start;gap:10px;width:min(100%,260px);padding:12px 14px;background:var(--lib-soft);border-radius:var(--lb-radius)}
+.arc-grid .arc-document:hover{background:var(--lb-over)}
+.arc-document svg:first-child,.arc-file-info svg{color:var(--lib-accent)}
+.arc-document svg:last-child{margin-inline-start:auto;color:var(--lib-muted)}
+.arc-file-info{padding:22px 0;gap:10px;text-align:center}
+.arc-file-info+footer{flex-wrap:wrap;justify-content:center}
+.arc-file-info+footer small{width:100%;text-align:center;overflow-wrap:anywhere}
+.arc-file-info+footer small:empty{display:none}
 .arc-thumb{background:var(--lib-soft);border-radius:12px;aspect-ratio:1;width:100%;overflow:hidden;position:relative}
 .arc-thumb :is(img,video){position:absolute;inset:0;height:100%;width:100%;object-fit:cover;transition:transform .24s ease}
 .arc-preview button:focus-visible{outline-offset:-3px}

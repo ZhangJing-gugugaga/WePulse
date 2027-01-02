@@ -47,6 +47,7 @@ test('旧计划不增加文件权限，附件选择和语音转写独立于消�
   assert.equal(includedAttachments(legacy),'图片、语音及转写、视频、表情');
   const selected=effectiveOptions({...legacy,mediaTypes:[2,4],includeTranscripts:false},[enabled]);
   assert.equal(includedAttachments(selected),'语音、PDF 和 TXT');
+  assert.equal(includedAttachments({...selected,mediaTypes:[6]}),'办公文档');
   assert.deepEqual(selected.types,[]);
   assert.equal(includedAttachments({...selected,names:'anonymous'}),'');
   assert.equal(includedAttachments({...selected,includeMedia:false}),'');

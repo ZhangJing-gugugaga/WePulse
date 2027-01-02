@@ -191,6 +191,9 @@ module.exports = async function verifyModelSettings({p,nav,click,win,voice}) {
       await click(modal,'中转转写');
       await modal.getByText(base+'/audio/transcriptions',{exact:true}).waitFor();
       assert.equal(await modal.getByLabel('转写模型').inputValue(),'whisper-1');
+      await modal.getByLabel('转写模型').fill('invalid model');
+      assert(await modal.getByRole('button',{name:'确认发送语音'}).isDisabled());
+      await modal.getByLabel('转写模型').fill('whisper-1');
       if(process.env.WEPULSE_SCREEN_DIR)await p.screenshot({path:require('node:path').join(process.env.WEPULSE_SCREEN_DIR,'voice-confirm.png')});
       await click(modal,'取消');
       assert.equal(await draft.inputValue(),'');
@@ -204,7 +207,11 @@ module.exports = async function verifyModelSettings({p,nav,click,win,voice}) {
       await click(modal,'确认发送语音');
       await modal.getByText(/中转站未接受语音/).waitFor();
       assert.deepEqual(requests,['anthropic','responses','summary','unsupported']);
+      await p.keyboard.press('Escape');
+      await modal.waitFor({state:'hidden'});
+      await click(p,'语音转文字');
       await click(modal,'中转转写');
+      assert.equal(await modal.getByLabel('转写模型').inputValue(),'whisper-1');
       await modal.getByLabel('转写模型').fill('custom-transcription');
       await click(modal,'确认发送语音');
       await p.waitForFunction(()=>document.querySelector('.arc-voice textarea')?.value==='请核对明天下午的会议时间');
@@ -215,6 +222,15 @@ module.exports = async function verifyModelSettings({p,nav,click,win,voice}) {
       await click(leave,'继续校对');
       await leave.waitFor({state:'hidden'});
       assert.equal(await draft.inputValue(),'明天下午三点核对资料');
+      await draft.fill('');
+      await p.keyboard.press('Escape');
+      await modal.waitFor({state:'hidden'});
+      await click(p,'语音转文字');
+      await click(modal,'中转转写');
+      assert.equal(await modal.getByLabel('转写模型').inputValue(),'custom-transcription');
+      await click(modal,'取消');
+      await draft.fill('明天下午三点核对资料');
+      console.log('PASS native relay remembers only a successful model after reopening, without resending');
       assert.deepEqual(requests,['anthropic','responses','summary','unsupported','voice']);
       await click(modal,'保存转写');
       await modal.getByText('已保存',{exact:true}).waitFor();

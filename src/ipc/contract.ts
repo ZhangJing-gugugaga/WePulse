@@ -923,7 +923,7 @@ export interface CommandMap {
   library_voice_relay: {
     args: { request: { section:import('../library/archiveModel').ArchiveSection;handle:string;messageId?:number;
       send?:{ticket:string;consent:true;model:string} } };
-    result: {endpoint:string;ticket:string}|{text:string};
+    result: {endpoint:string;ticket:string;model:string}|{text:string};
   };
   library_glass: {args:{enabled:boolean};result:boolean};
   library_open: { args: Record<string, never>; result: void };

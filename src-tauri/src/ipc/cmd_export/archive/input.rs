@@ -122,7 +122,7 @@ fn document_mime(name: &str, data: &[u8]) -> Option<&'static str> {
     } else if ext.eq_ignore_ascii_case("txt") && !data.contains(&0) && std::str::from_utf8(data).is_ok() {
         Some("text/plain")
     } else {
-        None
+        office::identify(ext, data)
     }
 }
 

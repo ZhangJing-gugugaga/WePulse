@@ -17,6 +17,7 @@ mod arkme;
 mod input;
 pub(in crate::ipc) use input::mime as media_type;
 pub(in crate::ipc) mod links;
+mod office;
 mod output;
 #[cfg(test)]
 mod tests;
@@ -60,6 +61,7 @@ struct Media {
 impl Media {
     fn is_document(&self) -> bool {
         matches!(self.mime.as_str(), "application/pdf" | "text/plain")
+            || office::extension(&self.mime).is_some()
     }
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]

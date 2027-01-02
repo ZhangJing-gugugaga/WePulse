@@ -838,6 +838,7 @@ with zipfile.ZipFile(os.path.join(root,'moments.zip')) as source,zipfile.ZipFile
     await packMedia.check();
     const choices=p.getByRole('group',{name:'选择附件类型'});
     assert.equal(await choices.getByLabel('PDF 和 TXT').isChecked(),false);
+    assert.equal(await choices.getByLabel('办公文档').isChecked(),false);
     for(const label of ['图片','视频','语音','表情'])await choices.getByLabel(label,{exact:true}).uncheck();
     await p.getByText('请勾选需要的附件，或关闭打包。').waitFor();
     assert.equal(await p.getByRole('button',{name:'开始导出'}).isEnabled(),false);
@@ -971,6 +972,78 @@ with zipfile.ZipFile(file) as z:
     await p.locator('.lb-gallery .lb-message .lb-text').waitFor();
     assert.equal(await p.locator('.lb-attachment').count(),0);
     console.log('PASS native ChatLab ZIP → visible message → media wall → original archive → cleared attachment');
+    if(process.env.WEPULSE_TEST_OFFICE==='1'){
+      // 可选的真实格式样件由 python-docx、openpyxl、python-pptx 生成，仅修改本次隔离库。
+      python(`import sys,json,sqlite3,pathlib,zipfile
+from docx import Document
+from openpyxl import Workbook
+from pptx import Presentation
+root=pathlib.Path(sys.argv[1]).parent
+doc=Document();doc.add_paragraph('合成验收说明');doc.save(root/'demo.docx')
+book=Workbook();book.active['A1']='合成排期';book.save(root/'demo.xlsx')
+slides=Presentation();slides.slides.add_slide(slides.slide_layouts[0]).shapes.title.text='合成汇报';slides.save(root/'demo.pptx')
+db=sqlite3.connect(sys.argv[1])
+rows=[]
+with zipfile.ZipFile(root/'office.zip','w') as z:
+ for i,ext in enumerate(['docx','xlsx','pptx']):
+  sid=str(89000+i)
+  title='[文件] 交付计划.'+ext
+  key='candidate-'+str(11970+2*i)
+  db.execute("UPDATE msg SET server_id=?,type_code=49,type_full=?,text=? WHERE dedupe_key=?",(sid,(6<<32)+49,title,key))
+  stamp,=db.execute("SELECT unixepoch(sent_at_utc) FROM msg WHERE dedupe_key=?",(key,)).fetchone()
+  name='demo.'+ext
+  rows.append({'platformMessageId':sid,'sender':'peer','timestamp':stamp,'mediaPath':name,'type':4,'content':title})
+  z.write(root/name,name)
+ z.writestr('chat.json',json.dumps({'chatlab':{'version':'0.0.2'},'meta':{'platform':'wechat','ownerId':'sample-a','groupId':'trial@chatroom','name':'交付计划群','type':'group'},'messages':rows}))
+db.commit()`);
+      await click(p,'本机媒体档案');
+      await click(p,'添加档案');await click(p,'选择文件并添加');
+      pick('添加聊天媒体档案到本机',path.join(profile,'office.zip'));
+      const officeFolder=path.join(profile,'office-out');
+      fs.mkdirSync(officeFolder);
+      for(const ext of ['DOCX','XLSX','PPTX']){
+        await click(p,'查看'+ext+'附件');
+        await modal.getByText(ext+' 文件',{exact:false}).waitFor();
+        await modal.evaluate(el=>Promise.all(el.getAnimations({subtree:true}).map(a=>a.finished)));
+        assert(await modal.evaluate(el=>{
+          const title=el.querySelector('h2').getBoundingClientRect(), frame=el.getBoundingClientRect();
+          return title.left>=frame.left+12&&title.right<frame.right&&el.scrollWidth<=el.clientWidth;
+        }),'文件详情标题应完整可见');
+        if(ext==='XLSX'&&process.env.WEPULSE_SCREEN_DIR)await p.screenshot({path:path.join(process.env.WEPULSE_SCREEN_DIR,'office-file.png')});
+        await click(modal,'另存附件');pick('选择附件保存目录',officeFolder);
+        await modal.locator('small[role="status"]').filter({hasText:/已保存为 WePulse-/}).waitFor();
+        const suffix='.'+ext.toLowerCase();
+        const saved=fs.readdirSync(officeFolder).filter(s=>s.endsWith(suffix));
+        assert.equal(saved.length,1);
+        assert.deepEqual(fs.readFileSync(path.join(officeFolder,saved[0])),fs.readFileSync(path.join(profile,'demo'+suffix)));
+        await p.keyboard.press('Escape');
+      }
+      await click(p.locator('.arc-entry').filter({hasText:'交付计划.xlsx'}),'定位聊天原话');
+      await p.locator('.lb-message[data-focused=true]').getByRole('button',{name:'查看XLSX附件'}).waitFor();
+      await click(p,'导出记录');
+      await p.getByLabel('文件格式').selectOption('chatlab-json');
+      await packMedia.check();
+      await choices.getByLabel('办公文档').check();
+      for(const label of ['图片','视频','语音','表情','PDF 和 TXT'])await choices.getByLabel(label,{exact:true}).uncheck();
+      await click(p,'更改目录');pick('选择导出目录',officeFolder);
+      await click(p,'开始导出');
+      await p.locator('.ex-entry').filter({hasText:'聊天记录 · ChatLab JSON · 已完成'}).getByText(/3 件媒体/).waitFor({timeout:30000});
+      python(`import sys,pathlib,zipfile,json
+root=pathlib.Path(sys.argv[1]).parent
+file,=(root/'office-out').glob('*.zip')
+with zipfile.ZipFile(file) as z:
+ data=json.loads(z.read('messages.chatlab.json'))
+ docs={r['platformMessageId']:r['mediaPath'] for r in data['messages'] if r.get('mediaPath')}
+ assert len(docs)==3 and len(z.namelist())==4
+ for i,ext in enumerate(['docx','xlsx','pptx']):
+  name=docs[str(89000+i)]
+  assert name.endswith('.'+ext) and z.read(name)==(root/('demo.'+ext)).read_bytes()`);
+      await nav('图片与视频');await click(p,'本机媒体档案');
+      await click(p,'清除本机档案');await click(p,'确认清除');
+      await p.locator('.arc-blank').waitFor();
+      await nav('图片与视频');
+      console.log('PASS native DOCX, XLSX and PPTX → exact local copies, original message, opt-in ChatLab ZIP and clear');
+    }
     if(livePhoto){
       // 单件导出核对完成后，再给隔离库添加跨日期私聊媒体。
       const day=python(`import sys,sqlite3,json,zipfile,datetime,pathlib

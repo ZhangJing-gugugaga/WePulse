@@ -44,6 +44,7 @@ time = { version = "=0.3.55", default-features = false, features = ["std"] }
 pbkdf2 = "=0.12.2"
 zstd = "=0.13.3"
 zip = { version = "=8.6.0", default-features = false, features = ["deflate-flate2"] }
+quick-xml = "=0.42.0"
 regex = "=1.13.2"
 # `blocking`：识别调用走同步阻塞客户端（由调度线程承载，命令层不阻塞）。
 # `stream`：为 SSE 流式读取保留（设计文档 3.8 要求按行读取 `text/event-stream`）。

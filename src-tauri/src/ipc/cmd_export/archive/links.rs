@@ -77,6 +77,7 @@ pub(in crate::ipc::cmd_export) fn bundle(
                 Some("image") => 1,
                 Some("audio") => 2,
                 Some("video") => 3,
+                _ if code == 49 && office::extension(&file.mime).is_some() => 6,
                 _ if file.is_document() && code == 49 => 4,
                 _ => continue,
             };
