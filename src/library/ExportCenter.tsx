@@ -86,14 +86,16 @@ function ConversationPicker({groups,selected,change,stats,loading}:{
 }
 
 function HistoryItem({report:r,open}:{report:Report;open:()=>void}) {
-  const result=r.canceled?'已取消':r.errors.length?(r.written?'部分完成':'未完成'):r.unchanged===r.total?'无更新':'已完成';
+  const unchanged=!r.canceled&&!r.errors.length&&r.total>0&&r.unchanged===r.total;
+  const result=r.canceled?'已取消':r.errors.length?(r.written?'部分完成':'未完成'):unchanged?'无更新':'已完成';
   return <article className="ex-entry">
     <div className="ex-line">
       <strong>{r.subject&&r.subject+' · '}{formats[r.format]?.[0]??r.format.toUpperCase()} · {result}</strong>
       <span className="ex-muted">{r.scheduled?'定时任务':'手动导出'} · {time(r.at)}</span>
       {r.written+r.unchanged>0&&!USE_MOCK&&<button className="lib-btn" onClick={open}><FolderOpen size={15}/>打开目录</button>}
     </div>
-    <p>{r.subject&&!r.document?<>写入 {r.written} / {r.total} 个会话 · {count(r.rows)} 条消息</>:<>{count(r.rows)} 条记录</>}{r.attachments!=null&&' · '+count(r.attachments)+' 件媒体'}{r.unchanged>0?' · '+r.unchanged+' 个无变化':''}</p>
+    {unchanged?<p>{count(r.unchanged)} 个会话均无变化，已保留上次导出的文件。</p>:
+      <p>{r.subject&&!r.document?<>写入 {r.written} / {r.total} 个会话 · {count(r.rows)} 条消息</>:<>{count(r.rows)} 条记录</>}{r.attachments!=null&&' · '+count(r.attachments)+' 件媒体'}{r.unchanged>0?' · '+r.unchanged+' 个无变化':''}</p>}
     {r.attachments===0&&r.written>0&&<small>所选记录没有已匹配的本机媒体，ZIP 仅包含聊天文档。</small>}
     {r.document&&<div><small>{r.document}</small></div>}
     <small>{r.folder}</small>
@@ -267,7 +269,7 @@ export function ExportCenter({onMediaChanged,groups,initialGroup,revision,notify
         {options.layout==='fixed'&&<label className="ex-field">同名文件<select value={options.mode} onChange={e=>patch({mode:e.target.value as Options['mode']})}>
           <option value="copy">保留副本</option><option value="overwrite">覆盖同名文件</option><option value="incremental">增量更新</option>
         </select></label>}
-        {options.mode==='incremental'&&<small>跳过未变化的会话。其余会话按当前条件重新生成，已撤回内容同步移除。</small>}
+        {options.mode==='incremental'&&<small>跳过未变化的会话。其余会话按当前条件重新生成，已撤回内容同步移除。检测到手工修改时会保留原文件。</small>}
         {options.mode==='overwrite'&&<small>会替换同名导出文件，包括上次导出的较大范围。</small>}
         <div className="ex-destination">
           <button className="lib-btn" disabled={busy} onClick={()=>void run({action:'pickFolder'})}><FolderOpen size={16}/>{status.folder?'更改目录':'选择目录'}</button>

@@ -975,6 +975,9 @@ with zipfile.ZipFile(file) as z:
       assert.deepEqual(external,[]);
     }finally{await reader.close();}
     console.log('PASS native offline HTML, 12001 rows, 2 embedded portraits, scoped quote jump, '+htmlSize+' bytes');
+    if(process.env.WEPULSE_TEST_INCREMENTAL==='1'){
+      await require('./incremental.native.cjs')({p,click,python,chatFolder});
+    }
     await nav('图片与视频');
     await p.locator('.wall-tile').hover();
     await click(p,'查看媒体档案');

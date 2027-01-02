@@ -462,6 +462,21 @@ fn prevents_incremental_replacement_of_edited_file_and_filters_linked_sources() 
     assert!(!output.contains("hidden-title"));
     spec.options.mode = Mode::Incremental;
     assert_eq!(run(&state, &spec).unchanged, 1);
+    // 本机更新时间精确到秒，连续改名可以保留相同的 updated_at。
+    state.db.with(|c| {
+        c.execute("UPDATE todo SET title='revised-title' WHERE id='t1'", [])?;
+        Ok(())
+    }).unwrap();
+    assert_eq!(run(&state, &spec).written, 1);
+    assert!(fs::read_to_string(&file).unwrap().contains("revised-title"));
+    state.db.with(|c| {
+        c.execute("INSERT INTO todo_source(todo_id,msg_dedupe_key,role,added_at)
+            VALUES('t1','s:3','original','')", [])?;
+        Ok(())
+    }).unwrap();
+    assert_eq!(run(&state, &spec).written, 1);
+    assert!(!fs::read_to_string(&file).unwrap().contains("revised-title"));
+    assert_eq!(run(&state, &spec).unchanged, 1);
     fs::write(&file, b"user-edited").unwrap();
     assert_eq!(run(&state, &spec).errors.len(), 1);
     assert_eq!(fs::read_to_string(&file).unwrap(), "user-edited");

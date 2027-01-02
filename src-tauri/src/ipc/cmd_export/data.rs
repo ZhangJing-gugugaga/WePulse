@@ -148,7 +148,8 @@ pub(super) struct Version {
     pub identity: Identity,
     pub rows: u64,
     pub high: i64,
-    updated: Option<String>,
+    #[serde(rename = "updated")]
+    todo_signature: Option<String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     labels: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -259,13 +260,25 @@ impl<'a> Chat<'a> {
             owner: self.alias(self.account),
             private,
         };
-        let stamp = if self.options.linked_todos {
-            "(SELECT MAX(updated_at) FROM todo WHERE account_id=?1 AND group_id=?2)"
+        // 更新时间只精确到秒，关联来源也可能独立变化。只在导出标题时核对标题和来源。
+        let todo_signature = if self.options.linked_todos {
+            use sha2::{Digest, Sha256};
+            let mut hash = Sha256::new();
+            let mut stmt = conn.prepare_cached(
+                "SELECT json_array(t.id,t.title,s.msg_dedupe_key)
+                 FROM todo t JOIN todo_source s ON s.todo_id=t.id
+                 WHERE t.account_id=?1 AND t.group_id=?2 ORDER BY t.id,s.msg_dedupe_key",
+            )?;
+            let mut rows = stmt.query([self.account, self.group])?;
+            while let Some(row) = rows.next()? {
+                hash.update(row.get::<_, String>(0)?.as_bytes());
+            }
+            Some(format!("{:x}", hash.finalize()))
         } else {
-            "NULL"
+            None
         };
         let sql = format!(
-            "SELECT COUNT(*),COALESCE(MAX(id),0),{stamp} FROM msg WHERE {}",
+            "SELECT COUNT(*),COALESCE(MAX(id),0) FROM msg WHERE {}",
             self.predicate
         );
         let media = if self.options.include_media {
@@ -294,7 +307,7 @@ impl<'a> Chat<'a> {
                     identity,
                     rows: r.get(0)?,
                     high: r.get(1)?,
-                    updated: r.get(2)?,
+                    todo_signature,
                     labels,
                     media,
                 })
