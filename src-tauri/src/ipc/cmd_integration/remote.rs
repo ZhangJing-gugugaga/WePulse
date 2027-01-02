@@ -143,26 +143,7 @@ impl Remote {
         let ticket = self.ticket(id)?;
         let _guard = self.downloading.try_lock().map_err(|_| BUSY)?;
         let host = ticket.url.domain().ok_or(DENIED)?;
-        let addresses: Vec<_> = (host, 443)
-            .to_socket_addrs()
-            .map_err(|_| UNAVAILABLE)?
-            .filter(|a| public(a.ip()))
-            .take(8)
-            .collect();
-        if addresses.is_empty() {
-            return Err((403, "MEDIA_ADDRESS_NOT_PUBLIC"));
-        }
-        // TLS 仍校验原域名，只连接本轮已检查的公网地址。禁止第二次解析、重定向与系统代理。
-        let client = reqwest::blocking::Client::builder()
-            .https_only(true)
-            .no_proxy()
-            .no_gzip()
-            .redirect(reqwest::redirect::Policy::none())
-            .resolve_to_addrs(host, &addresses)
-            .connect_timeout(Duration::from_secs(5))
-            .timeout(Duration::from_secs(20))
-            .build()
-            .map_err(|_| UNAVAILABLE)?;
+        let client = public_client(host)?;
         api.check(state)?;
         self.ticket(id)?;
         let res = client.get(ticket.url).send().map_err(|_| UNAVAILABLE)?;
@@ -175,6 +156,29 @@ impl Remote {
         self.ticket(id)?;
         Ok(data)
     }
+}
+
+pub(in crate::ipc) fn public_client(host: &str) -> ResultApi<reqwest::blocking::Client> {
+    let addresses: Vec<_> = (host, 443)
+        .to_socket_addrs()
+        .map_err(|_| UNAVAILABLE)?
+        .filter(|a| public(a.ip()))
+        .take(8)
+        .collect();
+    if addresses.is_empty() {
+        return Err((403, "MEDIA_ADDRESS_NOT_PUBLIC"));
+    }
+    // TLS 仍校验原域名，只连接本轮已检查的公网地址。禁止第二次解析、重定向与系统代理。
+    reqwest::blocking::Client::builder()
+        .https_only(true)
+        .no_proxy()
+        .no_gzip()
+        .redirect(reqwest::redirect::Policy::none())
+        .resolve_to_addrs(host, &addresses)
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(20))
+        .build()
+        .map_err(|_| UNAVAILABLE)
 }
 
 fn public(ip: IpAddr) -> bool {

@@ -72,6 +72,7 @@ pub struct NotifyState {
 
 /// 应用状态。
 pub struct AppState {
+    pub(crate) avatars: Mutex<Option<crate::ipc::cmd_avatars::Plan>>,
     pub(crate) integration: Mutex<Option<Arc<crate::ipc::cmd_integration::Service>>>,
     pub lock_attempts: Mutex<crate::ipc::cmd_lock::Attempts>,
     pub locked: std::sync::atomic::AtomicBool,
@@ -108,6 +109,7 @@ impl AppState {
         let model = build_model(&preset, &db, &credential);
         Self {
             integration: Mutex::default(),
+            avatars: Mutex::default(),
             lock_attempts: Mutex::default(),
             locked: std::sync::atomic::AtomicBool::new(false),
             chat_watch: Mutex::default(),
@@ -157,8 +159,10 @@ impl AppState {
     /// 设置当前帐号。
     pub fn set_account(&self, id: &str) {
         if let Ok(mut slot) = self.account_id.lock() {
+            if slot.as_deref() == Some(id) { return; }
             *slot = Some(id.to_string());
         }
+        crate::ipc::cmd_avatars::clear(self);
     }
 
     /// 取识别客户端。

@@ -363,6 +363,7 @@ pub fn library_archive(
             input::save_batch(&state, &account, section, batch)
         }
         "clear" => {
+            if section == Section::Media { crate::ipc::cmd_avatars::clear(&state); }
             let coord = window.state::<Coordinator>();
             let _slot = coord.0.lock().map_err(|_| invalid("请稍后再试"))?;
             authorize(&state, &account)?;

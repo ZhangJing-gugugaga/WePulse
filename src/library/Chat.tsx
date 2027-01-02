@@ -291,7 +291,8 @@ export function Chat({area,group,anchor,go,notify,catalog,groups,revision,busy,r
     </Suspense>}
     {action&&<MessageActions id={action.id} transcript={action.transcript} close={()=>setAction(undefined)} changed={()=>setUpdate(n=>n+1)} notify={notify}/>}
     {current&&details===current.id&&<Suspense fallback={<p role="status">正在打开会话详情…</p>}>
-      <ConversationDetails key={revision} group={current} close={()=>showDetails(undefined)}
+      <ConversationDetails key={current.id} group={current} avatar={catalog.find(g=>g.id===current.id)?.avatar}
+        revision={revision} refresh={refresh} close={()=>showDetails(undefined)}
         locate={id=>go('chats',current.id,id)} analyze={()=>go('analytics',current.id)}/>
     </Suspense>}
   </div>;

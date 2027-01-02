@@ -559,6 +559,7 @@ export interface LibraryConversation {
   latestId?: number | null;
   mine: boolean;
 }
+export type AvatarPlan = {missing:number;count:number;host:string;ticket?:string};
 export interface RoomPin {
   id: number;
   groupId: string;
@@ -936,6 +937,10 @@ export interface CommandMap {
   analytics_save: { args: {file: import('../library/analyticsTypes').AnalyticsSave}; result: boolean };
   library_table: { args: {request: import('../library/Directory').TableRequest}; result: import('../library/Directory').TableData|{name:string;rows:number}|null };
   library_directory: {args:{action:'refresh'|'clear'};result:{contacts:number;members:number;groups:number}};
+  library_avatars: {
+    args:{request:{action:'check';room:string}|{action:'download';ticket:string;consent:true}|{action:'cancel';ticket:string}};
+    result:AvatarPlan|{saved:boolean}|null;
+  };
   library_search_history: {args:{request:{action:'save';keyword:string;groupId?:string}|{action:'remove';id:number}|{action:'clear'}};result:number};
   library_export: { args: {request: import('../library/exportApi').ExportRequest}; result: unknown };
   assistant_open: { args: {scope: import('../library/assistantTypes').AssistantScope}; result: import('../library/assistantTypes').AssistantState };
@@ -1046,6 +1051,7 @@ export const CMD = {
   analyticsSave: 'analytics_save',
   libraryTable: 'library_table',
   libraryDirectory: 'library_directory',
+  libraryAvatars: 'library_avatars',
   librarySearchHistory: 'library_search_history',
   libraryExport: 'library_export',
   assistantOpen: 'assistant_open',

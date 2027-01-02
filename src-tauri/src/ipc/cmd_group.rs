@@ -197,6 +197,7 @@ pub fn groups_apply(
         stop_read(state);
     }
     super::cmd_integration::stop(state);
+    super::cmd_avatars::clear(state);
     emit_todos_changed(state, "scope");
     list_views(state)
 }
@@ -296,6 +297,7 @@ pub fn purge_group(state: &AppState, group_id: &str, purge: &str) -> AppResult<P
         for id in notes { let _ = crate::platform::windows::close_note(&app,&id); }
     }
     super::cmd_integration::stop(state);
+    super::cmd_avatars::clear(state);
     emit_todos_changed(state, "groupRemoved");
     tracing::info!(purge, todos = purged.todos, messages = purged.messages, "群已移除");
     Ok(PurgeResultView {

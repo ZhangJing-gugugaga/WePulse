@@ -2,6 +2,13 @@
 .lb-details header>div{min-width:0}
 .lb-details h2{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .lb-details nav.lb-tabs{margin:15px 0 18px}
+.cd-avatars{display:grid;gap:16px;line-height:1.65;font-size:14px}
+.cd-avatar-title{display:flex;align-items:center;gap:14px}
+.cd-avatars h3,.cd-avatars p,.lb-details .cd-avatars footer{margin:0}
+.cd-avatars h3{font-size:16px}
+.cd-avatars small{color:var(--lib-muted)}
+.cd-avatars strong{display:block;color:var(--lib-accent);margin-bottom:4px}
+.cd-avatars progress{display:block;width:100%;height:6px;margin-top:12px;accent-color:var(--lib-accent)}
 .lb-details footer{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:18px}
 .cd-heading{font-size:15px}
 .cd-heading strong{font-size:30px;font-variant-numeric:tabular-nums;color:var(--lib-accent)}

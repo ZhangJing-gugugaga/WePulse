@@ -2,6 +2,7 @@
 use super::*;
 
 mod preview;
+pub(in crate::ipc) use preview::decoder;
 mod reports;
 
 struct Tool {

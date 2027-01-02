@@ -14,7 +14,7 @@ const COUNT: usize = 4;
 // 限制多个客户端同时处理高像素原图造成的内存峰值。
 static RESIZING: Mutex<()> = Mutex::new(());
 
-fn decoder(bytes: &[u8]) -> windows::core::Result<BitmapDecoder> {
+pub(in crate::ipc) fn decoder(bytes: &[u8]) -> windows::core::Result<BitmapDecoder> {
     let input = InMemoryRandomAccessStream::new()?;
     let writer = DataWriter::CreateDataWriter(&input)?;
     writer.WriteBytes(bytes)?;

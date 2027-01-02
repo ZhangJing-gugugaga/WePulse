@@ -2223,6 +2223,9 @@ const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K>
 
   analytics_report: async ({query}) => (await import('../library/analyticsDemo')).analyticsDemo(query),
   analytics_save: async ({file}) => (await import('../library/analyticsDemo')).saveDemo(file),
+  library_avatars: ({request})=>request.action==='check'
+    ?{missing:3,count:2,host:'wx.qlogo.cn',ticket:'demo-avatars'}
+    :request.action==='download'?{saved:true}:null,
   library_directory: ({action})=>{
     hasDirectory=action==='refresh';
     if(!hasDirectory)demoAlerts={...demoAlerts,mute:{groupValue:null,notifyMuted:false,pushMuted:false,notifyExceptions:[],pushExceptions:[]}};

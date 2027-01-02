@@ -129,6 +129,8 @@ function VoicePlayer({url,fail}:{url:string;fail:()=>void}){
       const el=audio.current!;
       el.muted=volume>0;
       if(!el.volume)el.volume=1;
+      // volumechange 异步到达，下一次方向键需要立即读到恢复后的滑块值。
+      setVolume(el.muted?0:el.volume);
     }}>{volume?<Volume2/>:<VolumeX/>}</button>
     <input aria-label="音量" type="range" min={0} max={1} step={0.05} value={volume}
       onChange={e=>{

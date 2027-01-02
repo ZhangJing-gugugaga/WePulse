@@ -27,9 +27,11 @@ mod archive;
 mod directory;
 mod lan;
 mod mcp;
+pub(super) use mcp::decoder as image_decoder;
 mod push;
 mod query;
 mod remote;
+pub(super) use remote::public_client;
 #[cfg(test)]
 mod tests;
 

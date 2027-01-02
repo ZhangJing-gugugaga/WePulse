@@ -112,6 +112,7 @@
 .arc-dialog p{line-height:1.8}
 .arc-voice,.arc-voice section{display:grid;gap:12px;align-items:start}
 .arc-voice section{padding-block:10px;overflow-wrap:anywhere}
+.arc-voice label.arc-voice-pick{display:flex;align-items:center;gap:9px;min-height:28px;cursor:pointer}
 .arc-voice button{justify-self:start}
 .arc-voice .arc-voice-actions{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
 .arc-voice .arc-relay{display:grid;gap:10px;padding:14px;background:var(--lib-soft);border-radius:var(--menu-radius)}

@@ -208,6 +208,7 @@ pub fn run() {
             ipc::cmd_lock::app_lock,
             ipc::cmd_export::library_table,
             ipc::cmd_export::directory::library_directory,
+            ipc::cmd_avatars::library_avatars,
             ipc::cmd_export::searches::library_search_history,
             ipc::cmd_preferences::library_preferences,
             ipc::cmd_preferences::library_notice,

@@ -4,6 +4,7 @@
 //! 命令名一律 `snake_case`，事件名一律 `wp://kebab-case`。
 
 pub mod cmd_article;
+pub(crate) mod cmd_avatars;
 pub mod cmd_backup;
 pub mod cmd_chat;
 pub mod cmd_config;
@@ -131,6 +132,7 @@ pub const COMMAND_NAMES: &[&str] = &[
     "app_lock",
     "library_table",
     "library_directory",
+    "library_avatars",
     "library_search_history",
     "library_preferences",
     "library_notice",

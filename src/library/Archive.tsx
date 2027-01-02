@@ -32,7 +32,7 @@ function Timeline({section,onMediaChanged,back,notify,embedded,entryId,locate}:P
   const [title,edit]=useState('');
   const [voices,review]=useState<Clip[]>();
   const pendingVoices=feed?.items.flatMap(e=>e.media.filter(m=>m.mime.startsWith('audio/')&&!m.transcript)
-    .map(file=>({file,label:e.author+' · '+e.day}))).slice(0,8)??[];
+    .map(file=>({file,label:e.author+' · '+e.day+' '+new Date(e.timestamp*1000).toLocaleTimeString('zh-CN',{hour12:false})}))).slice(0,8)??[];
   const page=useRef<HTMLElement>(null);
   const moments=section==='moments', label=archiveTitles[section], Icon=icons[section];
   const patch=(q:ArchiveQuery)=>setQuery(v=>({...v,offset:0,...q}));

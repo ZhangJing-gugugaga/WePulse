@@ -1156,11 +1156,25 @@ with zipfile.ZipFile(root/'private.zip','w') as z:
     fs.writeFileSync(avatarFile,[
       {_type:'header',chatlab:{version:'0.0.2'},meta:{platform:'wechat',ownerId:'sample-a',groupId:'trial@chatroom',name:'交付计划群',type:'group',groupAvatar:avatarUri}},
       {_type:'member',platformId:'peer',accountName:'合成成员',avatar:avatarUri},
+      {_type:'member',platformId:'sample-a',accountName:'我',avatar:avatarUri},
     ].map(row=>JSON.stringify(row)).join('\r\n'));
     await click(p,'本机媒体档案');
     await click(p,'添加档案');await click(p,'选择文件并添加');
     pick('添加聊天媒体档案到本机',avatarFile);
-    await p.locator('.arc-head').getByText(/2 张头像/).waitFor();
+    await p.locator('.arc-head').getByText(/3 张头像/).waitFor();
+    await nav('聊天记录');await session('交付计划群');
+    await click(p,'会话详情');await click(details,'会话头像');
+    await details.locator('.cd-avatars .lb-avatar img').waitFor();
+    await click(details,'检查头像来源');
+    await details.getByText('本机头像已齐全').waitFor();
+    assert.equal(await details.getByRole('button',{name:/确认下载/}).count(),0);
+    assert(await desk.evaluate(()=>window.__TAURI_INTERNALS__.invoke('library_avatars',
+      {request:{action:'check',room:'trial@chatroom'}}).then(()=>false,()=>true)));
+    assert(await p.evaluate(()=>window.__TAURI_INTERNALS__.invoke('library_avatars',
+      {request:{action:'check',room:'other'}}).then(()=>false,()=>true)));
+    if(process.env.WEPULSE_SCREEN_DIR)await p.screenshot({path:path.join(process.env.WEPULSE_SCREEN_DIR,'avatars-cached.png')});
+    await p.keyboard.press('Escape');
+    console.log('PASS native conversation avatar check: all cached, no download, unauthorized chat and panel rejected');
     await nav('通讯录');
     await p.waitForFunction(()=>document.querySelector('.lb-data .lb-avatar img')?.naturalWidth===1);
     await click(p,'发言成员');
@@ -1190,21 +1204,24 @@ at,=db.execute("SELECT unixepoch(sent_at_utc) FROM msg WHERE server_id='70112'")
 with zipfile.ZipFile(folder/'voice.zip','w') as z:
  z.writestr('media.json',json.dumps({'chatlab':{'version':'0.0.2'},
   'meta':{'platform':'wechat','ownerId':'sample-a','groupId':'trial@chatroom','name':'交付计划群','type':'group'},
-  'messages':[{'platformMessageId':str(70112-i),'sender':'peer','timestamp':at-i,'mediaPath':'voice.wav'} for i in [0,1]]}))
+  'messages':[{'platformMessageId':str(70112-i),'sender':'peer','timestamp':at-i,'mediaPath':'voice.wav'} for i in [0,1,2]]}))
  z.write(folder/'voice.wav','voice.wav')`);
       await nav('图片与视频');
       await click(p,'本机媒体档案');await click(p,'添加档案');await click(p,'选择文件并添加');
       pick('添加聊天媒体档案到本机',path.join(profile,'voice.zip'));
-      await click(p,'批量转写 2 段');
+      await click(p,'批量转写 3 段');
+      await modal.getByLabel('转写第 3 段',{exact:true}).uncheck();
+      await modal.getByText('已选 2 段',{exact:true}).waitFor();
       await click(p,'本机转写 2 段');
-      await p.waitForFunction(()=>document.querySelectorAll('.arc-voice textarea').length===2&&
+      await p.waitForFunction(()=>document.querySelectorAll('.arc-voice textarea').length===3&&
         [...document.querySelectorAll('.arc-voice textarea')].every(t=>!t.disabled)&&
-        [...document.querySelectorAll('.arc-voice section')].every(s=>s.querySelector('textarea').value||s.querySelector('[role=alert]')),null,{timeout:210000});
+        [...document.querySelectorAll('.arc-voice section')].slice(0,2).every(s=>s.querySelector('textarea').value||s.querySelector('[role=alert]')),null,{timeout:210000});
       const errs=await modal.locator('[role=alert]').allTextContents();
       assert.deepEqual(errs,[]);
       const drafts=await modal.locator('textarea').evaluateAll(nodes=>nodes.map(n=>n.value));
       console.log('native synthesized speech results',drafts);
-      for(const draft of drafts)assert.match(draft,/星期|下午|开会|明天|今天|你好/);
+      assert.equal(drafts[2],'');
+      for(const draft of drafts.slice(0,2))assert.match(draft,/星期|下午|开会|明天|今天|你好/);
       const corrected='明天下午三点开会，准备周报';
       await modal.getByLabel('核对第 1 段文字').fill(corrected);
       await click(modal,'保存转写');
@@ -1508,7 +1525,7 @@ with zipfile.ZipFile(file) as z:
       catch {return true;}
     }));
     const blocked=page=>page.evaluate(async()=>{
-      const commands=['cfg_get','library_page','library_calendar','todo_list','library_catalog','library_export','library_preferences','library_notice','library_archive','library_media','library_transcribe','library_voice_relay','library_directory','library_table'];
+      const commands=['cfg_get','library_page','library_calendar','todo_list','library_catalog','library_export','library_preferences','library_notice','library_archive','library_media','library_transcribe','library_voice_relay','library_directory','library_avatars','library_table'];
       return Promise.all(commands.map(async cmd=>{
         try{await window.__TAURI_INTERNALS__.invoke(cmd,cmd==='library_calendar'?{groupId:'trial@chatroom',month:'2026-12'}:cmd==='library_directory'?{action:'clear'}:cmd==='library_table'?{request:{dataset:'directory'}}:cmd==='library_archive'?{action:'list',section:'moments'}:cmd==='library_media'?{handle:'test'}:cmd==='library_page'?{query:{}}:cmd==='library_export'?{request:{action:'status'}}:{});return false;}
         catch(e){return e.userMessage==='请先解锁 WePulse';}

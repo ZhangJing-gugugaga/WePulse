@@ -112,7 +112,10 @@ export default function Library(){
           setVeil(false);go('security');
         }).catch(e=>notify(readableError(e)));
       }
-      if(!veil && event.ctrlKey&&event.code==='KeyK'){event.preventDefault();go('search');}
+      if(!veil && event.ctrlKey&&event.code==='KeyK'&&!event.defaultPrevented){
+        event.preventDefault();
+        if(!event.isComposing&&!document.querySelector('dialog[open]'))go('search');
+      }
     };
     window.addEventListener('keydown',key);
     return ()=>window.removeEventListener('keydown',key);
@@ -135,7 +138,7 @@ export default function Library(){
     {veil?<section className="lb-empty"><EyeOff size={34}/><h2>已隐藏窗口内容</h2><button className="lib-btn primary" onClick={()=>setVeil(false)}>恢复显示</button><small>Ctrl + Shift + H</small></section>:<>
     <aside className="lb-rail">
       <nav aria-label="主导航">{areas.filter(([id])=>id==='tasks'||id==='chats'||!hiddenPages.includes(id)).map(([id,label,Icon])=><button key={id} title={label+(id==='search'?'  Ctrl + K':'')} aria-label={label}
-        aria-current={area===id?'page':undefined} onClick={()=>go(id)}><Icon/><span>{label}</span>{id==='search'&&<kbd>⌃ K</kbd>}</button>)}</nav>
+        aria-current={area===id?'page':undefined} onClick={()=>go(id)}><Icon/><span>{label}</span>{id==='search'&&<kbd>Ctrl K</kbd>}</button>)}</nav>
       <footer>
         <button aria-label="打开桌面清单" title="打开桌面清单" onClick={openPanel}><CheckCheck/><span>桌面清单</span></button>
         <button aria-label="隐私模式" title="隐私模式  Ctrl + Shift + H" onClick={()=>setVeil(true)}><EyeOff/><span>隐私模式</span></button>

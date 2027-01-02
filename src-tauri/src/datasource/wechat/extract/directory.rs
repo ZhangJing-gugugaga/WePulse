@@ -109,6 +109,38 @@ fn unsupported() -> AppError {
         .detail("联系人或群名单格式暂不支持，已保留上次的本机资料")
 }
 
+/// 仅在用户检查某个会话时读取小头像地址，普通通讯录更新不保留这些地址。
+pub(crate) fn small_avatars(
+    files: &[PathBuf],
+    wanted: &HashSet<String>,
+) -> AppResult<BTreeMap<String, String>> {
+    let mut found = BTreeMap::new();
+    for file in files {
+        let db = Connection::open_with_flags(file, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        if !has_table(&db, "contact")? { continue; }
+        let cols = columns_of(&db, "contact")?;
+        let has = |field: &str| cols.iter().any(|name| name == field);
+        let Some(id) = ["username", "user_name"].into_iter().find(|f| has(f)) else { continue };
+        if !has("small_head_url") { continue; }
+        let active = if has("delete_flag") { "AND COALESCE(delete_flag,0)<>1" } else { "" };
+        let mut stmt = db.prepare(&format!(
+            "SELECT {id},small_head_url FROM contact WHERE typeof({id})='text'
+             AND typeof(small_head_url)='text' AND length(small_head_url) BETWEEN 1 AND 2048 {active}"
+        ))?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let user: String = row.get(0)?;
+            if wanted.contains(&user) {
+                let url: String = row.get(1)?;
+                found.entry(user).and_modify(|old: &mut String| {
+                    if old != &url { old.clear(); }
+                }).or_insert(url);
+            }
+        }
+    }
+    Ok(found)
+}
+
 fn contacts(db: &Connection, people: &mut BTreeMap<String, Entry>) -> AppResult<()> {
     if !has_table(db, "contact")? {
         return Ok(());

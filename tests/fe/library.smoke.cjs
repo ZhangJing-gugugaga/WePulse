@@ -89,6 +89,8 @@ async function run(){
     await msg.getByRole('button',{name:'转为待办'}).click();
     const dlg=p.getByRole('dialog');
     await dlg.getByLabel('待办标题').fill('核实演示文稿与时间');
+    await p.keyboard.press('Control+k');
+    assert.equal(await dlg.getByLabel('待办标题').inputValue({timeout:2000}),'核实演示文稿与时间');
     const due=p.getByRole('button',{name:'选择截止时间'});
     await due.click();
     const deadline=p.getByRole('dialog',{name:'选择截止时间'});

@@ -7,12 +7,13 @@ import { count, describe, duration, mean, pad } from './analyticsTools';
 import type { AnalyticsQuery, AnalyticsReport } from './analyticsTypes';
 import { paintPoster, papers, posterData, posterPng } from './analyticsPoster';
 import { readableError } from './libraryModel';
+import { ConversationAvatars } from './ConversationAvatars';
 import './conversationDetails.css';
 
-type Props = { group:GroupView; close:()=>void; locate:(id:number)=>void; analyze:()=>void };
-type View = '关系报告'|'共同旅程'|'聊天海报';
+type Props = { group:GroupView; avatar?:string; revision:number; refresh:()=>void; close:()=>void; locate:(id:number)=>void; analyze:()=>void };
+type View = '关系报告'|'共同旅程'|'聊天海报'|'会话头像';
 
-export default function ConversationDetails({group,close,locate,analyze}:Props) {
+export default function ConversationDetails({group,avatar,revision,refresh,close,locate,analyze}:Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [tab,select] = useState<View>('关系报告');
   const [query] = useState<AnalyticsQuery>(()=>({scope:chatKind(group),groupId:group.id,excluded:[]}));
@@ -21,19 +22,21 @@ export default function ConversationDetails({group,close,locate,analyze}:Props) 
   const [attempt,retry] = useState(0);
   const summary = useMemo(()=>data && describe(data),[data]);
   const room = query.scope==='group';
+  const needsReport = tab!=='会话头像';
   useEffect(()=>{
     const modal = dialog.current!;
     modal.showModal();
     return ()=>modal.close();
   },[]);
   useEffect(()=>{
+    if(!needsReport)return;
     let live=true;
-    fail('');
+    fail('');show(undefined);
     invokeCmd('analytics_report',{query},90_000).then(result=>{
       if(live)show(result);
     }).catch(e=>{if(live)fail(readableError(e));});
     return ()=>{live=false;};
-  },[query,attempt]);
+  },[query,attempt,revision,needsReport]);
 
   return <dialog ref={dialog} className="lb-dialog lb-details" aria-label="会话详情" onCancel={close}>
     <div>
@@ -41,9 +44,10 @@ export default function ConversationDetails({group,close,locate,analyze}:Props) 
         <div><small>{room?'群聊':'私聊'} · 本机全部日期</small><h2>{group.name}</h2></div>
         <button className="lb-icon" aria-label="关闭会话详情" onClick={close}><X/></button>
       </header>
-      <nav className="lb-tabs">{(['关系报告','共同旅程','聊天海报'] as const).map(t=>
+      <nav className="lb-tabs">{(['关系报告','共同旅程','聊天海报','会话头像'] as const).map(t=>
         <button key={t} aria-pressed={tab===t} onClick={()=>select(t)}>{t}</button>)}</nav>
-      {error?<p role="alert">{error} <button className="lb-link" onClick={()=>retry(a=>a+1)}>重试</button></p>
+      {tab==='会话头像'?<ConversationAvatars group={group} avatar={avatar} refresh={refresh}/>:
+        error?<p role="alert">{error} <button className="lb-link" onClick={()=>retry(a=>a+1)}>重试</button></p>
       : !summary || !data ? <p role="status">正在整理本机聊天记录…</p>
       : !summary.total ? <p>这个会话还没有可分析的消息。</p>
       : tab==='聊天海报' ? <ChatPoster data={data} query={query} name={group.name}/>
