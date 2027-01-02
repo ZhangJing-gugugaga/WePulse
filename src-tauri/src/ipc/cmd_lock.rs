@@ -270,6 +270,7 @@ pub fn app_lock(
         }
         "lock" if credential.is_some() && !previous => {
             state.locked.store(true, Ordering::Release);
+            if let Ok(mut alerts) = state.notify.lock() { alerts.message = None; }
             super::cmd_integration::disconnect(&state);
             if let Some(cancel) = state.read_snapshot().cancel {
                 cancel.store(true, Ordering::SeqCst);

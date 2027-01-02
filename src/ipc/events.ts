@@ -15,6 +15,7 @@ export type Unlisten = () => void;
 export function listenEvent<K extends EventName>(
   name: K,
   handler: EventHandler<K>,
+  ready?: () => void,
 ): Unlisten {
   let cancelled = false;
   let dispose: Unlisten | null = null;
@@ -23,6 +24,7 @@ export function listenEvent<K extends EventName>(
     void import('./mock').then((mod) => {
       if (cancelled) return;
       dispose = mod.mockListen(name, handler as (payload: unknown) => void);
+      ready?.();
     });
   } else {
     void import('@tauri-apps/api/event').then(async (mod) => {
@@ -33,6 +35,7 @@ export function listenEvent<K extends EventName>(
         return;
       }
       dispose = un;
+      ready?.();
     });
   }
 

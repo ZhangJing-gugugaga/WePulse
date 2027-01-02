@@ -88,7 +88,7 @@ export function Profiles({groups,settings,notify,integration}:Props){
     <div className="lb-alert-options">
     <section>
       <h2><Bell size={18}/>新消息桌面通知</h2>
-      <p>每次读取后汇总新消息，不显示正文。暂停提醒或处于免打扰时段时不弹窗。</p>
+      <p>只显示新消息数量。WePulse 运行时，点击横幅可回到这批消息中最新的一条。暂停提醒或免打扰时不弹窗。</p>
       <label><input type="checkbox" disabled={busy} checked={alerts.enabled} onChange={e=>update({enabled:e.target.checked})}/>接收新消息通知</label>
       {alerts.enabled&&<>
         <div className="lb-tabs">

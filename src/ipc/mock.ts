@@ -2299,6 +2299,7 @@ const handlers: { [K in CommandName]: (args: CommandArgs<K>) => CommandResult<K>
   assistant_open: async args => (await import('../library/assistantMock')).mockAssistant('assistant_open',args,groups,messages),
   assistant_ask: async args => (await import('../library/assistantMock')).mockAssistant('assistant_ask',args,groups,messages),
   assistant_forget: async args => (await import('../library/assistantMock')).mockAssistant('assistant_forget',args,groups,messages),
+  library_notice: ()=>null,
   library_preferences: ({alerts})=>{
     if(alerts)demoAlerts=alerts;
     return {accounts:[{key:'demo',label:'演示账号',lastAt:nowIso(),current:true}],alerts:demoAlerts,noticeFlags:hasDirectory?{'g-dev':false}:{} as Record<string,boolean>};

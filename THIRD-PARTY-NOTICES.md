@@ -240,12 +240,15 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### notify-rust 4.19.0 (MIT)
+### tauri-winrt-notification 0.8.1 与 notify-rust 4.19.0 (MIT)
+
+Windows 通知与点击回调直接使用 [tauri-winrt-notification](https://github.com/tauri-apps/winrt-notification)，版本沿用通知插件的 Cargo.lock。两个组件共用下列 MIT 条款。
 
 ```text
 MIT License
 
 Copyright (c) 2017 Hendrik Sollich
+Copyright (c) 2017 - Present Tauri Apps Contributors
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

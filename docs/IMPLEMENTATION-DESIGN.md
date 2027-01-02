@@ -135,7 +135,7 @@
 | `src/platform/win32.rs` | `set_no_activate` / `set_tool_window` / `is_foreground_fullscreen` / `monitor_work_area` / `clamp_to_monitor` / `dpapi_protect` / `dpapi_unprotect` |
 | `src/platform/tray.rs` | 托盘图标与菜单（打开待办/立即读取/连接与设置/暂停或恢复提醒/复制诊断信息/打开历史(禁用)/退出） |
 | `src/platform/windows.rs` | 创建与布局 `island` / `settings` / `note-<id>`；四态尺寸、贴边吸附、DPI 逻辑坐标换算、断屏回退 |
-| `src/platform/notify.rs` | 系统 Toast（`notification` 插件）+ 岛内通知卡；按 `todo_id+event` 去重 |
+| `src/platform/notify.rs` | 查询 Windows 通知许可，使用 `tauri-winrt-notification` 提交横幅并处理点击 |
 | `src/store/mod.rs` | 仓储对外门面 |
 | `src/store/schema.rs` | DDL + `PRAGMA user_version` 迁移（第 4.1 节 SQL 全量落地在此） |
 | `src/store/db.rs` | 连接、`journal_mode=WAL`、`busy_timeout=5000`、事务助手 |
@@ -812,14 +812,11 @@ interface IslandView { state: 'strip'|'capsule'|'panel'|'toast'; anchor: 'top'|'
 | `wp://toast` | `{ todoId; title; dueText?: string; urgency: Urgency }` | 高时效提醒到达（岛内卡片） |
 | `wp://usage-changed` | `{ todayCalls; monthCalls; pendingAnalysis: number }` | 调用模型后 |
 | `wp://conn-changed` | `{ conn: IslandView['conn']; reason?: AppError }` | 微信/模型状态变化 |
-| `wp://open-detail` | `{ todoId: string }` | **暂未启用（见下方说明）** —— 原设想为「托盘/通知点击要求打开详情」 |
+| `wp://select-view` | `{ view: PanelView; todoId?: string \| null }` | 切换清单视图，点击待办通知时附上通过复核的编号 |
+| `wp://message-notice` | `null` | 主窗口领取已点击的新消息通知 |
 | `wp://onboard-step` | `{ step: number }` | 首次引导步骤变化（设置窗口内自管，主用一致性） |
 
-> **`wp://open-detail` 首轮暂未启用（2026-12-11 裁定）**：后端无合法发射点、前端不监听，**不计入已实现的事件契约**。
-> - 原因：通知插件 `builder().show()` 无点击回调，拿不到 `todoId`；托盘「打开待办」的语义是**展开列表**，不是打开某条详情。没有真实触发源的「已声明契约」会在前后端对表时被误判成缺口。
-> - 现状：清单内进入详情走 `IslandShell` 本地 `openDetail` 直调，不经事件；代码中仅保留「暂未启用」注释，非死代码。
-> - 恢复条件：具备通知点击回调（拿到 `todoId`）或托盘子项需要定位单条时再接回。届时需同时补：契约表登记 + 后端发射点 + 前端 `EventMap`/`EVT` 条目 + `ipc_contract` 快照。
-> - **本节有效事件为 9 条**（上表 10 行中 `wp://open-detail` 暂未启用）。
+Windows 横幅使用进程内点击回调。待办复用 `island_show_panel`。主窗口在订阅后和收到通知时调用 `library_notice`，仅可领取一次最新点击的消息行号，待领取时间上限 60 秒。点击和领取时均按原账号、会话范围、通知设置和撤回状态检查。账号切换和应用上锁时清除待领取记录。进程退出后不承诺旧通知可重新启动程序。
 
 ### 5.3 错误码 → 日常用语（`src/lib/labels.ts` 与 `error.rs` 双向同源）
 

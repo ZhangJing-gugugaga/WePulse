@@ -54,6 +54,10 @@ html[data-pale=false] .library-root{--lib-soft:color-mix(in oklab,var(--lib-bg) 
 .lb-empty h2,.lb-empty h3{color:var(--lib-ink)}
 .lb-empty>svg{color:var(--lib-accent)}
 .lb-notice{position:fixed;z-index:20;bottom:28px;left:50%;transform:translateX(-50%);background:var(--lib-ink);color:var(--lib-surface);padding:11px 20px;border-radius:14px;box-shadow:0 8px 34px #0002}
+.lb-notice-actions{display:flex;gap:14px;align-items:center;padding:6px 14px}
+.lb-notice-actions button{min-height:32px;color:inherit}
+.lb-notice-actions button:first-child{font-weight:650}
+.lb-notice-actions button:hover{text-decoration:underline}
 .lb-error{display:flex;gap:8px;align-items:center;padding:10px 20px}
 .lb-chat{min-height:0;flex:1;display:flex;overflow:hidden}
 .lb-sessions{flex:0 0 clamp(226px,24vw,316px);padding:0 10px 12px;background:var(--lib-bg)}

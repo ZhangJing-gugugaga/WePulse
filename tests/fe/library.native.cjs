@@ -180,6 +180,17 @@ else:
     await click(library,'待办清单');
     await library.locator('.lb-task').filter({hasText:manual}).waitFor();
     console.log('PASS native fresh profile → manual → library task');
+    assert.equal(await library.evaluate(()=>window.__TAURI_INTERNALS__.invoke('library_notice')),null);
+    await desktop.evaluate(async()=>{
+      const invoke=window.__TAURI_INTERNALS__.invoke;
+      const denied=await invoke('library_notice').then(()=>false,()=>true);
+      if(!denied)throw new Error('桌面清单不应领取主窗口消息通知');
+      await invoke('island_show_panel',{todoId:document.querySelector('.wp-row[data-todo-id]').dataset.todoId});
+    });
+    await desktop.locator('.wp-detail-title').filter({hasText:manual}).waitFor();
+    await desktop.keyboard.press('Escape');
+    await desktop.locator('.wp-row[data-todo-id]').first().waitFor();
+    console.log('PASS native notification destination command opens the matching task, message receiver restricted to library');
     await verifyFrame(library);
     await click(library,'最小化');
     await expectWindow(library,'is_minimized',true);
@@ -193,6 +204,10 @@ else:
     await click(settings,'关闭窗口');
     await expectWindow(settings,'is_visible',false);
     console.log('PASS native custom controls: minimize, maximize, restore, close, settings hide and desktop persistence');
+    if(process.env.WEPULSE_TEST_TOAST==='1'){
+      await require('./notification.native.cjs')({desktop,db});
+      return;
+    }
     await stop();
     python(`import sqlite3,sys,datetime
 d=sqlite3.connect(sys.argv[1])
@@ -1490,7 +1505,7 @@ with zipfile.ZipFile(file) as z:
       catch {return true;}
     }));
     const blocked=page=>page.evaluate(async()=>{
-      const commands=['cfg_get','library_page','library_calendar','todo_list','library_catalog','library_export','library_preferences','library_archive','library_media','library_transcribe','library_voice_relay','library_directory','library_table'];
+      const commands=['cfg_get','library_page','library_calendar','todo_list','library_catalog','library_export','library_preferences','library_notice','library_archive','library_media','library_transcribe','library_voice_relay','library_directory','library_table'];
       return Promise.all(commands.map(async cmd=>{
         try{await window.__TAURI_INTERNALS__.invoke(cmd,cmd==='library_calendar'?{groupId:'trial@chatroom',month:'2026-12'}:cmd==='library_directory'?{action:'clear'}:cmd==='library_table'?{request:{dataset:'directory'}}:cmd==='library_archive'?{action:'list',section:'moments'}:cmd==='library_media'?{handle:'test'}:cmd==='library_page'?{query:{}}:cmd==='library_export'?{request:{action:'status'}}:{});return false;}
         catch(e){return e.userMessage==='请先解锁 WePulse';}

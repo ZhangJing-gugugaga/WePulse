@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { PanelLeftClose, PanelLeftOpen, BookOpenText, ChartNoAxesCombined, CheckCheck, ContactRound, Download, EyeOff, Aperture, FileClock, Images, ListChecks, LockKeyhole, MessageCircle, RefreshCw, Search, Settings2, Sparkles, Star } from 'lucide-react';
 import { WindowBar } from '../components/WindowBar';
 import { invokeCmd, USE_MOCK } from '../ipc/client';
-import { listenAll } from '../ipc/events';
+import { listenAll, listenEvent } from '../ipc/events';
 import type { ConfigView, GroupView, LibraryConversation } from '../ipc/contract';
 import { readableError, type LibraryArea } from './libraryModel';
 import { SkinPicker, useLibraryMaterial } from './LibraryAppearance';
@@ -38,6 +38,7 @@ export default function Library(){
   const [slim,setSlim]=useState(false);
   const [destination,setDestination]=useState<Jump>({area:'chats',serial:0});
   const [notice,setNotice]=useState('');
+  const [noticeId,setNoticeId]=useState<number>();
   const [busy,setBusy]=useState(false);
   const request=useRef(0);
   const timer=useRef<number|undefined>(undefined);
@@ -53,13 +54,32 @@ export default function Library(){
     setDestination(old=>({area,group,anchor,serial:old.serial+1}));
   },[]);
   const locate=useCallback((id:number)=>go('chats',undefined,id),[go]);
+  useEffect(()=>{
+    let live=true;
+    const receive=async()=>{
+      try{
+        const id=await invokeCmd('library_notice',{});
+        if(!live||id==null)return;
+        // 正在校对、编辑或配置时，不卸载当前页面。
+        if(document.querySelector('dialog[open],.lb-main textarea,.lb-main input:focus,.ex-page,.lb-profiles')){
+          setNoticeId(id);
+        }else{
+          setNoticeId(undefined);
+          locate(id);
+        }
+      }catch(e){if(live)notify(readableError(e));}
+    };
+    // 先订阅再领取，主窗口由点击首次创建时也能收到定位。
+    const off=listenEvent('wp://message-notice',receive,receive);
+    return ()=>{live=false;off();};
+  },[locate,notify]);
   const openRecord=(view:'moments'|'search'|'searches'|'files',value?:string,group?:string)=>setDestination(old=>({
     area:view==='searches'?'records':view,group,serial:old.serial+1,searches:view==='searches',
     entryId:view==='moments'||view==='files'?value:undefined,keyword:view==='search'?value:undefined,
   }));
   const reload=useCallback(async (clear=false)=>{
     const current=++request.current;
-    if(clear){setSnapshot(undefined);go('chats');}
+    if(clear){setSnapshot(undefined);setNoticeId(undefined);go('chats');}
     setBusy(true);
     try {
       const config = await invokeCmd('cfg_get',{});
@@ -143,7 +163,11 @@ export default function Library(){
             catalog={snapshot.catalog} groups={groups} refresh={()=>void reload()} settings={()=>openSettings('wechat')}/>}
       </Suspense>}
     </main>
-    {notice&&<div role="status" className="lb-notice" onClick={()=>setNotice('')}>{notice}</div>}
+    {notice?<div role="status" className="lb-notice" onClick={()=>setNotice('')}>{notice}</div>:noticeId!=null&&
+      <div className="lb-notice lb-notice-actions">
+        <button onClick={()=>{setNoticeId(undefined);locate(noticeId);}}>查看通知原话</button>
+        <button onClick={()=>setNoticeId(undefined)}>忽略</button>
+      </div>}
     </>}
   </div>;
 }

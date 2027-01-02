@@ -723,11 +723,10 @@ export interface OnboardStepPayload {
 /**
  * 事件名 → 载荷类型
  *
- * `wp://open-detail` 暂未启用：通知点击回调拿不到 todoId，等具备触发源再接。
- * 后端全仓无任何发射点，故不在本表内声明，前端也不监听；
- * 清单内点标题进详情走 `IslandShell` 直接调用本地 `openDetail`，不经过事件。
+ * 待办通知复用 select-view。新消息通知仅提示主窗口领取一次定位编号。
  */
 export interface EventMap {
+  'wp://message-notice': null;
   'wp://select-view': { view: PanelView; todoId?: string | null };
   'wp://articles-changed': { reason: string; count?: number };
   'wp://account-changed': null;
@@ -752,6 +751,7 @@ export type EventName = keyof EventMap;
 
 /** 事件名常量（避免手写字符串） */
 export const EVT = {
+  messageNotice: 'wp://message-notice',
   accountChanged: 'wp://account-changed',
   lockChanged: 'wp://lock-changed',
   todosChanged: 'wp://todos-changed',
@@ -910,6 +910,7 @@ export interface CommandMap {
 
   // 消息
   library_preferences: {args:{selected?:string;alerts?:MessageAlerts;current?:string};result:ProfileState};
+  library_notice: {args:Record<string,never>;result:number|null};
   library_integration: {
     args:{action:'status'|'interfaces'|'start'|'stop'|'copy'|'copyCertificate'|'rotate'|'filter'|'copyPush';current?:string;filter?:PushFilter;port?:number;push?:boolean;archives?:boolean;directory?:boolean;chatMedia?:boolean;mediaHosts?:string[];
       lan?:{host:string;peer:string;confirmed:true}};
@@ -1028,6 +1029,7 @@ export const CMD = {
   initialReview: 'initial_review',
   todoCannedText: 'todo_canned_text',
   libraryPreferences: 'library_preferences',
+  libraryNotice: 'library_notice',
   libraryIntegration: 'library_integration',
   appLock: 'app_lock',
   libraryArchive: 'library_archive',

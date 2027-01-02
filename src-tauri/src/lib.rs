@@ -210,6 +210,7 @@ pub fn run() {
             ipc::cmd_export::directory::library_directory,
             ipc::cmd_export::searches::library_search_history,
             ipc::cmd_preferences::library_preferences,
+            ipc::cmd_preferences::library_notice,
             ipc::cmd_integration::library_integration,
             ipc::cmd_export::archive::library_archive,
             ipc::cmd_export::archive::library_media,
@@ -428,7 +429,9 @@ fn scan_notices(app: &AppHandle, state: &AppState) {
             let (title, body) = if protected {
                 ("WePulse", "有待办需要处理，请打开清单查看")
             } else { (notice.title.as_str(), body.as_str()) };
-            if let Err(error) = platform::notify::toast(app, title, body) {
+            if let Err(error) = platform::notify::actionable(
+                app, title, body, &account, platform::notify::Target::Todo(notice.todo_id.clone()),
+            ) {
                 if let Ok(mut status) = state.notify.lock() {
                     status.last_failure = Some(crate::util::now_utc());
                 }

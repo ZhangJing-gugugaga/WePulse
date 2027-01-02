@@ -65,7 +65,7 @@ md-5 = "=0.10.6"
 # 设计文档第 7 节写的 0.61.3 与 tauri 内部的 0.62.x 冲突，按 R11 允许的降级口径改为对齐次版本。
 # 用途：`WS_EX_TOOLWINDOW`（不进任务栏 / 不进 Alt+Tab）；T03 会在此基础上补 `WS_EX_NOACTIVATE`、
 # 全屏判定、多屏与 DPAPI。
-notify-rust = "=4.19.0"
+tauri-winrt-notification = "=0.8.1"
 winreg = { version = "=0.56.0", features = ["transactions"] }
 windows-version = "=0.1.7"
 windows-future = "=0.3.2"

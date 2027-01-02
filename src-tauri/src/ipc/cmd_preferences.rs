@@ -101,6 +101,7 @@ pub(super) fn select_known(state: &AppState, id: &str) -> AppResult<()> {
     }
     super::cmd_integration::stop(state);
     state.set_account(id);
+    if let Ok(mut alerts) = state.notify.lock() { alerts.message = None; }
     drop(read);
     if let Some(app) = state.app() {
         for (label, w) in app.webview_windows() {
@@ -222,7 +223,8 @@ pub(crate) fn notice_cursor(state: &AppState, account: &str) -> AppResult<Option
     })
 }
 
-fn incoming(state: &AppState, account: &str, cursor: i64) -> AppResult<(usize, usize)> {
+// 派发时统计游标后的新消息，点击时把同一检查限制为原来那一条。
+fn incoming(state: &AppState, account: &str, cursor: i64, end: i64) -> AppResult<(usize, usize, Option<i64>)> {
     let db = &state.db;
     let config = read_alerts(state, account)?;
     let dnd = ReminderConfig {
@@ -239,38 +241,69 @@ fn incoming(state: &AppState, account: &str, cursor: i64) -> AppResult<(usize, u
         )
         || notify_rules::in_dnd(&dnd, &chrono::Local::now().format("%H:%M").to_string())
     {
-        return Ok((0, 0));
+        return Ok((0, 0, None));
     }
     let muted = config.mute.excluded(state, account, false)?;
     let set: HashSet<_> = config.groups.into_iter().collect();
     db.with(|c|{
-        let mut stmt=c.prepare(&format!("SELECT group_id,sender_id FROM msg WHERE {HISTORY_SCOPE} AND id>?2
+        let mut stmt=c.prepare(&format!("SELECT group_id,sender_id,sent_at_utc,id FROM msg WHERE {HISTORY_SCOPE} AND id>?2 AND id<=?3
             AND source='builtin' AND is_system=0 AND is_pat=0 AND withdraw_at IS NULL AND sender_id IS NOT NULL AND sender_id!=''"))?;
-        let rows=stmt.query_map((account,cursor),|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))?;
+        let rows=stmt.query_map((account,cursor,end),|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,i64>(3)?)))?;
         let mut chats=std::collections::HashSet::new();
         let mut total=0;
+        let mut latest=None;
         for item in rows{
-            let (group,sender)=item?;
+            let (group,sender,stamp,id)=item?;
             if set.contains(&group)==config.only && !muted.contains(&group) && !is_account_sender(account,&sender){
                 chats.insert(group);total+=1;
+                latest=latest.max(Some((stamp,id)));
             }
         }
-        Ok((total,chats.len()))
+        Ok((total,chats.len(),latest.map(|(_,id)|id)))
     })
 }
 
 pub(crate) fn notify_new(state: &AppState, account: &str, cursor: i64) -> AppResult<()> {
-    let (total, chats) = incoming(state, account, cursor)?;
-    if total > 0 && account == state.account() && !super::cmd_lock::is_locked(state) {
+    let (total, chats, latest) = incoming(state, account, cursor, i64::MAX)?;
+    if let Some(id) = latest.filter(|_| account == state.account() && !super::cmd_lock::is_locked(state)) {
         if let Some(app) = state.app() {
-            crate::platform::notify::toast(
+            crate::platform::notify::actionable(
                 &app,
                 "WePulse · 新消息",
                 &format!("{chats} 个会话有 {total} 条新消息"),
+                account,
+                crate::platform::notify::Target::Message(id),
             )?;
         }
     }
     Ok(())
+}
+
+fn visible_notice(state: &AppState, account: &str, id: i64) -> AppResult<bool> {
+    Ok(id > 0 && incoming(state, account, id - 1, id)?.2 == Some(id)
+        && state.account() == account && !super::cmd_lock::is_locked(state))
+}
+
+pub(crate) fn open_notice(app: &tauri::AppHandle, state: &AppState, account: &str, id: i64) -> AppResult<()> {
+    if !visible_notice(state, account, id)? { return Ok(()); }
+    // 新建窗口时监听器尚未挂载。仅暂存最后一次点击，主窗口就绪后领取。
+    state.notify.lock().map_err(|_| invalid("提醒状态不可用"))?.message =
+        Some((account.to_owned(), id, std::time::Instant::now()));
+    super::cmd_library::open(app)?;
+    app.emit_to("library", super::events::MESSAGE_NOTICE, ())?;
+    Ok(())
+}
+
+fn take_notice(state: &AppState) -> AppResult<Option<i64>> {
+    let pending = state.notify.lock().map_err(|_| invalid("提醒状态不可用"))?.message.take();
+    let Some((account, id, at)) = pending else { return Ok(None) };
+    Ok((at.elapsed().as_secs() < 60 && visible_notice(state, &account, id)?).then_some(id))
+}
+
+#[tauri::command(async)]
+pub fn library_notice(window: tauri::WebviewWindow, state: State<'_, AppState>) -> AppResult<Option<i64>> {
+    if window.label() != "library" { return Err(invalid("请在主窗口查看新消息")); }
+    take_notice(&state)
 }
 
 #[cfg(test)]
@@ -294,7 +327,7 @@ mod tests {
             Ok(())
         }).unwrap();
         settings_repo::set(&state.db, &key("me"), r#"{"enabled":true,"only":false,"groups":[]}"#).unwrap();
-        let count = || incoming(&state, "me", 0).unwrap().0;
+        let count = || incoming(&state, "me", 0, i64::MAX).unwrap().0;
         let save = |a: &Alerts| preferences(&state, None, Some(a.clone()), Some(token("me")));
         let mut a = read_alerts(&state, "me").unwrap();
         assert_eq!(count(), 1);
@@ -353,19 +386,45 @@ mod tests {
         }).unwrap();
         let response = preferences(&state, None, Some(config.clone()), Some(token(first))).unwrap();
         assert!(!response.to_string().contains(first));
-        assert_eq!(incoming(&state, first, 0).unwrap(), (1, 1));
+        assert_eq!(incoming(&state, first, 0, i64::MAX).unwrap(), (1, 1, Some(1)));
+        assert!(!visible_notice(&state, first, 2).unwrap());
+        assert!(!visible_notice(&state, first, 3).unwrap());
+        let queue = || state.notify.lock().unwrap().message = Some((first.into(), 1, std::time::Instant::now()));
+        queue();
+        assert_eq!(take_notice(&state).unwrap(), Some(1));
+        assert_eq!(take_notice(&state).unwrap(), None);
+        queue();
+        state.db.with(|db| Ok(db.execute("UPDATE msg SET withdraw_at='now' WHERE id=1", [])?)).unwrap();
+        assert_eq!(take_notice(&state).unwrap(), None);
+        state.db.with(|db| Ok(db.execute("UPDATE msg SET withdraw_at=NULL WHERE id=1", [])?)).unwrap();
+        state.db.with(|db| {
+            db.execute_batch("UPDATE msg SET sent_at_utc='2026-12-03T09:00:00Z' WHERE id=1;
+                INSERT INTO msg(account_id,group_id,source,dedupe_key,sent_at,sent_at_utc,sender_id,type_code,text,inserted_at)
+                VALUES ('test_account_one','a','builtin','older','','2026-12-02T09:00:00Z','peer',1,'old','')")?;
+            Ok(())
+        }).unwrap();
+        assert_eq!(incoming(&state, first, 0, i64::MAX).unwrap(), (2, 1, Some(1)));
+        assert_eq!(incoming(&state, first, 3, i64::MAX).unwrap(), (1, 1, Some(4)));
+        state.notify.lock().unwrap().message = Some((first.into(), 1, std::time::Instant::now() - std::time::Duration::from_secs(61)));
+        assert_eq!(take_notice(&state).unwrap(), None);
+        queue();
+        state.locked.store(true, std::sync::atomic::Ordering::Release);
+        assert_eq!(take_notice(&state).unwrap(), None);
+        state.locked.store(false, std::sync::atomic::Ordering::Release);
+        queue();
         assert_eq!(
             incoming(
                 &state,
                 first,
-                notice_cursor(&state, first).unwrap().unwrap()
+                notice_cursor(&state, first).unwrap().unwrap(), i64::MAX
             )
             .unwrap(),
-            (0, 0)
+            (0, 0, None)
         );
         let second = "test_account_two";
         preferences(&state, Some(token(second)), None, None).unwrap();
-        assert_eq!(incoming(&state, first, 0).unwrap(), (0, 0));
+        assert_eq!(take_notice(&state).unwrap(), None);
+        assert_eq!(incoming(&state, first, 0, i64::MAX).unwrap(), (0, 0, None));
         assert!(!read_alerts(&state, second).unwrap().enabled);
         assert_eq!(
             account_repo::current(&state.db).unwrap().unwrap().id,
